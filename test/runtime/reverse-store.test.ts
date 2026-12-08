@@ -601,21 +601,55 @@ describe('reverse graph store', () => {
       .rejects.toMatchObject({ code: 'CELL_MISMATCH' })
   })
 
-  it('requests handoff after three stalled rotations and leaves the action open', async () => {
+  it('does not treat repeated watchdog calls as elapsed stall time', async () => {
     const store = await makeStore('run-watchdog')
     const action = store.frontier()[0]!
-    const claim = await store.claim(action.actionId, 'worker-a')
-    await store.watchdog('steward')
-    await store.watchdog('steward')
-    const result = await store.watchdog('steward')
-    expect(result.requests).toHaveLength(1)
-    expect(result.watchdog.recoveryAttempts).toBe(1)
-    const handoff = await store.completeHandoff(claim.token, 'worker-a', {
-      factsWritten: [], leases: [], nextStep: 'reclaim plan', safeToStop: true,
-    })
-    expect(handoff.status).toBe('completed')
-    expect(store.state.claims[action.actionId]?.status).toBe('released')
-    expect(store.frontier().some(item => item.actionId === action.actionId)).toBe(true)
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      const start = Date.now()
+      clock.mockReturnValue(start)
+      await store.claim(action.actionId, 'worker-a')
+      for (let index = 0; index < 3; index += 1) await store.watchdog('steward')
+      const result = await store.watchdog('steward')
+      expect(result.stalled).toBe(false)
+      expect(result.requests).toHaveLength(0)
+      expect(result.watchdog.rotationsWithoutProgress).toBeGreaterThanOrEqual(3)
+      expect(store.state.claims[action.actionId]?.status).toBe('active')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('reports two minutes of silence as an observation without interrupting the claim', async () => {
+    const store = await makeStore('run-watchdog-time')
+    const action = store.frontier()[0]!
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      const start = Date.now()
+      clock.mockReturnValue(start)
+      await store.claim(action.actionId, 'worker-a')
+      clock.mockReturnValue(start + 119_999)
+      const before = await store.watchdog('steward')
+      expect(before.stalled).toBe(false)
+      expect(before.requests).toHaveLength(0)
+
+      clock.mockReturnValue(start + 120_000)
+      const result = await store.watchdog('steward')
+      expect(result.stalled).toBe(true)
+      expect(result.secondsSinceProgress).toBe(120)
+      expect(result.requests).toHaveLength(0)
+      expect(result.watchdog.recoveryAttempts).toBe(0)
+      expect(result.watchdog.needsHuman).toBe(false)
+      expect(store.state.claims[action.actionId]?.status).toBe('active')
+
+      clock.mockReturnValue(start + 300_000)
+      const later = await store.watchdog('steward')
+      expect(later.stalled).toBe(true)
+      expect(later.requests).toHaveLength(0)
+      expect(store.state.claims[action.actionId]?.status).toBe('active')
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('rejects handoff completion after a direct release or a completed handoff', async () => {
@@ -638,7 +672,7 @@ describe('reverse graph store', () => {
     expect(repeated.events.filter(event => event.kind === 'release')).toHaveLength(1)
   })
 
-  it('requests handoff for a claim older than ten minutes even while progress is observed', async () => {
+  it('reports a ten-minute claim without interrupting the worker', async () => {
     const store = await makeStore('run-claim-age')
     const action = store.frontier()[0]!
     const clock = vi.spyOn(Date, 'now')
@@ -647,9 +681,10 @@ describe('reverse graph store', () => {
       await store.claim(action.actionId, 'worker-a')
       clock.mockReturnValue(2_000_000 + 10 * 60_000 + 1)
       const result = await store.watchdog('steward')
-      expect(result.requests).toHaveLength(1)
+      expect(result.requests).toHaveLength(0)
       expect(result.claims).toEqual([expect.objectContaining({ actionId: action.actionId, ageSeconds: 600 })])
       expect(result.watchdog.needsHuman).toBe(false)
+      expect(store.state.claims[action.actionId]?.status).toBe('active')
     } finally {
       clock.mockRestore()
     }

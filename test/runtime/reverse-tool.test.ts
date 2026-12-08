@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installReverseBoard, installStewardHeartbeat, reverseRoleGuard } from '../../src/host/runtime/reverse/index.ts'
+import { evaluateHeartbeatWake, installReverseBoard, installStewardHeartbeat, reverseRoleGuard } from '../../src/host/runtime/reverse/index.ts'
 import { apply as applyReverseBoardEntry } from '../../src/entries/reverse-board.ts'
 import { clearReverseLineageCache, createReverseTool } from '../../src/host/runtime/reverse/tool.ts'
 import { clearReverseStoreRegistry, findReverseRunByMember, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
@@ -223,22 +223,23 @@ describe('reverse Steward heartbeat', () => {
     }
   }
 
-  function stalledStore(nowMs: number): ReverseStore {
+  function stalledStore(nowMs: number, pendingHandoff = false): ReverseStore {
     return {
       state: {
         seq: 3,
         claims: {
           a1: {
             actionId: 'a1', actor: 'w1', cell: 'root', fencing: 1,
-            createdAt: nowMs - 5_000, expiresAt: nowMs + 600_000, status: 'active', token: 't1',
+            createdAt: nowMs - 125_000, expiresAt: nowMs + 600_000, status: 'active', token: 't1',
           },
         },
-        progress: { lastSeq: 1, lastAt: new Date(nowMs - 5_000).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
+        handoffs: pendingHandoff ? { h1: { status: 'requested' } } : {},
+        progress: { lastSeq: 1, lastAt: new Date(nowMs - 125_000).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
       },
     } as unknown as ReverseStore
   }
 
-  it('wakes only the root Steward when active work is stalled, deduplicates and disposes cleanly', async () => {
+  it('wakes only the root Steward for a real action item, deduplicates and disposes cleanly', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
     const listeners = new Map<string, (payload: { agent: unknown }) => void>()
@@ -246,7 +247,7 @@ describe('reverse Steward heartbeat', () => {
       get: () => undefined,
       on(event: string, listener: (payload: { agent: unknown }) => void) { listeners.set(event, listener); return () => listeners.delete(event) },
     }
-    const store = stalledStore(Date.now())
+    const store = stalledStore(Date.now(), true)
     const heartbeat = installStewardHeartbeat(host as never, { intervalMs: 1000, storeFor: async () => store, runExists: async () => true })
     const root = fakeAgent(0)
     const child = fakeAgent(1)
@@ -261,6 +262,18 @@ describe('reverse Steward heartbeat', () => {
     heartbeat.dispose()
     await vi.advanceTimersByTimeAsync(2000)
     expect(root.followup).toHaveBeenCalledTimes(2)
+  })
+
+  it('never wakes for silent active work', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const store = stalledStore(Date.now())
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(root.followup).not.toHaveBeenCalled()
+    heartbeat.dispose()
   })
 
   it('stays asleep on idle or freshly progressing runs and wakes once per static deadline/budget alert', async () => {
@@ -295,6 +308,40 @@ describe('reverse Steward heartbeat', () => {
     await vi.advanceTimersByTimeAsync(3000)
     expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
+  })
+
+  it('treats a silent claim as observation only', () => {
+    const now = Date.parse('2026-12-08T00:00:00.000Z')
+    const claim = {
+      actionId: 'a1', actor: 'w1', cell: 'root', fencing: 1,
+      createdAt: now - 60_000, expiresAt: now + 600_000, status: 'active', token: 't1',
+    }
+    const state = {
+      seq: 1,
+      claims: { a1: claim },
+      handoffs: {},
+      routes: {},
+      progress: { lastSeq: 1, lastAt: new Date(now - 60_000).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
+    } as never
+    expect(evaluateHeartbeatWake(state, now)).toMatchObject({ wake: false })
+    expect(evaluateHeartbeatWake(state, now + 60_000)).toMatchObject({ wake: false })
+    expect(evaluateHeartbeatWake(state, now + 300_000)).toMatchObject({ wake: false })
+  })
+
+  it('still wakes for a pending handoff while a claim is silent', () => {
+    const now = Date.parse('2026-12-08T00:00:00.000Z')
+    const claim = {
+      actionId: 'a1', actor: 'w1', cell: 'root', fencing: 1,
+      createdAt: now - 60_000, expiresAt: now + 600_000, status: 'active', token: 't1',
+    }
+    const state = {
+      seq: 7,
+      claims: { a1: claim },
+      handoffs: { h1: { status: 'requested' } },
+      routes: {},
+      progress: { lastSeq: 3, lastAt: new Date(now - 10 * 60_000).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
+    } as never
+    expect(evaluateHeartbeatWake(state, now)).toMatchObject({ wake: true, recurring: true, key: '7:handoff' })
   })
 
   it('does not wake a terminal run', async () => {
@@ -364,7 +411,7 @@ describe('reverse Steward heartbeat', () => {
   it('falls back to the safe default for a NaN heartbeat interval', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
-    const store = stalledStore(Date.now())
+    const store = stalledStore(Date.now(), true)
     const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, {
       intervalMs: Number.NaN,
       storeFor: async () => store,
@@ -373,7 +420,9 @@ describe('reverse Steward heartbeat', () => {
     heartbeat.start('root', root)
     await vi.advanceTimersByTimeAsync(0)
     expect(root.followup).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(90_000)
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(root.followup).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
   })

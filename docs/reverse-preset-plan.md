@@ -37,7 +37,7 @@ ${DSH_HOME}/reverse/<rootSessionId>/
 | cell | open 需要显式 route；close 可由所属 Cell 执行；merge 仅 Steward 且源 Cell 不得有活跃 claim | Steward/Cell |
 | lease | scope 内资源的 acquire/renew/release | Cell/Worker/Subworker |
 | handoff | request/complete；完成只释放仍活跃的 claim 一次，action 保持开放 | Steward 请求，holder 完成 |
-| watchdog | 按实质进展、claim 年龄、deadline 和 budget 返回恢复建议；最多两次恢复尝试 | Steward |
+| watchdog | 按实质进展、claim 年龄、deadline 和 budget 返回观察结果；不自动催促、交接或停止 | Steward |
 | finish | propose 需要 verified Finding 覆盖全部必需 criterion；Jeopardy 校验 `attrs.submission`；settle 要求无有效 claim/lease | Worker propose，Steward settle |
 | stop | 以 deadline/budget/watchdog/operator 终止；保留部分结果，不等同验收 | Steward |
 | report | 图派生的覆盖、路线、预算、指标和风险 | Steward |
@@ -66,9 +66,9 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 
 只有以下事件推进 `progress`：新 evidence、新/变化的 artifact hash、有证据的 Experiment outcome、Hypothesis outcome、Finding reproduced/verified。普通 node/edge 写入和重复 evidence 不算进展。每个 run 保留完整进展指纹集合，旧 hash 不会因历史窗口淘汰而重新计为进展。
 
-`reverse-board` 在 `agent/created` 上为已有 run 的 depth 0 Agent 安装可释放定时器；`init` 成功后也会启动。定时器通过 `agent.followup()` 投递去重 notice，Steward 忙碌时不会堆叠；存储探测期间若 Agent/插件被释放，会在唤醒前再次检查并退出。非有限配置回退到 90 秒默认值并限制在 5 秒到 10 分钟之间。run settled/stopped 后定时器自行释放。
+`reverse-board` 在 `agent/created` 上为已有 run 的 depth 0 Agent 安装可释放定时器；`init` 成功后也会启动。定时器通过 `agent.followup()` 投递去重 notice，Steward 忙碌时不会堆叠；存储探测期间若 Agent/插件被释放，会在唤醒前再次检查并退出。非有限配置回退到 60 秒默认值并限制在 1 秒到 10 分钟之间。run settled/stopped 后定时器自行释放。
 
-watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。三 rotations、约 270 秒无进展或 10 分钟 claim 会触发 handoff/reroute；两次恢复后标记 `needsHuman`。
+watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入。
 
 ## 7. 报告与指标
 
@@ -76,7 +76,7 @@ watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`�
 
 ## 8. 明确边界
 
-- 心跳只提醒，不自动改派或自动 stop；最终停止和完成仍由 Steward 明确调用工具。
+- 心跳只提醒，不自动改派或自动 stop；stall 只作为观察噪声，不催促、不中断正在工作的成员。最终停止和完成仍由 Steward 明确调用工具。
 - 路线评分完全确定性，不在 claim 锁内调用模型。
 - 第一版不做 UI，不做跨机器队列。
 

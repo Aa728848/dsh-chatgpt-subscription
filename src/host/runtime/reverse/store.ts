@@ -73,9 +73,8 @@ export interface ReverseHandoffInput {
 export type ClaimOperation = 'acquire' | 'next' | 'renew' | 'release'
 export type LeaseOperation = 'acquire' | 'renew' | 'release'
 
-const CLAIM_HANDOFF_AFTER_MS = 10 * 60_000
 const DEFAULT_DIVERSITY_RESERVE = 0.2
-const PROGRESS_STALL_AFTER_MS = 3 * 90_000
+const PROGRESS_STALL_AFTER_MS = 2 * 60_000
 const PRIVATE_DIR_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
 const MAX_MEMBER_LOOKUP_DIRS = 128
@@ -1159,36 +1158,21 @@ export class ReverseStore {
       const noProgress = this.stateValue.progress.lastSeq === previous.lastProgressSeq
       const progressAt = Date.parse(this.stateValue.progress.lastAt)
       const startedAt = Date.parse(this.eventsValue[0]?.time ?? '')
-      const reference = Number.isFinite(progressAt) ? progressAt : Number.isFinite(startedAt) ? startedAt : now
-      const secondsSinceProgress = Math.max(0, Math.floor((now - reference) / 1000))
-      const stalledByTime = noProgress && now - reference >= PROGRESS_STALL_AFTER_MS
-      let rotations = noProgress ? previous.rotationsWithoutProgress + 1 : 0
-      let attempts = noProgress ? previous.recoveryAttempts : 0
-      const requests: ReverseHandoff[] = []
       const activeClaims = Object.values(this.stateValue.claims)
         .filter(claim => claim.status === 'active' && claim.expiresAt > now)
-      const staleClaims = activeClaims.filter(claim => now - claim.createdAt >= CLAIM_HANDOFF_AFTER_MS)
-      const stalled = rotations >= 3 || stalledByTime
-      if ((stalled || staleClaims.length > 0) && attempts < 2) {
-        const targets = stalled ? activeClaims : staleClaims
-        for (const claim of targets) {
-          if (claim.status !== 'active') continue
-          const pending = Object.values(this.stateValue.handoffs).some(item => item.actionId === claim.actionId && item.status === 'requested')
-          if (pending) continue
-          const handoff: ReverseHandoff = {
-            id: `handoff:${shortHash(`${claim.actionId}:${claim.fencing}:${this.stateValue.seq + 1}`)}`,
-            actionId: claim.actionId, actor: claim.actor, cell: claim.cell, status: 'requested',
-            note: 'watchdog: no substantive progress; steer, reroute or hand off', factsWritten: [], leases: [], nextStep: '', safeToStop: false, requestedAt: new Date().toISOString(),
-          }
-          await this.appendUnlocked('handoff', { handoff }, actor, claim.cell)
-          requests.push(handoff)
-        }
-        attempts += 1
-        rotations = 0
-      }
+      const claimProgressAt = (claim: ReverseClaim): number => Number.isFinite(progressAt) ? Math.max(claim.createdAt, progressAt) : claim.createdAt
+      const stalledClaims = activeClaims.filter(claim => noProgress && now - claimProgressAt(claim) >= PROGRESS_STALL_AFTER_MS)
+      const fallbackProgressAt = Number.isFinite(progressAt) ? progressAt : Number.isFinite(startedAt) ? startedAt : now
+      const secondsSinceProgress = activeClaims.length > 0
+        ? Math.max(0, Math.floor(Math.max(...activeClaims.map(claim => now - claimProgressAt(claim))) / 1000))
+        : Math.max(0, Math.floor((now - fallbackProgressAt) / 1000))
+      let rotations = noProgress ? previous.rotationsWithoutProgress + 1 : 0
+      const requests: ReverseHandoff[] = []
+      const stalled = stalledClaims.length > 0
       const watchdog: ReverseWatchdog = {
         lastProgressSeq: this.stateValue.progress.lastSeq, rotationsWithoutProgress: rotations,
-        recoveryAttempts: attempts, needsHuman: noProgress && attempts >= 2,
+        recoveryAttempts: noProgress ? previous.recoveryAttempts : 0,
+        needsHuman: noProgress ? previous.needsHuman : false,
       }
       await this.appendUnlocked('watchdog', { watchdog, requestIds: requests.map(item => item.id) }, actor)
       return {
@@ -1310,7 +1294,7 @@ export class ReverseStore {
     if (activeClaims.length > 0) residualRisk.push(`${activeClaims.length} active claim(s)`)
     const activeLeases = Object.values(state.leases).filter(lease => lease.status === 'active' && lease.expiresAt > Date.now())
     if (activeLeases.length > 0) residualRisk.push(`${activeLeases.length} active lease(s)`)
-    if (state.watchdog.needsHuman) residualRisk.push('watchdog exhausted two recovery attempts')
+    if (state.watchdog.needsHuman) residualRisk.push('watchdog reports needsHuman')
     if (budgetUse.deadlineExceeded) residualRisk.push('run deadline exceeded')
     if (state.budget?.maxActions !== undefined && actionsUsed >= state.budget.maxActions) residualRisk.push('action budget exhausted')
     for (const item of routeStats) {

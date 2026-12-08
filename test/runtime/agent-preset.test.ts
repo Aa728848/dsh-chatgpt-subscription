@@ -800,7 +800,7 @@ describe('the reverse definition', () => {
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.name)
       .toBe('@eddyskywalker/dsh-chatgpt-subscription/reverse-board')
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.config)
-      .toEqual({ stewardWakeSeconds: 90 })
+      .toEqual({ stewardWakeSeconds: 60 })
     expect(DISPATCH_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)
     const delegation = REVERSE_PRESET.plugins.find(row => row.id === 'delegation')
     expect((delegation?.config as Array<{ id: string }>).map(row => row.id)).toEqual([
@@ -814,6 +814,7 @@ describe('the reverse definition', () => {
   it('ships the reverse row in the bundled YAML and keeps it out of dispatch', () => {
     const reverseYml = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
     expect(reverseYml).toContain('- id: reverse-board')
+    expect(reverseYml).toContain('stewardWakeSeconds: 60')
     const dispatchYml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
     expect(dispatchYml).not.toContain('- id: reverse-board')
   })

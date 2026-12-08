@@ -48,8 +48,7 @@ export interface StewardHeartbeat {
 
 const HEARTBEAT_MIN_MS = 1_000
 const HEARTBEAT_MAX_MS = 600_000
-const HEARTBEAT_DEFAULT_MS = 90_000
-const CLAIM_STALE_MS = 10 * 60_000
+const HEARTBEAT_DEFAULT_MS = 60_000
 
 const REVERSE_CHILD_DENIED_TOOLS: ReadonlySet<string> = new Set([
   'ask_user_question',
@@ -94,11 +93,12 @@ export function reverseRoleGuard(
 /**
  * Decide whether the root Steward actually needs a wakeup turn. Idle runs
  * (no active claims, no pending handoffs/finish proposals, no new deadline or
- * budget exhaustion) and runs currently making fresh progress skip the turn.
+ * budget exhaustion) and runs currently making progress skip the turn. A live
+ * claim that has not written evidence yet is observation noise: silence alone
+ * never wakes Steward or interrupts the worker.
  */
 export function evaluateHeartbeatWake(
   state: Partial<ReverseState> | undefined,
-  intervalMs: number,
   now: number,
 ): { readonly wake: boolean; readonly recurring: boolean; readonly key: string } {
   if (state === undefined) return { wake: false, recurring: false, key: '' }
@@ -106,14 +106,6 @@ export function evaluateHeartbeatWake(
   const activeClaims = claims.filter(claim => claim.status === 'active')
   const liveClaims = activeClaims.filter(claim => claim.expiresAt > now)
   const expiredCount = activeClaims.length - liveClaims.length
-  const staleCount = liveClaims.filter(claim => now - claim.createdAt >= CLAIM_STALE_MS).length
-  const lastProgressAt = typeof state.progress?.lastAt === 'string' && state.progress.lastAt.length > 0
-    ? Date.parse(state.progress.lastAt)
-    : Number.NaN
-  const earliestClaim = liveClaims.reduce((min, claim) => Math.min(min, claim.createdAt), Number.POSITIVE_INFINITY)
-  const progressRef = Number.isFinite(lastProgressAt) ? lastProgressAt : earliestClaim
-  const activeStalled = liveClaims.length > 0 && Number.isFinite(progressRef) && (now - progressRef) >= intervalMs
-
   const pendingHandoffs = Object.values(state.handoffs ?? {}).filter(item => item.status === 'requested').length
   const proposedFinish = state.finish?.status === 'proposed'
     && (typeof state.lastFactSeq !== 'number' || state.lastFactSeq <= state.finish.proposedSeq)
@@ -124,11 +116,9 @@ export function evaluateHeartbeatWake(
   const actionsUsed = Object.values(state.routes ?? {}).reduce((sum, stat) => sum + (stat.attempts ?? 0), 0)
   const budgetExhausted = typeof maxActions === 'number' && maxActions > 0 && actionsUsed >= maxActions
 
-  const recurring = expiredCount > 0 || staleCount > 0 || activeStalled || pendingHandoffs > 0
+  const recurring = expiredCount > 0 || pendingHandoffs > 0
   const signals: string[] = []
   if (expiredCount > 0) signals.push('expired')
-  if (staleCount > 0) signals.push('stale')
-  if (activeStalled) signals.push('stalled')
   if (pendingHandoffs > 0) signals.push('handoff')
   if (proposedFinish) signals.push('finish')
   if (deadlineExceeded) signals.push('deadline')
@@ -145,7 +135,7 @@ function heartbeatMessage(): unknown {
   return createUserMessage({
     content: [{
       type: 'text',
-      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier. If it reports a deadline, exhausted budget, a stalled route or needsHuman, stop or reroute; do not poll or wait.',
+      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act only on an expired claim, pending handoff, proposed finish, deadline/budget exhaustion, or an explicit holder failure; do not poll or wait.',
     }],
     source: {
       kind: PLUGIN_MESSAGE_SOURCE_KIND,
@@ -204,7 +194,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           active.delete(agent)
           return
         }
-        const decision = evaluateHeartbeatWake(store.state, intervalMs, now())
+        const decision = evaluateHeartbeatWake(store.state, now())
         if (!decision.wake) return
         if (!decision.recurring && decision.key === lastStaticWakeKey) return
         lastStaticWakeKey = decision.recurring ? '' : decision.key

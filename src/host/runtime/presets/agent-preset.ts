@@ -539,7 +539,7 @@ export const REVERSE_PRESET: PresetDefinition = {
     {
       id: 'reverse-board',
       name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
-      config: { stewardWakeSeconds: 90 },
+      config: { stewardWakeSeconds: 60 },
     },
   ],
 }
