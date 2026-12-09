@@ -136,6 +136,7 @@
   - **不发送 `max_output_tokens`**（订阅端点在多款模型上对显式 `max_output_tokens` 返回 400）；模型最大输出（GPT-6 系列 128K，其余 32,768）仅在本地作为 DSH 上下文压缩的输出预留（`defaultMaxTokens`）；
   - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；
   - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。
+- **可选 Dots 工具**：设置页的「增强功能」中开启「启用 Dots 工具」后，注册 `chatgpt_dots_list`、`chatgpt_dots_messages`、`chatgpt_dots_send`、`chatgpt_dots_wait` 四个工具；它们复用本线路账号池，访问 `/backend-api/tbo` 与 `/backend-api/messaging/rooms/*`，可列 Dot、发任务、读消息并轮询等待回复。默认关闭，且账号必须已开通 Dots；`/backend-api/tbo` 返回 404/403 时会明确提示当前账号没有该权限。
 - **随包兜底模型表**：
   - GPT-6 家族：`gpt-6.2-astra`（默认窗口 272K）、`gpt-6.2-sol`（默认窗口 500K）、`gpt-6.1-sol`、`gpt-6.1-terra`（默认窗口 500K）、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`（默认窗口 272K，最高可覆盖至 **872K**；档位 `low`/`medium`/`high`/`xhigh`/`max`，历史 `none`/`minimal` 自动折算为 `low`）；
   - GPT-5.6 及更早家族：`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5`、`gpt-5.4`、`gpt-5.4-mini`、`gpt-5.3-codex-spark`（最高可覆盖至 **1M**）；

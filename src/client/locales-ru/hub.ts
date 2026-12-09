@@ -111,6 +111,8 @@ export const dictionary: Record<LocaleKey, string> = {
   tokens: 'токены',
   quickQuota: 'Показывать быстрый расход у поля ввода',
   quickQuotaHint: 'Показывается, только когда в текущей сессии выбрана модель codex-chatgpt.',
+  dotsEnabled: 'Включить инструменты Dots',
+  dotsEnabledHint: 'Разрешает DSH показывать ваши Dots, отправлять задачи и ждать ответы через эту линию. Нужен доступ к Dots в аккаунте ChatGPT; по умолчанию выключено.',
   quota: 'Расход и лимиты',
   quotaIntro: 'Данные из сервиса расхода ChatGPT Codex; на видимой странице обновляются не чаще раза в минуту.',
   refreshing: 'Обновляем…',

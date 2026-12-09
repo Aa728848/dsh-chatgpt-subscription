@@ -23,6 +23,7 @@ import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from './host/common/idle-watchdog.ts'
 import { HostLocaleRuntime, installHostLocale } from './host/common/i18n/index.ts'
 import { webServerOrigin } from './host/common/webserver-compat.ts'
 import { createCodexImageTool } from './host/providers/codex-chatgpt/codex-images.ts'
+import { createCodexDotsTools } from './host/providers/codex-chatgpt/codex-dots.ts'
 import { createCodexSearchProvider } from './host/providers/codex-chatgpt/codex-search.ts'
 import { OAuthService } from './host/providers/codex-chatgpt/oauth-service.ts'
 import { ProxyManager } from './host/infra/network/proxy-manager.ts'
@@ -2781,6 +2782,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const disposeImageTool = mediaToolsEnabled
       ? ctx.tools.register(createCodexImageTool(oauth, ctx.attachments, { fetchFn: proxyFetch }))
       : () => undefined
+    // Dots starts real work in the user's account, so the tool family is registered
+    // but every call re-checks the opt-in switch before it reaches ChatGPT.
+    const disposeDotsTools = createCodexDotsTools(oauth, preferences, { fetchFn: proxyFetch })
+      .map(tool => ctx.tools.register(tool))
     // Kimi video ingress: needs the calling session's route before attaching.
     const disposeVideoTool = mediaToolsEnabled
       ? ctx.tools.register(createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') }))
@@ -2863,6 +2868,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       disposePreferenceWatch()
       disposeWebProviderReconciler()
       disposeImageTool()
+      for (const dispose of disposeDotsTools.reverse()) dispose()
       disposeVideoTool()
       disposeMinimaxUnderstandVideoTool()
       disposeMinimaxGenerateVideoTool()

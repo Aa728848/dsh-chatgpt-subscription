@@ -67,6 +67,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     enabled: z.boolean().default(DEFAULT_PREFERENCES.enabled ?? true),
     quickQuotaVisible: z.boolean().default(DEFAULT_PREFERENCES.quickQuotaVisible),
     fastMode: z.boolean().default(DEFAULT_PREFERENCES.fastMode),
+    dotsEnabled: z.boolean().default(DEFAULT_PREFERENCES.dotsEnabled),
     outputVerbosity: z.union([z.const('low'), z.const('medium'), z.const('high'), z.const(null)]).default(DEFAULT_PREFERENCES.outputVerbosity),
     reasoningSummary: z.union([z.const('auto'), z.const('concise'), z.const('detailed'), z.const('none'), z.const(null)]).default(DEFAULT_PREFERENCES.reasoningSummary),
     visibleModelIds: z.array(z.string()).default(DEFAULT_PREFERENCES.visibleModelIds),
@@ -175,6 +176,7 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
     if (patch.enabled !== undefined) normalized.enabled = patch.enabled
     if (patch.quickQuotaVisible !== undefined) normalized.quickQuotaVisible = patch.quickQuotaVisible
     if (patch.fastMode !== undefined) normalized.fastMode = patch.fastMode
+    if (patch.dotsEnabled !== undefined) normalized.dotsEnabled = patch.dotsEnabled
     if (patch.outputVerbosity !== undefined) {
       if (patch.outputVerbosity !== null && !isCodexOutputVerbosity(patch.outputVerbosity)) throw new PreferenceError('Unsupported output verbosity preference.')
       normalized.outputVerbosity = patch.outputVerbosity

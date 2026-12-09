@@ -43,6 +43,7 @@ function preferences(route: { provider: string; model: string } | null = null): 
   return {
     quickQuotaVisible: false,
     fastMode: false,
+    dotsEnabled: false,
     outputVerbosity: null,
     reasoningSummary: null,
     visibleModelIds: [],

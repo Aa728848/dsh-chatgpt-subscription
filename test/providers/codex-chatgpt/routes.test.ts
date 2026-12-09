@@ -93,6 +93,7 @@ describe('host routes', () => {
       status: () => ({
         quickQuotaVisible: false,
         fastMode: false,
+        dotsEnabled: false,
         outputVerbosity: null,
         reasoningSummary: null,
         visibleModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
@@ -117,6 +118,7 @@ describe('host routes', () => {
         return {
           quickQuotaVisible: patch.quickQuotaVisible ?? false,
           fastMode: patch.fastMode ?? false,
+          dotsEnabled: patch.dotsEnabled ?? false,
           outputVerbosity: patch.outputVerbosity ?? null,
           reasoningSummary: patch.reasoningSummary !== undefined ? patch.reasoningSummary : null,
           visibleModelIds: patch.visibleModelIds ?? ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
@@ -344,6 +346,7 @@ const minimalPreferences: SubscriptionPreferenceStore = {
   status: () => ({
     quickQuotaVisible: false,
     fastMode: false,
+    dotsEnabled: false,
     outputVerbosity: null,
     reasoningSummary: null,
     visibleModelIds: ['gpt-5.6-sol'],

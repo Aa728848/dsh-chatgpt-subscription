@@ -202,6 +202,8 @@ export interface SubscriptionPreferencesDto {
   enabled?: boolean
   quickQuotaVisible: boolean
   fastMode: boolean
+  /** Opt-in gate for the ChatGPT Dots tool family. Default off: the tools start real work in the user's account. */
+  dotsEnabled: boolean
   outputVerbosity: CodexOutputVerbosity | null
   reasoningSummary: CodexReasoningSummary | null
   visibleModelIds: string[]
@@ -229,6 +231,7 @@ export interface SubscriptionPreferencesUpdateDto {
   enabled?: boolean
   quickQuotaVisible?: boolean
   fastMode?: boolean
+  dotsEnabled?: boolean
   outputVerbosity?: CodexOutputVerbosity | null
   reasoningSummary?: CodexReasoningSummary | null
   visibleModelIds?: string[]

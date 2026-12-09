@@ -23,6 +23,7 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   enabled: true,
   quickQuotaVisible: false,
   fastMode: false,
+  dotsEnabled: false,
   outputVerbosity: null,
   reasoningSummary: null,
   visibleModelIds: [...DEFAULT_VISIBLE_CODEX_MODEL_IDS],

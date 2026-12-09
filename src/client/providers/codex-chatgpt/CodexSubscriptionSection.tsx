@@ -840,6 +840,13 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
           </span>
           <input type="checkbox" role="switch" className="dsha-switch" checked={preferences?.quickQuotaVisible === true} disabled={busy !== null} onChange={(event) => updatePreferences({ quickQuotaVisible: event.currentTarget.checked })} />
         </label>
+        <label className="dsh-codex-check">
+          <span>
+            <strong>{t('dotsEnabled')}</strong>
+            <small>{t('dotsEnabledHint')}</small>
+          </span>
+          <input type="checkbox" role="switch" className="dsha-switch" checked={preferences?.dotsEnabled === true} disabled={busy !== null} onChange={(event) => updatePreferences({ dotsEnabled: event.currentTarget.checked })} />
+        </label>
       </Section>
 
       <Section title={t('quota')} aside={<Button disabled={!status?.authenticated || busy !== null} onClick={refreshQuota}>{busy === 'quota' ? t('refreshing') : t('refreshQuota')}</Button>}>
