@@ -31,6 +31,7 @@ const MEITUAN = vendor('meituan', 'Meituan')
 const MICROSOFT = vendor('microsoft', 'Microsoft')
 const IBM = vendor('ibm', 'IBM')
 const COHERE = vendor('cohere', 'Cohere')
+const HUAWEI = vendor('huawei', 'Huawei')
 
 const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   anthropic: ANTHROPIC,
@@ -68,6 +69,8 @@ const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   ibm: IBM,
   'ibm-granite': IBM,
   cohere: COHERE,
+  huawei: HUAWEI,
+  openpangu: HUAWEI,
   inclusionai: vendor('inclusionai', 'InclusionAI'),
   thinkingmachines: vendor('thinkingmachines', 'Thinking Machines'),
   stealth: vendor('stealth', 'Stealth'),
@@ -98,6 +101,7 @@ const FAMILY_RULES: ReadonlyArray<{ re: RegExp; vendor: VendorSpec }> = [
   { re: /^phi[-0-9]/, vendor: MICROSOFT },
   { re: /^granite/, vendor: IBM },
   { re: /^(command-r|command-a|aya)/, vendor: COHERE },
+  { re: /^(openpangu|pangu)/, vendor: HUAWEI },
 ]
 
 function titleCasePrefix(raw: string): string {

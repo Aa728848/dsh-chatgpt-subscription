@@ -41,7 +41,7 @@ export type OpenModelFamily =
  * Exact model-family identity for runtime tactics. This is not a wire alias resolver:
  * provider adapters keep their own wire IDs, budgets and live-catalog overrides.
  */
-const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze({
+export const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze({
   'kimi-k2.5': 'kimi-k2',
   'kimi-k2.6': 'kimi-k2',
   'kimi-k2.7-code': 'kimi-k2',
@@ -194,7 +194,7 @@ const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze(
 })
 
 /** Provider-scoped aliases kept out of `EXACT_FAMILIES` so short or gateway-specific names cannot leak across lines. */
-const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<string, OpenModelFamily>>>> = Object.freeze({
+export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<string, OpenModelFamily>>>> = Object.freeze({
   'kimi-code': Object.freeze({
     'k3': 'kimi-k3',
     'k3-256k': 'kimi-k3',

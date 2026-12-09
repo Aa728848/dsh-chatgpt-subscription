@@ -23,7 +23,7 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `test/`: offline Vitest suite grouped into `providers/<line>/`, `runtime/`, `client/`, `infra/`, and `pbt/` (property-based tests & `fix-commit-ledger.json`).
 - `docs/`: indexed by `docs/README.md` (single index). Core refs (`providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `provider-protocol-test-matrix.md`, `CHANGELOG.md`), preset runtime docs (`supervisor-preset.md`, `supervisor-runtime.md`, `reverse-preset-plan.md`), recent per-line plans (`*-line-plan.md`), and read-only historical archives (`docs/archive/`, except appending technical notes to `docs/archive/changelog-technical.md`).
 - `scripts/`: maintenance utilities, CPU microbenchmarks (`scripts/benchmark.ts`), and live probes (`scripts/probes/`, `scripts/vitest.probe.config.ts`).
-- `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `dsh-harness-upgrade`, `release-plugin`). Not published with the npm package.
+- `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `sync-model-registries`, `dsh-harness-upgrade`, `release-plugin`). Not published with the npm package.
 
 ## Harness Compatibility
 
@@ -35,6 +35,11 @@ One codebase supports every DSH harness generation from `0.2.1-alpha.5` through 
 npm run typecheck
 ```
 Runs TypeScript checks across host, client, `test/tsconfig.json`, and `scripts/tsconfig.json`. After changing shared types or harness versions, run `npx tsc -b --force` so stale `.tsbuildinfo` caches do not mask errors.
+
+```powershell
+npm run check:models
+```
+Audits cross-registry model synchronization across `model-facts-data.ts`, `model-capability-tier.ts`, `open-models/{identity,profiles}.ts`, `prompt-cache-policy.ts`, `tool-result-pruner.ts`, `deferred-batch-pruner.ts`, and `reasoning-seed-models.ts` (also enforced in CI and `test/infra/model-registry-sync.test.ts`).
 
 ```powershell
 npm test
@@ -97,7 +102,9 @@ Use strict TypeScript and ESM imports. Keep changes small and consistent with ne
 
 ## Model Identity & Capability Changes
 
-Use `.dsh/skills/add-subscription-line/SKILL.md` when adding a line, adding a model, or changing model capabilities. The following invariants apply to every provider:
+Use `.dsh/skills/sync-model-registries/SKILL.md` (and `.dsh/skills/add-subscription-line/SKILL.md` when adding a line) whenever adding a model, adding an alias, or changing model capabilities. The following invariants apply to every provider:
+
+- **Synchronize all model registries together.** Adding or updating any concrete model must update all applicable registries in the same change — `src/host/common/model-facts-data.ts`, `src/host/common/model-capability-tier.ts` (exact/scoped capability tiers), `src/host/runtime/open-models/{identity,profiles}.ts` (open-weight/profiled runtime families & profiles), `src/host/common/{prompt-cache-policy,cache-liveness}.ts`, `src/entries/tool-result-pruner.ts`, `src/host/runtime/cache-warmup/deferred-batch-pruner.ts`, `src/shared/reasoning-seed-models.ts` (when verified), and `src/client/common/model-vendors.ts` — and pass `npm run check:models` and `test/infra/model-registry-sync.test.ts`.
 
 - **Identity is route-scoped.** Resolve `(provider, wireId)` with exact IDs and explicit provider aliases. Never infer capabilities from a broad prefix, strip `:free`/date/highspeed suffixes to inherit a row, or assign a fixed canonical model to `Auto`, `latest`, product tiers, or stealth IDs. A display name and an upstream key may be mapped only when the provider proves they are the same model.
 - **Evidence is per field.** Add route facts in `src/host/common/model-facts-data.ts` with source and `asOf`. Use `confirmed`, `conflicting`, `not-disclosed`, and `not-applicable` honestly: undisclosed is neither supported nor rejected, and an open-weight announcement is not proof that weight files are downloadable. Do not reject a real new model merely because a date looks surprising; verify the live official source.

@@ -36,7 +36,7 @@ records are `docs/archive/glm-zcode-line-plan.md`, `docs/archive/step-code-line-
 
 ## 1A. Adding a model or changing its capabilities
 
-This applies to a whole new line and to a single new model in an existing line. A model ID appearing
+This applies to a whole new line and to a single new model in an existing line. **Always follow `.dsh/skills/sync-model-registries/SKILL.md` in full** so the model facts table, capability tier table (`model-capability-tier.ts`), open-model identity & runtime profiles (`open-models/{identity,profiles}.ts`), cache TTL & pruner/signature protection lists (`prompt-cache-policy.ts`, `cache-liveness.ts`, `tool-result-pruner.ts`, `deferred-batch-pruner.ts`), reasoning-seed list (`reasoning-seed-models.ts`), and client vendor grouping (`model-vendors.ts`) stay in sync. A model ID appearing
 in a live catalog proves availability, not its architecture, modalities, reasoning ladder, cache
 contract, or output ceiling. Verify those fields independently.
 
@@ -94,7 +94,7 @@ Before acceptance, add positive and negative coverage for:
 - replay equivalence across proven aliases and rejection after a real model switch;
 - live > snapshot > bundled precedence and an unknown live ID fallback.
 
-Run `test/infra/model-facts.test.ts` and `test/runtime/open-models-optimizations.test.ts` in addition
+Run `npm run check:models`, `test/infra/model-registry-sync.test.ts`, `test/infra/model-facts.test.ts`, and `test/runtime/open-models-optimizations.test.ts` in addition
 to the line's own catalog/mapper tests. A green catalog test alone is not evidence of runtime quality;
 online A/B remains a separate, explicitly reported measurement step.
 
@@ -132,10 +132,13 @@ Miss one and the feature is silently absent — there is no error, just a line t
 | `src/host/common/model-request-control.ts` | one id in `CONTROLLED_PROVIDERS` | no concurrency gate / queueing |
 | `src/host/common/request-diagnostics.ts` | one id in `DIAGNOSTIC_PROVIDERS` | no `[provider-diagnostics]` logs |
 | `src/host/common/prompt-cache-policy.ts` | one `PROMPT_CACHE_POLICIES` entry (mode, scope, TTL, static prefix, affinity, hint) | the line silently loses prefix-cache protection: no warmup, no hint, no affinity — and nothing errors |
+| `src/host/common/cache-liveness.ts` | official provider TTL / multi-upstream gateway membership (`MULTI_UPSTREAM_GATEWAYS`) / model baseline TTL when applicable | idle expiry watchdog, wait warmup, warm-cache compaction route protection, and deferred pruning cannot detect cache liveness accurately |
 | `src/host/common/model-facts-data.ts` | one route-scoped record per model/alias/dynamic route, with per-field evidence | capabilities are guessed from a familiar name, and defaults/limits drift across routes |
-| `src/host/runtime/open-models/identity.ts` | only when a runtime family is intended: exact IDs or provider-scoped aliases | unknown versions inherit tactics, or a real model misses its intended profile |
+| `src/host/common/model-capability-tier.ts` | exact IDs (`EXACT_MODEL_TIERS`) or provider-scoped aliases (`PROVIDER_SCOPED_TIERS`) for every concrete model (never dynamic/stealth routes) | adaptive A/B guardrails and dual-watermark soft ratios silently fall back to generic defaults; `npm run check:models` fails |
+| `src/host/runtime/open-models/identity.ts` & `profiles.ts` | for open-weight or profiled models: exact IDs or provider-scoped aliases plus a matching `OPEN_MODEL_PROFILES` entry | unknown versions inherit tactics, or a real model misses its intended profile; `npm run check:models` fails |
 | `src/host/runtime/guards/ptc-sdk-cache-guard.ts`, `timeline-cache-guard.ts` | the id in each guard's provider list | cache-mutating tool results are no longer protected on this line |
-| `src/entries/tool-result-pruner.ts` | the id in the pruner's skip list | pruned tool results break the line's replay / stable-prefix assumptions |
+| `src/entries/tool-result-pruner.ts` & `src/host/runtime/cache-warmup/deferred-batch-pruner.ts` | the id in `DEFAULT_SKIP_PROVIDERS` (and `THINKING_SIGNATURE_PROTECTED_PROVIDERS` if upstream validates thinking signatures) | pruned tool results break the line's replay / stable-prefix or thinking-signature assumptions; `npm run check:models` fails |
+| `src/client/common/model-vendors.ts` | vendor prefix/family rule when introducing a new model vendor | new models fall into `Other` in the grouped model checklist; `model-registry-sync.test.ts` fails |
 | `src/client/hub/providers.tsx` | one `HUB_PROVIDERS` entry | no card, no settings page |
 | `src/client/hub/brand-icons.tsx` | `HubProviderId` union + `PROVIDER_BRANDS` entry carrying the vendor's **official** mark (§6.7) | blank/generic tile, or a monogram next to real vendor artwork |
 | `src/client/features/session-quota/adapters.ts` | the line's quota sources (what the session panel may read) | the line contributes nothing to the session quota panel |
@@ -495,7 +498,8 @@ line's own additions:
 
 ```powershell
 npm run typecheck                                # host + client + test + scripts (use `npx tsc -b --force` after shared type edits)
-npx vitest run --reporter=dot                    # full offline suite (including test/pbt/)
+npm run check:models                             # verify cross-registry sync across facts, capability tiers, profiles, cache policies & pruner guards
+npx vitest run --reporter=dot                    # full offline suite (including test/pbt/ and model-registry-sync.test.ts)
 npm run build
 npm pack --dry-run                               # verify the line and its types ship cleanly
 git diff --numstat src/host/common/ src/client/common/   # must show only append-only hunks

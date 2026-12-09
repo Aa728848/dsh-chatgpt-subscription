@@ -23,6 +23,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run check:models
       # Bundle tests import generated lib/index.js, so build before test.
       - run: npm run build
       - run: npm test
