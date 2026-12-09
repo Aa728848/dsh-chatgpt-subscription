@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## 1.26.1 - 2026-12-09
+
+- **[逆向模式] 心跳跟随会话状态**：用户中止后暂停到下一回合，会话归档后停止；heartbeat 回合连续失败会退避，宿主重启后也不会把已有 Finding/Question 当成新增。
+- **[逆向模式] 可清理过期 claim 和悬挂 handoff**：`watchdog` 现在列出过期 claim 与待处理 handoff，Steward 可用 `claim expire` 和 `handoff cancel` 恢复卡住的运行。
+- **[OpenCode Zen] 关闭的模型不再出现在选择器**：未配置 Key、尚未拉取实时目录时也会遵守模型勾选，不再回退显示全部内置模型。
+
 ## 1.26.0 - 2026-12-09
 
 - **[ChatGPT] 新增可选的 Dots 工具**：在 ChatGPT 线路的增强设置中可启用 Dots，让 DSH 列出账号下的 Dot、发送任务、读取消息并等待回复；默认关闭，且需要账号本身已开通 Dots。
