@@ -207,6 +207,32 @@ describe('reverse_board mounting and planes', () => {
     expect(reverseRoleGuard({ name: 'ralph', agent: worker })).toContain('PLANE_DENIED')
     expect(reverseRoleGuard({ name: 'reverse_board', agent: subworker })).toBeUndefined()
   })
+
+  it('lists and clears expired claims and pending handoffs', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-09T00:00:00.000Z'))
+    const store = await openReverseStore('root', base)
+    await store.init({ goal: 'recover stuck work', authorization: 'test' }, 'steward')
+    const action = store.frontier({ limit: 20 })[0]
+    if (action === undefined) throw new Error('expected an action')
+    await store.claim(action.actionId, 'worker-a', 10)
+    const handoff = await store.requestHandoff(action.actionId, 'worker-a')
+
+    await vi.advanceTimersByTimeAsync(11_000)
+    const stale = await store.watchdog('steward')
+    expect(stale.expiredClaims).toMatchObject([{ actionId: action.actionId, actor: 'worker-a' }])
+    expect(stale.handoffs).toMatchObject([{ id: handoff.id, actionId: action.actionId }])
+
+    const expired = await store.expireClaims('steward')
+    expect(expired).toMatchObject([{ actionId: action.actionId, status: 'expired' }])
+    const cancelled = await store.cancelHandoff(handoff.id, 'steward', 'holder stopped')
+    expect(cancelled).toMatchObject({ id: handoff.id, status: 'cancelled', note: 'holder stopped' })
+
+    const clean = await store.watchdog('steward')
+    expect(clean.expiredClaims).toEqual([])
+    expect(clean.handoffs).toEqual([])
+    vi.useRealTimers()
+  })
 })
 
 describe('reverse Steward heartbeat', () => {
@@ -502,6 +528,61 @@ describe('reverse Steward heartbeat', () => {
     await vi.advanceTimersByTimeAsync(59_000)
     expect(root.followup).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1_000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
+  })
+
+  it('does not wake a session that is archived', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const heartbeat = installStewardHeartbeat({
+      get: (name: string) => name === 'workspaceRegistry' ? { archivedSessionIds: ['root'] } : undefined,
+    } as never, { intervalMs: 1000, storeFor: async () => stalledStore(Date.now(), true) })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).not.toHaveBeenCalled()
+    heartbeat.dispose()
+  })
+
+  it('pauses after a user abort until the next turn starts', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const listeners = new Map<string, (session: unknown, event: unknown) => void>()
+    const host = {
+      get: () => undefined,
+      on(event: string, listener: (session: unknown, event: unknown) => void) { listeners.set(event, listener); return () => listeners.delete(event) },
+    }
+    const heartbeat = installStewardHeartbeat(host as never, { intervalMs: 1000, storeFor: async () => stalledStore(Date.now(), true) })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    listeners.get('session/event')?.({ id: 'root' }, { type: 'turn/end', data: { reason: { kind: 'aborted' } } })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    listeners.get('session/event')?.({ id: 'root' }, { type: 'turn/start' })
+    listeners.get('session/event')?.({ id: 'root' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
+  })
+
+  it('baselines existing milestones after a restart and wakes only for a new one', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const state: Record<string, unknown> = {
+      seq: 1, claims: {}, handoffs: {}, routes: {},
+      nodes: { f1: { id: 'f1', kind: 'Finding', status: 'verified' } },
+    }
+    const store = { state } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root, false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).not.toHaveBeenCalled()
+    state.nodes = { ...(state.nodes as object), f2: { id: 'f2', kind: 'Finding', status: 'verified' } }
+    await vi.advanceTimersByTimeAsync(1000)
     expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
   })

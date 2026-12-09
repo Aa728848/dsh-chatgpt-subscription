@@ -663,6 +663,19 @@ export class ReverseStore {
     return this.claim(undefined, actor, ttlSeconds, 'next', undefined, filters)
   }
 
+  /** Steward-only recovery: retire active claims whose TTL already elapsed. */
+  async expireClaims(actor: string): Promise<ReverseClaim[]> {
+    return this.withLock(async () => {
+      const now = Date.now()
+      const expired = Object.values(this.stateValue.claims)
+        .filter(claim => claim.status === 'active' && claim.expiresAt <= now)
+      for (const claim of expired) {
+        await this.appendUnlocked('release', { claim: { ...claim, status: 'expired' }, operation: 'expire' }, actor, claim.cell)
+      }
+      return expired.map(claim => ({ ...claim, status: 'expired' as const }))
+    })
+  }
+
   private ttl(seconds: number): number {
     const safe = Number.isFinite(seconds) ? Math.trunc(seconds) : 900
     return Math.max(10, Math.min(86_400, safe)) * 1000
@@ -1143,9 +1156,28 @@ export class ReverseStore {
     })
   }
 
+  /** Steward-only cleanup for a handoff whose holder will never complete it. */
+  async cancelHandoff(handoffId: string, actor: string, note = ''): Promise<ReverseHandoff> {
+    return this.withLock(async () => {
+      const requested = this.stateValue.handoffs[handoffId]
+      if (requested === undefined) throw new ReverseError('HANDOFF_NOT_FOUND', 'no handoff with that id')
+      if (requested.status !== 'requested') throw new ReverseError('HANDOFF_NOT_PENDING', `handoff is ${requested.status}`)
+      const handoff: ReverseHandoff = {
+        ...requested,
+        status: 'cancelled',
+        note: note === '' ? requested.note : note,
+        completedAt: new Date().toISOString(),
+      }
+      await this.appendUnlocked('handoff', { handoff }, actor, requested.cell)
+      return handoff
+    })
+  }
+
   async watchdog(_actor: string): Promise<{
     watchdog: ReverseWatchdog
     claims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
+    expiredClaims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
+    handoffs: Array<{ id: string; actionId: string; actor: string; cell: string; requestedAt: string; note: string }>
     stalled: boolean
     secondsSinceProgress: number
     deadlineExceeded: boolean
@@ -1157,6 +1189,8 @@ export class ReverseStore {
       const startedAt = Date.parse(this.eventsValue[0]?.time ?? '')
       const activeClaims = Object.values(this.stateValue.claims)
         .filter(claim => claim.status === 'active' && claim.expiresAt > now)
+      const expiredClaims = Object.values(this.stateValue.claims)
+        .filter(claim => claim.status === 'active' && claim.expiresAt <= now)
       const claimProgressAt = (claim: ReverseClaim): number => Number.isFinite(progressAt) ? Math.max(claim.createdAt, progressAt) : claim.createdAt
       const stalledClaims = activeClaims.filter(claim => now - claimProgressAt(claim) >= PROGRESS_STALL_AFTER_MS)
       const fallbackProgressAt = Number.isFinite(progressAt) ? progressAt : Number.isFinite(startedAt) ? startedAt : now
@@ -1171,6 +1205,16 @@ export class ReverseStore {
           actionId: claim.actionId, actor: claim.actor, cell: claim.cell,
           ageSeconds: Math.floor((now - claim.createdAt) / 1000), expiresAt: new Date(claim.expiresAt).toISOString(),
         })),
+        expiredClaims: expiredClaims.map(claim => ({
+          actionId: claim.actionId, actor: claim.actor, cell: claim.cell,
+          ageSeconds: Math.floor((now - claim.createdAt) / 1000), expiresAt: new Date(claim.expiresAt).toISOString(),
+        })),
+        handoffs: Object.values(this.stateValue.handoffs)
+          .filter(item => item.status === 'requested')
+          .map(item => ({
+            id: item.id, actionId: item.actionId, actor: item.actor, cell: item.cell,
+            requestedAt: item.requestedAt, note: item.note,
+          })),
         stalled,
         secondsSinceProgress,
         deadlineExceeded: this.runDeadlineAt() !== undefined && now >= this.runDeadlineAt()!,

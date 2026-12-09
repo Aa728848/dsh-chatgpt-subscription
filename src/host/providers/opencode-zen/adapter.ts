@@ -89,11 +89,10 @@ export class OpenCodeZenAdapter extends LlmAdapter {
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const settings = await this.settingsStore.read()
     if (!settings.enabled) return []
-    const live = this.catalog !== undefined && this.catalog.snapshot().fetchedAt > 0
     const options = openCodeZenModelOptions(this.entries(), settings)
-    // The bundled table is a cold-start placeholder with its own id vocabulary; filtering
-    // it through a live-captured whitelist would empty the picker, so only a live catalog is filtered.
-    const visible = live ? options.filter(model => model.enabled) : options
+    // An explicit selection is user intent even before the first live catalog fetch;
+    // ignoring it made a keyless install keep showing models the user had switched off.
+    const visible = settings.enabledModelIds === null ? options : options.filter(model => model.enabled)
     return visible.map(model => toRegionalModelInfo(provider || PROVIDER_ID, model))
   }
   resolveEntry(model: string): OpenCodeZenModelEntry {

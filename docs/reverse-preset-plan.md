@@ -31,13 +31,13 @@ ${DSH_HOME}/reverse/<rootSessionId>/
 |---|---|---|
 | init | Goal、结构化 criteria、授权、roots/resources/deny、预算、artifact 内容索引 | Steward |
 | frontier | Cell 内可领取动作、路线分数与时间盒；隐藏有效 claim，返回 ready/blocked/empty、available 与 activeClaims | Steward 只读；Cell/Worker/Subworker 绑定后读取 |
-| claim | next/acquire/renew/release；TTL、fencing、路线时间盒、run deadline；release 可在过期或 Cell 关闭后清理一次，重复 release 被拒绝 | Cell/Worker/Subworker |
+| claim | next/acquire/renew/release；TTL、fencing、路线时间盒、run deadline；Steward 可用 expire 回收已过期 claim，release 重复执行被拒绝 | Cell/Worker/Subworker；expire 仅 Steward |
 | record | 节点与边；Fact/Hypothesis/Experiment/Finding 使用受控状态转换；边端点必须同 Cell 且 edge id 不可改 | 持有效 claim |
 | evidence | 命令/hash/复现步骤与正文，绑定任意 node 或 edge；独立 Finding 证据必须使用该 Finding 的 verify claim | 持有效 claim |
 | cell | open 需要显式 route；close 可由所属 Cell 执行；merge 仅 Steward 且源 Cell 不得有活跃 claim | Steward/Cell |
 | lease | scope 内资源的 acquire/renew/release | Cell/Worker/Subworker |
-| handoff | request/complete；完成只释放仍活跃的 claim 一次，action 保持开放 | Steward 请求，holder 完成 |
-| watchdog | 只读返回实质进展、claim 年龄、deadline 和 budget 的观察结果；不自动催促、交接或停止，也不追加事件 | Steward |
+| handoff | request/complete/cancel；完成只释放仍活跃的 claim 一次，cancel 清理不会完成的请求 | Steward 请求/取消，holder 完成 |
+| watchdog | 只读返回实质进展、未过期/已过期 claim、待处理 handoff、deadline 和 budget；不自动催促、交接或停止，也不追加事件 | Steward |
 | finish | propose 需要 verified Finding 覆盖全部必需 criterion；Jeopardy 校验 `attrs.submission`；settle 要求无有效 claim/lease | Worker propose，Steward settle |
 | stop | 以 deadline/budget/watchdog/operator 终止；保留部分结果，不等同验收 | Steward |
 | report | 图派生的覆盖、路线、预算、指标和风险 | Steward |

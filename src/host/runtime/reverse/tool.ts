@@ -8,7 +8,7 @@ import { findReverseRunByMember, openReverseStore, type ReverseStore } from './s
 import { ReverseError, type ReversePlane, type ReverseStopReason } from './types.ts'
 
 export const REVERSE_BOARD_TOOL = 'reverse_board'
-export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release, record, generic evidence, explicit route Cells, leases, handoff, watchdog, stop/finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
+export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release/expire, record, generic evidence, explicit route Cells, leases, handoff request/complete/cancel, watchdog (also lists expired claims and pending handoffs), stop/finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
 
 interface SessionLike {
   readonly id?: unknown
@@ -188,7 +188,7 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       action: {
         type: 'string', required: true,
         enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'member', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit'],
-        description: 'Graph operation. Claim supports acquire/next/renew/release; member supports release to reclaim maxAgents.',
+        description: 'Graph operation. Claim supports acquire/next/renew/release and Steward-only expire for elapsed claims; handoff supports request/complete/cancel.',
       },
       goal: { type: 'string', description: 'init: goal.' },
       acceptance: { type: 'string', description: 'init: acceptance summary; Jeopardy gets a flag/reproduction default.' },
@@ -210,8 +210,9 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       island: { type: 'string', description: 'frontier/claim next: route surface filter.' },
       limit: { type: 'number', description: 'frontier/audit: result cap.' },
       actionId: { type: 'string', description: 'claim/handoff: action id; omit for claim operation next.' },
+      handoffId: { type: 'string', description: 'handoff cancel: pending handoff id from watchdog.' },
       ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400; route timebox and run deadline still cap it.' },
-      operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'open', 'close', 'merge', 'request', 'complete', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation; claim next atomically selects and claims an unclaimed action.' },
+      operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'expire', 'open', 'close', 'merge', 'request', 'complete', 'cancel', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation; claim next atomically selects and claims an unclaimed action.' },
       claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token.' },
       token: { type: 'string', description: 'lease renew/release token; claimToken is preferred for claims.' },
       node: { type: 'object', additionalProperties: true, description: 'record: node; Finding needs attrs.criteriaIds and Jeopardy flag Findings need attrs.submission; producer, criteria and submission freeze after evidence.' },
@@ -299,10 +300,14 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
         }
 
         if (action === 'claim') {
+          const actionId = typeof args.actionId === 'string' ? args.actionId : undefined
+          const operation = args.operation === 'renew' || args.operation === 'release' || args.operation === 'next' || args.operation === 'expire' ? args.operation : 'acquire'
+          if (operation === 'expire') {
+            requirePlane(plane, ['steward'])
+            return reply({ runId, claims: await store.expireClaims(actor) })
+          }
           requirePlane(plane, workerPlanes)
           await bind()
-          const actionId = typeof args.actionId === 'string' ? args.actionId : undefined
-          const operation = args.operation === 'renew' || args.operation === 'release' || args.operation === 'next' ? args.operation : 'acquire'
           if (operation !== 'next' && !actionId) throw new ReverseError('INVALID_INPUT', 'claim needs actionId unless operation is next')
           const ttlSeconds = typeof args.ttlSeconds === 'number' ? args.ttlSeconds : 900
           const claim = operation === 'next'
@@ -378,6 +383,11 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
           if (operation === 'request') {
             requirePlane(plane, ['steward'])
             const handoff = await store.requestHandoff(String(args.actionId ?? ''), actor, typeof args.note === 'string' ? args.note : '')
+            return reply({ runId, handoff })
+          }
+          if (operation === 'cancel') {
+            requirePlane(plane, ['steward'])
+            const handoff = await store.cancelHandoff(String(args.handoffId ?? ''), actor, typeof args.note === 'string' ? args.note : '')
             return reply({ runId, handoff })
           }
           requirePlane(plane, workerPlanes)

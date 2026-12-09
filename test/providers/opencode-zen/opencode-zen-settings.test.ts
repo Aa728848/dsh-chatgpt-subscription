@@ -5,6 +5,7 @@ import {
   parseOpenCodeZenCredentials,
   parseOpenCodeZenSettings,
 } from '../../../src/host/providers/opencode-zen/token-store.ts'
+import { OpenCodeZenAdapter } from '../../../src/host/providers/opencode-zen/adapter.ts'
 
 describe('opencode-zen settings', () => {
   it('keeps unset and empty apart', () => {
@@ -29,5 +30,20 @@ describe('opencode-zen settings', () => {
     expect(parseOpenCodeZenCredentials({}).apiKey).toBeNull()
     expect(parseOpenCodeZenCredentials({ apiKey: '  ' }).apiKey).toBeNull()
     expect(parseOpenCodeZenCredentials({ apiKey: '  sk-zen  ' }).apiKey).toBe('sk-zen')
+  })
+
+  it('honors an explicit model selection before the first live catalog fetch', async () => {
+    const settings = { ...defaultOpenCodeZenSettings(), enabledModelIds: [] }
+    const adapter = new OpenCodeZenAdapter(
+      {} as never,
+      { read: async () => settings } as never,
+    )
+    await expect(adapter.listModels()).resolves.toEqual([])
+
+    const one = new OpenCodeZenAdapter(
+      {} as never,
+      { read: async () => ({ ...settings, enabledModelIds: ['big-pickle'] }) } as never,
+    )
+    await expect(one.listModels()).resolves.toMatchObject([{ id: 'big-pickle' }])
   })
 })

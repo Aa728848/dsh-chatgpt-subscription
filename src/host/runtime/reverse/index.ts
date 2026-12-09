@@ -42,13 +42,15 @@ export interface StewardHeartbeatOptions {
 }
 
 export interface StewardHeartbeat {
-  start(runId: string, agent: unknown): void
+  /** `fresh` is false when a restarted Agent adopts an existing run; existing milestones become the baseline. */
+  start(runId: string, agent: unknown, fresh?: boolean): void
   dispose(): void
 }
 
 const HEARTBEAT_MIN_MS = 1_000
 const HEARTBEAT_MAX_MS = 600_000
 const HEARTBEAT_DEFAULT_MS = 60_000
+const HEARTBEAT_MAX_FAILURES = 3
 
 const REVERSE_CHILD_DENIED_TOOLS: ReadonlySet<string> = new Set([
   'ask_user_question',
@@ -156,7 +158,20 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
   const runExists = options.runExists ?? ((runId: string) => reverseRunExists(runId))
   const now = options.now ?? (() => Date.now())
   const sessions = () => host.get('sessions') as SessionsLike | undefined
+  const isArchived = (sessionId: string): boolean => {
+    const registry = host.get('workspaceRegistry')
+    return isRecord(registry) && Array.isArray(registry.archivedSessionIds)
+      && registry.archivedSessionIds.includes(sessionId)
+  }
   const active = new Map<object, () => void>()
+  const states = new Map<object, {
+    readonly sessionId: string
+    paused: boolean
+    failures: number
+    heartbeatAwaiting: boolean
+    heartbeatTurn: boolean
+    milestonesInitialized: boolean
+  }>()
   const disposedAgents = new WeakSet<object>()
   let disposed = false
 
@@ -164,16 +179,28 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     const dispose = active.get(agent)
     if (dispose === undefined) return
     active.delete(agent)
+    states.delete(agent)
     dispose()
   }
 
-  function start(runId: string, rawAgent: unknown): void {
+  function start(runId: string, rawAgent: unknown, fresh = true): void {
     const agent = asAgent(rawAgent)
     if (disposed || agent === undefined || active.has(agent) || disposedAgents.has(agent)) return
     if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function' || typeof agent.ctx?.effect !== 'function') return
     let pending = false
     let stopped = false
     let lastStaticWakeKey = ''
+    const session = isRecord(agent.session) ? agent.session : undefined
+    const sessionId = typeof session?.id === 'string' ? session.id : ''
+    const state = {
+      sessionId,
+      paused: false,
+      failures: 0,
+      heartbeatAwaiting: false,
+      heartbeatTurn: false,
+      milestonesInitialized: fresh,
+    }
+    states.set(agent, state)
     const seenVerified = new Set<string>()
     const seenQuestions = new Set<string>()
     let disposeEffect: (() => void) | undefined
@@ -181,16 +208,27 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     const stopAgent = () => {
       if (stopped) return
       stopped = true
+      states.delete(agent)
       disposeEffect?.()
     }
     const pulse = async (): Promise<void> => {
-      if (pending || stopped) return
+      if (pending || stopped || state.paused || state.heartbeatAwaiting || state.heartbeatTurn) return
       pending = true
       try {
+        if (isArchived(state.sessionId)) {
+          stopAgent()
+          active.delete(agent)
+          return
+        }
         // Never inject a heartbeat into an active round: wait for the Steward to
         // finish, then judge the fresh state and deliver at a turn boundary.
         await agent.whenIdle?.()
         if (stopped || disposed) return
+        if (isArchived(state.sessionId)) {
+          stopAgent()
+          active.delete(agent)
+          return
+        }
         const store = await storeFor(runId)
         if (stopped || disposed) return
         if (store.state.stop !== undefined || store.state.finish?.status === 'settled') {
@@ -200,19 +238,23 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
         }
         const freshMilestones: string[] = []
         for (const node of Object.values(store.state.nodes ?? {})) {
-          if (node.kind === 'Finding' && node.status === 'verified' && !seenVerified.has(node.id)) {
-            seenVerified.add(node.id)
-            freshMilestones.push(`verified:${node.id}`)
+          if (node.kind === 'Finding' && node.status === 'verified') {
+            if (!seenVerified.has(node.id)) seenVerified.add(node.id)
+            else continue
+            if (state.milestonesInitialized) freshMilestones.push(`verified:${node.id}`)
           }
-          if (node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled' && !seenQuestions.has(node.id)) {
-            seenQuestions.add(node.id)
-            freshMilestones.push(`question:${node.id}`)
+          if (node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled') {
+            if (!seenQuestions.has(node.id)) seenQuestions.add(node.id)
+            else continue
+            if (state.milestonesInitialized) freshMilestones.push(`question:${node.id}`)
           }
         }
+        state.milestonesInitialized = true
         const decision = evaluateHeartbeatWake(store.state, now())
         if (!decision.wake && freshMilestones.length === 0) return
         if (decision.wake && decision.key === lastStaticWakeKey && freshMilestones.length === 0) return
         if (decision.wake) lastStaticWakeKey = decision.key
+        state.heartbeatAwaiting = true
         agent.followup?.(heartbeatMessage())
       } finally {
         pending = false
@@ -244,7 +286,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       if (sessionDepth(session as never, available as never) > 0) return
       const runId = rootSessionId(session as never, available as never)
       if (runId.length === 0) return
-      void runExists(runId).then(exists => { if (exists) start(runId, agent) }).catch(error => {
+      void runExists(runId).then(exists => { if (exists) start(runId, agent, false) }).catch(error => {
         host.logger?.warn?.(`[dsh-chatgpt-subscription] reverse run probe failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     })
@@ -256,6 +298,37 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       stop(payload.agent)
     })
     : undefined
+  const sessionOn = host.on as unknown as
+    | ((event: 'session/event', listener: (session: unknown, event: unknown) => void) => unknown)
+    | undefined
+  const releaseSession = typeof sessionOn === 'function'
+    ? sessionOn('session/event', (rawSession, rawEvent) => {
+      const sessionId = isRecord(rawSession) && typeof rawSession.id === 'string' ? rawSession.id : ''
+      const event = isRecord(rawEvent) ? rawEvent : undefined
+      const data = isRecord(event?.data) ? event.data : undefined
+      for (const state of states.values()) {
+        if (state.sessionId !== sessionId) continue
+        if (event?.type === 'turn/start') {
+          const startedByHeartbeat = state.heartbeatAwaiting && !state.paused
+          state.paused = false
+          state.failures = 0
+          state.heartbeatTurn = startedByHeartbeat
+          state.heartbeatAwaiting = false
+          continue
+        }
+        if (event?.type !== 'turn/end') continue
+        const reason = isRecord(data?.reason) ? data.reason : undefined
+        const kind = typeof reason?.kind === 'string' ? reason.kind : ''
+        if (kind === 'aborted') state.paused = true
+        if (state.heartbeatTurn) {
+          state.heartbeatTurn = false
+          if (kind === 'completed') state.failures = 0
+          else state.failures += 1
+          if (state.failures >= HEARTBEAT_MAX_FAILURES) state.paused = true
+        }
+      }
+    })
+    : undefined
 
   return {
     start,
@@ -264,6 +337,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       for (const agent of [...active.keys()]) stop(agent)
       if (typeof releaseCreated === 'function') releaseCreated()
       if (typeof releaseDisposed === 'function') releaseDisposed()
+      if (typeof releaseSession === 'function') releaseSession()
     },
   }
 }
