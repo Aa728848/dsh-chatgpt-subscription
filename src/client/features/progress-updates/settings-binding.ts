@@ -1,4 +1,5 @@
 import type { ReasoningSeedTarget } from '../../../shared/reasoning-seed-models.ts'
+import type { RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 
 /** Connects this plugin's Config fields to the shared settings form; names must match `src/index.ts` exactly. The profile entry id varies by install shape, so the mirror's `describe()` finds the entry whose value carries `progressUpdates`. */
 
@@ -24,10 +25,19 @@ export interface ProgressUpdatesSettingsValues {
   /** The three literals are repeated here because the browser bundle must not import host types. */
   progressUpdatesLanguage?: 'auto' | 'zh' | 'en' | 'ru'
   cacheWarmup?: boolean
+  cacheWarmupAllProviders?: boolean
   cacheWarmupRetrieval?: boolean
   cacheWaitWarmup?: boolean
   /** 0 means no limit (missing key = 0). */
   compactAfterTasksThreshold?: number
+  /** Soft watermark ratio of context window (default 0.6; 0 disables ratio watermark). */
+  compactSoftRatio?: number
+  /** Missing key reads as on, matching the host default. */
+  compactBeforeCacheExpiry?: boolean
+  /** Missing key reads as off, matching the host default. */
+  deferredBatchPruning?: boolean
+  /** Missing key reads as on, matching the host default. */
+  compactionRouteSkipWarmCache?: boolean
   /** Missing key reads as on, matching the host; rotation then prefers warm-cache accounts above 20% quota. */
   cacheAffinity?: boolean
   /** Missing key reads as on, matching the host default. */
@@ -61,6 +71,12 @@ export interface ProgressUpdatesSettingsValues {
   advisorMaxRetries?: number
   /** Missing key reads as on, matching the host default. */
   teamPolicyCacheGuard?: boolean
+  /** Missing key reads as adaptive, matching the host default. */
+  scaffoldingMode?: ScaffoldingMode
+  /** Missing key reads as auto, matching the host default. */
+  runtimeMeter?: RuntimeMeterMode
+  /** Missing key reads as on, matching the host default. */
+  pollingLoopGuard?: boolean
 }
 
 /** The three output-language values, repeated locally for typing. */
@@ -74,9 +90,14 @@ export type ProgressUpdatesField =
   | 'progressUpdatesNudgeThreshold'
   | 'progressUpdatesLanguage'
   | 'cacheWarmup'
+  | 'cacheWarmupAllProviders'
   | 'cacheWarmupRetrieval'
   | 'cacheWaitWarmup'
   | 'compactAfterTasksThreshold'
+  | 'compactSoftRatio'
+  | 'compactBeforeCacheExpiry'
+  | 'deferredBatchPruning'
+  | 'compactionRouteSkipWarmCache'
   | 'cacheAffinity'
   | 'deepseekV41FlashOptimization'
   | 'openModelsOptimization'
@@ -92,6 +113,9 @@ export type ProgressUpdatesField =
   | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'teamPolicyCacheGuard'
+  | 'scaffoldingMode'
+  | 'runtimeMeter'
+  | 'pollingLoopGuard'
   | 'advisorEnabled'
   | 'advisorSessionTokenBudget'
   | 'advisorMaxTokens'

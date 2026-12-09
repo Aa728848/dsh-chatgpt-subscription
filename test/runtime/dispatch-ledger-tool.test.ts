@@ -135,7 +135,7 @@ describe('dispatch_ledger 工具：静态性', () => {
     }
     expect(parameters.required).toEqual(['action'])
     expect(Object.keys(parameters.properties).sort()).toEqual([
-      'action', 'brief_id', 'idem', 'limit', 'run_id', 'scope', 'state',
+      'action', 'brief_id', 'idem', 'limit', 'run_id', 'scope', 'state', 'topic',
     ])
   })
 })

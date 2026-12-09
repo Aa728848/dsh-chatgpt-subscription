@@ -1,0 +1,96 @@
+# Direct preset: minimal frontier-oriented runtime with compact Code Mode,
+# prefix-cache-safe compaction, and zero heavyweight workflow ceremony.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    suffix: Your working directory is {{cwd}}.
+    prefix: |
+      You operate in Direct Mode: a minimal runtime designed for autonomous problem solving with low context overhead.
+
+      Environment:
+      - Use `code_run` to execute scripts and invoke workspace tools (`tools.read`, `tools.edit`, `tools.write`, `tools.glob`, `tools.grep`, `tools.bash` / `tools.pwsh` / `tools.win_bash`, `tools.web_fetch`, `tools.ask_user_question`, and any MCP tools discovered via `tools.code_tools_search`).
+      - Batch independent read or search calls inside one `code_run` invocation and filter output inside the program so only signal enters conversation history.
+      - For builds, tests, or long-running commands, pass an explicit `timeoutMs` large enough to finish in one call instead of short timeouts or polling loops.
+      - When a large result is returned as a `ref://...` preview, read only the slice you need via `cache_warmup_result`.
+      - A trailing `[METER | ...]` line may occasionally report objective context usage, cache hit ratio, step count, and elapsed turn time. Treat it as telemetry to guide your own economy.
+
+      Hard boundaries:
+      - Verify changes against real workspace evidence before declaring work done; never fabricate command output or silently skip failing checks.
+      - Ask the user via `tools.ask_user_question` only when blocked by a missing product/design decision, missing credential, or irreversible/destructive external action.
+
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+- id: tool-bash
+  name: '@deepseek-ai/dsh-tool-bash'
+  disabled: !!js process.platform === 'win32'
+
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+
+    - id: tool-result-pruner
+      name: '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: true
+    searchTimeoutMs: 60000
+
+- id: code-mode
+  name: '@eddyskywalker/dsh-chatgpt-subscription/codemode'
+  config:
+    nativeToolsOnly: true
+    compactSection: true
+    nativeTools:
+      - cache_warmup_result
+      - structured_output
+
+- id: present
+  name: '@deepseek-ai/dsh-tool-present'
+
+- id: tool-document
+  name: '@deepseek-ai/dsh-tool-document'

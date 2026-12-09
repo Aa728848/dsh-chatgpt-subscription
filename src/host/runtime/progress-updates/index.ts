@@ -38,12 +38,15 @@ import {
   type ProgressUpdate,
   type ProgressUpdateStore,
 } from './store.ts'
+import type { ScaffoldingMode } from '../../../shared/runtime-meter.ts'
+import { resolveScaffoldingDecision } from '../scaffolding-policy.ts'
 import { NOTIFY_USER_TOOL, createProgressUpdateTool } from './tool.ts'
 
 export interface ProgressUpdatesSettings {
   enabled: boolean
   nudgeThreshold: number
   language: ProgressUpdateLanguage
+  scaffoldingMode?: ScaffoldingMode
 }
 
 /**
@@ -60,6 +63,7 @@ export interface ProgressUpdatesConfigFields {
   progressUpdates?: ProgressUpdatesConfigField<boolean>
   progressUpdatesNudgeThreshold?: ProgressUpdatesConfigField<number>
   progressUpdatesLanguage?: ProgressUpdatesConfigField<ProgressUpdateLanguage>
+  scaffoldingMode?: ProgressUpdatesConfigField<ScaffoldingMode>
 }
 
 export function readProgressConfigField<T>(field: ProgressUpdatesConfigField<T>): T | undefined {
@@ -74,6 +78,8 @@ export function resolveProgressUpdatesSettings(config?: ProgressUpdatesConfigFie
   const enabled = readProgressConfigField(config?.progressUpdates)
   const threshold = readProgressConfigField(config?.progressUpdatesNudgeThreshold)
   const language = readProgressConfigField(config?.progressUpdatesLanguage)
+  const rawMode = readProgressConfigField(config?.scaffoldingMode)
+  const explicitMode: ScaffoldingMode | undefined = rawMode === 'full' || rawMode === 'minimal' ? rawMode : undefined
   return {
     enabled: enabled !== false,
     // 缺省沿用 store 的冻结阈值（24），两处不会漂移。
@@ -82,6 +88,7 @@ export function resolveProgressUpdatesSettings(config?: ProgressUpdatesConfigFie
       : NUDGE_THRESHOLD,
     // 白名单校验：未知语言字符串按 auto 处理，不原样拼进提示词。
     language: language !== undefined && PROGRESS_UPDATE_LANGUAGES.includes(language) ? language : 'auto',
+    ...(explicitMode === undefined ? {} : { scaffoldingMode: explicitMode }),
   }
 }
 
@@ -489,6 +496,12 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
     // 每次重读活引用，不能缓存设置快照。
     const current = options.settings()
     if (!current.enabled) return decision
+    const scaffolding = resolveScaffoldingDecision({
+      mode: current.scaffoldingMode ?? 'adaptive',
+      meterMode: 'off',
+      scope: (exec as { agent?: unknown }).agent,
+    })
+    if (!scaffolding.allowProgressNudge) return decision
     const key = counterKeyOf(exec)
     const store = storeOf(key)
     if (exec.name === NOTIFY_USER_TOOL) {

@@ -23,7 +23,12 @@ import {
   type CacheWarmupLogger,
 } from './logging.ts'
 import { CACHE_WARMUP_PTC_TRANSPORT_TOOLS, isPtcTransportName } from './projection.ts'
-import { CACHE_WARMUP_RESULT_TOOL, createCacheWarmupResultTool } from './result-tool.ts'
+import {
+  CACHE_WARMUP_RESULT_TOOL,
+  createCacheWarmupResultTool,
+  type CacheWarmupCheckpointInput,
+  type CacheWarmupCheckpointResult,
+} from './result-tool.ts'
 import { CACHE_WARMUP_RETRIEVAL_TOOLS, cacheWarmupExactEvidenceIntentOf, cacheWarmupNavigationIntentOf } from './retrieval-intent.ts'
 import type { CacheWarmupSettings } from './settings.ts'
 import { isControlledProvider, matchesControlledProviderList } from '../../common/model-request-control.ts'
@@ -56,6 +61,7 @@ export const CACHE_WARMUP_GUIDANCE = [
   '- To read the original, call `cache_warmup_result` with `action: "page"` and that `refId` (pass `query` to jump directly to a literal keyword/error in text logs, or follow `offset` / `nextOffset` until `complete` is true).',
   '- Page in small slices (`limit` around 64-120 lines, `maxBytes` at most 8-16 KB) and read only the slice you actually need. Reading a whole stored result back in one call re-sends what the preview just saved.',
   '- `action: "release"` drops the stored copy. The preview already in the conversation stays identical; it simply can no longer be read back.',
+  '- When `[METER]` shows context crossing the soft watermark and you finish a logical milestone, you may call `cache_warmup_result` with `action: "checkpoint"` and concise `handoffNotes` to arm clean end-of-turn compaction.',
   '- Source code, type and contract definitions, and mixed evidence are never summarized: their bodies stay verbatim in the stored result. A composite `code_run` result may arrive as a member index; use the ref to read the exact body.',
   '- When a program returns many reads, matches or edits, return a filtered or summarized subset rather than the whole batch: everything you return is processed again on the next turn.',
 ].join('\n')
@@ -110,6 +116,8 @@ export interface CacheWarmupOptions {
   admitRoute?: (route: CacheWarmupRoute) => boolean
   /** Optional provider cache TTL lookup used by passive stream usage recording. */
   cacheTtlMs?: (provider: string) => number | undefined
+  /** Optional milestone checkpoint handler wired to CompactAfterTurnController. */
+  onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
 }
 
 export interface CacheWarmupContext {
@@ -262,6 +270,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       ...(options.admitRoute === undefined ? {} : { allowRoute: options.admitRoute }),
       routeOf: exec => cacheWarmupRouteOf((exec as { agent?: unknown } | undefined)?.agent),
       store: storeOf,
+      ...(options.onCheckpoint === undefined ? {} : { onCheckpoint: options.onCheckpoint }),
       log,
     }))
   }, 'dsh-chatgpt-subscription: cache warmup result tool')

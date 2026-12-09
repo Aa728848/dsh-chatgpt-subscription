@@ -221,6 +221,15 @@ describe('修剪配置', () => {
       'codearts',
       'qoder',
       'chatgpt-api',
+      'anthropic',
+      'openai',
+      'deepseek',
+      'deepseek-account',
+      'gemini',
+      'google',
+      'moonshot',
+      'kimi',
+      'minimax',
     ])
     expect(Object.isFrozen(DEFAULT_SKIP_PROVIDERS)).toBe(true)
     expect(PRUNER_SERVICE_NAME).toBe('toolResultPruner')
@@ -422,7 +431,7 @@ describe('provider 感知的会话修剪', () => {
     expect(Object.isFrozen(message.content)).toBe(true)
   })
 
-  it.each(['unmanaged-provider', 'anthropic'])('%s provider 也会照常修剪', (provider) => {
+  it.each(['unmanaged-provider', 'custom-no-cache'])('%s provider 也会照常修剪', (provider) => {
     const pruner = createPruner()
     const mock = createMockSession({
       provider,
@@ -435,7 +444,7 @@ describe('provider 感知的会话修剪', () => {
     expect(mock.appended.map(event => event.type)).toEqual(['compaction/prune', 'tool/result'])
   })
 
-  it.each(['claude', 'claude-subscription', 'claude-api', 'qoder', 'relayone', 'opencode-go', 'command-code', 'cline-pass', 'opendesign', 'workbuddy-subscription'])('%s 的缓存前缀与 thinking 重放保持原样', (provider) => {
+  it.each(['claude', 'claude-subscription', 'claude-api', 'anthropic', 'openai', 'deepseek', 'deepseek-account', 'gemini', 'google', 'moonshot', 'kimi', 'minimax', 'qoder', 'relayone', 'opencode-go', 'command-code', 'cline-pass', 'opendesign', 'workbuddy-subscription'])('%s 的缓存前缀与 thinking 重放保持原样', (provider) => {
     const pruner = createPruner()
     const mock = createMockSession({
       provider,

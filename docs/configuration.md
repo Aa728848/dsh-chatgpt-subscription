@@ -70,10 +70,18 @@
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
     openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
     openModelsStateAnchor: auto           # 开源模型尾部状态锚模式：auto | recovery | full | off（热生效）
+    scaffoldingMode: adaptive             # 运行时脚手架模式：adaptive | full | minimal（热生效）
+    runtimeMeter: auto                    # 尾部客观资源仪表盘：auto | always | off（热生效）
+    pollingLoopGuard: true                # 高频空轮询尾部提醒（热生效）
     skipSessionTitle: true                # 跳过本插件线路的自动会话标题请求，改用首条消息（热生效）
     cacheWarmup: true                     # 受控线路的大结果 ref:// 预览（热生效）
+    cacheWarmupAllProviders: false        # 将大结果 ref:// 预览扩展至全部供应线路（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
     cacheWaitWarmup: true                 # 等待子代理或后台任务期间的续热：Kimi、Claude、Qoder、MiniMax 默认启用（热生效）
+    compactSoftRatio: 0.6                 # 软水位压缩比例：0.5 | 0.6 | 0.7 | 0.8 | 0（热生效）
+    compactBeforeCacheExpiry: true        # 过软水位且前缀缓存将到期时优先顺手压缩（热生效）
+    deferredBatchPruning: false           # 仅在缓存过期或切模型重建前缀时批量无损瘦身旧大结果（热生效）
+    compactionRouteSkipWarmCache: true    # 原会话缓存仍热时跳过异构模型压缩改派（热生效）
     cacheAffinity: true                   # 轮换优先选前缀缓存仍热的账号（剩余额度 ≥20%，热生效）
     promptCacheOverrides: {}              # 部署级缓存语义覆盖；修改后重载插件
 ```
@@ -112,12 +120,20 @@
 | `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「进展更新 → 缓存与上下文」中切换） |
 | `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「进展更新 → 缓存与上下文」中切换） |
 | `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「进展更新 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
+| `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 运行时脚手架分层模式（亦可在「进展更新 → 脚手架与运行度量」中切换）：底层前缀缓存、安全与溢出护栏始终保留；`adaptive` 按精确模型画像与预设自适应启用认知提醒，`full` 保留全部认知增强，`minimal` 剥离周期状态锚、模型说教段与进展催促，适合前沿旗舰模型 |
+| `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「进展更新 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中与耗时数据，`always` 每步附带，`off` 关闭 |
+| `pollingLoopGuard` | `boolean` | `true` | **热生效（volatile）** | 高频空轮询提醒（亦可在「进展更新 → 脚手架与运行度量」中切换）：同一后台任务或子代理在短窗口内连续多次无增量读取时，在工具结果尾部提示改用更大单次 `timeoutMs` 或等待完成通知 |
 | `skipSessionTitle` | `boolean` | `true` | **热生效（volatile）** | 跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
+| `cacheWarmupAllProviders` | `boolean` | `false` | **热生效（volatile）** | 将入库前大结果 `ref://` 预览投影扩展到全部供应线路（亦可在「进展更新 → 缓存与上下文」中切换），从源头控制长日志占用 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
-| `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：默认用于 Kimi、Qoder 与 MiniMax（空闲 20 分钟）、Claude 订阅与 Claude API 的 1 小时缓存档（空闲 55 分钟，5m 档不做）；其他线路需 TTL 与显式策略 |
+| `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：覆盖所有有效缓存寿命大于 5 分钟的线路（Kimi、Qoder、MiniMax、Claude 1 小时档、OpenAI GPT-5.6/6 30 分钟档、Gemini 1 小时档、运行长 TTL 模型的聚合网关及长 `OLLAMA_KEEP_ALIVE` 的 Ollama）；5 分钟短档与动态磁盘缓存自动跳过 |
 | `compactAfterTasksThreshold` | `number` | `0` | **热生效（volatile）** | 会话完成时的压缩阈值（token）：上下文不足该值就跳过压缩，0 表示不限制；同时约束子代理完成后的自动压缩。主对话是否等待全部任务完成，由三条线路各自的「全部任务完成后压缩」开关决定；该开关只改变本轮开关的执行时机，不单独触发压缩 |
+| `compactSoftRatio` | `number`（`0` 或 `0.3..0.8`） | `0.6` | **热生效（volatile）** | 软水位压缩比例（亦可在「进展更新 → 缓存与上下文」中切换）：以 DSH 扣除最大输出预留与 65.5K headroom 后的真实可用压缩上限为分母，达到该比例后标记里程碑压缩时机，前沿旗舰放宽 5%、轻量模型提前 10%；设为 `0` 关闭比例水位 |
+| `compactBeforeCacheExpiry` | `boolean` | `true` | **热生效（volatile）** | 闲置临期看门狗：主会话已过软水位且无子任务时，回合结束先不打扰连续追问；当真正闲置至前缀缓存到期前 1–5 分钟时，由一次性轻量定时器趁热顺手压缩（期间有新消息或新回合立即取消；亦可在「进展更新 → 缓存与上下文」中切换） |
+| `deferredBatchPruning` | `boolean` | `false` | **热生效（volatile）** | 缓存失效批量延迟瘦身（亦可在「进展更新 → 缓存与上下文」中切换）：仅在前缀缓存过期或切换路由重建前缀时，保留最近 2 轮工具结果，将其余较早的大型工具结果无损落盘为 `ref://` 句柄；自动排除带思考签名约束的 Claude/Anthropic 线路 |
+| `compactionRouteSkipWarmCache` | `boolean` | `true` | **热生效（volatile）** | 原会话前缀缓存仍热时跳过异构模型压缩路由改派，由原模型以低价缓存读直接完成压缩；待缓存过期后再改派目标模型（亦可在「进展更新 → 缓存与上下文」中切换） |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、续热时间点（`warmupMs`）、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
 

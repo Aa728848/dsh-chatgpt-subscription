@@ -18,6 +18,11 @@ import { normalizeToolErrorFamily } from '../src/host/common/tool-runaway.ts'
 import { codePointLength } from '../src/entries/tool-result-pruner.ts'
 import { parseDsmlToolCalls, parseLeakedToolCalls, printedCallHoldIndex } from '../src/host/providers/workbuddy/dsml.ts'
 import { createDispatchLedgerCache } from '../src/host/runtime/dispatch-ledger/guard.ts'
+import { actionableProgramErrorHint } from '../src/host/runtime/codemode/error-hints.ts'
+import { fingerprintPollingResult } from '../src/host/runtime/guards/polling-loop-guard.ts'
+import { formatRuntimeMeterLine } from '../src/host/runtime/meter/formatter.ts'
+import { resolveModelCapabilityTier } from '../src/host/common/model-capability-tier.ts'
+import { evaluateCompactionWatermarks } from '../src/host/runtime/compaction-gate.ts'
 import { semanticRecurrence } from '../src/host/runtime/reasoning-collapse-guard/index.ts'
 import { replayReverseEvents } from '../src/host/runtime/reverse/store.ts'
 import type { ReverseEvent } from '../src/host/runtime/reverse/types.ts'
@@ -303,6 +308,38 @@ const results: BenchResult[] = [
     }
     return last
   }, 2, 250),
+  measure('meter:formatRuntimeMeterLine', () => {
+    return formatRuntimeMeterLine({
+      sessionId: 'bench',
+      contextTokens: 68_400,
+      contextWindow: 200_000,
+      contextPercent: 34,
+      cacheHitRatio: 0.94,
+      step: 12,
+      elapsedMs: 42_000,
+      at: 1000,
+    })
+  }),
+  measure('polling:fingerprintPollingResult(1.6MB log)', () => {
+    return fingerprintPollingResult([{ type: 'text', text: longErrorLine }])
+  }, 10, 250),
+  measure('codemode:actionableProgramErrorHint(1.6MB)', () => {
+    return actionableProgramErrorHint(longErrorLine, { kind: 'runtime', programFormat: 'scoped-repl' })
+  }, 10, 250),
+  measure('tier:resolveModelCapabilityTier', () => {
+    return resolveModelCapabilityTier('anthropic/claude-opus-5-5[1m]', 'claude')
+  }),
+  measure('compaction:evaluateCompactionWatermarks', () => {
+    return evaluateCompactionWatermarks({
+      contextTokens: 130_000,
+      contextWindow: 200_000,
+      capabilityTier: 'frontier',
+      softRatio: 0.6,
+      cacheTtlMs: 25 * 60_000,
+      cacheRemainingMs: 120_000,
+      compactBeforeCacheExpiry: true,
+    })
+  }),
 ]
 
 const outArgIdx = process.argv.indexOf('--out')

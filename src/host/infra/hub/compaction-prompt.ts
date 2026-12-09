@@ -72,15 +72,33 @@ export function carriesShippedInstruction(message: PromptMessage): boolean {
  * argument for splicing only the last message. Returns the input when no message
  * carries the shipped directive.
  */
+export const MILESTONE_HANDOFF_OPEN_TAG = '<milestone-handoff-notes>'
+export const MILESTONE_HANDOFF_CLOSE_TAG = '</milestone-handoff-notes>'
+
+export function buildCompactionInstruction(handoffNotes?: string): string {
+  const trimmed = typeof handoffNotes === 'string' ? handoffNotes.trim() : ''
+  if (trimmed === '') return COMPACTION_INSTRUCTION
+  return [
+    COMPACTION_INSTRUCTION,
+    '',
+    'Additionally, preserve the following milestone handoff checklist verbatim (exact file paths, decisions, constraints, and open items):',
+    MILESTONE_HANDOFF_OPEN_TAG,
+    trimmed,
+    MILESTONE_HANDOFF_CLOSE_TAG,
+  ].join('\n')
+}
+
 export function replaceCompactionInstruction<M extends PromptMessage>(
   messages: readonly M[],
+  handoffNotes?: string,
 ): readonly M[] {
   const index = messages.findIndex(carriesShippedInstruction)
   if (index < 0) return messages
   const target = messages[index] as M
+  const instruction = buildCompactionInstruction(handoffNotes)
   const blocks = (target.content ?? []).map((block) => (
     block.type === 'text' && typeof block.text === 'string' && startsWithShippedInstruction(block.text)
-      ? { ...block, text: COMPACTION_INSTRUCTION }
+      ? { ...block, text: instruction }
       : block
   ))
   const replaced = { ...target, content: blocks } as M
@@ -91,11 +109,16 @@ export function replaceCompactionInstruction<M extends PromptMessage>(
 
 export interface PromptStreamOptions {
   readonly purpose?: string | undefined
+  readonly sessionId?: string | undefined
   /**
    * Mutable because `next()` takes no arguments: assigning this is how the splice
    * hands the rewritten request downstream.
    */
   messages?: readonly PromptMessage[]
+}
+
+export interface CompactionPromptOptions {
+  readonly readHandoffNotes?: (sessionId?: string) => string | undefined
 }
 
 export interface PromptChunk {
@@ -139,21 +162,30 @@ function resolveLlm(ctx: PromptContext): { stream?: (options: unknown) => AsyncI
  * re-dispatch the spliced copy through `llm.stream`; the second pass finds no
  * shipped directive, so the listener cannot wrap itself.
  */
-export function installCompactionPrompt(ctx: PromptContext): PromptHandle | undefined {
+export function installCompactionPrompt(
+  ctx: PromptContext,
+  options: CompactionPromptOptions = {},
+): PromptHandle | undefined {
   const on = ctx.on
   if (typeof on !== 'function') return undefined
   // Marks a request already spliced, so a revisited object is not wrapped again.
   const spliced = new WeakSet<object>()
 
-  const listener: PromptStreamListener = async function* replaceByStream(options, next) {
-    if (options.purpose !== 'compaction' || spliced.has(options)) return yield* next()
-    const messages = options.messages
+  const listener: PromptStreamListener = async function* replaceByStream(streamOptions, next) {
+    if (streamOptions.purpose !== 'compaction' || spliced.has(streamOptions)) return yield* next()
+    const messages = streamOptions.messages
     if (messages === undefined || messages.length === 0) return yield* next()
-    const replaced = replaceCompactionInstruction(messages)
+    let handoffNotes: string | undefined
+    try {
+      handoffNotes = options.readHandoffNotes?.(streamOptions.sessionId)
+    } catch {
+      handoffNotes = undefined
+    }
+    const replaced = replaceCompactionInstruction(messages, handoffNotes)
     // No directive means the harness reworded it or this is another call shape;
     // leaving it alone preserves the harness's own text.
     if (replaced === messages) return yield* next()
-    if (Object.isFrozen(options)) {
+    if (Object.isFrozen(streamOptions)) {
       // The loop freezes requests before dispatch, so re-dispatch rather than assign.
       const service = resolveLlm(ctx)
       if (service === undefined || typeof service.stream !== 'function') {
@@ -162,11 +194,11 @@ export function installCompactionPrompt(ctx: PromptContext): PromptHandle | unde
         )
         return yield* next()
       }
-      yield* service.stream({ ...options, messages: replaced })
+      yield* service.stream({ ...streamOptions, messages: replaced })
       return
     }
-    spliced.add(options)
-    options.messages = replaced
+    spliced.add(streamOptions)
+    streamOptions.messages = replaced
     yield* next()
   }
 

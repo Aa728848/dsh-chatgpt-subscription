@@ -72,6 +72,32 @@ const CSS = `
 .dsh-progress-open{align-items:center;background:transparent;border:0.5px solid var(--dsw-alias-border-l2,#e3e1d5);border-radius:8px;color:var(--dsw-alias-label-primary,#141413);cursor:pointer;display:inline-flex;font:inherit;font-size:12px;gap:2px;padding:5px 8px}
 .dsh-progress-open:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
 .dsh-progress-open:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:2px}
+.dsh-progress-context-toolbar{align-items:center;display:flex;gap:8px;margin-top:14px}
+.dsh-progress-context-session-select{flex:1;min-width:0}
+.dsh-progress-context-body{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.dsh-progress-context-panel{border:0.5px solid var(--dsw-alias-border-l2,#eceadf);border-radius:12px;display:flex;flex-direction:column;gap:10px;padding:12px}
+.dsh-progress-context-metrics{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.dsh-progress-context-metric{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dsh-progress-context-metric-label{color:var(--dsw-alias-label-tertiary,#8f8d84);font-size:11.5px}
+.dsh-progress-context-metric-value{font-size:13.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-progress-context-bar{background:var(--dsw-alias-bg-layer-2,#f2f1ea);border-radius:999px;display:flex;gap:2px;height:8px;overflow:hidden;width:100%}
+.dsh-progress-context-bar-seg{display:block;height:100%}
+.dsh-progress-context-legend{display:grid;gap:6px 12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.dsh-progress-context-legend-item{align-items:center;color:var(--dsw-alias-label-secondary,#5d5c52);display:flex;font-size:12px;gap:6px;min-width:0}
+.dsh-progress-context-dot{border-radius:50%;flex:none;height:8px;width:8px}
+.dsh-progress-context-legend-val{color:var(--dsw-alias-label-tertiary,#8f8d84);margin-left:auto;white-space:nowrap}
+.dsh-progress-context-section-title{font-size:13px;font-weight:600}
+.dsh-progress-context-tools{display:flex;flex-direction:column;gap:6px;list-style:none;margin:0;padding:0}
+.dsh-progress-context-tool-row{align-items:center;display:flex;gap:10px;justify-content:space-between}
+.dsh-progress-context-tool-main{display:flex;flex:1;flex-direction:column;gap:1px;min-width:0}
+.dsh-progress-context-tool-name{font-size:12.5px;font-weight:600}
+.dsh-progress-context-tool-target{color:var(--dsw-alias-label-tertiary,#8f8d84);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-progress-context-tool-tokens{color:var(--dsw-alias-label-secondary,#5d5c52);flex:none;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dsh-progress-textarea{background:var(--dsw-alias-bg-layer-1,#fff);border:0.5px solid var(--dsw-alias-border-l2,#e3e1d5);border-radius:8px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#141413);font:inherit;font-size:12.5px;line-height:1.45;padding:8px 10px;resize:vertical;width:100%}
+.dsh-progress-textarea:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:1px}
+.dsh-progress-textarea:disabled{cursor:default;opacity:.55}
+.dsh-progress-context-actions{align-items:center;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
+.dsh-progress-context-action-buttons{display:flex;gap:8px}
 `
 
 /** Idempotent install; the tag belongs to the document and is never removed on teardown. */

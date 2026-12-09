@@ -79,6 +79,12 @@ export interface CompactionRouteDeps {
   readonly scopeProvider: string
   readonly readTarget: () => CompactionRouteTarget | null
   readonly listModels?: ((provider: string) => Promise<readonly CompactionModelInfo[]>) | undefined
+  /** Optional warm-cache probe for the origin session; when warm, rerouting pays a cold cache write. */
+  readonly isOriginCacheWarm?: ((options: CompactionStreamOptions) => boolean) | undefined
+  /** Dynamic toggle controlling whether warm origin sessions stay on their own model. */
+  readonly skipWhenOriginCacheWarm?: (() => boolean) | undefined
+  /** Injectable clock for deterministic testing. */
+  readonly now?: (() => number) | undefined
 }
 
 export interface CompactionRouteContext {
@@ -113,9 +119,11 @@ export function installCompactionRoute(
   const rerouted = new WeakSet<object>()
   const directory = new Map<string, { at: number; models: readonly CompactionModelInfo[] }>()
 
+  const clock = deps.now ?? Date.now
+
   const factsFor = async (target: CompactionRouteTarget): Promise<CompactionTargetFacts> => {
     if (deps.listModels === undefined) return {}
-    const now = Date.now()
+    const now = clock()
     const cached = directory.get(target.provider)
     const models = cached !== undefined && now - cached.at < MODEL_CACHE_MS
       ? cached.models
@@ -135,11 +143,22 @@ export function installCompactionRoute(
     // Scope gate: release another line's session before reading its directory, so the
     // setting costs that line nothing.
     if (options.provider !== deps.scopeProvider) return yield* next()
+    // When the origin session's prefix cache is still warm, keeping compaction on the
+    // origin model reads the cached prefix at discounted rates instead of cold-writing
+    // the entire transcript to a different model.
+    if (deps.skipWhenOriginCacheWarm?.() === true && deps.isOriginCacheWarm?.(options) === true) {
+      outcome = { kind: 'skipped', at: clock(), reason: 'origin-cache-warm' }
+      ctx.logger?.warn(
+        `[dsh-chatgpt-subscription] compaction kept on ${String(options.provider)}/${String(options.model)}: `
+        + `origin-cache-warm (skipped cold reroute to ${target.provider}/${target.model})`,
+      )
+      return yield* next()
+    }
     const facts = await factsFor(target)
     const needs = payloadNeeds(options)
     const skip = compactionSkipReason(facts, needs)
     if (skip !== undefined) {
-      outcome = { kind: 'skipped', at: Date.now(), reason: skip }
+      outcome = { kind: 'skipped', at: clock(), reason: skip }
       ctx.logger?.warn(
         `[dsh-chatgpt-subscription] compaction kept on ${String(options.provider)}/${String(options.model)}: `
         + `${target.provider}/${target.model} ${skip}`,
@@ -154,7 +173,7 @@ export function installCompactionRoute(
         kind: 'routed',
         provider: target.provider,
         model: target.model,
-        at: Date.now(),
+        at: clock(),
         imagesProjected: needs.image && !compactionRoutesImages(facts),
       }
       for (const chunk of attempt.chunks) yield chunk
@@ -164,7 +183,7 @@ export function installCompactionRoute(
       kind: 'fell-back',
       provider: options.provider ?? '',
       model: options.model ?? '',
-      at: Date.now(),
+      at: clock(),
       reason: attempt.reason,
     }
     ctx.logger?.warn(

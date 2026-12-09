@@ -4,6 +4,7 @@ import { isRecord } from '../../common/json-utils.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
+import { actionableProgramErrorHint } from './error-hints.ts'
 import { ADVISOR_TOOL_TIMEOUT_MS } from '../../../shared/advisor-contracts.ts'
 import { NESTED_CALL_ID_MARKER, markNested } from './executor.ts'
 import type { CodemodeRules } from './rules.ts'
@@ -409,8 +410,8 @@ function buildTransportDescription(runtime: PtcRuntimeLike | undefined): string 
 function buildTransportParameters(runtime: PtcRuntimeLike | undefined): Record<string, unknown> {
   const flavor = resolveFlavor(runtime)
   const timeoutDescription = runtime?.timeout !== undefined
-    ? `Positive elapsed-time budget in milliseconds, including nested tool and approval waits. Default ${String(runtime.timeout.defaultMs)}; capped at ${String(runtime.timeout.maxMs)}. Zero does not disable the deadline.`
-    : 'Positive elapsed-time budget in milliseconds, capped by the runtime maximum.'
+    ? `Positive elapsed-time budget in milliseconds, including nested tool and approval waits. Default ${String(runtime.timeout.defaultMs)}; capped at ${String(runtime.timeout.maxMs)}. Set a larger budget up front for long builds/tests rather than polling. Zero does not disable the deadline.`
+    : 'Positive elapsed-time budget in milliseconds, capped by the runtime maximum. Set a larger budget up front for long builds/tests rather than polling.'
   const properties: Record<string, unknown> = {
     code: { type: 'string', description: flavor.codeDescription },
     description: { type: 'string', description: DESCRIPTION_PARAM_DESCRIPTION },
@@ -989,7 +990,15 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           const failureText = limitError === undefined || limitError.message === detail
             ? detail
             : `${limitError.message}\n${detail}`
-          throw new CodeRunFailedError('program failed (' + result.error.kind + '): ' + failureText + logsText + sandboxText + hint + truncation)
+          const errorHint = result.sandbox?.denied
+            ? ''
+            : actionableProgramErrorHint(failureText, {
+                kind: result.error.kind,
+                language: runtime.language,
+                programFormat: runtime.programFormat,
+                timeoutMaxMs: runtime.timeout?.maxMs,
+              })
+          throw new CodeRunFailedError('program failed (' + result.error.kind + '): ' + failureText + logsText + sandboxText + hint + errorHint + truncation)
         }
         const logs = extractLogsList(result)
         const recoveryNotice = recoveredToolName !== undefined

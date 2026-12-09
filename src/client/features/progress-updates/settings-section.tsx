@@ -16,6 +16,12 @@ import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
+import type { RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
+import {
+  ContextInspectorDetail,
+  type CompactHandoffUpdater,
+  type ContextBreakdownLoader,
+} from './context-inspector.tsx'
 import type {
   ConfigFormSnapshot,
   OpenModelsStateAnchorOption,
@@ -32,6 +38,8 @@ export interface ProgressUpdatesSettingsInjected {
     readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
     readonly onProviders?: (providers: readonly ReasoningSeedProviderInfo[]) => void
   }) => Promise<readonly ReasoningSeedRouteOption[]>
+  loadContextBreakdown?: ContextBreakdownLoader
+  updateCompactAfterTurn?: CompactHandoffUpdater
 }
 
 export interface SettingsShellProps {
@@ -297,6 +305,37 @@ function AdvisorRetryMark(): ReactNode {
   )
 }
 
+function ScaffoldingMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 14.5h13" />
+      <path d="M5.5 14.5V6.5h9v8" />
+      <path d="M8.5 6.5V4h3v2.5M8.5 10.5h3" />
+    </svg>
+  )
+}
+
+function MeterMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 13.5a6.5 6.5 0 1 1 13 0" />
+      <path d="M10 13.5l3.2-4.2" />
+      <circle cx="10" cy="13.5" r="1.2" />
+    </svg>
+  )
+}
+
+function ContextInspectorMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="14" height="3.5" rx="1.2" />
+      <rect x="3" y="9.5" width="9.5" height="3" rx="1.2" />
+      <rect x="3" y="14" width="6.5" height="2.5" rx="1" />
+      <circle cx="15" cy="13.5" r="2.2" />
+    </svg>
+  )
+}
+
 interface ReasoningSeedRow {
   readonly target: ReasoningSeedTarget
   readonly name: string
@@ -406,7 +445,7 @@ function CardRow(props: {
 }
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, loadReasoningSeedRoutes, t } = props
+  const { openPanel, close, settings, loadReasoningSeedRoutes, loadContextBreakdown, updateCompactAfterTurn, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
@@ -421,13 +460,21 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'threshold'
     | 'language'
     | 'cacheWarmup'
+    | 'cacheWarmupAllProviders'
     | 'retrieval'
     | 'cacheWaitWarmup'
     | 'compactThreshold'
+    | 'compactSoftRatio'
+    | 'compactBeforeCacheExpiry'
+    | 'deferredBatchPruning'
+    | 'compactionRouteSkipWarmCache'
     | 'cacheAffinity'
     | 'deepseekV41FlashOptimization'
     | 'openModelsOptimization'
     | 'openModelsStateAnchor'
+    | 'scaffoldingMode'
+    | 'runtimeMeter'
+    | 'pollingLoopGuard'
     | 'planModePipeline'
     | 'dispatchExecutionGuard'
     | 'toolRunawayGuard'
@@ -446,8 +493,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'advisorTimeout'
     | 'advisorRetry'
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
-  // Only one subpage at a time; both open from the main list and return there.
-  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | null>(null)
+  // Only one subpage at a time; each opens from the main list and returns there.
+  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
@@ -471,8 +518,27 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const writable = settings !== undefined && snapshot.status === 'ready' && snapshot.writable
   const enabled = value.progressUpdates !== false
   const cacheWarmup = value.cacheWarmup !== false
+  const cacheWarmupAllProviders = value.cacheWarmupAllProviders === true
   const retrieval = value.cacheWarmupRetrieval !== false
   const cacheWaitWarmup = value.cacheWaitWarmup !== false
+  const scaffoldingMode: ScaffoldingMode = value.scaffoldingMode === 'full' || value.scaffoldingMode === 'minimal'
+    ? value.scaffoldingMode
+    : 'adaptive'
+  const runtimeMeter: RuntimeMeterMode = value.runtimeMeter === 'always' || value.runtimeMeter === 'off'
+    ? value.runtimeMeter
+    : 'auto'
+  const pollingLoopGuard = value.pollingLoopGuard !== false
+  const compactSoftRatioValue = typeof value.compactSoftRatio === 'number' && Number.isFinite(value.compactSoftRatio)
+    ? value.compactSoftRatio
+    : 0.6
+  const compactSoftRatioOption = compactSoftRatioValue === 0
+    ? '0'
+    : (['0.5', '0.6', '0.7', '0.8'].includes(String(Math.round(compactSoftRatioValue * 100) / 100))
+      ? String(Math.round(compactSoftRatioValue * 100) / 100)
+      : '0.6')
+  const compactBeforeCacheExpiry = value.compactBeforeCacheExpiry !== false
+  const deferredBatchPruning = value.deferredBatchPruning === true
+  const compactionRouteSkipWarmCache = value.compactionRouteSkipWarmCache !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while affinity still runs.
   const cacheAffinity = value.cacheAffinity !== false
   // Missing keys = host defaults (both optimizations on, state anchor auto).
@@ -712,14 +778,86 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const failureIn = (rows: readonly string[]): string | undefined =>
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
   const cacheFailure = failureIn([
-    'cacheWarmup', 'retrieval', 'cacheWaitWarmup', 'compactThreshold', 'cacheAffinity',
-    'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
+    'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'compactThreshold',
+    'compactSoftRatio', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache',
+    'cacheAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
+  const scaffoldingFailure = failureIn(['scaffoldingMode', 'runtimeMeter', 'pollingLoopGuard'])
   const executionFailure = failureIn([
     'planModePipeline', 'dispatchExecutionGuard', 'toolRunawayGuard', 'completionObservation',
     'completionCheck', 'completionQuestionCheck', 'completionBlockerMarkers', 'compactAfterTurnAbortOnSystemInput',
   ])
   const toolsFailure = failureIn(['teamPolicyCacheGuard', 'mediaTools'])
+
+  const renderScaffoldingRows = (): ReactNode => (
+    <>
+      <CardRow
+        part="settings-row-scaffolding-mode"
+        brand="#4d6bfe"
+        mark={<ScaffoldingMark />}
+        name={translate('settingsScaffoldingModeName')}
+        note={failure?.row === 'scaffoldingMode' ? failure.text : translate('settingsScaffoldingModeNote')}
+        danger={failure?.row === 'scaffoldingMode'}
+      >
+        <select
+          className="dsh-progress-select"
+          data-dsh-part="settings-scaffolding-mode"
+          aria-label={translate('settingsScaffoldingModeName')}
+          value={scaffoldingMode}
+          disabled={!writable}
+          onChange={(event) => { write('scaffoldingMode', 'scaffoldingMode', event.target.value) }}
+        >
+          <option value="adaptive">{translate('settingsScaffoldingModeAdaptive')}</option>
+          <option value="full">{translate('settingsScaffoldingModeFull')}</option>
+          <option value="minimal">{translate('settingsScaffoldingModeMinimal')}</option>
+        </select>
+      </CardRow>
+
+      <CardRow
+        part="settings-row-runtime-meter"
+        brand="#168a9c"
+        mark={<MeterMark />}
+        name={translate('settingsRuntimeMeterName')}
+        note={failure?.row === 'runtimeMeter' ? failure.text : translate('settingsRuntimeMeterNote')}
+        danger={failure?.row === 'runtimeMeter'}
+        enabled={runtimeMeter !== 'off'}
+      >
+        <select
+          className="dsh-progress-select"
+          data-dsh-part="settings-runtime-meter"
+          aria-label={translate('settingsRuntimeMeterName')}
+          value={runtimeMeter}
+          disabled={!writable}
+          onChange={(event) => { write('runtimeMeter', 'runtimeMeter', event.target.value) }}
+        >
+          <option value="auto">{translate('settingsRuntimeMeterAuto')}</option>
+          <option value="always">{translate('settingsRuntimeMeterAlways')}</option>
+          <option value="off">{translate('settingsRuntimeMeterOff')}</option>
+        </select>
+      </CardRow>
+
+      <CardRow
+        part="settings-row-polling-loop-guard"
+        brand="#c26d2f"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsPollingLoopGuardName')}
+        note={failure?.row === 'pollingLoopGuard' ? failure.text : translate('settingsPollingLoopGuardNote')}
+        danger={failure?.row === 'pollingLoopGuard'}
+        enabled={pollingLoopGuard}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={pollingLoopGuard}
+          aria-label={translate('settingsPollingLoopGuardName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-polling-loop-guard-switch"
+          disabled={!writable}
+          onClick={() => { write('pollingLoopGuard', 'pollingLoopGuard', !pollingLoopGuard) }}
+        />
+      </CardRow>
+    </>
+  )
 
   const renderCacheRows = (): ReactNode => (
     <>
@@ -741,6 +879,27 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           data-dsh-part="settings-cache-warmup-switch"
           disabled={!writable}
           onClick={() => { write('cacheWarmup', 'cacheWarmup', !cacheWarmup) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-cache-warmup-all-providers"
+        brand="#257d5a"
+        mark={<CacheWarmupMark />}
+        name={translate('settingsCacheWarmupAllProvidersName')}
+        note={failure?.row === 'cacheWarmupAllProviders' ? failure.text : translate('settingsCacheWarmupAllProvidersNote')}
+        danger={failure?.row === 'cacheWarmupAllProviders'}
+        enabled={cacheWarmup && cacheWarmupAllProviders}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={cacheWarmupAllProviders}
+          aria-label={translate('settingsCacheWarmupAllProvidersName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-cache-warmup-all-providers-switch"
+          disabled={!writable}
+          onClick={() => { write('cacheWarmupAllProviders', 'cacheWarmupAllProviders', !cacheWarmupAllProviders) }}
         />
       </CardRow>
 
@@ -810,6 +969,94 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             event.preventDefault()
             commitCompactThreshold()
           }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compact-soft-ratio"
+        brand="#8f5430"
+        mark={<CompactThresholdMark />}
+        name={translate('settingsCompactSoftRatioName')}
+        note={failure?.row === 'compactSoftRatio' ? failure.text : translate('settingsCompactSoftRatioNote')}
+        danger={failure?.row === 'compactSoftRatio'}
+        enabled={compactSoftRatioOption !== '0'}
+      >
+        <select
+          className="dsh-progress-select"
+          data-dsh-part="settings-compact-soft-ratio"
+          aria-label={translate('settingsCompactSoftRatioName')}
+          value={compactSoftRatioOption}
+          disabled={!writable}
+          onChange={(event) => { write('compactSoftRatio', 'compactSoftRatio', Number(event.target.value)) }}
+        >
+          <option value="0.5">{translate('settingsCompactSoftRatio50')}</option>
+          <option value="0.6">{translate('settingsCompactSoftRatio60')}</option>
+          <option value="0.7">{translate('settingsCompactSoftRatio70')}</option>
+          <option value="0.8">{translate('settingsCompactSoftRatio80')}</option>
+          <option value="0">{translate('settingsCompactSoftRatioOff')}</option>
+        </select>
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compact-before-cache-expiry"
+        brand="#b86b24"
+        mark={<CacheWaitWarmupMark />}
+        name={translate('settingsCompactBeforeCacheExpiryName')}
+        note={failure?.row === 'compactBeforeCacheExpiry' ? failure.text : translate('settingsCompactBeforeCacheExpiryNote')}
+        danger={failure?.row === 'compactBeforeCacheExpiry'}
+        enabled={compactBeforeCacheExpiry}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={compactBeforeCacheExpiry}
+          aria-label={translate('settingsCompactBeforeCacheExpiryName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-compact-before-cache-expiry-switch"
+          disabled={!writable}
+          onClick={() => { write('compactBeforeCacheExpiry', 'compactBeforeCacheExpiry', !compactBeforeCacheExpiry) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-deferred-batch-pruning"
+        brand="#2d7c7a"
+        mark={<CacheWarmupMark />}
+        name={translate('settingsDeferredBatchPruningName')}
+        note={failure?.row === 'deferredBatchPruning' ? failure.text : translate('settingsDeferredBatchPruningNote')}
+        danger={failure?.row === 'deferredBatchPruning'}
+        enabled={deferredBatchPruning}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={deferredBatchPruning}
+          aria-label={translate('settingsDeferredBatchPruningName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-deferred-batch-pruning-switch"
+          disabled={!writable}
+          onClick={() => { write('deferredBatchPruning', 'deferredBatchPruning', !deferredBatchPruning) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compaction-route-skip-warm-cache"
+        brand="#24734d"
+        mark={<CacheAffinityMark />}
+        name={translate('settingsCompactionRouteSkipWarmCacheName')}
+        note={failure?.row === 'compactionRouteSkipWarmCache' ? failure.text : translate('settingsCompactionRouteSkipWarmCacheNote')}
+        danger={failure?.row === 'compactionRouteSkipWarmCache'}
+        enabled={compactionRouteSkipWarmCache}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={compactionRouteSkipWarmCache}
+          aria-label={translate('settingsCompactionRouteSkipWarmCacheName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-compaction-route-skip-warm-cache-switch"
+          disabled={!writable}
+          onClick={() => { write('compactionRouteSkipWarmCache', 'compactionRouteSkipWarmCache', !compactionRouteSkipWarmCache) }}
         />
       </CardRow>
 
@@ -1081,6 +1328,42 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       </CardRow>
     </>
   )
+
+  if (detailView === 'scaffolding') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-scaffolding-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-scaffolding-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsScaffoldingGroupName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsScaffoldingGroupDetailHint')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          {renderScaffoldingRows()}
+        </div>
+      </div>
+    )
+  }
+
+  if (detailView === 'contextInspector') {
+    return (
+      <ContextInspectorDetail
+        translate={translate}
+        onBack={() => { setDetailView(null) }}
+        backIcon={<Chevron />}
+        loadContextBreakdown={loadContextBreakdown}
+        updateCompactAfterTurn={updateCompactAfterTurn}
+      />
+    )
+  }
 
   if (detailView === 'cache') {
     return (
@@ -1494,6 +1777,45 @@ if (detailView === 'advisor') {
             disabled={!writable}
             onClick={() => { write('enabled', 'progressUpdates', !enabled) }}
           />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-scaffolding-group"
+          brand="#4d6bfe"
+          mark={<ScaffoldingMark />}
+          name={translate('settingsScaffoldingGroupName')}
+          note={scaffoldingFailure ?? translate('settingsScaffoldingGroupNote')}
+          danger={scaffoldingFailure !== undefined}
+        >
+          <button
+            type="button"
+            className="dsh-progress-open"
+            data-dsh-part="settings-scaffolding-configure"
+            aria-label={`${translate('settingsScaffoldingGroupName')} · ${translate('settingsGroupConfigure')}`}
+            onClick={() => { setDetailView('scaffolding') }}
+          >
+            {translate('settingsGroupConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
+        </CardRow>
+
+        <CardRow
+          part="settings-row-context-inspector-group"
+          brand="#168a9c"
+          mark={<ContextInspectorMark />}
+          name={translate('settingsContextGroupName')}
+          note={translate('settingsContextGroupNote')}
+        >
+          <button
+            type="button"
+            className="dsh-progress-open"
+            data-dsh-part="settings-context-inspector-configure"
+            aria-label={`${translate('settingsContextGroupName')} · ${translate('settingsContextInspect')}`}
+            onClick={() => { setDetailView('contextInspector') }}
+          >
+            {translate('settingsContextInspect')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow

@@ -29,6 +29,12 @@ import {
 } from './guard.ts'
 import type { DispatchPolicyDescriptor } from './policy.ts'
 import { DISPATCH_MANDATE_PROTOCOL } from './protocol.ts'
+import {
+  DISPATCH_GUIDES,
+  DISPATCH_GUIDE_TOPICS,
+  resolveDispatchGuideTopic,
+  type DispatchGuideTopic,
+} from './guides.ts'
 
 export const DISPATCH_LEDGER_TOOL = 'dispatch_ledger'
 
@@ -62,6 +68,7 @@ export interface DispatchLedgerToolDeps {
 export interface DispatchLedgerToolArgs {
   readonly action?: string
   readonly scope?: string
+  readonly topic?: string
   readonly brief_id?: string
   readonly run_id?: string
   readonly idem?: string
@@ -293,9 +300,15 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
       action: {
         type: 'string',
         required: true,
-        enum: ['self', 'ledger'],
+        enum: ['self', 'ledger', 'guide'],
         description: 'self: your own dispatch context and the v2 mandate protocol. '
-          + 'ledger: the bookings recorded for this session or its delegation tree.',
+          + 'ledger: the bookings recorded for this session or its delegation tree. '
+          + 'guide: on-demand detailed workflow checklist (interview, review, or wayfinding).',
+      },
+      topic: {
+        type: 'string',
+        enum: [...DISPATCH_GUIDE_TOPICS],
+        description: 'guide only: workflow guide topic (interview, review, or wayfinding).',
       },
       scope: {
         type: 'string',
@@ -389,10 +402,15 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
             },
           },
           protocol: { type: 'string' },
+          topic: { type: 'string' },
+          guide: { type: 'string' },
         },
       },
       render(_args, value): ContentBlock[] {
         const record = value as Record<string, unknown>
+        if (record['action'] === 'guide') {
+          return [{ type: 'text', text: String(record['guide'] ?? '') }]
+        }
         if (record['action'] === 'self') {
           const mandate = record['mandate'] as Record<string, unknown> | undefined
           const policy = record['policy'] as Record<string, unknown> | undefined
@@ -443,6 +461,15 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
     async execute(args, exec) {
       const session = sessionOfAgent(exec.agent)
       const sessionId = session === undefined ? '' : (sessionIdOf(session) ?? '')
+      if (args.action === 'guide') {
+        const topic: DispatchGuideTopic = resolveDispatchGuideTopic(args.topic) ?? 'interview'
+        return {
+          action: 'guide',
+          sessionId,
+          topic,
+          guide: DISPATCH_GUIDES[topic],
+        }
+      }
       const action = args.action === 'ledger' ? 'ledger' : 'self'
       if (action === 'self') {
         const state: DispatchLedgerState = session === undefined

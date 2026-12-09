@@ -96,6 +96,7 @@ export interface TurnSettlementOptions {
   readonly completionCheck?: () => boolean
   readonly questionCheck?: () => boolean
   readonly markersEnabled?: () => boolean
+  readonly allowSteering?: (session: unknown) => boolean
   readonly pendingWork?: (sessionId: string) => boolean
   readonly logger?: { info?(message: string): void; warn(message: string): void }
 }
@@ -506,6 +507,14 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     if (contractKey !== state.goal) { state.goal = contractKey; state.remindersForGoal = 0 }
     // 子代理的一轮结束就是向主代理交付；hand_back/blocked 等报告本身就是退出信号。
     if (delegatedSession || handedBack) return
+    if (options.allowSteering !== undefined) {
+      try {
+        if (!options.allowSteering(session)) return
+      } catch {
+        // Guard failure stays conservative and skips proactive steering.
+        return
+      }
+    }
     const conditions = currentDoneWhen(state.goals)
     const questionKind = enabled(options.questionCheck, false) ? classifyTrailingQuestion(facts.text) : undefined
     const question = questionKind !== undefined

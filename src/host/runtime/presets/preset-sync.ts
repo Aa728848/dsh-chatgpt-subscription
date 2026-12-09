@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore', 'direct']
 
 /** Retired preset ids still removed from the discovery root. */
 export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier']

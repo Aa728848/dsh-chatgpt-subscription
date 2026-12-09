@@ -15,6 +15,7 @@
 | [探索模式运行时](supervisor-runtime.md) | `supervisor` 工具的状态、预算与验收行为 |
 | [逆向模式说明](../presets/reverse/README.md) | 随包 `reverse` 图/前沿逆向预设的初始化与工作循环 |
 | [逆向预设实现说明](reverse-preset-plan.md) | `reverse` 已实现的图协议、显式路线、验收覆盖、正式停止与 Steward 心跳说明 |
+| [直通模式说明](../presets/direct/README.md) | 随包 `direct` 极简轻装预设（面向前沿旗舰模型的最小静态前缀与精简 Code Mode 白名单） |
 | [更新日志](CHANGELOG.md) | 面向用户的版本变更与影响 |
 
 ## 单线接入记录与历史归档

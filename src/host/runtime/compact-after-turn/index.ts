@@ -10,11 +10,27 @@ import {
   type CompactAfterTurnPhase,
   type CompactAfterTurnStateDto,
 } from '../../../shared/compact-after-turn.ts'
+import { COMPACT_HANDOFF_NOTES_MAX_CHARS } from '../../../shared/runtime-meter.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import { armedTaskDecision, type ArmedTaskFacts } from '../compaction-gate.ts'
+import {
+  armedTaskDecision,
+  type ArmedTaskFacts,
+  type IdleExpiryCompactionPlan,
+} from '../compaction-gate.ts'
 
 const MAX_TRACKED_SESSIONS = 256
-const MAX_BODY_BYTES = 4 * 1024
+const MAX_BODY_BYTES = 12 * 1024
+/** Bound consecutive idle-watchdog re-arms per turn to guarantee termination on skewed clocks. */
+const MAX_EXPIRY_REARMS = 3
+
+function normalizeHandoffNotes(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (trimmed === '') return undefined
+  return trimmed.length > COMPACT_HANDOFF_NOTES_MAX_CHARS
+    ? trimmed.slice(0, COMPACT_HANDOFF_NOTES_MAX_CHARS)
+    : trimmed
+}
 
 export interface CompactAfterTurnSession {
   readonly id?: unknown
@@ -56,10 +72,23 @@ export interface CompactAfterTurnEvent {
   readonly data?: unknown
 }
 
+export interface CompactAfterTurnTimer {
+  set(callback: () => void, delayMs: number): unknown
+  clear(handle: unknown): void
+}
+
 export interface CompactAfterTurnDeps {
   /** The compaction entry for one agent, or undefined when there is no engine. */
   readonly compactor: (agent: CompactAfterTurnAgent | undefined) => CompactNow | undefined
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
+  /**
+   * Optional one-shot idle pre-expiry watchdog planner. When `autoCompact` does not fire
+   * immediately on turn end, this planner can schedule a single unref'd timer right before
+   * the session's prefix cache expires; any user/inbox activity or new turn cancels it.
+   */
+  readonly idleExpiryPolicy?: (
+    agent: CompactAfterTurnAgent,
+  ) => IdleExpiryCompactionPlan | Promise<IdleExpiryCompactionPlan | undefined> | undefined
   /**
    * Policy for a manually armed main session: wait for delegated work to drain,
    * compact now, or switch off. The one-shot switch remains the compaction intent.
@@ -68,6 +97,7 @@ export interface CompactAfterTurnDeps {
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
   readonly abortOnSystemInput?: () => boolean
   readonly now?: () => number
+  readonly timer?: CompactAfterTurnTimer
   readonly logger?: { warn(message: string): void; info?(message: string): void } | undefined
   readonly defer?: (task: () => void) => void
 }
@@ -92,6 +122,13 @@ interface SessionState {
   contended: boolean
   /** A `compaction/start` without its `compaction/end` was seen for this session. */
   compactionOpen: boolean
+  /** Optional milestone preservation notes folded into the next compaction instruction. */
+  handoffNotes?: string
+  /** Active one-shot idle pre-expiry watchdog timer handle, if scheduled. */
+  expiryTimer: unknown | null
+  expiryTimerId: number
+  expiryRearmCount: number
+  idleExpiryAttempt: boolean
 }
 
 export class CompactAfterTurnError extends Error {
@@ -110,11 +147,20 @@ export class CompactAfterTurnController {
    */
   private readonly statusById = new Map<string, unknown>()
   private readonly now: () => number
+  private readonly timer: CompactAfterTurnTimer
   private readonly defer: (task: () => void) => void
   private disposed = false
 
   constructor(private readonly deps: CompactAfterTurnDeps) {
     this.now = deps.now ?? Date.now
+    this.timer = deps.timer ?? {
+      set: (callback, delayMs) => {
+        const handle = setTimeout(callback, delayMs)
+        handle.unref?.()
+        return handle
+      },
+      clear: (handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>) },
+    }
     this.defer = deps.defer ?? ((task) => { setTimeout(task, 0) })
   }
 
@@ -134,28 +180,60 @@ export class CompactAfterTurnController {
       phase: state?.phase ?? 'off',
       available: this.available(sessionId),
       last: state?.last ?? null,
+      ...(state?.handoffNotes === undefined ? {} : { handoffNotes: state.handoffNotes }),
     }
   }
 
-  setArmed(sessionId: string, armed: boolean): CompactAfterTurnStateDto {
+  handoffNotes(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.handoffNotes
+  }
+
+  setHandoffNotes(sessionId: string, notes: string | undefined): CompactAfterTurnStateDto {
+    const normalized = normalizeHandoffNotes(notes)
+    const current = this.sessions.get(sessionId)
+    if (normalized === undefined) {
+      if (current !== undefined) {
+        delete current.handoffNotes
+        this.pruneIdleState(sessionId, current)
+      }
+      return this.state(sessionId)
+    }
+    const state = this.ensure(sessionId)
+    state.handoffNotes = normalized
+    return this.state(sessionId)
+  }
+
+  setArmed(sessionId: string, armed: boolean, handoffNotes?: string): CompactAfterTurnStateDto {
     const current = this.sessions.get(sessionId)
     if (current?.phase === 'compacting') {
       throw new CompactAfterTurnError('busy', 'A compaction is running for this session.')
     }
+    const hasNotesArg = handoffNotes !== undefined
+    const normalizedNotes = hasNotesArg ? normalizeHandoffNotes(handoffNotes) : undefined
     if (armed) {
       if (!this.available(sessionId)) throw new CompactAfterTurnError('unavailable', 'This session has no compaction engine.')
       const state = this.ensure(sessionId)
+      this.clearExpiryTimer(state)
       state.phase = 'armed'
       state.lastTurnEnd = null
       state.autoTurnEnd = null
       state.pendingTaskComplete = false
       state.autoDeferred = false
       state.epoch += 1
+      if (hasNotesArg) {
+        if (normalizedNotes === undefined) delete state.handoffNotes
+        else state.handoffNotes = normalizedNotes
+      }
     } else if (current !== undefined) {
+      this.clearExpiryTimer(current)
       current.phase = 'off'
       current.lastTurnEnd = null
       current.autoTurnEnd = null
       current.epoch += 1
+      if (hasNotesArg) {
+        if (normalizedNotes === undefined) delete current.handoffNotes
+        else current.handoffNotes = normalizedNotes
+      }
     }
     return this.state(sessionId)
   }
@@ -165,14 +243,15 @@ export class CompactAfterTurnController {
     if (id === undefined) return
     let state = this.sessions.get(id)
     if (state === undefined) {
-      if (this.deps.autoCompact === undefined || event?.type !== 'turn/end') return
+      if ((this.deps.autoCompact === undefined && this.deps.idleExpiryPolicy === undefined) || event?.type !== 'turn/end') return
       state = this.ensure(id)
     }
     switch (event?.type) {
       case 'agent/inbox/spliced': {
-        if (state.phase !== 'compacting') return
         const inserted = isRecord(event.data) && Array.isArray(event.data['inserted']) ? event.data['inserted'] : []
         if (inserted.length === 0 || !inserted.some(item => this.shouldAbortForInput(item))) return
+        this.clearExpiryTimer(state)
+        if (state.phase !== 'compacting') return
         state.autoDeferred = true
         state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
         this.deps.logger?.info?.(`compact-after-turn: session ${id} deferred by inbox input`)
@@ -180,12 +259,16 @@ export class CompactAfterTurnController {
         return
       }
       case 'compaction/start':
+        this.clearExpiryTimer(state)
         state.compactionOpen = true
         return
       case 'compaction/end':
+        this.clearExpiryTimer(state)
         state.compactionOpen = false
+        delete state.handoffNotes
         return
       case 'turn/start':
+        this.clearExpiryTimer(state)
         state.epoch += 1
         state.autoTurnEnd = null
         // A new turn means the session went back to work; a trigger waiting for idle
@@ -202,7 +285,7 @@ export class CompactAfterTurnController {
     const kind = typeof reason === 'string' ? reason : 'completed'
     if (state.phase === 'armed') {
       state.lastTurnEnd = kind
-    } else if (state.phase === 'off' && this.deps.autoCompact !== undefined) {
+    } else if (state.phase === 'off' && (this.deps.autoCompact !== undefined || this.deps.idleExpiryPolicy !== undefined)) {
       state.autoTurnEnd = kind
     }
   }
@@ -222,6 +305,7 @@ export class CompactAfterTurnController {
     const state = this.sessions.get(id)
     if (status !== 'idle') {
       if (state !== undefined) {
+        this.clearExpiryTimer(state)
         state.epoch += 1
         if (state.phase === 'compacting') state.contended = true
       }
@@ -245,7 +329,7 @@ export class CompactAfterTurnController {
       this.scheduleArmedCheck(id, state, agent)
       return
     }
-    if (state.phase !== 'off' || this.deps.autoCompact === undefined) return
+    if (state.phase !== 'off' || (this.deps.autoCompact === undefined && this.deps.idleExpiryPolicy === undefined)) return
     if (state.autoDeferred) {
       if (this.hasPendingInput(agent) || state.autoChecking) return
       state.autoChecking = true
@@ -283,7 +367,7 @@ export class CompactAfterTurnController {
    * runs at the next idle; an armed main session is re-evaluated only after a turn end.
    */
   requestTaskComplete(sessionId: string): void {
-    if (this.disposed || sessionId === '' || (this.deps.autoCompact === undefined && this.deps.taskPolicy === undefined)) return
+    if (this.disposed || sessionId === '' || (this.deps.autoCompact === undefined && this.deps.idleExpiryPolicy === undefined && this.deps.taskPolicy === undefined)) return
     const agent = this.agents.get(sessionId)
     if (agent === undefined) return
     const state = this.ensure(sessionId)
@@ -307,7 +391,7 @@ export class CompactAfterTurnController {
       state.pendingTaskComplete = true
       return
     }
-    if (this.deps.autoCompact === undefined) return
+    if (this.deps.autoCompact === undefined && this.deps.idleExpiryPolicy === undefined) return
     state.autoChecking = true
     const expectedEpoch = state.epoch
     this.defer(() => { void this.runAuto(sessionId, state, agent, expectedEpoch) })
@@ -318,6 +402,7 @@ export class CompactAfterTurnController {
     if (id === undefined) return
     const state = this.sessions.get(id)
     if (state !== undefined) {
+      this.clearExpiryTimer(state)
       state.epoch += 1
       state.abort?.abort(new Error('agent disposed'))
     }
@@ -330,6 +415,7 @@ export class CompactAfterTurnController {
   dispose(): void {
     this.disposed = true
     for (const state of this.sessions.values()) {
+      this.clearExpiryTimer(state)
       state.epoch += 1
       state.abort?.abort(new Error('plugin unloaded'))
     }
@@ -339,6 +425,7 @@ export class CompactAfterTurnController {
   }
 
   private startArmedCompaction(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
+    this.clearExpiryTimer(state)
     if (this.hasPendingInput(agent)) {
       state.lastTurnEnd = 'completed'
       state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
@@ -424,40 +511,172 @@ export class CompactAfterTurnController {
     expectedEpoch: number,
   ): Promise<void> {
     try {
+      this.clearExpiryTimer(state)
       if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'off' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
         return
       }
       let enabled = false
-      try {
-        enabled = await this.deps.autoCompact?.(agent) === true
-      } catch {
+      if (this.deps.autoCompact !== undefined) {
+        try {
+          enabled = await this.deps.autoCompact(agent) === true
+        } catch {
+          enabled = false
+        }
+      }
+      if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'off' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
         return
       }
-      if (!enabled || this.disposed || this.sessions.get(id) !== state || state.phase !== 'off' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
-        if (!enabled) state.autoDeferred = false
-        return
+      if (!enabled) {
+        state.autoDeferred = false
+        state.expiryRearmCount = 0
+        if (this.deps.idleExpiryPolicy !== undefined && this.statusById.get(id) === 'idle') {
+          let plan: IdleExpiryCompactionPlan | undefined
+          try {
+            plan = await this.deps.idleExpiryPolicy(agent)
+          } catch {
+            plan = undefined
+          }
+          if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'off' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent || this.statusById.get(id) !== 'idle') {
+            return
+          }
+          if (plan?.kind === 'schedule' && Number.isFinite(plan.delayMs) && plan.delayMs > 0) {
+            this.armExpiryTimer(id, state, agent, expectedEpoch, plan.delayMs)
+            return
+          }
+          if (plan?.kind === 'compact-now') {
+            await this.executeAutomaticCompaction(id, state, agent, 'idle-expiry')
+            return
+          }
+        }
       }
-      if (this.hasPendingInput(agent)) {
-        state.autoDeferred = true
-        state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
-        return
-      }
-      const compactNow = this.deps.compactor(agent)
-      if (compactNow === undefined) {
-        state.last = { kind: 'failed', detail: 'This session has no compaction engine.', at: this.now() }
-        return
-      }
-      state.phase = 'compacting'
-      state.automatic = true
-      state.contended = false
-      const abort = new AbortController()
-      state.abort = abort
-      state.autoChecking = false
-      await this.run(id, state, agent, compactNow, abort, true)
+      if (!enabled) return
+      await this.executeAutomaticCompaction(id, state, agent, 'auto')
     } finally {
       state.autoChecking = false
       this.pruneIdleState(id, state)
     }
+  }
+
+  private async executeAutomaticCompaction(
+    id: string,
+    state: SessionState,
+    agent: CompactAfterTurnAgent,
+    source: 'auto' | 'idle-expiry' = 'auto',
+  ): Promise<void> {
+    this.clearExpiryTimer(state)
+    if (this.hasPendingInput(agent)) {
+      if (source === 'auto') {
+        state.autoDeferred = true
+        state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
+      }
+      return
+    }
+    const compactNow = this.deps.compactor(agent)
+    if (compactNow === undefined) {
+      state.last = { kind: 'failed', detail: 'This session has no compaction engine.', at: this.now() }
+      return
+    }
+    state.phase = 'compacting'
+    state.automatic = true
+    state.idleExpiryAttempt = source === 'idle-expiry'
+    state.contended = false
+    const abort = new AbortController()
+    state.abort = abort
+    state.autoChecking = false
+    await this.run(id, state, agent, compactNow, abort, true)
+  }
+
+  private armExpiryTimer(
+    id: string,
+    state: SessionState,
+    agent: CompactAfterTurnAgent,
+    expectedEpoch: number,
+    delayMs: number,
+  ): void {
+    this.clearExpiryTimer(state)
+    const timerId = state.expiryTimerId + 1
+    state.expiryTimerId = timerId
+    state.expiryTimer = this.timer.set(() => {
+      if (
+        this.disposed
+        || this.sessions.get(id) !== state
+        || state.expiryTimerId !== timerId
+      ) {
+        return
+      }
+      state.expiryTimer = null
+      if (
+        state.phase !== 'off'
+        || state.epoch !== expectedEpoch
+        || this.agents.get(id) !== agent
+        || this.statusById.get(id) !== 'idle'
+        || state.autoChecking
+        || state.compactionOpen
+      ) {
+        this.pruneIdleState(id, state)
+        return
+      }
+      state.autoChecking = true
+      void this.runExpiryFire(id, state, agent, expectedEpoch)
+    }, Math.max(1, Math.floor(delayMs)))
+  }
+
+  private async runExpiryFire(
+    id: string,
+    state: SessionState,
+    agent: CompactAfterTurnAgent,
+    expectedEpoch: number,
+  ): Promise<void> {
+    try {
+      if (
+        this.disposed
+        || this.sessions.get(id) !== state
+        || state.phase !== 'off'
+        || state.epoch !== expectedEpoch
+        || this.agents.get(id) !== agent
+        || this.statusById.get(id) !== 'idle'
+        || state.compactionOpen
+      ) {
+        return
+      }
+      let plan: IdleExpiryCompactionPlan | undefined
+      try {
+        plan = await this.deps.idleExpiryPolicy?.(agent)
+      } catch {
+        plan = undefined
+      }
+      if (
+        this.disposed
+        || this.sessions.get(id) !== state
+        || state.phase !== 'off'
+        || state.epoch !== expectedEpoch
+        || this.agents.get(id) !== agent
+        || this.statusById.get(id) !== 'idle'
+        || state.compactionOpen
+      ) {
+        return
+      }
+      if (plan?.kind === 'schedule' && Number.isFinite(plan.delayMs) && plan.delayMs > 0) {
+        if (state.expiryRearmCount < MAX_EXPIRY_REARMS) {
+          state.expiryRearmCount += 1
+          this.armExpiryTimer(id, state, agent, expectedEpoch, plan.delayMs)
+        }
+        return
+      }
+      if (plan?.kind !== 'compact-now') return
+      await this.executeAutomaticCompaction(id, state, agent, 'idle-expiry')
+    } finally {
+      state.autoChecking = false
+      this.pruneIdleState(id, state)
+    }
+  }
+
+  private clearExpiryTimer(state: SessionState): void {
+    if (state.expiryTimer !== null) {
+      this.timer.clear(state.expiryTimer)
+      state.expiryTimer = null
+    }
+    state.expiryTimerId += 1
   }
 
   private async run(
@@ -481,7 +700,9 @@ export class CompactAfterTurnController {
     } catch (error) {
       if (state.autoDeferred || (!abort.signal.aborted && (errorCode(error) === 'busy' || state.contended || lockedBefore))) {
         rearm = true
-        if (automatic) state.autoDeferred = true
+        // Idle-expiry attempts yield cleanly when the user or another turn preempts them;
+        // the next real turn/end will evaluate a fresh idle window instead of forcing immediate compaction.
+        if (automatic && !state.idleExpiryAttempt) state.autoDeferred = true
         if (!abort.signal.aborted && state.last?.kind !== 'deferred') state.last = null
       } else {
         state.last = { kind: 'failed', detail: errorMessage(error), at: this.now() }
@@ -493,6 +714,7 @@ export class CompactAfterTurnController {
         state.phase = rearm && !automatic ? 'armed' : 'off'
         if (rearm && !automatic) state.lastTurnEnd = 'completed'
         state.automatic = false
+        state.idleExpiryAttempt = false
         // A busy refusal means a turn is open; its own turn/end re-establishes the trigger.
         if (!rearm || automatic) state.lastTurnEnd = null
         state.autoTurnEnd = null
@@ -518,7 +740,9 @@ export class CompactAfterTurnController {
   private pruneIdleState(id: string, state: SessionState): void {
     if (this.sessions.get(id) === state && state.phase === 'off' && state.last === null
       && state.lastTurnEnd === null && state.autoTurnEnd === null && !state.autoChecking
-      && !state.pendingTaskComplete && !state.autoDeferred && !state.compactionOpen) {
+      && !state.pendingTaskComplete && !state.autoDeferred && !state.compactionOpen
+      && state.expiryTimer === null
+      && state.handoffNotes === undefined) {
       this.sessions.delete(id)
     }
   }
@@ -534,12 +758,16 @@ export class CompactAfterTurnController {
       phase: 'off', last: null, lastTurnEnd: null, autoTurnEnd: null,
       autoChecking: false, pendingTaskComplete: false, autoDeferred: false, automatic: false,
       epoch: 0, abort: null, contended: false, compactionOpen: false,
+      expiryTimer: null, expiryTimerId: 0, expiryRearmCount: 0, idleExpiryAttempt: false,
     }
     this.sessions.set(sessionId, state)
     if (this.sessions.size > MAX_TRACKED_SESSIONS) {
       for (const [key, value] of this.sessions) {
         if (this.sessions.size <= MAX_TRACKED_SESSIONS) break
-        if (value.phase === 'off' && !value.autoChecking) this.sessions.delete(key)
+        if (value.phase === 'off' && !value.autoChecking) {
+          this.clearExpiryTimer(value)
+          this.sessions.delete(key)
+        }
       }
     }
     return state
@@ -573,9 +801,13 @@ export interface CompactAfterTurnHost {
 
 export interface CompactAfterTurnOptions {
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
+  readonly idleExpiryPolicy?: (
+    agent: CompactAfterTurnAgent,
+  ) => IdleExpiryCompactionPlan | Promise<IdleExpiryCompactionPlan | undefined> | undefined
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
   readonly abortOnSystemInput?: () => boolean
+  readonly timer?: CompactAfterTurnTimer
   /**
    * The compaction engine from the caller's `inject(['compaction'])` scope; the entry
    * point hands it over because a plugin cannot read the service through a plain `get`.
@@ -636,9 +868,11 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
   const controller = new CompactAfterTurnController({
     compactor: (agent) => compactorOf(host, options, agent),
     autoCompact: options.autoCompact,
+    idleExpiryPolicy: options.idleExpiryPolicy,
     taskPolicy: options.taskPolicy,
     pendingInput: options.pendingInput,
     abortOnSystemInput: options.abortOnSystemInput,
+    timer: options.timer,
     logger: host.logger,
   })
   try {
@@ -676,10 +910,14 @@ export function createCompactAfterTurnHandler(controller: CompactAfterTurnContro
         const body = await readJson(request)
         const sessionId = (body as { sessionId?: unknown } | null)?.sessionId
         const armed = (body as { armed?: unknown } | null)?.armed
+        const rawNotes = (body as { handoffNotes?: unknown } | null)?.handoffNotes
         if (typeof sessionId !== 'string' || sessionId === '' || typeof armed !== 'boolean') {
           return refuse(response, 400, 'bad-request', 'Expected { sessionId: string, armed: boolean }.')
         }
-        return send(response, 200, { ok: true, value: controller.setArmed(sessionId, armed) })
+        if (rawNotes !== undefined && typeof rawNotes !== 'string') {
+          return refuse(response, 400, 'bad-request', 'Expected optional handoffNotes to be a string.')
+        }
+        return send(response, 200, { ok: true, value: controller.setArmed(sessionId, armed, rawNotes) })
       }
       response.setHeader('allow', 'GET, POST')
       return refuse(response, 405, 'bad-request', 'Method not allowed.')

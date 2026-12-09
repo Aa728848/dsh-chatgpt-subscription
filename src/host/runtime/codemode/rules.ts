@@ -34,6 +34,7 @@ export interface CodemodeOptions {
   readonly maxSubCallsPerMinute: number
   readonly guard: boolean
   readonly sdkSection: boolean
+  readonly compactSection: boolean
   readonly debug: boolean
 }
 
@@ -50,6 +51,7 @@ export interface CodemodeConfig {
   maxSubCallsPerMinute?: number
   guard?: boolean
   sdkSection?: boolean
+  compactSection?: boolean
   debug?: boolean
 }
 
@@ -90,6 +92,7 @@ export function normalizeConfig(config?: CodemodeConfig | null): CodemodeOptions
     maxSubCallsPerMinute: positiveInteger(source.maxSubCallsPerMinute, 1024),
     guard: source.guard !== false,
     sdkSection: source.sdkSection !== false,
+    compactSection: source.compactSection === true,
     debug: source.debug !== false,
   })
 }
@@ -148,6 +151,7 @@ export interface SectionInput {
   readonly programFormat?: string
   readonly nativeToolsOnly?: boolean
   readonly nativeTools?: readonly string[]
+  readonly compactSection?: boolean
 }
 
 export function buildCodemodeSectionText(input: SectionInput): string {
@@ -157,6 +161,32 @@ export function buildCodemodeSectionText(input: SectionInput): string {
   const searchTool = input.metaTools[1] ?? 'code_tools_search'
   const describeTool = input.metaTools[2] ?? 'code_tools_describe'
   const run = input.runToolName
+  const nativeNames = [run, ...(input.nativeTools ?? []).filter((name) => name !== run)]
+  const nativeOnly = input.nativeToolsOnly === true
+  const introduction = nativeOnly
+    ? 'This session runs in Code Mode with a native whitelist: ' + nativeNames.map((name) => '`' + name + '`').join(', ')
+      + '. Every other registered tool—including MCP tools, external plugin tools, and non-whitelist tools owned by this preset—is program-only. Reach them through `tools.<name>(...)` inside ' + run + '.'
+    : 'This session runs in Code Mode. The tools in your tool list are called directly, exactly as usual. A second, larger set of tools is deliberately **not** in your context: every MCP tool, and every tool contributed by a plugin outside this preset. Reach them from inside ' + run + '.'
+
+  if (input.compactSection === true) {
+    // Minimal frontier-oriented section: byte-constant, zero verbose pitfalls; edge cases surface via error-hints.ts.
+    const compactLines = [
+      '## Code Mode',
+      '',
+      introduction,
+      '',
+      '- Every `' + run + '` call must include a non-empty `code` program. Pass an explicit `timeoutMs` for long builds or tests instead of polling.',
+      python
+        ? '- Async Python program with `await tools.<name>({...})`; filter and aggregate inside the program before printing or returning.'
+        : (retained
+          ? '- Retained TypeScript REPL (`await tools.<name>({...}`): pass filtered results to `inspect(...)` or leave a final expression; avoid top-level `return`.'
+          : '- Async TypeScript body (`await tools.<name>({...}`): filter and aggregate inside the program before returning.'),
+      '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `bash`/`pwsh` → `.stdout.text`, `web_fetch` → `.body`); run independent read-only calls with `Promise.all` and execute CLIs via `tools.bash`/`tools.pwsh`/`tools.win_bash`.',
+      '- Discover hidden tools on demand with `tools.' + searchTool + '({ query })`, `tools.' + describeTool + '({ name })`, or `tools.' + listTool + '({})`.',
+    ]
+    return compactLines.join('\n')
+  }
+
   // Examples must run as written: `tools.read` returns a `{ path, offset, lines, totalLines }`
   // envelope, not file text. Calling string methods on it throws, so the example reads
   // `lines[].text`.
@@ -180,12 +210,6 @@ export function buildCodemodeSectionText(input: SectionInput): string {
           : 'return pages.flatMap((r) => r.lines.filter((l) => l.text.includes("TODO")).map((l) => l.text))',
         '```',
       ]
-  const nativeNames = [run, ...(input.nativeTools ?? []).filter((name) => name !== run)]
-  const nativeOnly = input.nativeToolsOnly === true
-  const introduction = nativeOnly
-    ? 'This session runs in Code Mode with a native whitelist: ' + nativeNames.map((name) => '`' + name + '`').join(', ')
-      + '. Every other registered tool—including MCP tools, external plugin tools, and non-whitelist tools owned by this preset—is program-only. Reach them through `tools.<name>(...)` inside ' + run + '.'
-    : 'This session runs in Code Mode. The tools in your tool list are called directly, exactly as usual. A second, larger set of tools is deliberately **not** in your context: every MCP tool, and every tool contributed by a plugin outside this preset. Reach them from inside ' + run + '.'
   const commonProgramTools = ['read', 'glob', 'grep', 'edit', 'write', 'read_image', 'ask_user_question', 'subagent', 'bash', 'pwsh', 'win_bash']
     .filter((name) => !nativeNames.includes(name))
   const whitelistGuidance = nativeOnly

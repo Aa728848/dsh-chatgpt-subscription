@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import z from '@deepseek-ai/schemastery'
 import { codexRemoteCompactionEnabled } from '../host/providers/codex-chatgpt/codex-remote-compaction.ts'
+import type { ResultReferenceStore } from '../host/runtime/cache-warmup/contracts.ts'
 import { isDeepSeekV41FlashSession } from '../host/runtime/deepseek-v41-flash/match.ts'
 import { isOpenModelSessionPrefixCacheProtected } from '../host/runtime/open-models/profiles.ts'
 
@@ -59,6 +60,17 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   'codearts',
   'qoder',
   'chatgpt-api',
+  // Built-in DSH official prefix-cache providers: rewriting history mid-session invalidates
+  // their server-side prefix cache (and breaks Anthropic thinking signatures).
+  'anthropic',
+  'openai',
+  'deepseek',
+  'deepseek-account',
+  'gemini',
+  'google',
+  'moonshot',
+  'kimi',
+  'minimax',
 ])
 
 
@@ -85,11 +97,41 @@ export interface PrunedEntry {
   readonly callId: string
   readonly charsBefore: number
   readonly charsAfter: number
+  /** Present when the full text was preserved in a ref store before replacing the middle. */
+  readonly refId?: string
 }
 
 export interface PruneResult {
   readonly pruned: readonly PrunedEntry[]
   readonly charsRemoved: number
+}
+
+export interface LosslessPruneOptions {
+  /** Optional reference store used to persist full tool output before replacing the middle. */
+  readonly refStore?: Pick<ResultReferenceStore, 'put'>
+  /** Explicit session id override for ref ownership; falls back to session header/id. */
+  readonly sessionId?: string
+  /**
+   * Optional seq filter (e.g. deferred batch pruning keeping the most recent N turns intact).
+   * Return `false` to skip pruning a candidate seq.
+   */
+  readonly includeSeq?: (seq: number, event: SessionEventLike) => boolean
+  /**
+   * Bypass provider prefix-cache skip checks only when the caller has already verified
+   * the cache window is cold/expired and the provider has no thinking-signature constraint.
+   */
+  readonly bypassProviderSkip?: boolean
+}
+
+/** Format a lossless middle-replacement marker pointing back to the stored `ref://` copy. */
+export function formatLosslessPruneMarker(
+  refId: string,
+  omittedChars: number,
+  totalChars: number,
+): string {
+  const safeOmitted = Math.max(0, Math.floor(omittedChars))
+  const safeTotal = Math.max(safeOmitted, Math.floor(totalChars))
+  return `\n\n[... ${safeOmitted} of ${safeTotal} chars offloaded to ${refId}; read back via cache_warmup_result(action:"page", refId:"${refId}") ...]\n\n`
 }
 
 /**
@@ -123,6 +165,8 @@ export interface SessionSurfaceLike {
 }
 
 export interface SessionLike {
+  readonly id?: unknown
+  readonly header?: { readonly id?: unknown }
   readonly surface?: SessionSurfaceLike
   eventAt(seq: number): SessionEventLike | undefined
   deriveEventMessage(event: SessionEventLike): unknown
@@ -283,6 +327,38 @@ function readEventMessage(event: SessionEventLike): ToolResultMessageLike | unde
   return message as ToolResultMessageLike
 }
 
+function readSessionId(session: SessionLike, override?: string): string | undefined {
+  if (typeof override === 'string' && override.trim().length > 0) return override.trim()
+  if (isRecord(session.header) && typeof session.header.id === 'string' && session.header.id.trim().length > 0) {
+    return session.header.id.trim()
+  }
+  if (typeof session.id === 'string' && session.id.trim().length > 0) return session.id.trim()
+  return undefined
+}
+
+function joinTextBlocks(blocks: readonly ContentBlock[]): string {
+  const parts: string[] = []
+  for (const block of blocks) {
+    if (block.type === 'text') parts.push(block.text)
+  }
+  return parts.join('\n')
+}
+
+function containsRefHandle(blocks: readonly ContentBlock[]): boolean {
+  for (const block of blocks) {
+    if (block.type === 'text' && block.text.includes('ref://')) return true
+  }
+  return false
+}
+
+function readToolName(event: SessionEventLike, message: ToolResultMessageLike | undefined): string | undefined {
+  const data = isRecord(event.data) ? event.data : undefined
+  if (typeof data?.['name'] === 'string' && data['name'].length > 0) return data['name']
+  const src = isRecord(message?.source) ? message.source as Record<string, unknown> : undefined
+  if (typeof src?.['toolName'] === 'string' && src['toolName'].length > 0) return src['toolName']
+  return undefined
+}
+
 function readCallId(event: SessionEventLike, message: ToolResultMessageLike | undefined): string {
   const fromEvent = readEventMessage(event)?.source?.callId
   const fromMessage = message?.source?.callId
@@ -344,8 +420,17 @@ export class ToolResultPruner extends Service {
     return this.pruneContentWithCounts(blocks)?.content ?? null
   }
 
+  /**
+   * Lossless variant of `pruneContent`: replaces the middle with a marker carrying a `ref://`
+   * handle so the model can page back any omitted slice via `cache_warmup_result`.
+   */
+  pruneContentWithRef(blocks: readonly ContentBlock[], refId: string): ContentBlock[] | null {
+    return this.pruneContentWithCounts(blocks, refId)?.content ?? null
+  }
+
   private pruneContentWithCounts(
     blocks: readonly ContentBlock[],
+    refId?: string,
   ): { content: ContentBlock[]; charsBefore: number; charsAfter: number } | null {
     const blockLengths = new Array<number>(blocks.length)
     let totalChars = 0
@@ -357,9 +442,38 @@ export class ToolResultPruner extends Service {
     }
     if (totalChars <= this.config.thresholdChars) return null
 
-    const removedStart = this.config.headChars
-    const removedEnd = totalChars - this.config.tailChars
-    const markerLen = codePointLength(PRUNE_MARKER)
+    let effectiveHead = this.config.headChars
+    let effectiveTail = this.config.tailChars
+    let activeMarker = PRUNE_MARKER
+    let markerLen = codePointLength(activeMarker)
+    if (refId !== undefined) {
+      const estimatedOmitted = Math.max(1, totalChars - effectiveHead - effectiveTail)
+      activeMarker = formatLosslessPruneMarker(refId, estimatedOmitted, totalChars)
+      markerLen = codePointLength(activeMarker)
+      // Converge in at most 2 passes so digit-length growth (e.g. 999 -> 1005)
+      // when shrinking head/tail can never push the result over thresholdChars.
+      for (let pass = 0; pass < 2; pass++) {
+        const overflow = effectiveHead + markerLen + effectiveTail - this.config.thresholdChars
+        if (overflow <= 0) break
+        const shrinkTail = Math.min(effectiveTail, Math.ceil(overflow / 2))
+        effectiveTail -= shrinkTail
+        const remaining = overflow - shrinkTail
+        effectiveHead = Math.max(0, effectiveHead - remaining)
+        const recalculatedOmitted = Math.max(1, totalChars - effectiveHead - effectiveTail)
+        activeMarker = formatLosslessPruneMarker(refId, recalculatedOmitted, totalChars)
+        markerLen = codePointLength(activeMarker)
+      }
+      if (effectiveHead + markerLen + effectiveTail > this.config.thresholdChars || effectiveHead + markerLen + effectiveTail >= totalChars) {
+        // Extremely tiny custom threshold: fall back to the compact official marker.
+        effectiveHead = this.config.headChars
+        effectiveTail = this.config.tailChars
+        activeMarker = PRUNE_MARKER
+        markerLen = codePointLength(activeMarker)
+      }
+    }
+
+    const removedStart = effectiveHead
+    const removedEnd = totalChars - effectiveTail
     const pruned: ContentBlock[] = []
     let consumed = 0
     let charsAfter = 0
@@ -378,7 +492,7 @@ export class ToolResultPruner extends Service {
       const headEnd = Math.min(cpLen, Math.max(0, removedStart - blockStart))
       const tailStart = Math.min(cpLen, Math.max(0, removedEnd - blockStart))
       const intersectsRemoved = blockStart < removedEnd && blockEnd > removedStart
-      const marker = intersectsRemoved && !markerInserted ? PRUNE_MARKER : ''
+      const marker = intersectsRemoved && !markerInserted ? activeMarker : ''
       if (marker.length > 0) markerInserted = true
       const headText = headEnd === 0 ? '' : headEnd === cpLen ? block.text : block.text.slice(0, utf16OffsetForCodePoint(block.text, headEnd))
       const tailText = tailStart >= cpLen ? '' : tailStart === 0 ? block.text : block.text.slice(utf16OffsetForCodePoint(block.text, tailStart))
@@ -444,6 +558,93 @@ export class ToolResultPruner extends Service {
         callId: readCallId(event, original),
         charsBefore,
         charsAfter,
+      })
+      charsRemoved += charsBefore - charsAfter
+    }
+    return { pruned, charsRemoved }
+  }
+
+  /**
+   * Lossless session pruner: when a `refStore` and valid session id are available, persists each
+   * oversized tool output to `ref://<session>/<sha256>` before replacing the middle with a
+   * recoverable handle preview. Falls back to standard deterministic pruning if storage fails.
+   */
+  async pruneSessionLossless(
+    session: SessionLike,
+    options: LosslessPruneOptions = {},
+  ): Promise<PruneResult> {
+    if (
+      options.bypassProviderSkip !== true
+      && shouldSkipPruningForSession(session, this.skipProviders, this.skipDeepSeekV41Flash, this.skipOpenModels)
+    ) {
+      return { pruned: [], charsRemoved: 0 }
+    }
+
+    const sessionId = readSessionId(session, options.sessionId)
+    const candidates: Array<{ seq: number; event: SessionEventLike }> = []
+    for (const seq of [...(session.surface?.nodes ?? [])]) {
+      const event = session.eventAt(seq)
+      if (event?.type !== 'tool/result') continue
+      if (options.includeSeq !== undefined && !options.includeSeq(seq, event)) continue
+      candidates.push({ seq, event })
+    }
+
+    const pruned: PrunedEntry[] = []
+    let charsRemoved = 0
+    for (const { seq, event } of candidates) {
+      const original = session.deriveEventMessage(event) as ToolResultMessageLike
+      const blocks = original.content ?? []
+      if (containsRefHandle(blocks)) continue
+      if (this.measureContent(blocks) <= this.config.thresholdChars) continue
+
+      let storedRefId: string | undefined
+      if (options.refStore !== undefined && sessionId !== undefined) {
+        const rawText = joinTextBlocks(blocks)
+        if (rawText.length > 0) {
+          try {
+            const toolName = readToolName(event, original)
+            const stored = await options.refStore.put({
+              sessionId,
+              content: rawText,
+              ...(toolName === undefined ? {} : { toolName }),
+            })
+            if (typeof stored.refId === 'string' && stored.refId.length > 0) {
+              storedRefId = stored.refId
+            }
+          } catch {
+            // Storage failure degrades to deterministic middle pruning rather than dropping the pass.
+            storedRefId = undefined
+          }
+        }
+      }
+
+      const result = this.pruneContentWithCounts(blocks, storedRefId)
+      if (result === null) continue
+      const { content, charsBefore, charsAfter } = result
+      const message: ToolResultMessageLike = Object.freeze({
+        ...original,
+        content: Object.freeze([...content]),
+      })
+      const data = isRecord(event.data) ? event.data : {}
+      session.append('compaction/prune', {
+        shadowedRange: { start: seq, end: seq },
+        shadowedSeqs: [seq],
+        shadowedTokenCount: this.estimateMessageTokens(original),
+      })
+      const replacement = session.append('tool/result', {
+        ...data,
+        message,
+      }, {
+        surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq },
+        sourceEventSeqs: [seq],
+      })
+      pruned.push({
+        originalSeq: seq,
+        replacementSeq: replacement.seq,
+        callId: readCallId(event, original),
+        charsBefore,
+        charsAfter,
+        ...(storedRefId === undefined ? {} : { refId: storedRefId }),
       })
       charsRemoved += charsBefore - charsAfter
     }

@@ -32,13 +32,33 @@ import { resolveToolRunawayGuardEnabled } from './host/common/tool-runaway.ts'
 import { parsePromptCacheOverrides, promptCachePolicyKey } from './host/common/prompt-cache-policy.ts'
 import type { PromptCacheOverride } from './host/common/prompt-cache-policy.ts'
 import { promptCachePolicyOf } from './host/common/prompt-cache-policy.ts'
+import {
+  evaluateSessionCacheLiveness,
+  resolveEffectiveCacheTtl,
+  type EffectiveCacheTtl,
+} from './host/common/cache-liveness.ts'
 import { promptCacheActivityStore } from './host/common/cache-activity.ts'
+import { cacheWarmupHitRatio, cacheWarmupUsageReports } from './host/runtime/cache-warmup/usage.ts'
 import {
   COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT,
+  COMPACT_SOFT_RATIO_DEFAULT,
+  COMPACT_SOFT_RATIO_MAX,
   belowThreshold,
+  evaluateCompactionWatermarks,
+  planIdleExpiryCompaction,
+  resolveCompactBeforeCacheExpiry,
+  resolveCompactSoftRatio,
   resolveCompactThreshold,
+  resolveCompactionRouteSkipWarmCache,
+  resolveDeferredBatchPruning,
   type ArmedTaskFacts,
 } from './host/runtime/compaction-gate.ts'
+import { resolveModelCapabilityTier } from './host/common/model-capability-tier.ts'
+import {
+  PRUNER_SERVICE_NAME,
+  type SessionLike as PrunerSessionLike,
+  type ToolResultPruner,
+} from './entries/tool-result-pruner.ts'
 import { claimProviderRoute } from './host/common/provider-route.ts'
 import { catalogTotal } from './host/common/catalog-snapshot.ts'
 import { createDiagnosticFetch } from './host/common/request-diagnostics.ts'
@@ -50,6 +70,7 @@ import { registerRoutes } from './host/providers/codex-chatgpt/routes.ts'
 import {
   installCompactAfterTurn,
   resolveCompactAgentProvider,
+  type CompactAfterTurnController,
   type CompactAfterTurnHost,
 } from './host/runtime/compact-after-turn/index.ts'
 import { installAdvisor } from './host/runtime/advisor/index.ts'
@@ -298,10 +319,27 @@ import { installBundledPresets } from './host/runtime/presets/preset-sync.ts'
 import { sweepTeamBoards } from './host/runtime/presets/team-board-sweep.ts'
 import {
   DISPATCH_PRESET,
+  installDirectPreset,
   installDispatchPreset,
   installExplorePreset,
   installReversePreset,
 } from './host/runtime/presets/agent-preset.ts'
+import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
+import {
+  defaultResolveContextWindow,
+  defaultResolveReservedOutputTokens,
+  installRuntimeMeter,
+  type RuntimeMeterCollector,
+} from './host/runtime/meter/index.ts'
+import { makeContextBreakdownRoute } from './host/runtime/meter/context-breakdown.ts'
+import {
+  resolveCacheWarmupAllProviders,
+  resolvePollingLoopGuardEnabled,
+  resolveRuntimeMeterMode,
+  resolveScaffoldingDecision,
+  resolveScaffoldingMode,
+} from './host/runtime/scaffolding-policy.ts'
+import type { RuntimeMeterMode, ScaffoldingMode } from './shared/runtime-meter.ts'
 import { auditChildRoutes, type AuditedSessions } from './host/runtime/guards/subagent-route-audit.ts'
 import type { PoolStorageMode, SubagentRouteAuditDto } from './shared/contracts.ts'
 import type { ReasoningSeedTarget } from './shared/reasoning-seed-models.ts'
@@ -364,6 +402,14 @@ import {
   installCacheWarmup,
   type CacheWarmupContext,
 } from './host/runtime/cache-warmup/install.ts'
+import {
+  FileResultReferenceStore,
+  type ResultReferenceStore,
+} from './host/runtime/cache-warmup/index.ts'
+import {
+  installDeferredBatchPruner,
+  type DeferredBatchPrunerContext,
+} from './host/runtime/cache-warmup/deferred-batch-pruner.ts'
 import { sessionCacheState } from './host/providers/kimi-code/session-cache-state.ts'
 import {
   CACHE_WAIT_WARMUP_SETTING_DESCRIPTION,
@@ -520,6 +566,14 @@ export interface Config {
   openModelsOptimization?: Volatile<boolean>
   /** 开源模型尾部状态锚模式，默认按模型特性分层启用（热生效）。 */
   openModelsStateAnchor?: Volatile<OpenModelsStateAnchorSetting>
+  /** 运行时脚手架模式：adaptive 按模型画像与预设自适应，full 保留全部认知增强，minimal 仅留底层硬护栏与客观度量。 */
+  scaffoldingMode?: Volatile<ScaffoldingMode>
+  /** 尾部客观资源仪表盘：auto 跨水位台阶或缓存异常时附带，always 每步附带，off 关闭。 */
+  runtimeMeter?: Volatile<RuntimeMeterMode>
+  /** 高频空轮询提醒：连续多次查询未变状态时在工具结果尾部给出客观提示。 */
+  pollingLoopGuard?: Volatile<boolean>
+  /** 将入库前大结果 ref:// 投影扩展到全部线路（不限于默认受控线路）。 */
+  cacheWarmupAllProviders?: Volatile<boolean>
   /**
    * 结果预览总开关，默认开启。超大工具结果换成 ref:// 预览，原文由 cache_warmup_result
    * 补读；只影响之后产生的新结果。线路范围由 cacheWarmupProviders 控制。
@@ -542,6 +596,14 @@ export interface Config {
   cacheAffinity?: Volatile<boolean>
   /** 全部任务完成后压缩的上下文阈值；0 不限，同时门控子代理完成后的自动压缩。 */
   compactAfterTasksThreshold?: Volatile<number>
+  /** 软水位压缩比例（占上下文窗口比例，默认 0.6；0 表示关闭比例软水位）。 */
+  compactSoftRatio?: Volatile<number>
+  /** 上下文过软水位且缓存即将到期时，优先在缓存失效前顺手压缩。 */
+  compactBeforeCacheExpiry?: Volatile<boolean>
+  /** 缓存失效或切路由重建前缀时，批量无损瘦身陈旧大工具结果并落盘 ref://。 */
+  deferredBatchPruning?: Volatile<boolean>
+  /** 原会话前缀缓存仍热时跳过异构模型压缩改派，避免高价冷写整段历史。 */
+  compactionRouteSkipWarmCache?: Volatile<boolean>
   /** 部署级缓存语义覆盖；非 volatile，修改后重载插件。 */
   promptCacheOverrides?: Record<string, PromptCacheOverride>
   /** Web fetch 选择；auto 沿用代理/搜索驱动的选择，plugin 使用插件目标策略。 */
@@ -624,6 +686,10 @@ export interface ConfigInput {
   minimaxM4ReasoningSeed?: boolean
   openModelsOptimization?: boolean
   openModelsStateAnchor?: OpenModelsStateAnchorSetting
+  scaffoldingMode?: ScaffoldingMode
+  runtimeMeter?: RuntimeMeterMode
+  pollingLoopGuard?: boolean
+  cacheWarmupAllProviders?: boolean
   cacheWarmup?: boolean
   cacheWarmupProviders?: string[]
   cacheWarmupRetrieval?: boolean
@@ -725,6 +791,22 @@ export const Config: z<ConfigInput, Config> = z.object({
     z.const('off'),
   ]).default('auto').volatile()
     .description('开源模型长任务尾部状态锚模式：auto 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒）；recovery 仅压缩与跨水位；full 全部含周期；off 关闭。'),
+  scaffoldingMode: z.union([
+    z.const('adaptive'),
+    z.const('full'),
+    z.const('minimal'),
+  ]).default('adaptive').volatile()
+    .description('运行时脚手架模式：adaptive 按模型画像与预设自适应，full 启用全部认知增强，minimal 仅保留前缀缓存与安全等底层硬护栏及客观仪表盘。'),
+  runtimeMeter: z.union([
+    z.const('auto'),
+    z.const('always'),
+    z.const('off'),
+  ]).default('auto').volatile()
+    .description('尾部客观资源仪表盘：auto 仅在跨水位、大输出或缓存异常时附带一行，always 每步附带，off 关闭。'),
+  pollingLoopGuard: z.boolean().default(true).volatile()
+    .description('检测到同一后台任务或子代理连续多次空轮询时，在工具结果尾部提示改用更长单次超时或等待完成通知。'),
+  cacheWarmupAllProviders: z.boolean().default(false).volatile()
+    .description('将入库前大结果预览投影扩展到全部供应线路，从源头避免大日志挤占上下文。'),
   cacheWarmup: z.boolean().default(true).volatile()
     .description(CACHE_WARMUP_SETTING_DESCRIPTION),
   cacheWarmupProviders: z.array(z.string()).default([...CONTROLLED_ROUTE_PROVIDERS]).volatile()
@@ -740,6 +822,15 @@ export const Config: z<ConfigInput, Config> = z.object({
   compactAfterTasksThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1)
     .default(COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT).volatile()
     .description('会话完成后上下文不足该 token 数就不压缩；0 表示不限制。'),
+  compactSoftRatio: z.number().min(0).max(COMPACT_SOFT_RATIO_MAX).step(0.05)
+    .default(COMPACT_SOFT_RATIO_DEFAULT).volatile()
+    .description('上下文占窗口达到该软水位比例时标记里程碑压缩时机（默认 0.6，设为 0 关闭比例水位）。'),
+  compactBeforeCacheExpiry: z.boolean().default(true).volatile()
+    .description('上下文已过软水位且前缀缓存即将到期时，优先趁缓存仍热顺手完成压缩。'),
+  deferredBatchPruning: z.boolean().default(false).volatile()
+    .description('仅在前缀缓存失效或切模型重建前缀时，批量将陈旧大工具结果无损转为 ref 句柄（自动排除带思考签名约束的线路）。'),
+  compactionRouteSkipWarmCache: z.boolean().default(true).volatile()
+    .description('原会话前缀缓存仍热时跳过异构压缩路由改派，由原模型低价读取缓存直接压缩；缓存过期后再改派。'),
   promptCacheOverrides: z.object({}).default({})
     .description('按线路覆盖缓存策略参数（修改后需重载插件生效）。'),
   codexStreamIdleTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
@@ -787,6 +878,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           installDispatchPreset(ctx),
           installReversePreset(ctx),
           installExplorePreset(ctx),
+          installDirectPreset(ctx),
         ]
         const install = installs.every(result => result === 'registered') ? 'registered' : 'legacy'
         return installBundledPresets(ctx, install)
@@ -822,8 +914,67 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 回退文档在加载路径外读取；文件落地前用出厂默认，读取失败无害。
   void preferences.hydrate().catch(() => undefined)
 
+  const resolveSessionEffectiveTtl = (
+    provider: string,
+    model?: string,
+    recordedTtlMs?: number,
+  ): EffectiveCacheTtl => resolveEffectiveCacheTtl({
+    provider,
+    model,
+    recordedTtlMs,
+    overrides: promptCacheOverrides,
+  })
+
+  const providerCacheTtlMs = (provider: string, model?: string): number | undefined => {
+    const resolved = resolveSessionEffectiveTtl(provider, model)
+    return resolved.ttlMs !== undefined && resolved.ttlMs > 0 ? resolved.ttlMs : undefined
+  }
+
+  /** 主对话上次请求的规模、活跃时间与缓存档，取自该线路活动记录。 */
+  const sessionActivity = (
+    provider: string,
+    sessionId: string | undefined,
+  ): { totalTokens?: number; ttlMs?: number; lastActiveAt?: number } => {
+    if (sessionId === undefined || sessionId === '') return {}
+    if (provider === KIMI_CODE_PROVIDER_ID) {
+      const record = sessionCacheState.read(sessionId)
+      return record === undefined
+        ? {}
+        : { totalTokens: record.totalTokens, lastActiveAt: record.lastActiveAt }
+    }
+    const activity = promptCacheActivityStore(provider).read(sessionId)
+    return activity === undefined
+      ? {}
+      : {
+          totalTokens: activity.totalTokens,
+          lastActiveAt: activity.lastActiveAt,
+          ...(activity.ttlMs === undefined ? {} : { ttlMs: activity.ttlMs }),
+        }
+  }
+
+  const sessionLiveness = (sessionId: string, provider: string, model?: string) => {
+    const activity = sessionActivity(provider, sessionId)
+    const reports = cacheWarmupUsageReports(sessionId, provider)
+    const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
+    const previousReport = reports.length > 1 ? reports[reports.length - 2] : undefined
+    const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
+    const ttl = resolveSessionEffectiveTtl(provider, model ?? meterSnap?.model, activity.ttlMs ?? latestReport?.cacheTtlMs)
+    const lastActiveAt = activity.lastActiveAt ?? latestReport?.at ?? meterSnap?.at
+    const latestPromptTokens = latestReport !== undefined
+      ? latestReport.inputTokens + latestReport.cacheReadTokens
+      : undefined
+    return evaluateSessionCacheLiveness({
+      ttl,
+      lastActiveAt,
+      now: Date.now(),
+      latestHitRatio: latestReport !== undefined ? cacheWarmupHitRatio(latestReport) : undefined,
+      previousHitRatio: previousReport !== undefined ? cacheWarmupHitRatio(previousReport) : undefined,
+      latestPromptTokens,
+    })
+  }
+
   // 压缩默认用会话自身模型；预设不属于本插件，改在 llm/stream 处重路由即可覆盖所有预设，
-  // 未配置目标时保持惰性。
+  // 未配置目标时保持惰性。原会话缓存仍热时可跳过异构冷写，节省重算成本。
   ctx.effect(() => {
     const llm = ctx.llm as unknown as {
       stream(options: CompactionStreamOptions): AsyncIterable<CompactionChunk>
@@ -840,6 +991,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         // 仅限提供该卡片的线路；其它线路仍用自己的模型压缩，互不影响。
         scopeProvider: KIMI_CODE_PROVIDER_ID,
         readTarget: () => preferences.status().compactionRoute ?? null,
+        skipWhenOriginCacheWarm: () => resolveCompactionRouteSkipWarmCache(pluginConfig),
+        isOriginCacheWarm: (options) => {
+          if (typeof options.provider !== 'string' || typeof options.sessionId !== 'string') return false
+          const state = sessionLiveness(options.sessionId, options.provider, options.model).state
+          return state === 'warm' || state === 'expiring'
+        },
       },
     )
     if (handle === undefined) {
@@ -851,11 +1008,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   // 压缩指令是 harness 私有常量，预设无法修改；在 llm/stream 处拼接是唯一接缝。
   // 只改最后一条消息，前面字节不变，缓存前缀仍匹配。
+  let compactAfterTurnController: CompactAfterTurnController | undefined
   ctx.effect(() => {
     const handle = installCompactionPrompt({
       on: (event, listener, options) => (ctx as unknown as CompactionPromptContext).on?.(event, listener, options),
       get: (name) => ctx.get(name),
       logger: ctx.logger,
+    }, {
+      readHandoffNotes: (sessionId) => (
+        typeof sessionId === 'string' && sessionId !== ''
+          ? compactAfterTurnController?.handoffNotes(sessionId)
+          : undefined
+      ),
     })
     return () => handle?.dispose()
   }, 'dsh-chatgpt-subscription: compaction prompt')
@@ -882,6 +1046,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
    */
   const deepSeekV41FlashEnabled = (): boolean => resolveDeepSeekV41FlashOptimizationEnabled(pluginConfig)
   const openModelsEnabled = (): boolean => resolveOpenModelsOptimizationEnabled(pluginConfig)
+  const cognitiveScaffoldingAllowed = (): boolean => resolveScaffoldingMode(pluginConfig) !== 'minimal'
   const matchProtectedModelScope = (scope: unknown, modelSelection?: unknown): boolean =>
     (deepSeekV41FlashEnabled() && isDeepSeekV41FlashScope(scope, modelSelection))
     || (openModelsEnabled() && isOpenModelPrefixCacheProtected(scope, modelSelection))
@@ -910,6 +1075,72 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const guard = installSettledJobGuard(ctx)
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: settled job guard')
+
+  ctx.effect(
+    () => installPollingLoopGuard(ctx, {
+      enabled: () => resolvePollingLoopGuardEnabled(pluginConfig),
+    }),
+    'dsh-chatgpt-subscription: polling loop guard',
+  )
+
+  // Non-blocking 60s cache of resolved model contextWindow & defaultMaxTokens so
+  // dual-watermark math matches DSH compaction-basic's real output-reservation ceiling.
+  const MODEL_LIMITS_TTL_MS = 60_000
+  const MODEL_LIMITS_MAX_ENTRIES = 128
+  const modelLimitsCache = new Map<string, { at: number; contextWindow?: number; reservedOutputTokens?: number }>()
+  const modelLimitsInflight = new Set<string>()
+  const readCachedModelLimits = (
+    provider: string | undefined,
+    model: string | undefined,
+  ): { contextWindow?: number; reservedOutputTokens?: number } | undefined => {
+    if (provider === undefined || provider === '' || model === undefined || model === '') return undefined
+    const key = `${provider}\0${model}`
+    const now = Date.now()
+    const cached = modelLimitsCache.get(key)
+    if (cached !== undefined && now - cached.at < MODEL_LIMITS_TTL_MS) {
+      return cached
+    }
+    if (!modelLimitsInflight.has(key) && typeof ctx.llm?.resolveModelInfo === 'function') {
+      modelLimitsInflight.add(key)
+      void Promise.resolve(ctx.llm.resolveModelInfo(provider, model))
+        .then((info) => {
+          const contextWindow = typeof info?.context?.contextWindow === 'number' && Number.isFinite(info.context.contextWindow) && info.context.contextWindow > 0
+            ? info.context.contextWindow
+            : undefined
+          const reservedOutputTokens = typeof info?.defaultMaxTokens === 'number' && Number.isFinite(info.defaultMaxTokens) && info.defaultMaxTokens > 0
+            ? info.defaultMaxTokens
+            : undefined
+          modelLimitsCache.set(key, {
+            at: Date.now(),
+            ...(contextWindow === undefined ? {} : { contextWindow }),
+            ...(reservedOutputTokens === undefined ? {} : { reservedOutputTokens }),
+          })
+          if (modelLimitsCache.size > MODEL_LIMITS_MAX_ENTRIES) {
+            const oldest = modelLimitsCache.keys().next().value
+            if (typeof oldest === 'string') modelLimitsCache.delete(oldest)
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => { modelLimitsInflight.delete(key) })
+    }
+    return cached
+  }
+
+  let runtimeMeterCollector: RuntimeMeterCollector | undefined
+  ctx.effect(() => {
+    const handle = installRuntimeMeter(ctx, {
+      mode: () => resolveRuntimeMeterMode(pluginConfig),
+      resolveContextWindow: (agent, provider, model) =>
+        defaultResolveContextWindow(agent) ?? readCachedModelLimits(provider, model)?.contextWindow,
+      resolveReservedOutputTokens: (agent, provider, model) =>
+        defaultResolveReservedOutputTokens(agent) ?? readCachedModelLimits(provider, model)?.reservedOutputTokens,
+    })
+    runtimeMeterCollector = handle.collector
+    return () => {
+      if (runtimeMeterCollector === handle.collector) runtimeMeterCollector = undefined
+      handle.dispose()
+    }
+  }, 'dsh-chatgpt-subscription: runtime meter')
 
   // Agent Teams 策略段开关翻转会改写 system prompt；守卫摘段并改为尾部投递一次，
   // 使 system 段恒定，与计划模式守卫共用接缝且互不重叠。
@@ -942,7 +1173,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 内置坍塌守卫，避免叠两层监听器。
   ctx.effect(() => {
     const handle = installDeepSeekV41FlashOptimizations(ctx, {
-      enabled: deepSeekV41FlashEnabled,
+      enabled: () => deepSeekV41FlashEnabled() && cognitiveScaffoldingAllowed(),
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: { goalSummary, sessionStore: stateAnchorStore },
@@ -980,7 +1211,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 不默认接入后台 goalSummary，避免在本地 Ollama、限流免费或按次计费线路产生额外请求。
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {
-      enabled: openModelsEnabled,
+      enabled: () => openModelsEnabled() && cognitiveScaffoldingAllowed(),
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
@@ -1185,19 +1416,38 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }, 'dsh-chatgpt-subscription: no-answer resume')
   }
 
+  let sharedRefStore: ResultReferenceStore | undefined
+  const getSharedRefStore = (): ResultReferenceStore | undefined => {
+    if (sharedRefStore !== undefined) return sharedRefStore
+    try {
+      const construct = FileResultReferenceStore as unknown as new () => ResultReferenceStore
+      sharedRefStore = new construct()
+    } catch {
+      return undefined
+    }
+    return sharedRefStore
+  }
+
   // 将 Kimi 超大 run_code 结果换成 ref:// 预览，原文由 cache_warmup_result 补读。
   // 没有安装期开关：volatile 值在 apply 时不是最终值，每次投影由 projectDecision
   // 重读，关闭是逐次判断。
   ctx.effect(() => installCacheWarmup(ctx as unknown as CacheWarmupContext, {
     // 函数而非快照：设置卡保存后就地生效，不重挂插件行。
     settings: () => resolveCacheWarmupSettings(pluginConfig),
-    cacheTtlMs: provider => promptCachePolicyOf(
-      provider,
-      promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)],
-    ).ttlMs,
+    store: getSharedRefStore,
+    cacheTtlMs: providerCacheTtlMs,
     admitRoute: route =>
-      (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
+      resolveCacheWarmupAllProviders(pluginConfig)
+      || (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
       || (openModelsEnabled() && isOpenModelCacheWarmupProtected(route.model, route.provider)),
+    onCheckpoint: ({ sessionId, arm, handoffNotes }) => {
+      if (compactAfterTurnController === undefined) return undefined
+      const next = compactAfterTurnController.setArmed(sessionId, arm, handoffNotes)
+      return {
+        armed: next.phase === 'armed',
+        ...(next.handoffNotes === undefined ? {} : { handoffNotes: next.handoffNotes }),
+      }
+    },
     durableHint: (sessionId, provider) => {
       if (provider !== undefined && provider !== KIMI_CODE_PROVIDER_ID) return undefined
       const record = sessionCacheState.read(sessionId)
@@ -1211,6 +1461,35 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     },
   }), 'dsh-chatgpt-subscription: cache warmup')
 
+  // 缓存失效窗口的批量延迟无损瘦身：默认关闭，仅在缓存过期或切路由重建前缀时批量把
+  // 陈旧超大工具结果落盘为 ref:// 句柄，并严格排除 Claude 等思考签名约束线路。
+  ctx.effect(() => installDeferredBatchPruner(ctx as unknown as DeferredBatchPrunerContext, {
+    enabled: () => resolveDeferredBatchPruning(pluginConfig),
+    getSession: (sessionId) => {
+      const sessions = ctx.get('sessions') as { get?: (id: string) => unknown } | undefined
+      try {
+        return sessions?.get?.(sessionId) as PrunerSessionLike | undefined
+      } catch {
+        return undefined
+      }
+    },
+    getPruner: () => {
+      try {
+        const svc = ctx.get(PRUNER_SERVICE_NAME) as Partial<ToolResultPruner> | undefined
+        return typeof svc?.pruneSessionLossless === 'function'
+          ? svc as Pick<ToolResultPruner, 'pruneSessionLossless'>
+          : undefined
+      } catch {
+        return undefined
+      }
+    },
+    getRefStore: getSharedRefStore,
+    cacheTtlMs: providerCacheTtlMs,
+    resolveEffectiveTtl: (provider, model) => resolveSessionEffectiveTtl(provider, model),
+    lastActiveAt: (sessionId, provider) =>
+      sessionActivity(provider, sessionId).lastActiveAt ?? runtimeMeterCollector?.latestSnapshot(sessionId)?.at,
+  }), 'dsh-chatgpt-subscription: deferred batch pruner')
+
   // Parent waiting is separate from provider cache lifetime: watch turn/delegation
   // events, never deadline a child, and warm every 20 minutes while children run.
   let claudeAdapter: ClaudeAdapter | undefined
@@ -1219,19 +1498,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 先声明后接线。
   let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
   let requestTaskComplete: ((sessionId: string) => void) | undefined
-
-  /** 主对话上次请求的规模与缓存档，取自该线路活动记录。 */
-  const sessionActivity = (provider: string, sessionId: string | undefined): { totalTokens?: number; ttlMs?: number } => {
-    if (sessionId === undefined || sessionId === '') return {}
-    if (provider === KIMI_CODE_PROVIDER_ID) {
-      const record = sessionCacheState.read(sessionId)
-      return record === undefined ? {} : { totalTokens: record.totalTokens }
-    }
-    const activity = promptCacheActivityStore(provider).read(sessionId)
-    return activity === undefined
-      ? {}
-      : { totalTokens: activity.totalTokens, ...(activity.ttlMs === undefined ? {} : { ttlMs: activity.ttlMs }) }
-  }
 
   /** 该线路自动续热使用的缓存档；无续热时 undefined。 */
   const keepaliveTierMs = (provider: string): number | undefined => {
@@ -1268,6 +1534,52 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const dispose = installKimiCacheWait(ctx as unknown as KimiCacheWaitContext, {
       warmup: () => resolveCacheWaitWarmupEnabled(pluginConfig, process.env),
       overrides: promptCacheOverrides,
+      activity: (sessionId, provider = KIMI_CODE_PROVIDER_ID) => {
+        const direct = sessionActivity(provider, sessionId)
+        if (direct.lastActiveAt !== undefined) {
+          return {
+            lastActiveAt: direct.lastActiveAt,
+            ...(direct.totalTokens === undefined ? {} : { totalTokens: direct.totalTokens }),
+            ...(direct.ttlMs === undefined ? {} : { ttlMs: direct.ttlMs }),
+          }
+        }
+        const reports = cacheWarmupUsageReports(sessionId, provider)
+        const latest = reports.length > 0 ? reports[reports.length - 1] : undefined
+        if (latest !== undefined) {
+          return {
+            lastActiveAt: latest.at,
+            totalTokens: latest.totalTokens,
+            ...(latest.cacheTtlMs === undefined ? {} : { ttlMs: latest.cacheTtlMs }),
+          }
+        }
+        const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
+        if (meterSnap === undefined) return undefined
+        return {
+          lastActiveAt: meterSnap.at,
+          ...(meterSnap.contextTokens === undefined ? {} : { totalTokens: meterSnap.contextTokens }),
+        }
+      },
+      resolveFallbackWaitPolicy: (session, provider, model) => {
+        const recordedTtlMs = sessionActivity(provider, session.id).ttlMs
+          ?? (() => {
+            const reports = cacheWarmupUsageReports(session.id, provider)
+            return reports.length > 0 ? reports[reports.length - 1]?.cacheTtlMs : undefined
+          })()
+        const effective = resolveSessionEffectiveTtl(provider, model, recordedTtlMs)
+        if (effective.infinite === true || effective.ttlMs === undefined || effective.ttlMs <= 5 * 60_000) {
+          return undefined
+        }
+        // MiniMax 30m routes warm at 20m; other long-TTL routes (OpenAI 30m/1h, Gemini 1h, Kimi 25m, etc.)
+        // use the standard `ttlMs - 5m` margin.
+        const isMiniMax30m = effective.ttlMs === 30 * 60_000 && (
+          provider === 'minimax' || (typeof model === 'string' && model.toLowerCase().includes('minimax'))
+        )
+        return {
+          ttlMs: effective.ttlMs,
+          ...(isMiniMax30m ? { warmupMs: 20 * 60_000 } : {}),
+          waitJobs: true,
+        }
+      },
       keepalive: async (sessionId, provider) => {
         if (provider !== 'claude' && provider !== 'claude-subscription') return false
         return await claudeAdapter?.tryCacheTouch(sessionId) ?? false
@@ -1312,9 +1624,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         const delegated = isDelegatedCaller(agent, ctx)
           || (typeof sessionId === 'string' && isDelegatedSession(sessionId, ctx))
         const threshold = resolveCompactThreshold(pluginConfig)
-        const contextTokens = typeof sessionId === 'string' && provider !== undefined
-          ? sessionActivity(provider, sessionId).totalTokens
-          : undefined
+        const activity = typeof sessionId === 'string' && provider !== undefined
+          ? sessionActivity(provider, sessionId)
+          : {}
+        const contextTokens = activity.totalTokens
         if (delegated) {
           // 子代理沿用各自线路开关；未到阈值仍不压缩。
           if (provider === CLAUDE_PROVIDER_ID || provider === 'claude' || provider === 'claude-subscription') {
@@ -1326,8 +1639,46 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
           return false
         }
-        // 主对话只在一次性“本轮结束后压缩”时触发；线路开关只决定是否等待委托批次结束。
+        // 主对话不再在回合刚结束时强行压缩，交给下方闲置临期看门狗（idleExpiryPolicy）。
         return false
+      },
+      idleExpiryPolicy: (agent) => {
+        const sessionId = agent.session?.id
+        const provider = resolveCompactAgentProvider(agent)
+        if (provider === undefined || typeof sessionId !== 'string' || sessionId === '') {
+          return { kind: 'none' }
+        }
+        const delegated = isDelegatedCaller(agent, ctx) || isDelegatedSession(sessionId, ctx)
+        if (delegated) return { kind: 'none' }
+        const activity = sessionActivity(provider, sessionId)
+        const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
+        const rawAgentModel = (() => {
+          try {
+            const fromCurrent = (agent.model?.current?.() as { model?: unknown; id?: unknown } | undefined)
+            if (typeof fromCurrent?.model === 'string' && fromCurrent.model !== '') return fromCurrent.model
+            if (typeof fromCurrent?.id === 'string' && fromCurrent.id !== '') return fromCurrent.id
+            const fromHeader = (agent.session?.requestHeader?.()?.config as { model?: unknown } | undefined)?.model
+            if (typeof fromHeader === 'string' && fromHeader !== '') return fromHeader
+          } catch { /* ignore unreadable host seam */ }
+          return undefined
+        })()
+        const model = meterSnap?.model ?? rawAgentModel
+        const modelLimits = readCachedModelLimits(provider, model)
+        const liveness = sessionLiveness(sessionId, provider, model)
+        const contextTokens = activity.totalTokens ?? meterSnap?.contextTokens
+        return planIdleExpiryCompaction({
+          enabled: resolveCompactBeforeCacheExpiry(pluginConfig),
+          pendingWork: cacheWaitPendingWork?.(sessionId) ?? false,
+          contextTokens,
+          contextWindow: meterSnap?.contextWindow ?? defaultResolveContextWindow(agent) ?? modelLimits?.contextWindow,
+          reservedOutputTokens: meterSnap?.reservedOutputTokens ?? defaultResolveReservedOutputTokens(agent) ?? modelLimits?.reservedOutputTokens,
+          capabilityTier: resolveModelCapabilityTier(model, provider),
+          softRatio: resolveCompactSoftRatio(pluginConfig),
+          fixedThreshold: resolveCompactThreshold(pluginConfig),
+          cacheTtlMs: liveness.effectiveTtlMs,
+          cacheRemainingMs: liveness.remainingMs,
+          cacheAlive: liveness.state === 'warm' || liveness.state === 'expiring',
+        })
       },
       taskPolicy: async (agent): Promise<ArmedTaskFacts | undefined> => {
         const sessionId = agent.session?.id
@@ -1346,16 +1697,34 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           return { enabled: false, pendingWork: false, eligible: true }
         }
         const threshold = resolveCompactThreshold(pluginConfig)
-        const contextTokens = typeof sessionId === 'string'
-          ? sessionActivity(provider, sessionId).totalTokens
-          : undefined
+        const activity = typeof sessionId === 'string'
+          ? sessionActivity(provider, sessionId)
+          : {}
+        const contextTokens = activity.totalTokens
+        const meterSnap = typeof sessionId === 'string' ? runtimeMeterCollector?.latestSnapshot(sessionId) : undefined
+        const modelLimits = readCachedModelLimits(provider, meterSnap?.model)
+        const softRatio = resolveCompactSoftRatio(pluginConfig)
+        const effectiveWindow = meterSnap?.contextWindow ?? modelLimits?.contextWindow
+        let eligible = !belowThreshold(threshold, contextTokens)
+        if (eligible && threshold === 0 && softRatio > 0 && effectiveWindow !== undefined && contextTokens !== undefined) {
+          const watermark = evaluateCompactionWatermarks({
+            contextTokens,
+            contextWindow: effectiveWindow,
+            reservedOutputTokens: meterSnap?.reservedOutputTokens ?? modelLimits?.reservedOutputTokens,
+            capabilityTier: resolveModelCapabilityTier(meterSnap?.model, provider),
+            softRatio,
+            compactBeforeCacheExpiry: resolveCompactBeforeCacheExpiry(pluginConfig),
+          })
+          eligible = watermark.shouldCompactAtMilestone
+        }
         return {
           enabled: true,
           pendingWork: typeof sessionId === 'string' && (cacheWaitPendingWork?.(sessionId) ?? false),
-          eligible: !belowThreshold(threshold, contextTokens),
+          eligible,
         }
       },
       onController: (controller) => {
+        compactAfterTurnController = controller
         requestTaskComplete = (sessionId) => controller.requestTaskComplete(sessionId)
       },
     })
@@ -1363,14 +1732,52 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ctx.logger.warn('[dsh-chatgpt-subscription] compact-after-turn skipped: this harness exposes no event bus')
       return () => undefined
     }
-    return dispose
+    return () => {
+      compactAfterTurnController = undefined
+      dispose()
+    }
   }, 'dsh-chatgpt-subscription: compact after turn')
+
+  ctx.effect(() => {
+    const listSessions = () => {
+      const sessions = ctx.get('sessions') as { list?: () => readonly unknown[] } | undefined
+      try {
+        const listed = sessions?.list?.()
+        return Array.isArray(listed) ? listed as never[] : []
+      } catch {
+        return []
+      }
+    }
+    const getSession = (sessionId: string) => {
+      const sessions = ctx.get('sessions') as { get?: (id: string) => unknown } | undefined
+      try {
+        return sessions?.get?.(sessionId) as never
+      } catch {
+        return undefined
+      }
+    }
+    return ctx.webServer.register(makeContextBreakdownRoute({
+      listSessions,
+      getSession,
+      meterCollector: () => runtimeMeterCollector,
+      compactController: () => compactAfterTurnController,
+      resolveModelLimits: (provider, model) => readCachedModelLimits(provider, model),
+      softRatio: () => resolveCompactSoftRatio(pluginConfig),
+      compactBeforeCacheExpiry: () => resolveCompactBeforeCacheExpiry(pluginConfig),
+      cacheTtlMs: providerCacheTtlMs,
+    }))
+  }, 'dsh-chatgpt-subscription: context breakdown route')
 
   ctx.effect(() => installTurnSettlement(ctx, {
     enabled: () => pluginConfig.completionObservation?.get() !== false,
     completionCheck: () => pluginConfig.completionCheck?.get() === true,
     questionCheck: () => pluginConfig.completionQuestionCheck?.get() === true,
     markersEnabled: () => pluginConfig.completionBlockerMarkers?.get() === true,
+    allowSteering: (session) => resolveScaffoldingDecision({
+      mode: resolveScaffoldingMode(pluginConfig),
+      meterMode: resolveRuntimeMeterMode(pluginConfig),
+      scope: { session },
+    }).allowTurnSettlementSteering,
     pendingWork: sessionId => cacheWaitPendingWork?.(sessionId) ?? false,
     logger: ctx.logger,
   }), 'dsh-chatgpt-subscription: turn settlement')

@@ -40,11 +40,19 @@ export interface CacheWarmupWarmupExitLog {
   readonly hitRatio?: number
 }
 
+export interface CacheWarmupCheckpointLog {
+  readonly event: 'checkpoint'
+  readonly session: string
+  readonly armed: boolean
+  readonly notesChars: number
+}
+
 export type CacheWarmupLogEvent =
   | CacheWarmupProjectionLog
   | CacheWarmupPageLog
   | CacheWarmupReleaseLog
   | CacheWarmupWarmupExitLog
+  | CacheWarmupCheckpointLog
 
 export const CACHE_WARMUP_LOG_PREFIX = '[cache-warmup]'
 

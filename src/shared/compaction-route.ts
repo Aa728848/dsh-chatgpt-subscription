@@ -28,8 +28,8 @@ export interface CompactionTargetFacts {
   readonly modalities?: readonly string[] | undefined
 }
 
-/** 一旦载荷携带便无法在 wire 上降级表示的拒绝原因。 */
-export type CompactionSkipReason = 'target-accepts-no-video'
+/** 跳过改派压缩到异构目标模型的原因。 */
+export type CompactionSkipReason = 'target-accepts-no-video' | 'origin-cache-warm'
 
 /**
  * 未披露的模态列表表示未知而非不支持；据此拒绝会让仅未声明能力的线路全部

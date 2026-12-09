@@ -43,7 +43,7 @@ const WAIT_PROVIDER_CANDIDATES = ['kimi-code', 'claude-subscription', 'claude-ap
 
 export interface CacheWaitSession {
   readonly id: string
-  requestHeader?(): { readonly config?: { readonly provider?: unknown } | undefined } | undefined
+  requestHeader?(): { readonly config?: { readonly provider?: unknown; readonly model?: unknown } | undefined } | undefined
   /** Durable Session header; a child carries its parent's id here (newer hosts only). */
   readonly header?: { readonly parentSession?: unknown; readonly origin?: unknown } | undefined
 }
@@ -98,6 +98,12 @@ export interface CacheWaitLogger {
   warn(message: string): void
 }
 
+export interface CacheWaitFallbackPolicy {
+  readonly ttlMs: number
+  readonly warmupMs?: number
+  readonly waitJobs?: boolean
+}
+
 export interface CacheWaitOptions {
   /** Whether wait-time cache warmup is enabled (boolean or live getter). Enabled by default. */
   readonly warmup?: boolean | (() => boolean)
@@ -116,6 +122,16 @@ export interface CacheWaitOptions {
   readonly authoritativeWork?: CacheWaitWorkReader
   /** Provider-specific cache touch. True consumes the event; false falls back to steer. */
   readonly keepalive?: (sessionId: string, provider: string) => Promise<boolean>
+  /**
+   * Optional dynamic wait-policy fallback for lines without a built-in `waitWarmup: true`
+   * entry (e.g. OpenAI GPT-5.6+/6 30m, Gemini 1h, built-in DSH lines, multi-provider gateways).
+   * Ignored when an explicit deployment override disables `waitWarmup` or sets `mode: 'none'`.
+   */
+  readonly resolveFallbackWaitPolicy?: (
+    session: CacheWaitSession,
+    provider: string,
+    model?: string,
+  ) => CacheWaitFallbackPolicy | undefined
   readonly now?: () => number
   readonly timer?: CacheWaitTimer
   readonly agents?: CacheWaitAgents
@@ -318,6 +334,7 @@ export class KimiCacheWaitController {
   /** Child-to-parent links that survive the child settling; see {@link reattachChild}. */
   private readonly knownParentByChild = new Map<string, string>()
   private readonly providerBySession = new Map<string, string>()
+  private readonly modelBySession = new Map<string, string>()
   private readonly now: () => number
   private readonly timer: CacheWaitTimer
   private readonly agents?: CacheWaitAgents
@@ -355,8 +372,11 @@ export class KimiCacheWaitController {
       if (type === undefined) return
       const data = record(event.data)
       if (type === 'request/header') {
-        const provider = text(record(record(data?.header)?.config)?.provider)
-        if (provider !== undefined) this.providerBySession.set(session.id, provider)
+        const cfg = record(record(data?.header)?.config)
+        const provider = text(cfg?.provider)
+        const model = text(cfg?.model)
+        if (provider !== undefined) this.rememberSessionField(this.providerBySession, session.id, provider)
+        if (model !== undefined) this.rememberSessionField(this.modelBySession, session.id, model)
         return
       }
       if (type === 'subagent/catalog') {
@@ -430,6 +450,7 @@ export class KimiCacheWaitController {
     this.dropState(id)
     this.removeChild(id)
     this.providerBySession.delete(id)
+    this.modelBySession.delete(id)
   }
 
   /** Whether any tracked child or background job still runs for this session. */
@@ -473,6 +494,7 @@ export class KimiCacheWaitController {
     this.parentByChild.clear()
     this.knownParentByChild.clear()
     this.providerBySession.clear()
+    this.modelBySession.clear()
   }
 
   private stateFor(sessionId: string): WaitState {
@@ -501,6 +523,15 @@ export class KimiCacheWaitController {
       if (oldest.done !== true) this.dropState(oldest.value)
     }
     return state
+  }
+
+  private rememberSessionField(map: Map<string, string>, sessionId: string, value: string): void {
+    map.delete(sessionId)
+    map.set(sessionId, value)
+    if (map.size > MAX_TRACKED_SESSIONS) {
+      const oldest = map.keys().next()
+      if (oldest.done !== true) map.delete(oldest.value)
+    }
   }
 
   private rememberParent(childId: string, parentId: string): void {
@@ -652,13 +683,48 @@ export class KimiCacheWaitController {
     state.nextDecisionAt = undefined
   }
 
+  private modelForSession(session: CacheWaitSession): string | undefined {
+    try {
+      const current = text(session.requestHeader?.()?.config?.model)
+      if (current !== undefined) return current
+    } catch {
+      // Fall through to durable header event memory.
+    }
+    return this.modelBySession.get(session.id)
+  }
+
+  private effectiveWaitPolicy(
+    session: CacheWaitSession,
+    provider: string,
+  ): { readonly ttlMs: number; readonly warmupMs?: number; readonly waitJobs: boolean } | undefined {
+    const override = this.options.overrides?.[provider] ?? this.options.overrides?.[promptCachePolicyKey(provider)]
+    if (override?.waitWarmup === false || override?.mode === 'none') return undefined
+    const cachePolicy = promptCachePolicyOf(provider, override)
+    if (cachePolicy.waitWarmup && cachePolicy.ttlMs !== undefined) {
+      return {
+        ttlMs: cachePolicy.ttlMs,
+        ...(cachePolicy.warmupMs === undefined ? {} : { warmupMs: cachePolicy.warmupMs }),
+        waitJobs: cachePolicy.waitJobs === true,
+      }
+    }
+    const fallback = this.options.resolveFallbackWaitPolicy?.(session, provider, this.modelForSession(session))
+    if (fallback === undefined || !Number.isFinite(fallback.ttlMs) || fallback.ttlMs <= CACHE_WAIT_MARGIN_MS) {
+      return undefined
+    }
+    return {
+      ttlMs: Math.floor(fallback.ttlMs),
+      ...(fallback.warmupMs === undefined ? {} : { warmupMs: Math.floor(fallback.warmupMs) }),
+      waitJobs: fallback.waitJobs !== false,
+    }
+  }
+
   private hasPolicyVerifiedWork(session: CacheWaitSession, state: WaitState): boolean {
     const provider = this.providerForSession(session)
     if (provider === undefined) return false
-    const cachePolicy = promptCachePolicyOf(provider, this.options.overrides?.[provider] ?? this.options.overrides?.[promptCachePolicyKey(provider)])
-    if (!cachePolicy.waitWarmup || cachePolicy.ttlMs === undefined) return false
+    const waitPolicy = this.effectiveWaitPolicy(session, provider)
+    if (waitPolicy === undefined) return false
     const childCount = state.children.size - state.unverifiedChildren.size
-    const jobCount = cachePolicy.waitJobs === true ? state.jobs.size - state.unverifiedJobs.size : 0
+    const jobCount = waitPolicy.waitJobs ? state.jobs.size - state.unverifiedJobs.size : 0
     return childCount > 0 || jobCount > 0
   }
 
@@ -830,18 +896,16 @@ export class KimiCacheWaitController {
     const provider = this.providerForSession(session)
     if (provider === undefined) return
     state.provider = provider
-    // Deployment overrides are keyed by the line id its adapter reads (e.g. claude), while
-    // the session carries the route id (claude-subscription): honour both spellings.
-    const cachePolicy = promptCachePolicyOf(provider, this.options.overrides?.[provider] ?? this.options.overrides?.[promptCachePolicyKey(provider)])
-    if (!cachePolicy.waitWarmup || cachePolicy.ttlMs === undefined) return
+    const waitPolicy = this.effectiveWaitPolicy(session, provider)
+    if (waitPolicy === undefined) return
     // Background jobs count as delegated work only on a line that opted in.
     const childCount = state.children.size - state.unverifiedChildren.size
-    const jobCount = cachePolicy.waitJobs === true ? state.jobs.size - state.unverifiedJobs.size : 0
+    const jobCount = waitPolicy.waitJobs ? state.jobs.size - state.unverifiedJobs.size : 0
     if (childCount === 0 && jobCount === 0) return
     const activity = this.activity(session.id, provider)
     // Tier gating: a session whose last request wrote another cache lifetime is not on
     // this policy's tier. The timer was already cleared above, so nothing stays armed.
-    if (activity?.ttlMs !== undefined && activity.ttlMs !== cachePolicy.ttlMs) return
+    if (activity?.ttlMs !== undefined && activity.ttlMs !== waitPolicy.ttlMs) return
     if (activity === undefined && state.lastWarmupAt === undefined) return
     const effectiveLastActiveAt = Math.max(
       activity?.lastActiveAt ?? -Infinity,
@@ -850,12 +914,12 @@ export class KimiCacheWaitController {
     if (!Number.isFinite(effectiveLastActiveAt)) return
     state.lastActiveAt = effectiveLastActiveAt
     const now = this.now()
-    const computedDecisionMs = cachePolicy.warmupMs ?? cacheWaitDecisionMs(cachePolicy.ttlMs)
-    if (computedDecisionMs === undefined || computedDecisionMs > cachePolicy.ttlMs - CACHE_WAIT_MARGIN_MS) {
+    const computedDecisionMs = waitPolicy.warmupMs ?? cacheWaitDecisionMs(waitPolicy.ttlMs)
+    if (computedDecisionMs === undefined || computedDecisionMs > waitPolicy.ttlMs - CACHE_WAIT_MARGIN_MS) {
       // No room for the margin: schedule nothing at all, and say so once per provider.
       if (!SHORT_TTL_WARNED.has(provider)) {
         SHORT_TTL_WARNED.add(provider)
-        this.logger?.warn(`kimi-cache-wait: ${provider} enables waitWarmup with ttlMs ${cachePolicy.ttlMs}, which leaves no room for the ${CACHE_WAIT_MARGIN_MS} ms keepalive margin; no keepalive is scheduled`)
+        this.logger?.warn(`kimi-cache-wait: ${provider} enables waitWarmup with ttlMs ${waitPolicy.ttlMs}, which leaves no room for the ${CACHE_WAIT_MARGIN_MS} ms keepalive margin; no keepalive is scheduled`)
       }
       return
     }
@@ -869,7 +933,7 @@ export class KimiCacheWaitController {
       warmupEnabled: this.isWarmupEnabled(),
       warmupFailed: state.warmupFailed,
       decisionMs,
-      ttlMs: cachePolicy.ttlMs,
+      ttlMs: waitPolicy.ttlMs,
       minWarmupTokens: this.minWarmupTokens,
     })
     if (action.kind === 'none') return

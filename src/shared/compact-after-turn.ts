@@ -21,11 +21,14 @@ export interface CompactAfterTurnStateDto {
   readonly phase: CompactAfterTurnPhase
   readonly available: boolean
   readonly last: CompactAfterTurnOutcomeDto | null
+  /** Optional milestone checklist preserved verbatim into the next compaction directive. */
+  readonly handoffNotes?: string
 }
 
 export interface CompactAfterTurnUpdateDto {
   readonly sessionId: string
   readonly armed: boolean
+  readonly handoffNotes?: string
 }
 
 export type CompactAfterTurnErrorCode = 'busy' | 'unavailable' | 'bad-request' | 'forbidden'

@@ -46,19 +46,21 @@
 │   │   └── runtime/                 # 宿主运行时子系统与护栏
 │   │       ├── advisor/             # 只读顾问（consult_advisor）与历史投影
 │   │       ├── cache-warmup/        # 受控线路大结果 ref:// 投影与分页补读
-│   │       ├── codemode/            # Code Mode 工具发现、常驻 REPL 传输与恒定说明段
-│   │       ├── compact-after-turn/  # 回合后/全任务后自动压缩协调
+│   │       ├── codemode/            # Code Mode 工具发现、常驻 REPL 传输、报错自解释与恒定/精简说明段
+│   │       ├── compact-after-turn/  # 回合后/全任务后自动压缩协调与里程碑保留清单
 │   │       ├── compaction-route/    # 上下文压缩独立模型路由
 │   │       ├── deepseek-v41-flash/  # DeepSeek V4.1 Flash 专属稳定性与思考示范隔离模块
-│   │       ├── dispatch-ledger/     # 调度模式 Mandate v2 账本与血缘守卫
+│   │       ├── dispatch-ledger/     # 调度模式 Mandate v2 账本、血缘守卫与按需工作流指南
 │   │       ├── goal-summary/        # 目标摘要与完成条件契约
-│   │       ├── guards/              # 前缀缓存守卫、执行守卫、子代理授权守卫及 cache-guard-shared.ts
+│   │       ├── guards/              # 前缀缓存守卫、执行守卫、空轮询守卫、子代理授权守卫及 cache-guard-shared.ts
+│   │       ├── meter/               # 尾部客观资源仪表盘（Runtime Meter）与只读上下文构成分析接口
 │   │       ├── no-answer-resume/    # 空轮次自动续跑
 │   │       ├── open-models/         # 开源模型分代身份（identity.ts）与可选优化画像
-│   │       ├── presets/             # dispatch / explore / reverse 预设注册、同步与残留清理
+│   │       ├── presets/             # dispatch / explore / reverse / direct 预设注册、同步与残留清理
 │   │       ├── progress-updates/    # progress_update 宿主服务与存储
 │   │       ├── reasoning-collapse-guard/ # 双信号推理塌缩熔断器
 │   │       ├── reverse/             # reverse 预设的图/前沿事件存储、策略与模板
+│   │       ├── scaffolding-policy.ts # A/B 双层护栏分级策略（adaptive / full / minimal）
 │   │       ├── session-title-guard/ # 自动会话标题跳过守卫
 │   │       ├── supervisor/          # explore 预设的薄状态折叠与验收工具
 │   │       ├── turn-settlement/     # 收尾观测、验收证据与完成度检查
@@ -150,13 +152,14 @@
 
 本仓库不仅提供模型接入，还针对长程编码任务与前缀缓存计费模型（尤其是 Kimi Code、MiniMax Code、Claude）构建了完整的运行时护栏与三套随包 Agent Preset：
 
-1. **三套随包预设（`presets/`）**
-   - **调度模式（`dispatch` + `dispatch_ledger`）**：详见 [presets/dispatch/README.md](../presets/dispatch/README.md)。通过 `R0` 分诊（L0 直做 / L1 轻量 / L2 完整治理）、`R-G` 澄清访谈、`R9` 计划模式管线、`R1` 拓扑选择（`Lead-Core` / `Hybrid` / `Fan-out`）、`R2` 显式子代理模型路由与 `R6` 证据验收组织复杂工程任务。
-     - **呈现方式是 Code Mode**：预设自己注册的工具保持原生可调，预设清单以外的一切（MCP 服务端、profile 级插件工具、按 agent 注册的工具集）不进入模型上下文，只能在 `code_run` 程序里用 `code_tools_list` / `code_tools_search` / `code_tools_describe` 现查现调；模型直呼被遮蔽的名字会在派发前被拒绝并给出发现指引。遮蔽与拒绝发生在 per-scope `ToolExecutor`（`ctx.tools.setExecutor()`，0.2.2+）或可组合根工具注册表（0.2.3-alpha.3+）里，程序内子调用整批委托给内核原生 executor，因此策略、审批与 post-execute 管线一个不少。解析不到 `@deepseek-ai/dsh-tool-executor-native` 的代次自动退回 PTC 呈现。详见 `src/host/runtime/codemode/` 与 `src/entries/codemode.ts`。
+1. **四套随包预设（`presets/`）**
+   - **调度模式（`dispatch` + `dispatch_ledger`）**：详见 [presets/dispatch/README.md](../presets/dispatch/README.md)。通过 `R0` 分诊（L0 直做 / L1 轻量 / L2 完整治理）、`R-G` 澄清访谈、`R9` 计划模式管线、`R1` 拓扑选择（`Lead-Core` / `Hybrid` / `Fan-out`）、`R2` 显式子代理模型路由与 `R6` 证据验收组织复杂工程任务；`dispatch_ledger` 除 `self`/`ledger` 外另支持按需只读 `guide`（`interview` / `review` / `wayfinding`）。
+     - **呈现方式是 Code Mode**：预设自己注册的工具保持原生可调，预设清单以外的一切（MCP 服务端、profile 级插件工具、按 agent 注册的工具集）不进入模型上下文，只能在 `code_run` 程序里用 `code_tools_list` / `code_tools_search` / `code_tools_describe` 现查现调；模型直呼被遮蔽的名字会在派发前被拒绝并给出发现指引。遮蔽与拒绝发生在 per-scope `ToolExecutor`（`ctx.tools.setExecutor()`，0.2.2+）或可组合根工具注册表（0.2.3-alpha.3+）里，程序内子调用整批委托给内核原生 executor，因此策略、审批与 post-execute 管线一个不少。解析不到 `@deepseek-ai/dsh-tool-executor-native` 的代次自动退回 PTC 呈现。程序执行失败时通过 `codemode/error-hints.ts` 按需附带单行精准纠偏提示。详见 `src/host/runtime/codemode/` 与 `src/entries/codemode.ts`。
      - `dispatch_ledger` 在根工具注册面上静态注册，通过尾部工具返回按需提供 Mandate v2 协议与可复制头部骨架，配合 `ctx.tools.guard()` 防重、验血缘与防越权，**全程零工具声明面变动、零前缀缓存漂移**。
      - 与 Agent Teams 的关系：现行运行时只追加共享任务板 `team_task_*` 并复用 `list_agents` / `send_message` / `wait_agent`，与调度模式并行运行；旧代运行时（注册 `spawn_teammate` 并顶替协调工具）已在 harness 0.2.1-rc.2 整体移除，因此调度模式以该代为下限，persona 不再按代检测（原 `R0.5` 闸门已删除）。开关打开时分工固定：`dispatch_ledger` 仍是派发权威、R5 任务书仍是任务契约，任务板只公开跨代理依赖与写作用域（一条 brief 一条 task，由子代理 claim/complete，ready 不等于开工，不得用 `reassign` 绕开 R6）。
    - **探索模式（`explore` + `supervisor`）**：统一 Supervisor、Worker、Verifier 三种角色于同一预设，由宿主识别根会话身份、由任务书首行角色选择叶子行为；启用 Code Mode 且原生白名单保留 `supervisor`（隐藏 `dispatch_ledger` 与外部 MCP 工具）；薄状态工具 `supervisor` 仅由该预设挂载（`./supervisor`）。详见 [supervisor-preset.md](supervisor-preset.md) 与 [supervisor-runtime.md](supervisor-runtime.md)。
    - **逆向模式（`reverse` + `reverse_board`）**：面向逆向工程与 Jeopardy CTF 的图/前沿探索预设；启用 Code Mode 且原生白名单保留 `reverse_board`（隐藏 `dispatch_ledger` 与外部 MCP 工具）；`reverse_board` 仅由 `presets/reverse/agent.cordis.yml` 挂载（`./reverse-board`），核心入口 `src/index.ts` 不导入。详见 [presets/reverse/README.md](../presets/reverse/README.md) 与 [reverse-preset-plan.md](reverse-preset-plan.md)。
+   - **直通模式（`direct`）**：面向前沿旗舰模型的极简轻装预设（约 200 词纯机制 Persona + `compactSection: true` 精简 Code Mode 白名单，仅保留 `code_run`、`cache_warmup_result` 与 `structured_output`），完整保留前缀缓存守卫、客观尾部仪表盘与空轮询治理，并在自适应模式下屏蔽周期状态锚与进展催促等 B 类认知干预。详见 [presets/direct/README.md](../presets/direct/README.md)。
 
 2. **子代理模型授权守卫（`src/host/runtime/guards/subagent-model-authorization.ts` + 客户端增强卡片）**
    - 修补 DSH 默认允许省略 `provider`/`model` 静默继承主模型绕过白名单的缺口：记录了白名单的会话调用 `subagent` 时必须成对显式传入合法 `{ provider, model }`（连 PTC `run_code` 内通过 SDK 发起的调用一并拦截）；`subagent_fork` 只由「同源分叉」开关决定：关闭时一律拒绝，开启时仅主代理可调用并继承主模型路由，子代理不能再分叉；`list_subagent_models` 输出末尾写明当前 Agent 能否使用 `subagent_fork`；`spawn_teammate` 等其余继承类工具校验调用者当前实际路由是否在白名单内。
@@ -166,8 +169,9 @@
    - `plan-mode-cache-guard.ts`：摘除 `exit_plan_mode` 的动态 `when` 准入（及 0.2.3+ `tools.include(AgentToolRegistry)` 动态暴露）并将计划模式提示词改为进入时作为尾部用户消息一次性投递，避免进出计划模式重刷整个系统前缀与工具表。
    - `ptc-sdk-cache-guard.ts`：冻结前缀敏感线路在 PTC 模式下的 `tools:sdk` 声明段。
    - Code Mode 的说明段本身是**恒定文本**（`src/host/runtime/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单），所以挂载或卸载 MCP 服务端不会改写系统提示；请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。
-   - `tool-result-pruner-guard.ts` & `src/entries/tool-result-pruner.ts`：在受保护的前缀缓存计费线路上默认跳过历史工具结果中部修剪（改写历史工具结果会导致后续数十万 token 前缀缓存全部失效重建，得不偿失）。
-   - `src/host/runtime/compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，支持把上下文摘要改派给更轻量/便宜的模型，具备视频安全回退、图片占位替换与完整摘要缓冲保护。
+   - `tool-result-pruner-guard.ts` & `src/entries/tool-result-pruner.ts`：覆盖插件及 DSH 原生官方前缀缓存线路，默认跳过热态历史工具结果中部修剪；对未跳过线路及冷前缀批量延迟瘦身场景提供基于 `ref://` 句柄的无损降级（替代不可逆头尾硬切）。
+   - `src/host/runtime/compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，支持把上下文摘要改派给更轻量/便宜的模型，具备热缓存跳过保护（避免打碎原会话热缓存去冷写）、视频安全回退、图片占位替换与完整摘要缓冲保护。
+   - `src/host/common/model-capability-tier.ts` & `src/host/runtime/compaction-gate.ts` & `src/host/runtime/cache-warmup/deferred-batch-pruner.ts`：按精确型号分三档（`frontier` / `standard` / `lightweight`）驱动自适应脚手架与双水位软/硬压缩比例；配合缓存到期前窗口顺手压缩、冷窗口批量延迟无损瘦身（排除 Claude/Anthropic 思考签名线路）与 `cache_warmup_result(action: "checkpoint")` 模型协同检查点。
    - 与内置 Agent Teams 的交叉点：`tools:sdk` 冻结取**未过滤**定义（`when` 门控的工具也在内），故 `team_task_*` 在 Kimi/MiniMax 的 SDK 中常驻可见——可见不等于可调用，判断可调用性要看调用结果；开关切换本身会让 `team:policy` 段从空串变成文本、改写 system prompt 一次，属于计划模式那类重建，但这段文本由 harness 拥有。
    - `team-policy-cache-guard.ts`（默认开启，`teamPolicyCacheGuard`）：把上面那处重建也压平——装配时摘掉 `team:policy` 段并捕获它当时的正文，开关打开后在 `agent/pre-step` 以尾部用户消息投递一次，关闭时补一条撤销通知；投递的是官方当次原文，不落本包副本，harness 改措辞不会过期。
    - `timeline-cache-guard.ts`（默认开启，`timelineCacheGuard`）：实验性 Timeline 插件把 `language`/`uiLanguage` 拼进 `timeline:planning` 系统段、把 `taskPrompt` 挂在 `timeline_tasks` 的描述 getter 上，两者都是 volatile，而 Kimi/MiniMax 没有 `systemPromptUpdate: 'in-history'`，改一次就是整段重建。守卫按会话冻结首次装配到的正文，变更改为尾部用户消息投递一次，并在工具定义层冻结该工具描述（≥0.2.3-alpha.3 保持原 `ToolDefinition` 对象引用不变）；只对名单内线路生效，未安装 Timeline 时只记一条 warn。

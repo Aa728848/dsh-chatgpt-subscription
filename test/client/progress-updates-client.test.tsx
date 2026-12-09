@@ -310,6 +310,8 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
     expect(container.querySelector('[data-dsh-part="settings-row-enabled"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-scaffolding-group"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-context-inspector-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-cache-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-execution-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
@@ -319,10 +321,11 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-language"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
     for (const moved of [
-      'settings-row-cache-warmup', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
+      'settings-row-cache-warmup', 'settings-row-cache-warmup-all-providers', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
       'settings-row-compact-threshold', 'settings-row-cache-affinity',
       'settings-row-deepseek-v41-flash-optimization', 'settings-row-open-models-optimization',
-      'settings-row-open-models-state-anchor', 'settings-row-plan-mode-pipeline',
+      'settings-row-open-models-state-anchor', 'settings-row-scaffolding-mode',
+      'settings-row-runtime-meter', 'settings-row-polling-loop-guard', 'settings-row-plan-mode-pipeline',
       'settings-row-dispatch-execution-guard', 'settings-row-tool-runaway-guard',
       'settings-row-team-policy-cache-guard', 'settings-row-media-tools',
     ]) expect(container.querySelector(`[data-dsh-part="${moved}"]`)).toBeNull()
@@ -335,7 +338,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsLanguageName)
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(9)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(11)
   })
 
   it('三个分类入口分别打开对应二级页并可返回', async () => {
@@ -346,7 +349,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('cache')
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(8)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(13)
     expect(container.textContent).toContain(zh.settingsCacheGroupNote)
     expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-deepseek-v41-flash-optimization"]')).not.toBeNull()

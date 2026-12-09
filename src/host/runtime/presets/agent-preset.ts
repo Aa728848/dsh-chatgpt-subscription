@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
+import { DIRECT_PERSONA } from './direct-persona.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
 import { EXPLORE_PERSONA } from './supervisor-persona.ts'
 
@@ -423,6 +424,31 @@ const EXPLORE_ROW_IDS: readonly string[] = [
   'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
 ]
 
+export const DIRECT_PRESET_ID = 'direct'
+
+const DIRECT_ROW_IDS: readonly string[] = [
+  'persona',
+  'agent-instructions',
+  'tool-bash',
+  'tool-pwsh',
+  'tool-fs',
+  'tool-fs-search',
+  'tool-jobs',
+  'skill-filesystem',
+  'tool-skill',
+  'compaction',
+  'tool-ask-user',
+  'tool-web',
+  'code-mode',
+  'present',
+  'tool-document',
+]
+
+const DIRECT_NATIVE_TOOLS: readonly string[] = [
+  'cache_warmup_result',
+  'structured_output',
+]
+
 function derivePreset(
   id: string,
   name: string,
@@ -431,6 +457,7 @@ function derivePreset(
   rowIds: readonly string[],
   persona: string,
   nativeTools: readonly string[],
+  compactSection = false,
 ): PresetDefinition {
   return {
     id,
@@ -446,6 +473,7 @@ function derivePreset(
             ...row,
             config: {
               nativeToolsOnly: true,
+              ...(compactSection ? { compactSection: true } : {}),
               nativeTools: [...nativeTools],
             },
           }
@@ -543,6 +571,18 @@ export const REVERSE_PRESET: PresetDefinition = {
     },
   ],
 }
+/** Minimalist frontier-oriented preset: tiny static prefix + compact Code Mode whitelist. */
+export const DIRECT_PRESET: PresetDefinition = derivePreset(
+  DIRECT_PRESET_ID,
+  '直通模式',
+  '面向前沿旗舰模型的极简轻装模式：最小提示词与原生工具白名单，保留前缀缓存保护、客观资源仪表盘与基础安全边界，把规划与执行决定权交给模型。',
+  8,
+  DIRECT_ROW_IDS,
+  DIRECT_PERSONA,
+  DIRECT_NATIVE_TOOLS,
+  true,
+)
+
 /**
  * Reconcile the dispatch preset with the running harness: working-directory context,
  * Code Mode executor names and optional rows are all generation-dependent. Every
@@ -569,6 +609,14 @@ export function resolveExplorePreset(
   options?: ResolvePresetOptions,
 ): PresetDefinition {
   return resolvePreset(EXPLORE_PRESET, resolves, options)
+}
+
+/** Reconcile the direct preset with the running harness generation. */
+export function resolveDirectPreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(DIRECT_PRESET, resolves, options)
 }
 
 /**
@@ -708,6 +756,11 @@ export function installReversePreset(host: PresetHost, resolves: SpecifierResolv
 /** Declare the explore preset to the running harness. */
 export function installExplorePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(EXPLORE_PRESET, host, resolves)
+}
+
+/** Declare the direct preset to the running harness. */
+export function installDirectPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(DIRECT_PRESET, host, resolves)
 }
 
 /** Shared install path for every preset this plugin declares. */

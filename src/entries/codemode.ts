@@ -1004,6 +1004,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       programFormat: runtime?.programFormat,
       nativeToolsOnly: rules.options.nativeToolsOnly,
       nativeTools: rules.options.nativeTools.filter(nativeToolVisible),
+      compactSection: rules.options.compactSection,
     })
   }
 

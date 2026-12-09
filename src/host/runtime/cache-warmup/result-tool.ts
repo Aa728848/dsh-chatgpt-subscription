@@ -3,6 +3,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { COMPACT_HANDOFF_NOTES_MAX_CHARS } from '../../../shared/runtime-meter.ts'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { ResultReferenceStore } from './index.ts'
 import type { CacheWarmupRoute } from './install.ts'
@@ -10,11 +11,22 @@ import type { CacheWarmupLogEvent } from './logging.ts'
 
 export const CACHE_WARMUP_RESULT_TOOL = 'cache_warmup_result'
 
-export type CacheWarmupResultAction = 'page' | 'release'
+export type CacheWarmupResultAction = 'page' | 'release' | 'checkpoint'
 
 type PageRequest = Parameters<NonNullable<ResultReferenceStore['page']>>[0]
 
 type ReleaseRequest = Parameters<NonNullable<ResultReferenceStore['release']>>[0]
+
+export interface CacheWarmupCheckpointInput {
+  readonly sessionId: string
+  readonly arm: boolean
+  readonly handoffNotes?: string
+}
+
+export interface CacheWarmupCheckpointResult {
+  readonly armed: boolean
+  readonly handoffNotes?: string
+}
 
 export interface CacheWarmupResultValue {
   ok: boolean
@@ -30,6 +42,8 @@ export interface CacheWarmupResultValue {
   matched?: boolean
   matchOffset?: number
   released?: boolean
+  armed?: boolean
+  notesChars?: number
   text?: string
   error?: {
     code: string
@@ -43,6 +57,7 @@ export interface CacheWarmupResultToolDeps {
   readonly allowRoute?: (route: CacheWarmupRoute) => boolean
   readonly routeOf: (exec: unknown) => CacheWarmupRoute
   readonly store: () => ResultReferenceStore | undefined
+  readonly onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
   readonly log?: (event: CacheWarmupLogEvent) => unknown
 }
 
@@ -132,23 +147,23 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
   return withToolEnvironment(defineTool({
     name: CACHE_WARMUP_RESULT_TOOL,
     description: [
-      'Read back a result that was replaced by a preview, using the `ref://<session>/<sha256>` handle written in that preview.',
-      'Use `action: "page"` to read a slice: pass `offset` (or `query` to locate a literal substring in text results), and optionally `limit`, `maxBytes`, `fields` and `equals`.',
+      'Read back a result that was replaced by a preview, using the `ref://<session>/<sha256>` handle written in that preview, or record a milestone compaction checkpoint.',
+      'Use `action: "page"` to read a slice: pass `refId` and `offset` (or `query` to locate a literal substring in text results), and optionally `limit`, `maxBytes`, `fields` and `equals`.',
       'Keep slices small (a page defaults to 64 lines / 16 KB and is capped at 25 KB): every character a page returns is processed again on the next turn, so read only the slice you need.',
       'Every page reports `complete`, `nextOffset`, `omitted` and `totalChars`, so you can see whether more remains instead of assuming a slice is the whole thing.',
-      'Use `action: "release"` when the stored copy is no longer needed.',
+      'Use `action: "release"` with `refId` when the stored copy is no longer needed.',
+      'Use `action: "checkpoint"` at a clean task milestone (especially after `[METER]` shows high context usage) to pass structured `handoffNotes` and arm one-shot compaction at the end of this turn.',
     ].join(' '),
     parameters: {
       action: {
         type: 'string',
         required: true,
-        description: 'page reads a slice of the stored result; release drops the stored copy.',
-        enum: ['page', 'release'],
+        description: 'page reads a slice of a stored ref; release drops a stored ref; checkpoint saves milestone handoff notes and arms end-of-turn compaction.',
+        enum: ['page', 'release', 'checkpoint'],
       },
       refId: {
         type: 'string',
-        required: true,
-        description: 'The `ref://<session>/<sha256>` handle exactly as written in the preview.',
+        description: 'Required for page and release: the `ref://<session>/<sha256>` handle written in the preview.',
       },
       offset: {
         type: 'integer',
@@ -176,6 +191,14 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
         additionalProperties: true,
         description: 'Keep only structured rows whose named field equals the given string.',
       },
+      handoffNotes: {
+        type: 'string',
+        description: 'For action "checkpoint": concise structured milestone handoff notes (touched files, decisions, remaining tasks) to preserve during compaction.',
+      },
+      armCompaction: {
+        type: 'boolean',
+        description: 'For action "checkpoint": whether to arm one-shot compaction at the end of this turn (defaults to true).',
+      },
     },
     output: {
       schema: {
@@ -183,7 +206,7 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
         additionalProperties: false,
         properties: {
           ok: { type: 'boolean', description: 'Whether the call succeeded.' },
-          action: { type: 'string', enum: ['page', 'release'], description: 'The action that ran.' },
+          action: { type: 'string', enum: ['page', 'release', 'checkpoint'], description: 'The action that ran.' },
           refId: { type: 'string', description: 'The handle this call addressed.' },
           sessionId: { type: 'string', description: 'The session that owns the handle.' },
           complete: { type: 'boolean', description: 'Whether this page reached the end of the stored result.' },
@@ -195,6 +218,8 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
           matched: { type: 'boolean', description: 'Whether `query` matched in a text result.' },
           matchOffset: { type: 'number', description: 'UTF-8 byte offset of the first `query` match.' },
           released: { type: 'boolean', description: 'Whether a stored copy was actually released.' },
+          armed: { type: 'boolean', description: 'Whether end-of-turn compaction is armed after checkpoint.' },
+          notesChars: { type: 'number', description: 'Character length of preserved milestone handoff notes.' },
           text: { type: 'string', description: 'This page of the stored result.' },
           error: {
             type: 'object',
@@ -211,6 +236,18 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
           const code = value.error?.code ?? 'FAILED'
           const message = value.error?.message ?? 'the request was refused'
           return [{ type: 'text', text: 'cache_warmup_result ' + value.action + ' refused (' + code + '): ' + message }]
+        }
+        if (value.action === 'checkpoint') {
+          if (value.armed === true) {
+            const notesPart = typeof value.notesChars === 'number' && value.notesChars > 0
+              ? ' (' + value.notesChars + ' chars of handoff notes saved)'
+              : ''
+            return [{
+              type: 'text',
+              text: 'Milestone checkpoint armed for end-of-turn compaction' + notesPart + '.',
+            }]
+          }
+          return [{ type: 'text', text: 'Milestone checkpoint disarmed; no compaction scheduled for this turn.' }]
         }
         if (value.action === 'release') {
           return [{
@@ -240,8 +277,46 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
     },
     async execute(args, exec): Promise<CacheWarmupResultValue> {
       const route = deps.routeOf(exec)
-      const refId = args.refId
       const action: CacheWarmupResultAction = args.action
+      const refId = typeof args.refId === 'string' ? args.refId : ''
+
+      // Milestone checkpoint is session-scoped and does not depend on ref storage or provider warmup.
+      if (action === 'checkpoint') {
+        const sessionId = route.sessionId
+        if (sessionId === undefined) {
+          return failure(action, '', '', 'NO_SESSION', 'the current session could not be resolved, so the checkpoint cannot be stored')
+        }
+        if (deps.onCheckpoint === undefined) {
+          return failure(action, '', sessionId, 'CHECKPOINT_UNAVAILABLE', 'milestone checkpoint compaction is unavailable on this host')
+        }
+        const arm = args.armCompaction !== false
+        const rawNotes = typeof args.handoffNotes === 'string' ? args.handoffNotes.trim() : ''
+        const normalizedNotes = rawNotes.length > COMPACT_HANDOFF_NOTES_MAX_CHARS
+          ? rawNotes.slice(0, COMPACT_HANDOFF_NOTES_MAX_CHARS)
+          : rawNotes
+        let result: CacheWarmupCheckpointResult | undefined
+        try {
+          result = deps.onCheckpoint({
+            sessionId,
+            arm,
+            ...(normalizedNotes.length > 0 ? { handoffNotes: normalizedNotes } : {}),
+          })
+        } catch (error) {
+          return failure(action, '', sessionId, errorCodeOf(error, 'CHECKPOINT_FAILED'), 'recording the milestone checkpoint failed: ' + describe(error))
+        }
+        const armed = result?.armed ?? arm
+        const notesChars = result?.handoffNotes?.length ?? (armed ? normalizedNotes.length : 0)
+        // Log only scalar length, never the handoff text itself.
+        log({ event: 'checkpoint', session: sessionId, armed, notesChars })
+        return {
+          ok: true,
+          action,
+          refId: '',
+          sessionId,
+          armed,
+          notesChars,
+        }
+      }
 
       // 1. 路由校验只回答“这是不是一个受支持的宿主线路”。是否产生新预览
       //    由另一份设置决定；已有 ref 不因线路切换或投影开关而失去补读能力。
@@ -264,6 +339,9 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
       const sessionId = route.sessionId
       if (sessionId === undefined) {
         return failure(action, refId, '', 'NO_SESSION', 'the current session could not be resolved, so the handle cannot be checked')
+      }
+      if (refId === '') {
+        return failure(action, refId, sessionId, 'BAD_ARGUMENT', 'refId must be a non-empty ref:// handle')
       }
       const store = deps.store()
       if (store === undefined) {

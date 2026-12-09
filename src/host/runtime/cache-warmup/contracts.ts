@@ -183,8 +183,11 @@ export type CacheWarmupErrorCode =
   | 'FIELD_UNKNOWN'
 
 export class CacheWarmupStoreError extends Error {
-  constructor(message: string, readonly code: CacheWarmupErrorCode) {
+  readonly code: CacheWarmupErrorCode
+
+  constructor(message: string, code: CacheWarmupErrorCode) {
     super(message)
+    this.code = code
     this.name = 'CacheWarmupStoreError'
   }
 }
