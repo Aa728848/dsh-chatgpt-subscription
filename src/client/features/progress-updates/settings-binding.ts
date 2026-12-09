@@ -25,6 +25,7 @@ export interface ProgressUpdatesSettingsValues {
   /** The three literals are repeated here because the browser bundle must not import host types. */
   progressUpdatesLanguage?: 'auto' | 'zh' | 'en' | 'ru'
   cacheWarmup?: boolean
+  /** Missing key reads as on, matching the host default. */
   cacheWarmupAllProviders?: boolean
   cacheWarmupRetrieval?: boolean
   cacheWaitWarmup?: boolean

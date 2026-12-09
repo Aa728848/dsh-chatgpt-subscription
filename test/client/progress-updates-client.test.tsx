@@ -373,21 +373,22 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
   })
 
-  it('顾问配置通过二级页进入，返回后主列表恢复', async () => {
+  it('顾问配置通过二级页进入，全局开关在二级页内，返回后主列表恢复', async () => {
     const form = fakeForm({ progressUpdates: true })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')!.getAttribute('aria-checked')).toBe('false')
+    expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')).toBeNull()
 
     const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!
     expect(configure.getAttribute('aria-label')).toBe(`${zh.settingsAdvisorEnabledName} · ${zh.settingsAdvisorConfigure}`)
     await act(async () => { configure.click() })
 
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(5)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(6)
     expect(container.textContent).toContain(zh.settingsAdvisorDetailHint)
+    expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')!.getAttribute('aria-checked')).toBe('false')
     expect(container.querySelector('[data-dsh-part="settings-advisor-budget"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-advisor-output"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-advisor-context"]')).not.toBeNull()
@@ -400,6 +401,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-advisor-configure"]')).not.toBeNull()
   })
 
@@ -803,13 +805,13 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!.click()
+    })
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     await act(async () => { toggle.click() })
     expect(form.writes).toContainEqual(['advisorEnabled', true])
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!.click()
-    })
     const budget = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-advisor-budget"]')!
     expect(budget.value).toBe('1000000')
     const retries = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-advisor-retry"]')!

@@ -805,7 +805,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('尾部客观资源仪表盘：auto 仅在跨水位、大输出或缓存异常时附带一行，always 每步附带，off 关闭。'),
   pollingLoopGuard: z.boolean().default(true).volatile()
     .description('检测到同一后台任务或子代理连续多次空轮询时，在工具结果尾部提示改用更长单次超时或等待完成通知。'),
-  cacheWarmupAllProviders: z.boolean().default(false).volatile()
+  cacheWarmupAllProviders: z.boolean().default(true).volatile()
     .description('将入库前大结果预览投影扩展到全部供应线路，从源头避免大日志挤占上下文。'),
   cacheWarmup: z.boolean().default(true).volatile()
     .description(CACHE_WARMUP_SETTING_DESCRIPTION),

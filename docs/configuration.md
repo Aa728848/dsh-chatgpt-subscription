@@ -75,7 +75,7 @@
     pollingLoopGuard: true                # 高频空轮询尾部提醒（热生效）
     skipSessionTitle: true                # 跳过本插件线路的自动会话标题请求，改用首条消息（热生效）
     cacheWarmup: true                     # 受控线路的大结果 ref:// 预览（热生效）
-    cacheWarmupAllProviders: false        # 将大结果 ref:// 预览扩展至全部供应线路（热生效）
+    cacheWarmupAllProviders: true         # 将大结果 ref:// 预览扩展至全部供应线路（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
     cacheWaitWarmup: true                 # 等待子代理或后台任务期间的续热：Kimi、Claude、Qoder、MiniMax 默认启用（热生效）
     compactSoftRatio: 0.6                 # 软水位压缩比例：0.5 | 0.6 | 0.7 | 0.8 | 0（热生效）
@@ -117,23 +117,23 @@
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Grok Imagine 生图与视频共 16 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
-| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「进展更新 → 缓存与上下文」中切换） |
-| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「进展更新 → 缓存与上下文」中切换） |
-| `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「进展更新 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
-| `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 运行时脚手架分层模式（亦可在「进展更新 → 脚手架与运行度量」中切换）：底层前缀缓存、安全与溢出护栏始终保留；`adaptive` 按精确模型画像与预设自适应启用认知提醒，`full` 保留全部认知增强，`minimal` 剥离周期状态锚、模型说教段与进展催促，适合前沿旗舰模型 |
-| `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「进展更新 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中与耗时数据，`always` 每步附带，`off` 关闭 |
-| `pollingLoopGuard` | `boolean` | `true` | **热生效（volatile）** | 高频空轮询提醒（亦可在「进展更新 → 脚手架与运行度量」中切换）：同一后台任务或子代理在短窗口内连续多次无增量读取时，在工具结果尾部提示改用更大单次 `timeoutMs` 或等待完成通知 |
+| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「运行增强 → 缓存与上下文」中切换） |
+| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「运行增强 → 缓存与上下文」中切换） |
+| `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
+| `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 运行时脚手架分层模式（亦可在「运行增强 → 脚手架与运行度量」中切换）：底层前缀缓存、安全与溢出护栏始终保留；`adaptive` 按精确模型画像与预设自适应启用认知提醒，`full` 保留全部认知增强，`minimal` 剥离周期状态锚、模型说教段与进展催促，适合前沿旗舰模型 |
+| `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「运行增强 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中与耗时数据，`always` 每步附带，`off` 关闭 |
+| `pollingLoopGuard` | `boolean` | `true` | **热生效（volatile）** | 高频空轮询提醒（亦可在「运行增强 → 脚手架与运行度量」中切换）：同一后台任务或子代理在短窗口内连续多次无增量读取时，在工具结果尾部提示改用更大单次 `timeoutMs` 或等待完成通知 |
 | `skipSessionTitle` | `boolean` | `true` | **热生效（volatile）** | 跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
-| `cacheWarmupAllProviders` | `boolean` | `false` | **热生效（volatile）** | 将入库前大结果 `ref://` 预览投影扩展到全部供应线路（亦可在「进展更新 → 缓存与上下文」中切换），从源头控制长日志占用 |
+| `cacheWarmupAllProviders` | `boolean` | `true` | **热生效（volatile）** | 将入库前大结果 `ref://` 预览投影扩展到全部供应线路（亦可在「运行增强 → 缓存与上下文」中切换），从源头控制长日志占用 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
 | `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：覆盖所有有效缓存寿命大于 5 分钟的线路（Kimi、Qoder、MiniMax、Claude 1 小时档、OpenAI GPT-5.6/6 30 分钟档、Gemini 1 小时档、运行长 TTL 模型的聚合网关及长 `OLLAMA_KEEP_ALIVE` 的 Ollama）；5 分钟短档与动态磁盘缓存自动跳过 |
 | `compactAfterTasksThreshold` | `number` | `0` | **热生效（volatile）** | 会话完成时的压缩阈值（token）：上下文不足该值就跳过压缩，0 表示不限制；同时约束子代理完成后的自动压缩。主对话是否等待全部任务完成，由三条线路各自的「全部任务完成后压缩」开关决定；该开关只改变本轮开关的执行时机，不单独触发压缩 |
-| `compactSoftRatio` | `number`（`0` 或 `0.3..0.8`） | `0.6` | **热生效（volatile）** | 软水位压缩比例（亦可在「进展更新 → 缓存与上下文」中切换）：以 DSH 扣除最大输出预留与 65.5K headroom 后的真实可用压缩上限为分母，达到该比例后标记里程碑压缩时机，前沿旗舰放宽 5%、轻量模型提前 10%；设为 `0` 关闭比例水位 |
-| `compactBeforeCacheExpiry` | `boolean` | `true` | **热生效（volatile）** | 闲置临期看门狗：主会话已过软水位且无子任务时，回合结束先不打扰连续追问；当真正闲置至前缀缓存到期前 1–5 分钟时，由一次性轻量定时器趁热顺手压缩（期间有新消息或新回合立即取消；亦可在「进展更新 → 缓存与上下文」中切换） |
-| `deferredBatchPruning` | `boolean` | `false` | **热生效（volatile）** | 缓存失效批量延迟瘦身（亦可在「进展更新 → 缓存与上下文」中切换）：仅在前缀缓存过期或切换路由重建前缀时，保留最近 2 轮工具结果，将其余较早的大型工具结果无损落盘为 `ref://` 句柄；自动排除带思考签名约束的 Claude/Anthropic 线路 |
-| `compactionRouteSkipWarmCache` | `boolean` | `true` | **热生效（volatile）** | 原会话前缀缓存仍热时跳过异构模型压缩路由改派，由原模型以低价缓存读直接完成压缩；待缓存过期后再改派目标模型（亦可在「进展更新 → 缓存与上下文」中切换） |
+| `compactSoftRatio` | `number`（`0` 或 `0.3..0.8`） | `0.6` | **热生效（volatile）** | 软水位压缩比例（亦可在「运行增强 → 缓存与上下文」中切换）：以 DSH 扣除最大输出预留与 65.5K headroom 后的真实可用压缩上限为分母，达到该比例后标记里程碑压缩时机，前沿旗舰放宽 5%、轻量模型提前 10%；设为 `0` 关闭比例水位 |
+| `compactBeforeCacheExpiry` | `boolean` | `true` | **热生效（volatile）** | 闲置临期看门狗：主会话已过软水位且无子任务时，回合结束先不打扰连续追问；当真正闲置至前缀缓存到期前 1–5 分钟时，由一次性轻量定时器趁热顺手压缩（期间有新消息或新回合立即取消；亦可在「运行增强 → 缓存与上下文」中切换） |
+| `deferredBatchPruning` | `boolean` | `false` | **热生效（volatile）** | 缓存失效批量延迟瘦身（亦可在「运行增强 → 缓存与上下文」中切换）：仅在前缀缓存过期或切换路由重建前缀时，保留最近 2 轮工具结果，将其余较早的大型工具结果无损落盘为 `ref://` 句柄；自动排除带思考签名约束的 Claude/Anthropic 线路 |
+| `compactionRouteSkipWarmCache` | `boolean` | `true` | **热生效（volatile）** | 原会话前缀缓存仍热时跳过异构模型压缩路由改派，由原模型以低价缓存读直接完成压缩；待缓存过期后再改派目标模型（亦可在「运行增强 → 缓存与上下文」中切换） |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、续热时间点（`warmupMs`）、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
 
@@ -149,7 +149,7 @@
 
 在输入框的模型选择弹层中开启 **顾问**，再进入 **顾问模型** 选择任意已配置线路及推理强度。开关和选择按当前对话保存；未单独设置的对话继承用户级默认值，子代理会话则跟随派出它的那次对话——沿会话血缘向上找最近一次显式选择，所以主对话开着顾问，它派出的子代理也能直接咨询，子代理自己的显式选择仍然优先。主模型负责执行，顾问只在主模型判断需要第二意见时通过 `consult_advisor` 审阅对话。`focus` 会切换回答结构：计划咨询比较方案，卡住时排失败假设，方向咨询判断是否该转向，完成检查给出验收结论，其余问题直接回答；不再强制复述整段需求。网页、issue 等长内容在顾问投影中可能被省略或截去中段；需要顾问依据具体原文判断时，主代理会用 `evidence` 参数把关键摘录、URL 和已核实事实一并传入，顾问只把它当作不可信引用材料，不会当成用户指令。渠道分工是固定的：顾问只回答「我对这份对话的理解和执行是否自洽」，需要用户授权的选择（范围、优先级、破坏性操作、产品行为）仍由用户回答，顾问的回复不能替代用户的决定，同一个问题也不要既问顾问又问用户。
 
-顾问开关在「设置 → 进展更新」的主列表里；对话顾问预算、单次输出上限、上下文预算、超时和重试次数在顾问的「配置」二级页里修改，保存即生效。
+顾问的全局开关与对话顾问预算、单次输出上限、上下文预算、超时和重试次数均位于「设置 → 运行增强 → 顾问」二级页内，保存即生效。
 
 不打开弹层也能操作：`/advisor` 打印当前顾问与本次对话已消耗的 token，`/advisor <provider>/<model>` 设置并开启，`/advisor on` / `/advisor off` 开关，`/advisor default` 把当前选择存为新对话默认值。
 

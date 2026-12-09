@@ -518,7 +518,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const writable = settings !== undefined && snapshot.status === 'ready' && snapshot.writable
   const enabled = value.progressUpdates !== false
   const cacheWarmup = value.cacheWarmup !== false
-  const cacheWarmupAllProviders = value.cacheWarmupAllProviders === true
+  const cacheWarmupAllProviders = value.cacheWarmupAllProviders !== false
   const retrieval = value.cacheWarmupRetrieval !== false
   const cacheWaitWarmup = value.cacheWaitWarmup !== false
   const scaffoldingMode: ScaffoldingMode = value.scaffoldingMode === 'full' || value.scaffoldingMode === 'minimal'
@@ -1456,6 +1456,28 @@ if (detailView === 'advisor') {
 
         <div className="dsh-progress-cards">
           <CardRow
+            part="settings-row-advisor-enabled"
+            brand="#3f7d8c"
+            mark={<AdvisorMark />}
+            name={translate('settingsAdvisorEnabledName')}
+            note={unavailable
+              ?? (failure?.row === 'advisor' ? failure.text : translate('settingsAdvisorEnabledNote'))}
+            danger={failure?.row === 'advisor' || unavailable !== undefined}
+            enabled={advisorEnabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={advisorEnabled}
+              aria-label={translate('settingsAdvisorEnabledName')}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-advisor-switch"
+              disabled={!writable}
+              onClick={() => { write('advisor', 'advisorEnabled', !advisorEnabled) }}
+            />
+          </CardRow>
+
+          <CardRow
             part="settings-row-advisor-budget"
             brand="#2f7d5c"
             mark={<AdvisorBudgetMark />}
@@ -1909,16 +1931,6 @@ if (detailView === 'advisor') {
           danger={advisorFailure !== undefined || unavailable !== undefined}
           enabled={advisorEnabled}
         >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={advisorEnabled}
-            aria-label={translate('settingsAdvisorEnabledName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-advisor-switch"
-            disabled={!writable}
-            onClick={() => { write('advisor', 'advisorEnabled', !advisorEnabled) }}
-          />
           <button
             type="button"
             className="dsh-progress-open"

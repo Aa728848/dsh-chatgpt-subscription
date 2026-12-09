@@ -57,7 +57,7 @@ export function resolvePollingLoopGuardEnabled(config?: ScaffoldingConfigFields)
 }
 
 export function resolveCacheWarmupAllProviders(config?: ScaffoldingConfigFields): boolean {
-  return readRuntimeConfigField(config?.cacheWarmupAllProviders) === true
+  return readRuntimeConfigField(config?.cacheWarmupAllProviders) !== false
 }
 
 export const DIRECT_PRESET_ID = 'direct'

@@ -171,7 +171,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
     const deferredBatchSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-deferred-batch-pruning-switch"]')!
     const skipWarmRouteSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-compaction-route-skip-warm-cache-switch"]')!
 
-    expect(allProvidersSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(allProvidersSwitch.getAttribute('aria-checked')).toBe('true')
     expect(softRatioSelect.value).toBe('0.6')
     expect(beforeExpirySwitch.getAttribute('aria-checked')).toBe('true')
     expect(deferredBatchSwitch.getAttribute('aria-checked')).toBe('false')
@@ -187,7 +187,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
     await act(async () => { skipWarmRouteSwitch.click() })
 
     expect(form.writes.slice(-5)).toEqual([
-      ['cacheWarmupAllProviders', true],
+      ['cacheWarmupAllProviders', false],
       ['compactSoftRatio', 0.7],
       ['compactBeforeCacheExpiry', false],
       ['deferredBatchPruning', true],

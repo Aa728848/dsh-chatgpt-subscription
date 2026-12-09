@@ -2,7 +2,7 @@
 import type { ProgressUpdatesLocaleKey } from '../features/progress-updates/locales.ts'
 
 export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
-  navTitle: 'Ход работы',
+  navTitle: 'Усиления агента',
   progressTitle: 'Ход работы',
   progressGuideNote: 'Каждый шаг, о котором сообщает агент, собирается здесь',
   markdownCopy: 'Копировать',
@@ -40,7 +40,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   rowError: 'Не отправлено',
   rowExpand: 'Развернуть подробности записи',
   rowCollapse: 'Свернуть подробности записи',
-  settingsHint: 'Ход работы позволяет агенту сообщать о продвижении многошаговой задачи. Откройте панель, чтобы прочитать всё, что он сообщил.',
+  settingsHint: 'Единые настройки усилений выполнения: ход работы, каркас и метрики, кеш и контекст, защиты, образцы рассуждений и советник.',
   settingsCacheGroupName: 'Кеш и контекст',
   settingsCacheGroupNote: 'Прогрев кеша, проекция на всех линиях, проекция поиска, поддержание кеша при ожидании, порог сжатия, сродство кеша учётных записей и оптимизация контекста моделей',
   settingsScaffoldingGroupName: 'Каркас и метрики выполнения',
@@ -200,7 +200,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsAdvisorEnabledNote: 'Включать советника по умолчанию в новых диалогах; он использует последнюю выбранную модель советника, а если выбора ещё не было — первую доступную',
   settingsAdvisorConfigure: 'Настроить',
   settingsAdvisorBack: 'Назад к настройкам',
-  settingsAdvisorDetailHint: 'Настройте бюджет советника на диалог, лимит ответа, бюджет контекста, тайм-аут и повторы; изменения применяются к следующим консультациям.',
+  settingsAdvisorDetailHint: 'Управляйте переключателем советника и его параметрами (бюджет, лимит ответа, контекст, тайм-аут и повторы); изменения применяются к следующим консультациям.',
   settingsAdvisorSessionBudgetName: 'Бюджет советника на диалог',
   settingsAdvisorSessionBudgetNote: 'Суммарный лимит токенов советника на один диалог; после исчерпания консультации прекращаются, 0 означает без ограничения',
   settingsAdvisorMaxTokensName: 'Лимит ответа советника',

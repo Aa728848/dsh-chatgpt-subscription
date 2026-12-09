@@ -2,7 +2,7 @@
 export const NS_PROGRESS_UPDATES = 'dsh-progress-updates' as const
 
 export const zh = {
-  navTitle: '进展更新',
+  navTitle: '运行增强',
   progressTitle: '进展更新',
   progressGuideNote: 'agent 汇报的每一步进展，都收在这里',
   markdownCopy: '复制',
@@ -41,7 +41,7 @@ export const zh = {
   rowError: '未发出',
   rowExpand: '展开这条进展的详情',
   rowCollapse: '收起这条进展的详情',
-  settingsHint: '进展更新会让 agent 在多步任务中主动汇报进度。打开面板可以看它到目前为止的全部汇报。',
+  settingsHint: '统一管理进展汇报、脚手架护栏、缓存与上下文、执行守卫、思考示范与顾问等运行期增强能力。',
   settingsCacheGroupName: '缓存与上下文',
   settingsCacheGroupNote: '缓存预热、全线路投影、检索投影、等待续热、压缩阈值、账号缓存亲和与模型上下文优化',
   settingsScaffoldingGroupName: '脚手架与运行度量',
@@ -201,7 +201,7 @@ export const zh = {
   settingsAdvisorEnabledNote: '新对话默认开启只读顾问，模型沿用最近一次选择；没有选择时用第一个可用模型',
   settingsAdvisorConfigure: '配置',
   settingsAdvisorBack: '返回设置',
-  settingsAdvisorDetailHint: '调整顾问的对话预算、单次输出、上下文、超时和重试；设置只影响之后的咨询。',
+  settingsAdvisorDetailHint: '管理顾问默认开关与对话预算、单次输出、上下文、超时和重试；设置只影响之后的咨询。',
   settingsAdvisorSessionBudgetName: '对话顾问预算',
   settingsAdvisorSessionBudgetNote: '单个对话累计可消耗的顾问 token 上限；用完即停止咨询，0 表示不限制',
   settingsAdvisorMaxTokensName: '顾问单次输出上限',
@@ -217,7 +217,7 @@ export const zh = {
 } as const
 
 export const en: Record<ProgressUpdatesLocaleKey, string> = {
-  navTitle: 'Progress updates',
+  navTitle: 'Agent runtime',
   progressTitle: 'Progress updates',
   progressGuideNote: 'Every step the agent reports, collected here',
   markdownCopy: 'Copy',
@@ -255,7 +255,7 @@ export const en: Record<ProgressUpdatesLocaleKey, string> = {
   rowError: 'Not reported',
   rowExpand: 'Expand this progress update',
   rowCollapse: 'Collapse this progress update',
-  settingsHint: 'Progress updates let the agent report how far multi-step work has got. Open the panel to read everything it has reported so far.',
+  settingsHint: 'Manage runtime enhancements including progress updates, scaffolding, cache and context, execution guards, reasoning exemplars and advisor.',
   settingsCacheGroupName: 'Cache and context',
   settingsCacheGroupNote: 'Cache warmup, all-provider projection, retrieval projection, wait-time keepalive, compaction threshold, account cache affinity and model context optimizations',
   settingsScaffoldingGroupName: 'Scaffolding and runtime meter',
@@ -415,7 +415,7 @@ export const en: Record<ProgressUpdatesLocaleKey, string> = {
   settingsAdvisorEnabledNote: 'Turn the read-only advisor on by default for new conversations; it reuses your most recent advisor model, or the first available model when there is none',
   settingsAdvisorConfigure: 'Configure',
   settingsAdvisorBack: 'Back to settings',
-  settingsAdvisorDetailHint: 'Adjust the advisor budget, reply limit, context budget, timeout and retries. Changes apply to later consultations.',
+  settingsAdvisorDetailHint: 'Manage the advisor default switch and its budget, reply limit, context budget, timeout and retries. Changes apply to later consultations.',
   settingsAdvisorSessionBudgetName: 'Advisor budget per conversation',
   settingsAdvisorSessionBudgetNote: 'Cumulative advisor tokens one conversation may spend before consultations stop; 0 means unlimited',
   settingsAdvisorMaxTokensName: 'Advisor output limit',

@@ -173,8 +173,8 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
     expect(resolveRuntimeMeterMode({})).toBe('auto')
     expect(resolvePollingLoopGuardEnabled({ pollingLoopGuard: { get: () => false } })).toBe(false)
     expect(resolvePollingLoopGuardEnabled({})).toBe(true)
-    expect(resolveCacheWarmupAllProviders({ cacheWarmupAllProviders: { get: () => true } })).toBe(true)
-    expect(resolveCacheWarmupAllProviders({})).toBe(false)
+    expect(resolveCacheWarmupAllProviders({ cacheWarmupAllProviders: { get: () => false } })).toBe(false)
+    expect(resolveCacheWarmupAllProviders({})).toBe(true)
   })
 })
 
