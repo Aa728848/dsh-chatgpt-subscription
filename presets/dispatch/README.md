@@ -9,8 +9,8 @@
 
 > `code-mode.config.nativeToolsOnly: true` 是这一白名单模式的开关，默认关闭以保持其他调用方的旧行为；dispatch 另用 `nativeTools` 显式冻结五个辅助工具（含只读顾问 `consult_advisor`，让模型不必先 `code_tools_search` 就能看到并调用它），避免继承通用默认值里的原生 Shell。白名单外的顶层直呼会被拒绝，但带嵌套标记的程序内调用放行。比如 `ask_user_question` 仍由 `tool-ask-user` 注册，主控只是不再直接调用它，而是在一个 `code_run` 程序中执行 `return await tools.ask_user_question({ questions: [...] })`。全局指令点名 `read` / `glob` / `grep` / `edit` / `write` / `bash` / `pwsh` 时，同样指程序内的 `tools.*`，不是顶层工具。
 
-> **缓存前提**：Code Mode 的说明段是**恒定文本**（不含任何遮蔽计数或 namespace 清单），
-> 加上既有的 `ptc-sdk-cache-guard`，kimi-code / minimax-code 的前缀缓存不因 MCP 增删而失效。
+> **缓存与轻量化前提**：Code Mode 的说明段是**恒定文本**（不含任何遮蔽计数或 namespace 清单），
+> 加上既有的 `ptc-sdk-cache-guard`，kimi-code / minimax-code 的前缀缓存不因 MCP 增删而失效。顶部 persona 只保留核心骨架与硬边界，低频治理细则（`interview`、`review`、`wayfinding`、`retro`、`plan`）通过 `dispatch_ledger { action: "guide", topic }` 按需拉取，L0/L1 与明确需求默认优先由主代理直接完成，无需仪式化流程；纯单代理极简开发可直接选用 `direct` 预设。
 
 ## 运行骨架
 

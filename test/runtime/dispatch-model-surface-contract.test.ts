@@ -26,6 +26,7 @@ import {
   DISPATCH_LEDGER_TOOL,
   createDispatchLedgerTool,
 } from '../../src/host/runtime/dispatch-ledger/tool.ts'
+import { DISPATCH_GUIDES } from '../../src/host/runtime/dispatch-ledger/guides.ts'
 import {
   DISPATCH_MANDATE_PROTOCOL,
   DISPATCH_MANDATE_PROTOCOL_MAX_CHARS,
@@ -540,35 +541,56 @@ describe('the dispatch workflow disciplines', () => {
   })
 
   it('defaults to no reviewers and reserves two axes for explicit high risk', () => {
-    const text = section('## R6 · Lead Acceptance', '## R-W · Turn Boundary')
+    const personaText = section('## R6 · Lead Acceptance', '## R-W · Turn Boundary')
     for (const token of [
-      '[Review Base]', 'When a reviewer is dispatched', 'commit/merge-base', 'untracked files',
+      '[Review Dispatch Gate]', 'Default to zero reviewers', 'L0/L1, docs/copy, mechanical/test-only',
+      'one fresh read-only reviewer only for a named risk', 'Standards + Spec',
+      'external contract, security/credentials, irreversible data, or major blast radius',
+      'Explicit user request overrides', 'Pull guide topic "review"',
+    ]) {
+      expect(personaText).toContain(token)
+    }
+    const reviewGuide = DISPATCH_GUIDES.review
+    for (const token of [
+      '[Review Base]', 'commit/merge-base', 'untracked files',
       'unexpectedly empty diff', 'same immutable snapshot', 'never a moving worktree diff',
-      '[Review Dispatch Gate]', 'Default to zero reviewers', 'Delegation/L2 alone is not a trigger',
-      'L0/L1, docs/copy, mechanical/test-only', 'one fresh read-only reviewer only for a named risk',
-      'two axes only for high-risk L2', 'external contract, security/credentials, irreversible data, or major blast radius',
-      'Explicit user request overrides', '[Two-Axis Review]', 'same pinned diff', 'Standards', 'Spec',
+      '[Two-Axis Review]', 'same pinned diff', 'Standards', 'Spec',
       'Keep reports separate', 'neither reviewer approves', 'Lead handles every finding and owns the verdict',
       'no spec available', '[Review Re-run]', 're-run only when',
       'Never re-review an unchanged low-risk diff',
     ]) {
-      expect(text).toContain(token)
+      expect(reviewGuide).toContain(token)
     }
   })
 
   it('keeps long-horizon wayfinding planning-only and preserves implementation approval', () => {
-    const text = section('## R-V · Long-Horizon Wayfinding', '## R9 · Plan Pipeline')
-    for (const token of ['Destination / Notes / Decisions so far / Not yet specified / Out of scope', 'no external tracker required', 'Blocked by', 'plan, do not implement', 'Research is read-only', 'separate R0 tasks', 'Map confirmation is not implementation approval', 'full R-G convergence and R9', 'never weakens G5']) {
-      expect(text).toContain(token)
+    const personaText = section('## R-V · Long-Horizon Wayfinding', 'R9 (L2-Governed')
+    for (const token of [
+      'Destination / Notes / Decisions so far / Not yet specified / Out of scope',
+      'no external tracker required', 'plan, do not implement', 'keep research read-only',
+      'full R-G/R9', 'Pull guide topic "wayfinding"',
+    ]) {
+      expect(personaText.toLowerCase()).toContain(token.toLowerCase())
+    }
+    const wayfindingGuide = DISPATCH_GUIDES.wayfinding
+    for (const token of [
+      'Destination / Notes / Decisions so far / Not yet specified / Out of scope',
+      'no external tracker required', 'Blocked by', 'plan, do not implement',
+      'Research is read-only', 'separate R0 tasks', 'Map confirmation is not implementation approval',
+      'full R-G convergence and R9', 'never weakens G5',
+    ]) {
+      expect(wayfindingGuide).toContain(token)
     }
   })
 
   it('turns repeated failures into deterministic checks without silent scope growth', () => {
-    const text = section('## R7 · Documentation', '## R8 · Fallback')
+    const text = section('## R7 · Docs', '## R8 · Fallback')
     expect(text).toContain('run 3 without acceptance')
     expect(text).toContain('repeated equivalent hand_back/tool misuse')
     expect(text).toContain('deterministic test/lint/schema/ledger/CI guard')
     expect(text).toContain('separate R0-scoped change')
+    expect(text).toContain('guide topic "retro"')
+    expect(DISPATCH_GUIDES.retro).toContain('[Checks Before Prose]')
   })
 })
 
@@ -836,7 +858,7 @@ describe('the lineage the three readers share', () => {
 
 describe('the resident character budgets', () => {
   it('keeps the persona prefix and the guide line inside their budgets', () => {
-    const budget = 17200
+    const budget = 9000
     for (const [name, persona] of [['YAML', yamlPersona()], ['声明', declaredPersona()]] as const) {
       expect(persona.length, `${name} 侧 persona 超出 ${budget} 字符预算（还差 ${persona.length - budget}）`)
         .toBeLessThan(budget)

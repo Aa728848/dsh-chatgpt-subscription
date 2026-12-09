@@ -4,42 +4,65 @@
  * byte-stable when requested at the tail of a session.
  */
 
-export type DispatchGuideTopic = 'interview' | 'review' | 'wayfinding'
+export type DispatchGuideTopic = 'interview' | 'review' | 'wayfinding' | 'retro' | 'plan'
 
 export const DISPATCH_GUIDE_TOPICS: readonly DispatchGuideTopic[] = Object.freeze([
   'interview',
   'review',
   'wayfinding',
+  'retro',
+  'plan',
 ])
 
 export const DISPATCH_GUIDES: Readonly<Record<DispatchGuideTopic, string>> = Object.freeze({
   interview: [
     '## On-Demand Guide · R-G Clarification Interview (L2-Governed)',
-    '- Ask the entire current open decision frontier in one `tools.ask_user_question(...)` call, then recompute after the reply.',
-    '- Separate facts from decisions: verify repository files, `AGENTS.md`, and official external specs read-only yourself; ask the user only unsettled product, UX, or contract decisions.',
-    '- Put the recommended option first marked `(Recommended)` using the structured tool schema fields without duplicating option lists inside prose.',
-    '- Once the open frontier is empty, enter Plan Mode (`tools.enter_plan_mode`) directly without an extra confirmation round.',
+    '- G1/G2 Design Tree & Frontier: Ask the entire current open decision frontier in one `tools.ask_user_question(...)` call, wait, then recompute; never ask one question per round or bundle dependent questions together.',
+    '- G3 Execution: Each round is ONE `code_run` containing one `tools.ask_user_question(...)` using schema fields (stable id, concise header, recommended option first marked "(Recommended)"; do not duplicate options in prose).',
+    '- G4 Facts vs Decisions: Verify repository files, `AGENTS.md`, and official external specs/prior art read-only yourself (or via read-only subagents per R2) without blocking unrelated frontier questions. Established standards are facts (`target_basis: existing-standard`); ask only unsettled product/UX/contract decisions.',
+    '- G5/G6 Convergence: Once the open frontier is empty, enter Plan Mode (`tools.enter_plan_mode`) directly with no extra confirmation round. Never answer for the user or skip open frontier questions.',
   ].join('\n'),
   review: [
     '## On-Demand Guide · R6 Independent Review & Two-Axis Gate',
-    '- Default to zero reviewers; dispatch one fresh read-only reviewer only for a named risk Lead cannot verify deterministically.',
-    '- Enable parallel Standards + Spec two-axis review only for high-risk L2 changes touching external contracts, security/credentials, irreversible data, or wide blast radius.',
-    '- Pin one immutable commit/merge-base or worktree snapshot (including untracked files) for all reviewers; fail on an invalid base or unexpectedly empty diff.',
-    '- Neither reviewer approves: keep reports separate, resolve every confirmed finding, and re-run a reviewer only if the fix altered a high-risk surface or addressed a blocker/high finding.',
+    '- [Review Dispatch Gate] Default to zero reviewers. Delegation/L2 alone is not a trigger; skip L0/L1, docs/copy, mechanical/test-only, localized reversible, or deterministically verifiable work. Use one fresh read-only reviewer only for a named risk Lead cannot verify reliably. Explicit user request overrides.',
+    '- [Two-Axis Review] Use parallel Standards + Spec reviewers only for high-risk L2 touching an external contract, security/credentials, irreversible data, or major blast radius when independent review materially reduces risk. Standards checks documented repo rules; Spec checks missing/partial/wrong behavior and scope creep. Keep reports separate; neither reviewer approves; Lead handles every finding and owns the verdict. With no spec, report `no spec available`.',
+    '- [Review Base] Pin one commit/merge-base or scoped immutable snapshot including untracked files; fail on an invalid base or unexpectedly empty diff. Give both reviewers the same pinned diff / same immutable snapshot, never a moving worktree diff, and never attribute unrelated pre-existing changes to a child.',
+    '- [Review Re-run] After fixes, Lead verifies directly; re-run only when a fix changes a high-risk surface or the prior report had a blocker/high finding. Never re-review an unchanged low-risk diff.',
+    '- [UI Visual Evidence Gate] Regression-risk visual changes need Before/After captures (same scenario, viewport, theme); without reliable Before, After plus a note suffices.',
   ].join('\n'),
   wayfinding: [
-    '## On-Demand Guide · R-V Long-Horizon Wayfinding',
-    '- Maintain one shared planning map (tracker or local Markdown) with: Destination / Notes / Decisions so far / Not yet specified / Out of scope.',
-    '- Ticket only precise decision, research, or prototype questions with explicit `Blocked by` edges; keep vague future work in fog.',
-    '- Keep research read-only; prototypes modifying deliverable code or external contracts are separate R0 tasks.',
-    '- Confirming the map is not implementation approval: return to R0 before implementation, and run full R-G/R9 for L2-Governed waves.',
+    '## On-Demand Guide · R-V Long-Horizon Wayfinding (Planning Only)',
+    '- Use when scope exceeds one session and the implementation route has fog. Settle Destination/scope with the user and maintain one shared index in an existing tracker or local Markdown (no external tracker required): Destination / Notes / Decisions so far / Not yet specified / Out of scope.',
+    '- Ticket only precise decision, research, or prototype questions with `Blocked by`; vague future work stays fog. Claims/ready never override R5/R6. Resolve with fresh context, record a one-line gist + context pointer, recompute frontier, and graduate newly precise fog.',
+    '- Default plan, do not implement the destination. Research is read-only; prototypes altering deliverable code or external contracts are separate R0 tasks. HITL decisions stay with the user.',
+    '- Map confirmation is not implementation approval: return to R0 before implementation; L2-Governed still needs full R-G convergence and R9. R-V never weakens G5.',
+  ].join('\n'),
+  retro: [
+    '## On-Demand Guide · R7 Failure-Driven Retro',
+    '- Trigger on run 3 without acceptance, repeated equivalent hand_back/tool misuse, or repeated integration defects: inspect primary session, tool, test, and diff evidence.',
+    '- Classify findings across navigation, automated checks, coding standards, tool economy, no-op instructions, and information access; present severity-ordered improvement candidates.',
+    '- [Checks Before Prose] Prefer a deterministic test/lint/schema/ledger/CI guard for mechanical failures; reserve prompt/standards edits for judgment calls. Any actual preset/config/check change is a separate R0-scoped change, never silent delivery scope creep.',
+    '- Prioritize items that escalate, expire, or time out; omit per-turn ages and any summary clause whose deletion would not obscure outcome, risk, or required action.',
+  ].join('\n'),
+  plan: [
+    '## On-Demand Guide · R9 Plan Pipeline',
+    '- Trigger only for L2-Governed once R-G converges (never for L0/L1/L2-Clear or before frontier convergence).',
+    '- Call `tools.enter_plan_mode` inside ONE `code_run` as that step\'s sole top-level action. Perform read-only exploration and draft the decision-complete plan on the next step without ending the turn.',
+    '- Submit via ONE `code_run` containing only `tools.exit_plan_mode` (Markdown starting with `# Title`) as the turn\'s sole and final top-level call.',
+    '- On rejection (`Keep planning`), revise and resubmit via `exit_plan_mode`; call `leave_plan_mode` only when the user explicitly abandons planning. If `enter_plan_mode` is unavailable, ask the user via one `tools.ask_user_question` call to enter `/plan`.',
   ].join('\n'),
 })
 
 export function resolveDispatchGuideTopic(raw: unknown): DispatchGuideTopic | undefined {
   if (typeof raw !== 'string') return undefined
   const normalized = raw.trim().toLowerCase()
-  if (normalized === 'interview' || normalized === 'review' || normalized === 'wayfinding') {
+  if (
+    normalized === 'interview'
+    || normalized === 'review'
+    || normalized === 'wayfinding'
+    || normalized === 'retro'
+    || normalized === 'plan'
+  ) {
     return normalized
   }
   return undefined

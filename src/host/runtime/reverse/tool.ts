@@ -5,6 +5,13 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { findReverseRunByMember, openReverseStore, type ReverseStore } from './store.ts'
+import {
+  REVERSE_GUIDES,
+  REVERSE_GUIDE_TOPICS,
+  actionableReverseErrorHint,
+  resolveReverseGuideTopic,
+  type ReverseGuideTopic,
+} from './guides.ts'
 import { ReverseError, type ReversePlane, type ReverseStopReason } from './types.ts'
 
 export const REVERSE_BOARD_TOOL = 'reverse_board'
@@ -187,8 +194,13 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
     parameters: {
       action: {
         type: 'string', required: true,
-        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'member', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit'],
-        description: 'Graph operation. Claim supports acquire/next/renew/release and Steward-only expire for elapsed claims; handoff supports request/complete/cancel.',
+        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'member', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit', 'guide'],
+        description: 'Graph operation. Claim supports acquire/next/renew/release and Steward-only expire; handoff supports request/complete/cancel; guide returns on-demand protocol checklists.',
+      },
+      topic: {
+        type: 'string',
+        enum: [...REVERSE_GUIDE_TOPICS],
+        description: 'guide: checklist topic (planes, graph, routes, acceptance, or handoff).',
       },
       goal: { type: 'string', description: 'init: goal.' },
       acceptance: { type: 'string', description: 'init: acceptance summary; Jeopardy gets a flag/reproduction default.' },
@@ -248,8 +260,12 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       const runId = identity.runId
       if (runId.length === 0) throw new ReverseError('NO_SESSION', 'cannot find root session')
       rememberLineage(actor, runId, identity.depth)
-      const store = await storeFor(runId)
       const action = String(args.action ?? '')
+      if (action === 'guide') {
+        const topic: ReverseGuideTopic = resolveReverseGuideTopic(args.topic) ?? 'planes'
+        return reply({ runId, plane, topic, guide: REVERSE_GUIDES[topic] })
+      }
+      const store = await storeFor(runId)
       const parentActor = asString(session.header?.parentSession)
       const requestedCell = typeof args.cell === 'string' ? args.cell : undefined
       const bind = () => store.bindMember(actor, plane, parentActor, requestedCell)
@@ -439,7 +455,13 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
         }
         throw new ReverseError('INVALID_INPUT', `unknown action ${action}`)
       } catch (error) {
-        if (error instanceof ReverseError) await store.denied(actor, action, error.code, error.message).catch(() => undefined)
+        if (error instanceof ReverseError) {
+          await store.denied(actor, action, error.code, error.message).catch(() => undefined)
+          const hint = actionableReverseErrorHint(error.code, plane, action)
+          if (hint !== undefined && !error.message.includes('Next:')) {
+            error.message = `${error.message}. ${hint}`
+          }
+        }
         throw error
       }
     },

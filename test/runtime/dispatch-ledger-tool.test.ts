@@ -494,4 +494,17 @@ describe('dispatch_ledger 工具：可复制的头部骨架', () => {
     expect(fencesOf(head)).toHaveLength(0)
     expect(text.endsWith(DISPATCH_MANDATE_PROTOCOL)).toBe(true)
   })
+
+  it('action:"guide" 按需返回全部五个低频治理主题指南且不改写账本状态', async () => {
+    const tool = createDispatchLedgerTool({ cache: createDispatchLedgerCache() })
+    const session = makeSession('dispatcher-guide', [])
+    for (const topic of ['interview', 'review', 'wayfinding', 'retro', 'plan'] as const) {
+      const value = await run(tool, { action: 'guide', topic }, session)
+      expect(value['action']).toBe('guide')
+      expect(value['topic']).toBe(topic)
+      expect(typeof value['guide']).toBe('string')
+      expect(String(value['guide']).length).toBeGreaterThan(80)
+      expect(render(tool, { action: 'guide', topic }, value)).toBe(value['guide'])
+    }
+  })
 })

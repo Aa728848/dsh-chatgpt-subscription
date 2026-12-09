@@ -586,4 +586,42 @@ describe('reverse Steward heartbeat', () => {
     expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
   })
+
+  it('serves on-demand guide checklists across planes before init and attaches actionable Next hints on denial', async () => {
+    const guideBase = await mkdtemp(join(tmpdir(), 'dsh-reverse-guide-'))
+    const root = { id: 'root-g', header: { delegationDepth: 0 } }
+    const worker = { id: 'worker-g', header: { parentSession: 'root-g', delegationDepth: 2 } }
+    const sessions = { get: (id: string) => (id === 'root-g' ? root : undefined) }
+    const tool = createReverseTool({ sessions: () => sessions, storeFor: runId => openReverseStore(runId, guideBase) })
+    try {
+      for (const topic of ['planes', 'graph', 'routes', 'acceptance', 'handoff'] as const) {
+        const result = await tool.execute({ action: 'guide', topic }, { agent: { session: worker } } as never) as {
+          ok: boolean
+          data: { plane: string; topic: string; guide: string }
+        }
+        expect(result.ok).toBe(true)
+        expect(result.data.plane).toBe('worker')
+        expect(result.data.topic).toBe(topic)
+        expect(result.data.guide.length).toBeGreaterThan(80)
+      }
+      await expect(tool.execute({ action: 'init', goal: 'missing auth' }, { agent: { session: root } } as never))
+        .rejects.toMatchObject({
+          code: 'SCOPE_REQUIRED',
+          message: expect.stringMatching(/^REVERSE_DENIED:SCOPE_REQUIRED: .*Next:/),
+        })
+    } finally {
+      clearReverseStoreRegistry()
+      clearReverseLineageCache()
+      const dir = join(guideBase, 'root-g')
+      for (const child of ['cells', 'evidence', 'briefs']) {
+        try { for (const file of await readdir(join(dir, child))) await unlink(join(dir, child, file)) } catch { }
+        try { await rmdir(join(dir, child)) } catch { }
+      }
+      for (const file of ['graph.jsonl', 'claims.jsonl', 'leases.jsonl', 'audit.jsonl', 'run.lock']) {
+        try { await unlink(join(dir, file)) } catch { }
+      }
+      try { await rmdir(dir) } catch { }
+      try { await rmdir(guideBase) } catch { }
+    }
+  })
 })

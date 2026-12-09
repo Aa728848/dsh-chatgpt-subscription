@@ -217,4 +217,20 @@ describe('supervisor tool', () => {
     expect(replayed.actions[started.fingerprint as string]?.status).toBe('reported')
     expect(replayed.artifacts.map(item => item.path)).toEqual([path])
   })
+
+  it('serves on-demand guide checklists without mutating state and attaches actionable Next hints on rejection', async () => {
+    const state = emptySupervisorState()
+    const tool = createTool(() => state, workspace())
+    for (const topic of ['contract', 'worker', 'verifier', 'acceptance'] as const) {
+      const result = await tool.execute!({ action: 'guide', topic } as never, exec) as {
+        ok: boolean
+        data: { topic: string; guide: string }
+      }
+      expect(result.ok).toBe(true)
+      expect(result.data.topic).toBe(topic)
+      expect(result.data.guide.length).toBeGreaterThan(80)
+    }
+    expect(applyCommand(state, { action: 'guide', topic: 'worker' }, 1)).toEqual(state)
+    await expect(tool.execute!(action as never, exec)).rejects.toThrow('Next: call supervisor { action: "contract"')
+  })
 })

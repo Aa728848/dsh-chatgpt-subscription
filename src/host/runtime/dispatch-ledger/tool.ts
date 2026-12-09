@@ -303,12 +303,12 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
         enum: ['self', 'ledger', 'guide'],
         description: 'self: your own dispatch context and the v2 mandate protocol. '
           + 'ledger: the bookings recorded for this session or its delegation tree. '
-          + 'guide: on-demand detailed workflow checklist (interview, review, or wayfinding).',
+          + 'guide: on-demand detailed workflow checklist (interview, review, wayfinding, retro, or plan).',
       },
       topic: {
         type: 'string',
         enum: [...DISPATCH_GUIDE_TOPICS],
-        description: 'guide only: workflow guide topic (interview, review, or wayfinding).',
+        description: 'guide only: workflow guide topic (interview, review, wayfinding, retro, or plan).',
       },
       scope: {
         type: 'string',

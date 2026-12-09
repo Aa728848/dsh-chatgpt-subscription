@@ -71,7 +71,7 @@ export interface SupervisorProjectionDefinition {
 }
 
 export function commandError(state: SupervisorState, command: SupervisorCommand): string | undefined {
-  if (command.action === 'status') return undefined
+  if (command.action === 'status' || command.action === 'guide') return undefined
   if (command.action === 'contract') {
     if (state.contract !== undefined) return 'the work contract is already frozen for this session'
     for (const key of ['goal', 'deliverable', 'acceptance']) {

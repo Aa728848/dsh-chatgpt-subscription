@@ -1,6 +1,6 @@
 # 探索模式（explore）
 
-探索模式是一个通用的契约驱动 Supervisor：先冻结工作契约，再一次派发一个有界 Action，用结果中的真实产物决定继续、换路、等待、问人或验收；纯问答或单点说明可直接答复，无需强行开启多轮委派。它不绑定 APK、路由器或代码仓库等领域；领域差异放在任务书、Worker 工具和验收方式里。原生 Code Mode 白名单仅保留 `code_run`、`cache_warmup_result`、`supervisor`、`progress_update`、`structured_output` 与 `consult_advisor`（不暴露 `dispatch_ledger`）；其余工具经 `code_run` 内 `await tools.<name>(...)` 调用。开启子代理模型选择时，先查 `list_subagent_models({})` 并传拆分的 `provider` / `model`（`subagent_fork` 不传路由）。
+探索模式是一个通用的契约驱动 Supervisor：先冻结工作契约，再一次派发一个有界 Action，用结果中的真实产物决定继续、换路、等待、问人或验收；纯问答或单点说明可直接答复（日常直接编码可使用极简 `direct` 预设），无需强行开启多轮委派。它不绑定 APK、路由器或代码仓库等领域；领域差异放在任务书、Worker 工具和验收方式里。原生 Code Mode 白名单仅保留 `code_run`、`cache_warmup_result`、`supervisor`、`progress_update`、`structured_output` 与 `consult_advisor`（不暴露 `dispatch_ledger`）；其余工具经 `code_run` 内 `await tools.<name>(...)` 调用。顶部系统提示保持精简骨架，契约、Worker、Verifier 与验收的详细清单可通过 `supervisor { action: "guide", topic }` 按需获取，参数或状态不满足时工具直接返回带 `Next:` 纠偏提示的报错。开启子代理模型选择时，先查 `list_subagent_models({})` 并传拆分的 `provider` / `model`（`subagent_fork` 不传路由）。
 
 ## 一个预设，三种角色
 

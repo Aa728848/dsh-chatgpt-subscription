@@ -670,9 +670,9 @@ describe('the persona block the declaration transcribes', () => {
     const prefix = declaredPrefix()
     const section = declaredPlanModeSection()
     expect(prefix.length).toBeGreaterThan(1000)
-    // The documented persona budget is 18500 characters; this ceiling keeps the
-    // dispatch prefix well inside it while leaving the team preset its delta.
-    expect(prefix.length).toBeLessThan(17200)
+    // Heavyweight governance checklists live in on-demand `dispatch_ledger { action: "guide" }`,
+    // keeping the static dispatch prefix compact (<9000 chars) for prefix-cache economy.
+    expect(prefix.length).toBeLessThan(9000)
     expect(prefix).toBe(personaBlockOf(yml))
     expect(section).toBe(blockOf(yml, 'section: |', 14))
   })
@@ -831,7 +831,7 @@ describe('the reverse definition', () => {
       expect(persona).toContain(marker)
     }
     expect(persona).toContain('never edit graph.jsonl')
-    expect(persona.length).toBeLessThan(12000)
+    expect(persona.length).toBeLessThan(5500)
   })
 
   it('keeps agent.cordis.yml byte-identical to the declared persona', () => {
@@ -934,7 +934,9 @@ describe('the unified explore definition', () => {
   it('keeps each bundled YAML byte-equal to its declared persona and row list', () => {
     const rows = bundledRows(EXPLORE_PRESET_ID)
     expect(rows.map(row => row.id)).toEqual(EXPLORE_PRESET.plugins.map(row => row.id))
-    expect(rows[0]?.config?.prefix?.replace(/\n+$/, '')).toBe(personaOf(EXPLORE_PRESET).replace(/\n+$/, ''))
+    const persona = personaOf(EXPLORE_PRESET)
+    expect(persona.length).toBeLessThan(6000)
+    expect(rows[0]?.config?.prefix?.replace(/\n+$/, '')).toBe(persona.replace(/\n+$/, ''))
   })
 
   it('fixes every supported child to explore without exposing another preset', () => {

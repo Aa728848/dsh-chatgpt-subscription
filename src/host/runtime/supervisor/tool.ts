@@ -4,6 +4,13 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
+import {
+  SUPERVISOR_GUIDES,
+  SUPERVISOR_GUIDE_TOPICS,
+  actionableSupervisorRejection,
+  resolveSupervisorGuideTopic,
+  type SupervisorGuideTopic,
+} from './guides.ts'
 import { applyCommand, commandError } from './projection.ts'
 import {
   commandOf,
@@ -74,8 +81,13 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
     parameters: {
       action: {
         type: 'string', required: true,
-        enum: ['contract', 'action', 'report', 'waiting', 'resume', 'accept', 'complete', 'status'],
-        description: 'Supervisor operation. Set contract first; then register and report one bounded Action at a time.',
+        enum: ['contract', 'action', 'report', 'waiting', 'resume', 'accept', 'complete', 'status', 'guide'],
+        description: 'Supervisor operation. Set contract first; then register and report one bounded Action at a time. Use guide for on-demand workflow checklists.',
+      },
+      topic: {
+        type: 'string',
+        enum: [...SUPERVISOR_GUIDE_TOPICS],
+        description: 'guide: checklist topic (contract, worker, verifier, or acceptance).',
       },
       goal: { type: 'string', description: 'contract: what the human actually wants.' },
       deliverable: { type: 'string', description: 'contract: the final artifact or answer.' },
@@ -122,9 +134,13 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
       const raw = args as Record<string, unknown>
       const command = commandOf(raw)
       if (command === undefined) throw new Error('SUPERVISOR_REJECTED: action is required')
+      if (command.action === 'guide') {
+        const topic: SupervisorGuideTopic = resolveSupervisorGuideTopic(raw.topic) ?? 'contract'
+        return { ok: true, data: jsonOf({ topic, guide: SUPERVISOR_GUIDES[topic] }) }
+      }
       const state = deps.stateOf(session) ?? emptySupervisorState()
       const error = commandError(state, command)
-      if (error !== undefined) throw new Error('SUPERVISOR_REJECTED: ' + error)
+      if (error !== undefined) throw new Error('SUPERVISOR_REJECTED: ' + actionableSupervisorRejection(error))
 
       if (command.action === 'report') {
         const artifacts = Array.isArray(command.artifacts) ? command.artifacts : []
