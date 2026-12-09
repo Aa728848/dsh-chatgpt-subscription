@@ -57,7 +57,7 @@
 
 - **多账号池与独立代理**：支持顺序耗尽、轮流、固定当前三种轮换策略，遇到限流自动冷却切换；每条线路可单独配置系统代理、自定义代理或直连。
 - **跨平台凭据存储**：默认使用系统加密密钥环（Windows DPAPI / macOS Keychain / Linux Secret Service），无桌面环境的服务器可切换为 DSH 凭据库。
-- **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `dispatch` 调度、`explore` 探索（统一 Supervisor / Worker / Verifier 角色）与 `reverse` 逆向（图/前沿驱动）三套预设。
+- **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `direct` 直通、`dispatch` 调度、`explore` 探索（统一 Supervisor / Worker / Verifier 角色）与 `reverse` 逆向（图/前沿驱动）四套预设。
 - **三语支持**：设置页与宿主提示完整支持简体中文、English、Русский。
 
 ## 安装
@@ -90,11 +90,14 @@ dsh plugin --profile web add "link:/absolute/path/to/dsh-chatgpt-subscription"
 
 | 文档 | 说明 |
 | --- | --- |
+| [上手指南与场景速查](docs/user-guide.md) | 面向用户的快速上手、四套预设怎么选与常见需求推荐搭配 |
+| [各项设置白话手册](docs/settings-guide.md) | 按界面菜单逐项用大白话解释「运行增强」「订阅服务」「子智能体」各项设置 |
 | [文档索引](docs/README.md) | 全部核心文档、专项说明与历史归档入口 |
 | [供应线路指南](docs/providers.md) | 各线路登录方式、能力边界、额度机制与合规说明 |
 | [配置与安全参考](docs/configuration.md) | `cordis.patch.yml` 配置项、代理、存储后端与环境变量 |
 | [架构与开发指南](docs/architecture.md) | 目录结构、共享抽象层、开发命令、跨版本兼容与发布流程 |
 | [故障排查](docs/troubleshooting.md) | 登录、密钥环、代理、限流与压缩等常见问题 |
+| [直通模式说明](presets/direct/README.md) | 内置 `direct` 极简直通预设的定位与适用场景 |
 | [调度预设说明](presets/dispatch/README.md) | 内置 `dispatch` 编排预设的使用与规则 |
 | [探索模式预设](docs/supervisor-preset.md) | 内置 `explore` 预设的角色分工与薄运行时验收 |
 | [逆向模式说明](presets/reverse/README.md) | 内置 `reverse` 图/前沿逆向预设的用法与边界 |
