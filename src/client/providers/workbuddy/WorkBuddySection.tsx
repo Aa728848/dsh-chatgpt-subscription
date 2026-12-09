@@ -194,8 +194,9 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
     login, rescan, accountAction, deleteAccount, setStrategy, testConnection, refreshQuota,
     checkinNow, updateCheckin, toggleModel, setAllModels, setModelGroup, updateEffort, refreshCatalog,
     saveContextWindow, resetContextWindow, resetAllContextWindows, updateContextDraft,
-    updateOutboundIdentity, saveAtRestKey, clearAtRestKey, updateGuardrails,
+    updateOutboundIdentity, saveAtRestKey, clearAtRestKey, updateGuardrails, updateFeatures, runAutomation,
   } = actions
+  const features = status?.features ?? null
 
   // The pasted secret never leaves this component except through the one POST
   // that stores it; it is not mirrored into the hook's state.
@@ -374,6 +375,8 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
             ['reserveCredits', t.guardrailsReserve],
             ['dailyTokens', t.guardrailsDaily],
             ['modelDailyTokens', t.guardrailsModelDaily],
+            ['dailyCredits', t.guardrailsDailyCredits],
+            ['quotaSkipPercent', t.guardrailsQuotaSkip],
           ] as const).map(([field, label]) => (
             <label key={field} className="dsh-wb-field">
               <span>{label}</span>
@@ -381,6 +384,7 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
                 <input
                   type="number"
                   min={0}
+                  max={field === 'quotaSkipPercent' ? 100 : undefined}
                   step={1}
                   disabled={busy !== null}
                   value={guardrailDrafts[field] ?? String(status?.guardrails?.[field] ?? 0)}
@@ -400,14 +404,40 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
                     })
                     const value = Math.floor(Number(draft))
                     if (!Number.isFinite(value) || value < 0) return
+                    if (field === 'quotaSkipPercent' && value > 100) return
                     void updateGuardrails({ [field]: value })
                   }}
                 />
-                <small>{field === 'reserveCredits' ? t.credits : 'tokens'}</small>
+                <small>{field === 'reserveCredits' || field === 'dailyCredits' ? t.credits : field === 'quotaSkipPercent' ? '%' : 'tokens'}</small>
               </span>
             </label>
           ))}
         </div>
+
+        {features !== null ? (
+          <details className="dsh-wb-details" data-testid="workbuddy-tools">
+            <summary>{t.toolsSection}</summary>
+            <p className="dsha-muted">{t.toolsHint}</p>
+            {([
+              ['webTools', t.toolsWeb],
+              ['imageTool', t.toolsImage],
+              ['videoTool', t.toolsVideo],
+            ] as const).map(([key, label]) => (
+              <div key={key} className="dsha-pref-row">
+                <div><strong>{label}</strong></div>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="dsha-switch"
+                  aria-label={label}
+                  checked={features[key]}
+                  disabled={busy !== null}
+                  onChange={(event) => void updateFeatures({ [key]: event.currentTarget.checked })}
+                />
+              </div>
+            ))}
+          </details>
+        ) : null}
 
         <p className="dsha-label" style={{ fontWeight: 600, marginTop: 12 }}>{t.atRestSection}</p>
         <p className="dsha-muted">{t.atRestHint}</p>
@@ -480,6 +510,74 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
               {busy === 'checkin' ? t.checkinRunning : t.checkinNow}
             </button>
           </div>
+          {features !== null ? (
+            <>
+              <details className="dsh-wb-details" data-testid="workbuddy-rewards">
+                <summary>{t.rewardsSection}</summary>
+                <p className="dsha-muted">{t.rewardsHint}</p>
+                {([
+                  ['welcomeGift', t.rewardsGift],
+                  ['streakRewards', t.rewardsStreak],
+                  ['makeupCards', t.rewardsMakeup],
+                  ['growthTaskRewards', t.rewardsTasks],
+                  ['catTravel', t.rewardsTravel],
+                ] as const).map(([key, label]) => (
+                  <div key={key} className="dsha-pref-row">
+                    <div><strong>{label}</strong></div>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="dsha-switch"
+                      aria-label={label}
+                      checked={features[key]}
+                      disabled={busy !== null}
+                      onChange={(event) => void updateFeatures({ [key]: event.currentTarget.checked })}
+                    />
+                  </div>
+                ))}
+              </details>
+              <details className="dsh-wb-details" data-testid="workbuddy-activity">
+                <summary>{t.activitySection}</summary>
+                <p className="dsha-muted">{t.activityHint}</p>
+                {([
+                  ['activityReport', t.activityReport],
+                  ['webActivity', t.activityWeb],
+                ] as const).map(([key, label]) => (
+                  <div key={key} className="dsha-pref-row">
+                    <div><strong>{label}</strong></div>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="dsha-switch"
+                      aria-label={label}
+                      checked={features[key]}
+                      disabled={busy !== null}
+                      onChange={(event) => void updateFeatures({ [key]: event.currentTarget.checked })}
+                    />
+                  </div>
+                ))}
+              </details>
+            </>
+          ) : null}
+          {status?.automation != null && status.automation.enabled ? (
+            <>
+              <div className="dsha-row">
+                <span className="dsha-label">{t.automationSection}</span>
+                <span className="dsha-value">
+                  {t.rewardsToday.replace('{done}', String(status.automation.doneToday)).replace('{total}', String(status.automation.totalAccounts))}
+                  {status.automation.failedToday > 0
+                    ? ` · ${t.checkinFailed.replace('{count}', String(status.automation.failedToday))}`
+                    : ''}
+                  {` · ${status.automation.lastRunAt === null ? t.checkinNever : t.checkinLastRun.replace('{time}', new Date(status.automation.lastRunAt).toLocaleString())}`}
+                </span>
+              </div>
+              <div className="dsha-actions">
+                <button className="dsha-btn" disabled={busy !== null} onClick={() => void runAutomation()}>
+                  {busy === 'automation' ? t.rewardsRunning : t.rewardsNow}
+                </button>
+              </div>
+            </>
+          ) : null}
         </section>
       ) : null}
 

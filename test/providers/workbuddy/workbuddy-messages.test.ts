@@ -397,7 +397,7 @@ describe('request identity on the wire', () => {
 })
 
 describe('account-scoped refusals', () => {
-  it('freezes the account on 11140 and serves the request from another one', async () => {
+  it('freezes the account on 11140 and stops the request instead of replaying it elsewhere', async () => {
     const { store } = await makeStore()
     const accounts = [
       { id: 'acct-1', credentials: await credentialsFor(store, 'uid-1') },
@@ -416,17 +416,27 @@ describe('account-scoped refusals', () => {
       return chatOk()
     }
     const adapter = makeAdapter(store, fetchFn, pool)
-    await drain(adapter, options({ model: 'glm-5.3' }))
+    await expect(drain(adapter, options({ model: 'glm-5.3' }))).rejects.toMatchObject({ code: 'ACCOUNT_RESTRICTED' })
 
     // The pool's frozen restriction seam is what records it: an account verdict,
     // not a model park and not a usage window.
     expect(calls.restriction).toHaveLength(1)
     expect(calls.restriction[0]!.id).toBe('acct-1')
     expect(calls.restriction[0]!.restriction.code).toBe(11140)
-    expect(seen[1]).toBe('Bearer token-uid-2')
+    // Replaying a risk-flagged request on the next account spreads the flag.
+    expect(seen).toHaveLength(1)
   })
 
-  it('waits for restriction persistence before rotating to another account', async () => {
+  it('does not bar an account on a bare 11140 without the restriction wording', async () => {
+    const { store } = await makeStore()
+    const accounts = [{ id: 'acct-1', credentials: await credentialsFor(store, 'uid-1') }]
+    const { pool, calls } = makePool(accounts)
+    const adapter = makeAdapter(store, async () => new Response(JSON.stringify({ code: 11140, msg: 'bad request' }), { status: 400 }), pool)
+    await expect(drain(adapter, options({ model: 'glm-5.3' }))).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(calls.restriction).toHaveLength(0)
+  })
+
+  it('waits for restriction persistence before failing the request', async () => {
     const { store } = await makeStore()
     const accounts = [
       { id: 'acct-1', credentials: await credentialsFor(store, 'uid-1') },
@@ -447,16 +457,20 @@ describe('account-scoped refusals', () => {
         : chatOk()
     }, pool)
 
-    const pending = drain(adapter, options({ model: 'glm-5.3' }))
+    let settled = false
+    const pending = drain(adapter, options({ model: 'glm-5.3' })).then(
+      () => { settled = true },
+      (error: unknown) => { settled = true; throw error },
+    )
     try {
       await vi.waitFor(() => expect(calls.restriction).toHaveLength(1))
-      // The write is still pending: a second upstream request must not start.
-      expect(seen).toHaveLength(1)
+      // The write is still pending: the request must not settle before it lands.
+      expect(settled).toBe(false)
     } finally {
       release()
     }
-    await pending
-    expect(seen[1]).toBe('Bearer token-uid-2')
+    await expect(pending).rejects.toMatchObject({ code: 'ACCOUNT_RESTRICTED' })
+    expect(seen).toHaveLength(1)
   })
 
   it('presents a whole-pool pause as it is, without rotating or retrying', async () => {
@@ -563,5 +577,115 @@ describe('401 is renewed once and replayed once', () => {
       .rejects.toThrow(/NOT marked invalid/)
     expect(calls.cooldown).toEqual([])
     expect(calls.restriction).toEqual([])
+  })
+})
+
+describe('gateway refusal routing', () => {
+  async function twoAccounts() {
+    const { store } = await makeStore()
+    const accounts = [
+      { id: 'acct-1', credentials: await credentialsFor(store, 'uid-1') },
+      { id: 'acct-2', credentials: await credentialsFor(store, 'uid-2') },
+    ]
+    return { store, ...makePool(accounts) }
+  }
+
+  it('treats a full queue as the channel: no park, no rotation, the named wait', async () => {
+    const { store, pool, calls } = await twoAccounts()
+    let fetched = 0
+    const adapter = makeAdapter(store, async () => {
+      fetched += 1
+      return new Response(JSON.stringify({ code: 6020, msg: 'queue.waiting.title', data: { queue_position: 3, retry_after: 30 } }), { status: 429 })
+    }, pool)
+    const error = await drain(adapter, options({ model: 'glm-5.3' })).catch((caught: unknown) => caught) as LlmError
+    expect(error.code).toBe('RATE_LIMIT')
+    expect(error.failure.providerRetryAfterMs).toBe(30_000)
+    expect(fetched).toBe(1)
+    expect(calls.cooldown).toEqual([])
+    expect(calls.modelCooldown).toEqual([])
+  })
+
+  it.each([
+    ['429 with business code 14018', 429, { code: 14018, msg: 'insufficient credits' }],
+    ['402', 402, { msg: 'payment required' }],
+  ])('rests the whole account until the next credit grant on %s and rotates', async (_label, status, body) => {
+    const { store, pool, calls } = await twoAccounts()
+    const seen: string[] = []
+    const adapter = makeAdapter(store, async (_url, init) => {
+      seen.push(headersOf(init).authorization!)
+      return seen.length === 1 ? new Response(JSON.stringify(body), { status }) : chatOk()
+    }, pool)
+    await drain(adapter, options({ model: 'glm-5.3' }))
+    expect(calls.cooldown).toHaveLength(1)
+    expect(calls.cooldown[0]!.id).toBe('acct-1')
+    expect(calls.cooldown[0]!.ms).toBeGreaterThan(0)
+    expect(calls.cooldown[0]!.ms).toBeLessThanOrEqual(24 * 60 * 60 * 1000)
+    expect(calls.modelCooldown).toEqual([])
+    expect(seen[1]).toBe('Bearer token-uid-2')
+  })
+
+  it('parks only the model on 11158 and serves it from another account', async () => {
+    const { store, pool, calls } = await twoAccounts()
+    const seen: string[] = []
+    const adapter = makeAdapter(store, async (_url, init) => {
+      seen.push(headersOf(init).authorization!)
+      return seen.length === 1
+        ? new Response(JSON.stringify({ code: 11158, msg: 'model not allowed for user type' }), { status: 400 })
+        : chatOk()
+    }, pool)
+    await drain(adapter, options({ model: 'glm-5.3' }))
+    expect(calls.modelCooldown).toEqual([{ id: 'acct-1', model: 'glm-5.3', until: 24 * 60 * 60 * 1000 }])
+    expect(calls.cooldown).toEqual([])
+    expect(seen[1]).toBe('Bearer token-uid-2')
+  })
+
+  it.each([11103, 11101, 11102])('reports %i as a request problem without rotating', async (code) => {
+    const { store, pool, calls } = await twoAccounts()
+    let fetched = 0
+    const adapter = makeAdapter(store, async () => {
+      fetched += 1
+      return new Response(JSON.stringify({ code, msg: 'refused' }), { status: 400 })
+    }, pool)
+    await expect(drain(adapter, options({ model: 'glm-5.3' }))).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(fetched).toBe(1)
+    expect(calls.cooldown).toEqual([])
+    expect(calls.modelCooldown).toEqual([])
+  })
+})
+
+describe('prompt cache key', () => {
+  it('sends a per-account, per-session key shaped like a UUID that never carries the uid', async () => {
+    const { store } = await makeStore()
+    const bodies: any[] = []
+    const accounts = [
+      { id: 'acct-1', credentials: await credentialsFor(store, 'uid-1') },
+      { id: 'acct-2', credentials: await credentialsFor(store, 'uid-2') },
+    ]
+    const capture: typeof fetch = async (_url, init) => { bodies.push(requestBody(init)); return chatOk() }
+    await drain(makeAdapter(store, capture, makePool([accounts[0]!]).pool), options({ model: 'glm-5.3', sessionId: 's-1' } as any))
+    await drain(makeAdapter(store, capture, makePool([accounts[0]!]).pool), options({ model: 'glm-5.3', sessionId: 's-1' } as any))
+    await drain(makeAdapter(store, capture, makePool([accounts[1]!]).pool), options({ model: 'glm-5.3', sessionId: 's-1' } as any))
+    const keys = bodies.map((body) => body.prompt_cache_key as string)
+    expect(keys[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[0])
+    expect(keys.join(' ')).not.toContain('uid-1')
+  })
+
+  it('drops the key once, and for good, when the gateway refuses it by name', async () => {
+    const { store } = await makeStore()
+    const bodies: any[] = []
+    const adapter = makeAdapter(store, async (_url, init) => {
+      bodies.push(requestBody(init))
+      return bodies.length === 1
+        ? new Response(JSON.stringify({ error: { message: 'Unrecognized request argument: prompt_cache_key' } }), { status: 400 })
+        : chatOk()
+    })
+    await drain(adapter, options({ model: 'glm-5.3' }))
+    await drain(adapter, options({ model: 'glm-5.3' }))
+    expect(bodies).toHaveLength(3)
+    expect(bodies[0]!.prompt_cache_key).toBeTypeOf('string')
+    expect(bodies[1]!.prompt_cache_key).toBeUndefined()
+    expect(bodies[2]!.prompt_cache_key).toBeUndefined()
   })
 })

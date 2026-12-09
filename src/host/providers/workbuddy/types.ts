@@ -73,9 +73,10 @@ export const LOGIN_TIMEOUT_MS = 5 * 60 * 1000
  * rejected by `/v3/config` with 400 `code 12403` ("check ua, get coding copilot version error"), and
  * the international chat endpoint answers 401 to it outright. The CLI identity is accepted by all
  * three surfaces on both regions, so it is the single identity this route uses rather than switching
- * per endpoint.
+ * per endpoint. The build number follows the CLI the current desktop clients bundle; this line has not
+ * re-measured it.
  */
-export const CLIENT_USER_AGENT = 'CLI/2.63.2 CodeBuddy/2.63.2'
+export const CLIENT_USER_AGENT = 'CLI/2.176.0 CodeBuddy/2.176.0'
 
 /** Client identity headers the gateway gates on. */
 export const HEADER_USER_ID = 'x-user-id'

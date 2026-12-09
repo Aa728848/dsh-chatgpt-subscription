@@ -12,6 +12,7 @@ import {
   WorkBuddyAccountPool,
   WorkBuddyPoolPausedError,
   parseWorkBuddyPoolData,
+  parseWorkBuddyPoolState,
   workBuddyPoolPath,
 } from '../../../src/host/providers/workbuddy/account-pool.ts'
 import {
@@ -766,6 +767,38 @@ describe('WorkBuddy 11140 restrictions and the pool-wide pause', () => {
     expect((await second.poolState()).paused).toBe(false)
     expect((await second.getEffectiveAccount()).account.id).toBe('cn:u2')
     expect(await second.hasAnotherAvailableAccount(new Set(['cn:u2', 'cn:u3']))).toBe(false)
+  })
+
+  it('persists a model park through the production writer so a restart still honours it', async () => {
+    const { pool, backend, store } = await makeAccountedPool(2)
+    const until = pool.markModelCooldown('cn:u1', 'glm-5.3', 60 * 60 * 1000)
+    await vi.waitFor(async () => {
+      expect((await backend.load() as any)?.pool?.modelCooldowns?.['cn:u1']?.['glm-5.3']).toBe(until)
+    })
+
+    const second = new WorkBuddyAccountPool({ store, backend: backend as never })
+    await second.listAccounts()
+    expect(second.modelCooldownUntil('cn:u1', 'glm-5.3')).toBe(until)
+    expect(second.modelCooldownUntil('cn:u1', 'other-model')).toBeUndefined()
+
+    // The card's reset clears the park on disk too, so it cannot come back.
+    await second.clearCooldown('cn:u1')
+    await vi.waitFor(async () => {
+      expect((await backend.load() as any)?.pool?.modelCooldowns).toBeUndefined()
+    })
+    const third = new WorkBuddyAccountPool({ store, backend: backend as never })
+    await third.listAccounts()
+    expect(third.modelCooldownUntil('cn:u1', 'glm-5.3')).toBeUndefined()
+  })
+
+  it('drops a lifted park when the document is read', () => {
+    const now = 1_700_000_000_000
+    const parsed = parseWorkBuddyPoolState({
+      restrictions: {},
+      modelCooldowns: { 'cn:u1': { live: now + 1, gone: now - 1, bad: 'x' }, 'cn:u2': { gone: now } },
+    }, now)
+    expect(parsed?.modelCooldowns).toEqual({ 'cn:u1': { live: now + 1 } })
+    expect(parseWorkBuddyPoolState({ restrictions: {}, modelCooldowns: { 'cn:u1': { gone: now } } }, now)).toBeUndefined()
   })
 })
 

@@ -49,11 +49,17 @@ import type {
   WorkBuddyAccountSummaryDto,
   WorkBuddyCheckinSettings,
   WorkBuddyConnectionDto,
+  WorkBuddyAutomationSummary,
+  WorkBuddyFeatureSettings,
   WorkBuddyModelOption,
   WorkBuddyWebStatus,
 } from '../../../shared/workbuddy-contracts.ts'
 import type { WorkBuddyCheckinService } from './checkin.ts'
-import { WORKBUDDY_REASONING_EFFORTS } from '../../../shared/workbuddy-contracts.ts'
+import {
+  WORKBUDDY_FEATURE_KEYS,
+  WORKBUDDY_REASONING_EFFORTS,
+  normalizeWorkBuddyFeatures,
+} from '../../../shared/workbuddy-contracts.ts'
 import { beginWebLogin, getWebLoginStatus, resetWebLogin } from './oauth.ts'
 import type { WorkBuddyAccountPool } from './account-pool.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
@@ -134,6 +140,10 @@ export interface WorkBuddyStatusOptions {
   accountPool?: WorkBuddyAccountPool
   /** Daily check-in scheduler; absent leaves the card's check-in row empty. */
   checkin?: Pick<WorkBuddyCheckinService, 'tick' | 'summary'>
+  /** Optional reward automations; absent leaves the card's automation row empty. */
+  automation?: { tick(manual?: boolean): Promise<void>; summary(): Promise<WorkBuddyAutomationSummary> }
+  /** Told after a settings write so tool registration follows the switches without a restart. */
+  onFeaturesChanged?: (features: WorkBuddyFeatureSettings) => void
   /**
    * Storage for the `$wbEncrypted` at-rest key.
    *
@@ -206,6 +216,9 @@ export async function getWorkBuddyWebStatus(
   const checkin = options.checkin === undefined
     ? null
     : await options.checkin.summary().catch(() => null)
+  const automation = options.automation === undefined
+    ? null
+    : await options.automation.summary().catch(() => null)
 
   return {
     enabled,
@@ -230,6 +243,8 @@ export async function getWorkBuddyWebStatus(
     checkin,
     outboundIdentity: normalizeOutboundSetting(settings.outboundIdentity),
     guardrails: normalizeGuardrails(settings.guardrails),
+    features: normalizeWorkBuddyFeatures(settings.features),
+    automation,
     atRestKeySet: hasAtRestKey(),
     sealedAccounts: sealedDiagnostics.sealedFiles,
     sealedAccountsError: sealedDiagnostics.missingKey
@@ -537,15 +552,26 @@ export function registerWorkBuddyRoutes(
           if (typeof body.guardrails === 'object' && body.guardrails !== null) {
             const raw = body.guardrails as Record<string, unknown>
             const guardrails: Record<string, number> = {}
-            for (const field of ['reserveCredits', 'dailyTokens', 'modelDailyTokens'] as const) {
+            for (const field of ['reserveCredits', 'dailyTokens', 'modelDailyTokens', 'dailyCredits', 'quotaSkipPercent'] as const) {
               const value = raw[field]
               if (value === undefined) continue
               if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
                 return sendJson(response, 400, { ok: false, error: `${field} must be a non-negative number.` })
               }
+              if (field === 'quotaSkipPercent' && value > 100) {
+                return sendJson(response, 400, { ok: false, error: 'quotaSkipPercent must be at most 100.' })
+              }
               guardrails[field] = Math.floor(value)
             }
             patch.guardrails = guardrails
+          }
+          if (typeof body.features === 'object' && body.features !== null) {
+            const raw = body.features as Record<string, unknown>
+            const features: Partial<WorkBuddyFeatureSettings> = {}
+            for (const key of WORKBUDDY_FEATURE_KEYS) {
+              if (typeof raw[key] === 'boolean') features[key] = raw[key]
+            }
+            patch.features = features
           }
           if (body.outboundIdentity !== undefined) {
             const requested = normalizeOutboundSetting(body.outboundIdentity)
@@ -574,6 +600,10 @@ export function registerWorkBuddyRoutes(
           if (preferences) await preferences.update(patch)
           else await modelSettings.updateSettings(patch)
           if (patch.enabledModelIds !== undefined || patch.enabled !== undefined || patch.selectedAccountId !== undefined) ctx.emit?.('llm/adapters-updated')
+          if (patch.features !== undefined) {
+            const saved = preferences ? preferences.status() : await modelSettings.read()
+            options.onFeaturesChanged?.(normalizeWorkBuddyFeatures(saved.features))
+          }
           const value = await getWorkBuddyWebStatus(store, modelSettings, preferences, options)
           return sendJson(response, 200, { ok: true, value })
         }
@@ -646,6 +676,16 @@ export function registerWorkBuddyRoutes(
           if (service === undefined) return sendJson(response, 400, { ok: false, error: 'Check-in is not installed.' })
           // The manual pass ignores the window, the toggle and the retry cap,
           // but still skips accounts already signed in today.
+          await service.tick(true)
+          const value = await getWorkBuddyWebStatus(store, modelSettings, preferences, options)
+          return sendJson(response, 200, { ok: true, value })
+        }
+
+        if (path === 'automation/now') {
+          if (method !== 'POST') return sendMethodNotAllowed(response)
+          if (!isSameOriginMutation(request)) return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
+          const service = options.automation
+          if (service === undefined) return sendJson(response, 400, { ok: false, error: 'Automation is not installed.' })
           await service.tick(true)
           const value = await getWorkBuddyWebStatus(store, modelSettings, preferences, options)
           return sendJson(response, 200, { ok: true, value })

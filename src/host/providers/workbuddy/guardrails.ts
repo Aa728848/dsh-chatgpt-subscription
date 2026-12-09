@@ -1,9 +1,9 @@
 /**
- * Local quota guardrails for the WorkBuddy line. The subscription meters an account × model over a 24h window (429 `code 6004`), but it only says so AFTER the window is gone — and on the shared account that window is minutes of a large model or a day of a
- * small one. These guardrails stop serving BEFORE that happens, so an exhausted window never has to be discovered by a user staring at a 429. Three of the four guardrails workbuddy2api-hub ships are reproduced here, and all three are EXACT — they read numbers
- * this plugin already has: reserveCredits stop the account when its remaining credits fall below N (the billing snapshot already reports the remainder) dailyTokens stop the account for the rest of the local day at N tokens modelDailyTokens stop ONE model for
- * the rest of the local day at N tokens The fourth one there — a daily CREDITS budget — is deliberately NOT reproduced: a request's credit cost is not on the wire this route reads, and deriving it from the catalog multiplier × tokens would invent a number that
- * silently diverges from the bill. A guardrail that lies is worse than none. `0` means OFF for every field, and the default is all-off: an install that never opens this setting behaves exactly as before.
+ * Local quota guardrails for the WorkBuddy line. The gateway meters an account × model over a 24h window (429 `code 6004`) and only says so after the window
+ * is gone, so these stop serving BEFORE that happens. Every guardrail reads a number this plugin already has: the billing snapshot's remaining credits, this
+ * line's own token counters, and the credits the gateway bills each reply (`usage.credit` on the final stream frame). A reply whose final frame names no
+ * credit adds nothing rather than an estimate from the catalog multiplier: a guardrail that invents a cost is worse than none. `0` means OFF for every field,
+ * and the default is all-off.
  */
 
 import fs from 'node:fs/promises'
@@ -24,6 +24,8 @@ export const DEFAULT_GUARDRAILS: WorkBuddyGuardrails = {
   reserveCredits: 0,
   dailyTokens: 0,
   modelDailyTokens: 0,
+  dailyCredits: 0,
+  quotaSkipPercent: 0,
 }
 
 function positiveOrZero(value: unknown): number {
@@ -39,12 +41,16 @@ export function normalizeGuardrails(value: unknown): WorkBuddyGuardrails {
     reserveCredits: positiveOrZero(record.reserveCredits),
     dailyTokens: positiveOrZero(record.dailyTokens),
     modelDailyTokens: positiveOrZero(record.modelDailyTokens),
+    dailyCredits: positiveOrZero(record.dailyCredits),
+    quotaSkipPercent: Math.min(100, positiveOrZero(record.quotaSkipPercent)),
   }
 }
 
 /** Whether any guardrail is armed; a no-op check must stay cheap. */
 export function guardrailsArmed(guardrails: WorkBuddyGuardrails): boolean {
+  // quotaSkipPercent is enforced on the reply that reports the quota, not by pre-selection.
   return guardrails.reserveCredits > 0 || guardrails.dailyTokens > 0 || guardrails.modelDailyTokens > 0
+    || guardrails.dailyCredits > 0
 }
 
 /**
@@ -64,6 +70,8 @@ export function localDayKey(now = Date.now()): string {
 export interface UsageLedgerEntry {
   tokens: number
   perModel: Record<string, number>
+  /** Credits the gateway billed today; fractional, as the gateway reports them. */
+  credits: number
 }
 
 interface LedgerDocument {
@@ -118,6 +126,7 @@ export class WorkBuddyUsageLedger {
         entries[accountId] = {
           tokens: typeof entry.tokens === 'number' && Number.isFinite(entry.tokens) ? entry.tokens : 0,
           perModel,
+          credits: typeof entry.credits === 'number' && Number.isFinite(entry.credits) && entry.credits > 0 ? entry.credits : 0,
         }
       }
       this.document = {
@@ -151,6 +160,12 @@ export class WorkBuddyUsageLedger {
     return this.document.accounts[accountId]?.perModel[model] ?? 0
   }
 
+  /** Credits one account was billed today. */
+  creditsToday(accountId: string): number {
+    this.rollIfNewDay()
+    return this.document.accounts[accountId]?.credits ?? 0
+  }
+
   /** Today's counters, for the settings card and for tests. */
   snapshot(): Readonly<Record<string, UsageLedgerEntry>> {
     this.rollIfNewDay()
@@ -164,12 +179,17 @@ export class WorkBuddyUsageLedger {
    * accounts would otherwise read the same document, add their own counts and
    * write, losing one of them.
    */
-  async record(accountId: string, model: string, tokens: number): Promise<void> {
-    if (!Number.isFinite(tokens) || tokens <= 0) return
+  async record(accountId: string, model: string, tokens: number, credits = 0): Promise<void> {
+    const countTokens = Number.isFinite(tokens) && tokens > 0
+    const countCredits = Number.isFinite(credits) && credits > 0
+    if (!countTokens && !countCredits) return
     this.rollIfNewDay()
-    const entry = this.document.accounts[accountId] ?? { tokens: 0, perModel: {} }
-    entry.tokens += Math.floor(tokens)
-    entry.perModel[model] = (entry.perModel[model] ?? 0) + Math.floor(tokens)
+    const entry = this.document.accounts[accountId] ?? { tokens: 0, perModel: {}, credits: 0 }
+    if (countTokens) {
+      entry.tokens += Math.floor(tokens)
+      entry.perModel[model] = (entry.perModel[model] ?? 0) + Math.floor(tokens)
+    }
+    if (countCredits) entry.credits += credits
     this.document.accounts[accountId] = entry
     const write = this.writing.then(() => this.persist())
     this.writing = write.catch(() => undefined)
@@ -185,7 +205,7 @@ export class WorkBuddyUsageLedger {
 }
 
 /** Why an account may not serve a request. */
-export type GuardrailReason = 'reserve-credits' | 'daily-tokens' | 'model-daily-tokens'
+export type GuardrailReason = 'reserve-credits' | 'daily-tokens' | 'model-daily-tokens' | 'daily-credits'
 
 /** The verdict for one account on one model. */
 export type GuardrailVerdict =
@@ -204,8 +224,11 @@ export function evaluateGuardrails(input: {
   modelTokensToday: number
   /** Remaining credits from the billing snapshot; null when never read. */
   remainingCredits: number | null | undefined
+  /** Credits the gateway billed this account today; absent counts as none. */
+  creditsToday?: number
 }): GuardrailVerdict {
   const { guardrails, tokensToday, modelTokensToday, remainingCredits } = input
+  const creditsToday = input.creditsToday ?? 0
 
   // A snapshot that was never read is not evidence of a low balance: an account
   // that has not been refreshed yet must not be refused for it.
@@ -229,6 +252,13 @@ export function evaluateGuardrails(input: {
       allowed: false,
       reason: 'model-daily-tokens',
       detail: `${modelTokensToday} tokens today on this model, at the ${guardrails.modelDailyTokens} cap`,
+    }
+  }
+  if (guardrails.dailyCredits > 0 && creditsToday >= guardrails.dailyCredits) {
+    return {
+      allowed: false,
+      reason: 'daily-credits',
+      detail: `${creditsToday.toFixed(2)} credits today, at the ${guardrails.dailyCredits} daily cap`,
     }
   }
   return { allowed: true }

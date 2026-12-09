@@ -41,6 +41,7 @@ import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { workBuddyReasoningSeedMode } from '../../../shared/reasoning-seed-models.ts'
 import { maxOutputTokensFor } from './model-catalog.ts'
 import { PROVIDER_ID } from './types.ts'
+import { createThinkTagState, feedThinkTag, type ThinkTagState } from './think-tag.ts'
 import {
   printedCallHoldIndex,
   printedCallLooksComplete,
@@ -543,7 +544,7 @@ export function buildChatRequest(
   // back into one assistant turn, then every call that turn declares is guaranteed an answer. Nothing
   // else is invented: an empty `reasoning_content` backfill is not required by either deployment, so
   // the field is not sent.
-  const repairedMessages = fillMissingToolResults(mergeSplitToolCallBatches(messages))
+  const repairedMessages = guardEmptyTextParts(fillMissingToolResults(mergeSplitToolCallBatches(messages)))
   const body: Record<string, unknown> = {
     model: options.model,
     messages: repairedMessages,
@@ -601,6 +602,12 @@ export interface WorkBuddyStreamState {
   cacheWriteTokens: number
   reasoningTokens: number
   sawUsage: boolean
+  /** Credits the gateway billed this reply (`usage.credit`); null when the final frame named none. */
+  credit: number | null
+  /** Promotional quota the final frame reported for this model, when it reported one. */
+  quota: WorkBuddyUsageQuota | null
+  /** Splitter for a reasoning trace that leaked into the content channel. */
+  thinkTag: ThinkTagState
   /**
    * Text held back while it may still turn into a printed tool call.
    *
@@ -628,8 +635,66 @@ export function createStreamState(model?: string): WorkBuddyStreamState {
     cacheWriteTokens: 0,
     reasoningTokens: 0,
     sawUsage: false,
+    credit: null,
+    quota: null,
+    thinkTag: createThinkTagState(),
     printed: { pending: '', holding: false },
   }
+}
+
+/** A free or promotional model's quota, as the final usage frame reports it. */
+export interface WorkBuddyUsageQuota {
+  model: string | null
+  /** Used share of the allowance, 0-100. */
+  percent: number
+  /** Unix milliseconds the allowance resets, when named. */
+  resetAt: number | null
+}
+
+/** Read `usage.quota`; `reset_at` arrives as Unix seconds, either a number or a numeric string. */
+export function readUsageQuota(value: unknown): WorkBuddyUsageQuota | null {
+  if (!isRecord(value)) return null
+  const percent = typeof value.percent === 'number' ? value.percent : Number(value.percent)
+  if (!Number.isFinite(percent) || percent < 0) return null
+  const rawReset = typeof value.reset_at === 'number' ? value.reset_at : Number(value.reset_at)
+  const resetAt = Number.isFinite(rawReset) && rawReset > 0
+    ? (rawReset < 1e12 ? rawReset * 1000 : rawReset)
+    : null
+  return { model: asString(value.model) ?? null, percent: Math.min(100, percent), resetAt }
+}
+
+/**
+ * Fill empty text parts so the gateway does not refuse the whole request with 11151. It rejects a text
+ * part whose text is empty, null or missing — and it reads a STRING content that starts with `[` as a
+ * parts array, so a tool result that happens to be such JSON trips the same check. Only the value is
+ * filled (one space; the gateway checks length, not whitespace): parts are never removed, so indices
+ * other code relies on stay put. Untouched messages are returned as the same objects.
+ */
+export function guardEmptyTextParts<T extends Record<string, unknown>>(messages: T[]): T[] {
+  const fillParts = (parts: unknown[]): unknown[] | null => {
+    let changed = false
+    const next = parts.map((part) => {
+      if (!isRecord(part) || part.type !== 'text') return part
+      if (typeof part.text === 'string' && part.text.length > 0) return part
+      changed = true
+      return { ...part, text: ' ' }
+    })
+    return changed ? next : null
+  }
+  return messages.map((message) => {
+    const content = message.content
+    if (Array.isArray(content)) {
+      const filled = fillParts(content)
+      return filled === null ? message : { ...message, content: filled }
+    }
+    if (typeof content === 'string' && content.trimStart().startsWith('[') && content.includes('"text"')) {
+      const parsed = safeJsonParse(content)
+      if (!Array.isArray(parsed)) return message
+      const filled = fillParts(parsed)
+      return filled === null ? message : { ...message, content: JSON.stringify(filled) }
+    }
+    return message
+  })
 }
 
 /**
@@ -841,7 +906,10 @@ export function processStreamLine(line: string, state: WorkBuddyStreamState): St
     state.sawUsage = true
     const prompt = numberOr(usage.prompt_tokens, 0)
     const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : undefined
-    const cached = details ? numberOr(details.cached_tokens, 0) : 0
+    // Some backends report hits only as `prompt_cache_hit_tokens`; the detail field wins when both exist.
+    const cached = details !== undefined && typeof details.cached_tokens === 'number'
+      ? numberOr(details.cached_tokens, 0)
+      : numberOr(usage.prompt_cache_hit_tokens, 0)
     // A cache write is billed apart from a cache read, so it is tracked apart
     // too and subtracted from the aggregate prompt count like a read is.
     const written = details ? numberOr(details.cache_write_tokens, 0) : 0
@@ -854,6 +922,11 @@ export function processStreamLine(line: string, state: WorkBuddyStreamState): St
     if (isRecord(usage.completion_tokens_details)) {
       state.reasoningTokens = numberOr(usage.completion_tokens_details.reasoning_tokens, state.reasoningTokens)
     }
+    // A malformed credit is dropped rather than counted: it feeds a spending guardrail.
+    const credit = typeof usage.credit === 'number' ? usage.credit : Number(usage.credit)
+    if (usage.credit !== undefined && Number.isFinite(credit) && credit >= 0) state.credit = credit
+    const quota = readUsageQuota(usage.quota)
+    if (quota !== null) state.quota = quota
   }
 
   const choices = Array.isArray(chunk.choices) ? chunk.choices : []
@@ -862,17 +935,11 @@ export function processStreamLine(line: string, state: WorkBuddyStreamState): St
 
   if (delta) {
     const reasoning = asString(delta.reasoning_content) ?? asString(delta.reasoning)
-    if (reasoning !== undefined && reasoning !== '') {
-      out.push(...closeToolCalls(state))
-      if (state.current === null || state.current.type !== 'reasoning') out.push(...openTextBlock(state, 'reasoning'))
-      state.current!.text += stripNulls(reasoning)
-      state.hasContent = true
-      out.push({ type: 'reasoning-delta', index: state.current!.index, text: stripNulls(reasoning) })
-    }
+    if (reasoning !== undefined && reasoning !== '') out.push(...emitReasoning(state, stripNulls(reasoning)))
 
     const content = asString(delta.content)
     if (content !== undefined && content !== '') {
-      out.push(...feedText(state, stripNulls(content)))
+      out.push(...emitThinkTagged(state, feedThinkTag(state.thinkTag, stripNulls(content))))
     }
 
     const toolDeltas = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
@@ -887,11 +954,35 @@ export function processStreamLine(line: string, state: WorkBuddyStreamState): St
     state.finishReason = finish
     // Held text is resolved before the blocks close, or a printed call that
     // never saw a closing tag would be dropped at the terminal frame.
+    out.push(...emitThinkTagged(state, feedThinkTag(state.thinkTag, '', true)))
     out.push(...drainPrinted(state, true))
     out.push(...closeCurrent(state))
     out.push(...closeToolCalls(state))
   }
 
+  return out
+}
+
+function emitReasoning(state: WorkBuddyStreamState, text: string): StreamChunk[] {
+  const out: StreamChunk[] = [...closeToolCalls(state)]
+  if (state.current === null || state.current.type !== 'reasoning') out.push(...openTextBlock(state, 'reasoning'))
+  state.current!.text += text
+  state.hasContent = true
+  out.push({ type: 'reasoning-delta', index: state.current!.index, text })
+  return out
+}
+
+/** Route the think-tag splitter's segments: a leaked trace to reasoning, the rest to the answer. */
+function emitThinkTagged(state: WorkBuddyStreamState, segments: readonly { kind: 'reasoning' | 'text'; text: string }[]): StreamChunk[] {
+  const out: StreamChunk[] = []
+  for (const segment of segments) {
+    if (segment.kind === 'reasoning') {
+      // Printed calls never live inside a trace, so held prose is resolved first.
+      out.push(...drainPrinted(state, true), ...emitReasoning(state, segment.text))
+    } else {
+      out.push(...feedText(state, segment.text))
+    }
+  }
   return out
 }
 
@@ -1001,7 +1092,12 @@ function chatReplayState(state: WorkBuddyStreamState): { response: unknown; bloc
 export function closeStream(state: WorkBuddyStreamState): StreamChunk[] {
   if (state.finished) return []
   state.finished = true
-  const out = [...drainPrinted(state, true), ...closeCurrent(state), ...closeToolCalls(state)]
+  const out = [
+    ...emitThinkTagged(state, feedThinkTag(state.thinkTag, '', true)),
+    ...drainPrinted(state, true),
+    ...closeCurrent(state),
+    ...closeToolCalls(state),
+  ]
   if (state.sawUsage) out.push({ type: 'usage', usage: tokenUsage(state) })
   const replayState = chatReplayState(state)
   out.push({

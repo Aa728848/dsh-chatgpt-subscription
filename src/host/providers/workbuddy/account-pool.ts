@@ -129,6 +129,12 @@ export interface WorkBuddyPoolDocumentState {
   /** Account id → its `11140`. A restricted account is out of rotation. */
   restrictions: Record<string, WorkBuddyPoolRestrictionRecord>
   pause?: WorkBuddyPoolPauseRecord
+  /**
+   * Account id → model → Unix milliseconds its park lifts. Persisted because the parks that matter
+   * last hours (a 24h usage window, an entitlement refusal): a restart that forgot them would send
+   * the next request straight back into the refusal.
+   */
+  modelCooldowns?: Record<string, Record<string, number>>
 }
 
 /**
@@ -155,7 +161,7 @@ function optionalString(record: Record<string, unknown>, key: string): string | 
  * document: losing one memory of a refusal must not make the accounts unreadable, while silently
  * keeping an unparseable pause could take the line offline forever.
  */
-export function parseWorkBuddyPoolState(value: unknown): WorkBuddyPoolDocumentState | undefined {
+export function parseWorkBuddyPoolState(value: unknown, now = Date.now()): WorkBuddyPoolDocumentState | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const raw = value as Record<string, unknown>
   const restrictions: Record<string, WorkBuddyPoolRestrictionRecord> = {}
@@ -188,8 +194,25 @@ export function parseWorkBuddyPoolState(value: unknown): WorkBuddyPoolDocumentSt
       }
     }
   }
-  if (Object.keys(restrictions).length === 0 && pause === undefined) return undefined
-  return { restrictions, ...(pause === undefined ? {} : { pause }) }
+  // A lifted park is dropped on read, so the document never grows with history.
+  const modelCooldowns: Record<string, Record<string, number>> = {}
+  if (typeof raw.modelCooldowns === 'object' && raw.modelCooldowns !== null && !Array.isArray(raw.modelCooldowns)) {
+    for (const [accountId, models] of Object.entries(raw.modelCooldowns as Record<string, unknown>)) {
+      if (typeof models !== 'object' || models === null || Array.isArray(models)) continue
+      const live: Record<string, number> = {}
+      for (const [model, until] of Object.entries(models as Record<string, unknown>)) {
+        if (typeof until === 'number' && Number.isFinite(until) && until > now) live[model] = until
+      }
+      if (Object.keys(live).length > 0) modelCooldowns[accountId] = live
+    }
+  }
+  const hasParks = Object.keys(modelCooldowns).length > 0
+  if (Object.keys(restrictions).length === 0 && pause === undefined && !hasParks) return undefined
+  return {
+    restrictions,
+    ...(pause === undefined ? {} : { pause }),
+    ...(hasParks ? { modelCooldowns } : {}),
+  }
 }
 
 /**
@@ -442,6 +465,8 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
    * ACCOUNT for one exhausted model throws away every other model that account can still serve.
    */
   private readonly modelCooldowns = new Map<string, Map<string, number>>()
+  /** Whether the persisted parks were merged into {@link modelCooldowns} yet. */
+  private modelCooldownsHydrated = false
   /**
    * Whole-pool state as of the LAST load through {@link loadPoolData}.
    *
@@ -580,6 +605,39 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     const pool = (data as WorkBuddyPoolData).pool
     this.restrictions = pool?.restrictions ?? {}
     this.pause = pool?.pause
+    // Parks are hydrated ONCE: afterwards this process's map is the authority and
+    // every change is written through, so a later load cannot resurrect a park the
+    // user just cleared.
+    if (!this.modelCooldownsHydrated) {
+      this.modelCooldownsHydrated = true
+      for (const [accountId, models] of Object.entries(pool?.modelCooldowns ?? {})) {
+        const forAccount = this.modelCooldowns.get(accountId) ?? new Map<string, number>()
+        for (const [model, until] of Object.entries(models)) {
+          forAccount.set(model, Math.max(until, forAccount.get(model) ?? 0))
+        }
+        this.modelCooldowns.set(accountId, forAccount)
+      }
+    }
+  }
+
+  /** Write the live parks into the pool document; best effort, the in-memory map already holds them. */
+  private persistModelCooldowns(): void {
+    const now = Date.now()
+    const snapshot: Record<string, Record<string, number>> = {}
+    for (const [accountId, models] of this.modelCooldowns) {
+      const live: Record<string, number> = {}
+      for (const [model, until] of models) if (until > now) live[model] = until
+      if (Object.keys(live).length > 0) snapshot[accountId] = live
+    }
+    void this.updatePool((data) => {
+      const document = data as WorkBuddyPoolData
+      if (Object.keys(snapshot).length === 0) {
+        if (document.pool !== undefined) delete document.pool.modelCooldowns
+        return
+      }
+      const state = document.pool ?? (document.pool = { restrictions: {} })
+      state.modelCooldowns = snapshot
+    }).catch(() => undefined)
   }
 
   /**
@@ -880,13 +938,14 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
    */
   markModelCooldown(accountId: string, model: string, durationMs: number): number | undefined {
     if (!Number.isFinite(durationMs) || durationMs <= 0) {
-      this.modelCooldowns.get(accountId)?.delete(model)
+      if (this.modelCooldowns.get(accountId)?.delete(model) === true) this.persistModelCooldowns()
       return undefined
     }
     const until = Date.now() + durationMs
     const forAccount = this.modelCooldowns.get(accountId) ?? new Map<string, number>()
     forAccount.set(model, until)
     this.modelCooldowns.set(accountId, forAccount)
+    this.persistModelCooldowns()
     return until
   }
 
@@ -925,7 +984,7 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
    */
   override async clearCooldown(accountId: string): Promise<void> {
     await super.clearCooldown(accountId)
-    this.modelCooldowns.delete(accountId)
+    if (this.modelCooldowns.delete(accountId)) this.persistModelCooldowns()
   }
 
   /** Accounts currently parked on one model, with lifted entries pruned on the way. */

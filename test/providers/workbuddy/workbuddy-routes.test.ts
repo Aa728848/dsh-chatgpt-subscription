@@ -300,7 +300,7 @@ describe('WorkBuddy request headers', () => {
       accessToken: 't', domain: 'copilot.tencent.com', uid: 'u1', enterpriseId: 'e1', backend: 'https://copilot.tencent.com',
     })
     // Measured: the IDE identity is rejected by /v3/config with code 12403.
-    expect(headers['user-agent']).toBe('CLI/2.63.2 CodeBuddy/2.63.2')
+    expect(headers['user-agent']).toBe('CLI/2.176.0 CodeBuddy/2.176.0')
     expect(headers.authorization).toBe('Bearer t')
     expect(headers['x-user-id']).toBe('u1')
     expect(headers['x-domain']).toBe('copilot.tencent.com')
@@ -776,6 +776,45 @@ describe('WorkBuddy routes', () => {
     const payload = JSON.parse(res.captured.body)
     expect(payload.ok).toBe(true)
     expect(payload.value.authenticated).toBe(true)
+  })
+
+  it('stores the feature switches, reports them and tells the host which ones changed', async () => {
+    const dir = await makeAuthDir()
+    const handlers: any[] = []
+    const settings = await makeSettings()
+    const applied: unknown[] = []
+    let ticks = 0
+    registerWorkBuddyRoutes(makeContext(handlers), createWorkBuddyStore(dir), settings, undefined, {
+      fetchFn: (async () => new Response(JSON.stringify(CONFIG), { status: 200 })) as unknown as typeof fetch,
+      onFeaturesChanged: (features) => { applied.push(features) },
+      automation: {
+        tick: async () => { ticks += 1 },
+        summary: async () => ({ enabled: true, totalAccounts: 1, doneToday: 0, failedToday: 0, skippedToday: 0, lastRunAt: null }),
+      },
+    })
+    const origin = 'http://127.0.0.1:43120'
+
+    const before = makeResponse()
+    await handlers[0]!.handler(makeRequest('GET', '/workbuddy/api/status'), before)
+    expect(JSON.parse(before.captured.body).value.features).toMatchObject({ webTools: false, streakRewards: false })
+
+    const patched = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', { features: { webTools: true, catTravel: 'yes', activityReport: true } }, origin), patched)
+    expect(patched.captured.status).toBe(200)
+    expect((await settings.read()).features).toMatchObject({ webTools: true, catTravel: false, activityReport: true })
+    expect(applied.at(-1)).toMatchObject({ webTools: true })
+
+    const tooHigh = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', { guardrails: { quotaSkipPercent: 120 } }, origin), tooHigh)
+    expect(tooHigh.captured.status).toBe(400)
+
+    const denied = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/automation/now', {}, 'https://evil.example'), denied)
+    expect(denied.captured.status).toBe(403)
+    const ran = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/automation/now', {}, origin), ran)
+    expect(ran.captured.status).toBe(200)
+    expect(ticks).toBe(1)
   })
 
   it('rejects a cross-origin mutation', async () => {

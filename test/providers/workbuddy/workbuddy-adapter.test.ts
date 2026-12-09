@@ -403,7 +403,7 @@ describe('WorkBuddy adapter streaming', () => {
     // The shipped identity is the DESKTOP one: upstream refuses any agent that
     // is not `WorkBuddy/<version>` with error 10085 (see outbound-identity.ts),
     // and the desktop build is the one whose agent satisfies that check.
-    expect(calls[0]!.headers['user-agent']).toBe('WorkBuddy/5.9.3 workbuddy-ai/5.9.3 CLI/2.165.0')
+    expect(calls[0]!.headers['user-agent']).toBe('WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0')
     // The chat body travels gzipped, which is part of the same request form.
     expect(calls[0]!.headers['content-encoding']).toBe('gzip')
     expect(calls[0]!.body.cache_retention).toBe('long')

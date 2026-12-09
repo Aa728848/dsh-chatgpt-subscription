@@ -7,6 +7,7 @@ import type {
   WorkBuddyOutboundProduct,
   WorkBuddyOutboundSetting,
 } from '../../../shared/workbuddy-contracts.ts'
+import { CLIENT_USER_AGENT } from './types.ts'
 
 export type { WorkBuddyOutboundProduct, WorkBuddyOutboundSetting }
 
@@ -47,15 +48,17 @@ export function resolveOutboundProduct(
 }
 
 /**
- * Version numbers each build's own client presents.
+ * Desktop build each region's own client presents. The two regions ship separately and are no longer
+ * on the same build. Not yet measured on this line's own traffic.
  */
-const DESKTOP_VERSION = '5.9.3'
-/** The CLI bundled inside that desktop build (`@genie/agent-cli`'s version). */
-const DESKTOP_CLI_VERSION = '2.165.0'
+const DESKTOP_VERSION_CN = '5.11.3'
+const DESKTOP_VERSION_INTL = '5.11.7'
+/** The CLI bundled inside both desktop builds (`@genie/agent-cli`'s version). */
+const DESKTOP_CLI_VERSION = '2.176.0'
 const DESKTOP_APP_NAME_CN = 'WorkBuddy'
 const DESKTOP_APP_NAME_INTL = 'workbuddy-ai'
-const DESKTOP_UA_CN = `WorkBuddy/${DESKTOP_VERSION} ${DESKTOP_APP_NAME_CN}/${DESKTOP_VERSION} CLI/${DESKTOP_CLI_VERSION}`
-const DESKTOP_UA_INTL = `WorkBuddy/${DESKTOP_VERSION} ${DESKTOP_APP_NAME_INTL}/${DESKTOP_VERSION} CLI/${DESKTOP_CLI_VERSION}`
+const DESKTOP_UA_CN = `WorkBuddy/${DESKTOP_VERSION_CN} ${DESKTOP_APP_NAME_CN}/${DESKTOP_VERSION_CN} CLI/${DESKTOP_CLI_VERSION}`
+const DESKTOP_UA_INTL = `WorkBuddy/${DESKTOP_VERSION_INTL} ${DESKTOP_APP_NAME_INTL}/${DESKTOP_VERSION_INTL} CLI/${DESKTOP_CLI_VERSION}`
 /** Where the 5.9 desktop client says its agent runs (absent from 5.8). */
 const DESKTOP_AGENT_RUNTIME = 'local-agent'
 /**
@@ -92,13 +95,11 @@ const SDK_ARCH: Readonly<Record<string, string>> = {
 }
 
 /**
- * The CLI identity this line has always presented.
- *
- * Kept as a literal rather than rebuilt. It is NOT the default any more: a bare
- * `CLI/...` agent is one upstream now refuses with 10085 (see the version
- * block), so it is only reachable by a deployment that pins `cli` on purpose.
+ * The CLI identity, the same agent the sign-in and config calls present. It is NOT the default:
+ * a bare `CLI/...` agent is one upstream refuses with 10085 on chat, so it is only reachable by a
+ * deployment that pins `cli` on purpose.
  */
-const CLI_UA = 'CLI/2.63.2 CodeBuddy/2.63.2'
+const CLI_UA = CLIENT_USER_AGENT
 
 /**
  * A stable pseudo-device id for one account. Same derivation as the measured clients (`derive_id`: md5
@@ -138,6 +139,11 @@ export interface OutboundIdentity {
   headers(conversation: Readonly<Record<string, string>>): Record<string, string>
 }
 
+/** The desktop client's user agent on one region, for the non-chat calls the desktop app makes. */
+export function desktopUserAgent(region: 'cn' | 'intl'): string {
+  return region === 'cn' ? DESKTOP_UA_CN : DESKTOP_UA_INTL
+}
+
 /** Resolve the identity block for one product on one region. */
 export function outboundIdentity(
   product: WorkBuddyOutboundProduct,
@@ -145,7 +151,7 @@ export function outboundIdentity(
   uid: string,
 ): OutboundIdentity {
   if (product === 'workbuddy') {
-    const version = DESKTOP_VERSION
+    const version = region === 'cn' ? DESKTOP_VERSION_CN : DESKTOP_VERSION_INTL
     return {
       product,
       userAgent: region === 'cn' ? DESKTOP_UA_CN : DESKTOP_UA_INTL,

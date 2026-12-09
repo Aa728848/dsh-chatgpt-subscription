@@ -30,6 +30,89 @@ export interface WorkBuddyGuardrailsDto {
   dailyTokens: number
   /** Stop serving one model for the rest of the local day at this many tokens. */
   modelDailyTokens: number
+  /** Stop serving an account for the rest of the local day at this many credits, as the gateway bills them. */
+  dailyCredits: number
+  /**
+   * Park a model on an account once its promotional quota reports this used percentage (1-100),
+   * until the reset the gateway names. Only free or promotional models publish that quota.
+   */
+  quotaSkipPercent: number
+}
+
+/**
+ * Optional account automations and tools. Every switch defaults OFF: each one either spends a request
+ * the user did not make or claims a reward on the account, which only the user may decide to do.
+ */
+export interface WorkBuddyFeatureSettings {
+  /** Redeem unlocked login-streak tiers and spend the lottery draws they grant (CN growth centre). */
+  streakRewards: boolean
+  /**
+   * Spend makeup cards the account already holds on this month's missed check-in days, most recent
+   * first, so the login streak is not broken (CN growth centre).
+   */
+  makeupCards: boolean
+  /** Accept growth tasks and claim the rewards of tasks already completed. */
+  growthTaskRewards: boolean
+  /** Send the cat on its daily trip and collect the reward when it returns (CN growth centre). */
+  catTravel: boolean
+  /** Claim the one-time welcome gift (CN) or the one-time trial pack (international). */
+  welcomeGift: boolean
+  /** Send one daily chat activity event to the growth centre. */
+  activityReport: boolean
+  /** Run one finished web agent conversation per day on international accounts. */
+  webActivity: boolean
+  /** Offer the subscription's web search and page fetch as conversation tools. */
+  webTools: boolean
+  /** Offer the subscription's image generation and editing as a conversation tool. */
+  imageTool: boolean
+  /** Offer the subscription's video generation as a conversation tool. */
+  videoTool: boolean
+}
+
+/** Shipped default: every automation and tool off. */
+export const DEFAULT_WORKBUDDY_FEATURES: WorkBuddyFeatureSettings = {
+  streakRewards: false,
+  makeupCards: false,
+  growthTaskRewards: false,
+  catTravel: false,
+  welcomeGift: false,
+  activityReport: false,
+  webActivity: false,
+  webTools: false,
+  imageTool: false,
+  videoTool: false,
+}
+
+/** Keys of {@link WorkBuddyFeatureSettings}, in the order the card lists them. */
+export const WORKBUDDY_FEATURE_KEYS: readonly (keyof WorkBuddyFeatureSettings)[] =
+  Object.keys(DEFAULT_WORKBUDDY_FEATURES) as (keyof WorkBuddyFeatureSettings)[]
+
+/** Narrow a stored or patched value; anything but an explicit `true` is off. */
+export function normalizeWorkBuddyFeatures(value: unknown): WorkBuddyFeatureSettings {
+  const record = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
+  const out = { ...DEFAULT_WORKBUDDY_FEATURES }
+  for (const key of WORKBUDDY_FEATURE_KEYS) out[key] = record[key] === true
+  return out
+}
+
+/** Tool names this line registers when the matching switch is on. */
+export const WORKBUDDY_WEB_SEARCH_TOOL_NAME = 'workbuddy_web_search'
+export const WORKBUDDY_WEB_FETCH_TOOL_NAME = 'workbuddy_web_fetch'
+export const WORKBUDDY_IMAGE_TOOL_NAME = 'workbuddy_image'
+export const WORKBUDDY_VIDEO_TOOL_NAME = 'workbuddy_video'
+
+/** Aggregate state of the automation pass, account-less like the check-in summary. */
+export interface WorkBuddyAutomationSummary {
+  /** Whether at least one automation switch is on. */
+  enabled: boolean
+  totalAccounts: number
+  /** Accounts the automation pass finished today. */
+  doneToday: number
+  /** Accounts that exhausted today's retry cap. */
+  failedToday: number
+  /** Accounts skipped today (for example, not signed in). */
+  skippedToday: number
+  lastRunAt: number | null
 }
 
 /** Client families this line can present to the gateway. */
@@ -341,6 +424,10 @@ export interface WorkBuddyWebStatus extends Partial<AccountPoolStatusDto> {
   outboundIdentity?: WorkBuddyOutboundSetting
   /** Local quota guardrails currently armed (all zero when off). */
   guardrails?: WorkBuddyGuardrailsDto
+  /** Optional automations and tools; absent when the host predates them. */
+  features?: WorkBuddyFeatureSettings
+  /** Automation pass state; absent when the host predates it. */
+  automation?: WorkBuddyAutomationSummary | null
   /**
    * Whether this process holds the key that opens `$wbEncrypted` credentials.
    *
@@ -375,6 +462,8 @@ export interface WorkBuddySettingsUpdateDto {
   outboundIdentity?: WorkBuddyOutboundSetting
   /** Partial guardrail update; omitted fields keep their stored value. */
   guardrails?: Partial<WorkBuddyGuardrailsDto>
+  /** Partial feature update; omitted switches keep their stored value. */
+  features?: Partial<WorkBuddyFeatureSettings>
 }
 
 /** Result of a connection test against the upstream chat endpoint. */
