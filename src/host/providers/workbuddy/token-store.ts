@@ -4,8 +4,17 @@ import path from 'node:path'
 import os from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import z from '@deepseek-ai/schemastery'
-import type { WorkBuddyCheckinSettings, WorkBuddyReasoningEffort, WorkBuddyRegion } from '../../../shared/workbuddy-contracts.ts'
-import { WORKBUDDY_REASONING_EFFORTS } from '../../../shared/workbuddy-contracts.ts'
+import type {
+  WorkBuddyCheckinSettings,
+  WorkBuddyFeatureSettings,
+  WorkBuddyReasoningEffort,
+  WorkBuddyRegion,
+} from '../../../shared/workbuddy-contracts.ts'
+import {
+  DEFAULT_WORKBUDDY_FEATURES,
+  WORKBUDDY_REASONING_EFFORTS,
+  normalizeWorkBuddyFeatures,
+} from '../../../shared/workbuddy-contracts.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
@@ -134,6 +143,8 @@ export interface WorkBuddyModelSettings {
   outboundIdentityVersion: number
   /** Local quota guardrails; all-off by default. */
   guardrails: WorkBuddyGuardrails
+  /** Optional automations and tools; all-off by default. */
+  features: WorkBuddyFeatureSettings
 }
 
 export interface WorkBuddyPreferenceStore {
@@ -157,6 +168,7 @@ export interface WorkBuddyPreferenceStore {
     checkin?: Partial<WorkBuddyCheckinSettings>
     outboundIdentity?: WorkBuddyOutboundSetting
     guardrails?: Partial<WorkBuddyGuardrails>
+    features?: Partial<WorkBuddyFeatureSettings>
   }): Promise<WorkBuddyModelSettings>
 }
 
@@ -203,6 +215,7 @@ export function registerWorkBuddyPreferenceStore(
       outboundIdentity: outbound.outboundIdentity,
       outboundIdentityVersion: outbound.outboundIdentityVersion,
       guardrails: normalizeGuardrails(value.guardrails),
+      features: normalizeWorkBuddyFeatures(value.features),
     }
   }
   return createRegisteredPreferenceStore({
@@ -220,6 +233,7 @@ export function registerWorkBuddyPreferenceStore(
       outboundIdentity: DEFAULT_OUTBOUND_SETTING,
       outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,
       guardrails: { ...DEFAULT_GUARDRAILS },
+      features: { ...DEFAULT_WORKBUDDY_FEATURES },
     }),
     schema: z.object({
       enabled: z.boolean().default(true),
@@ -240,7 +254,19 @@ export function registerWorkBuddyPreferenceStore(
         reserveCredits: z.number().min(0).default(0),
         dailyTokens: z.number().min(0).default(0),
         modelDailyTokens: z.number().min(0).default(0),
+        dailyCredits: z.number().min(0).default(0),
+        quotaSkipPercent: z.number().min(0).max(100).default(0),
       }).default({ ...DEFAULT_GUARDRAILS }),
+      features: z.object({
+        streakRewards: z.boolean().default(false),
+        makeupCards: z.boolean().default(false),
+        growthTaskRewards: z.boolean().default(false),
+        catTravel: z.boolean().default(false),
+        welcomeGift: z.boolean().default(false),
+        webTools: z.boolean().default(false),
+        imageTool: z.boolean().default(false),
+        videoTool: z.boolean().default(false),
+      }).default({ ...DEFAULT_WORKBUDDY_FEATURES }),
     }),
     onReady: async (scope) => {
       const value = scope.get() as RawScopeValue
@@ -280,6 +306,9 @@ export function registerWorkBuddyPreferenceStore(
       guardrails: patch.guardrails !== undefined
         ? normalizeGuardrails({ ...current.guardrails, ...patch.guardrails })
         : current.guardrails,
+      features: patch.features !== undefined
+        ? normalizeWorkBuddyFeatures({ ...current.features, ...patch.features })
+        : normalizeWorkBuddyFeatures(current.features),
     }),
   })
 }
@@ -1000,6 +1029,7 @@ export class FileModelSettingsStore {
           outboundIdentity: outbound.outboundIdentity,
           outboundIdentityVersion: outbound.outboundIdentityVersion,
           guardrails: normalizeGuardrails(parsed.guardrails),
+          features: normalizeWorkBuddyFeatures(parsed.features),
         }
         // The marker is written back ONCE. Without the write-back a legacy
         // `cli` would be re-migrated on every start, and — worse — a `cli` the
@@ -1023,6 +1053,7 @@ export class FileModelSettingsStore {
       outboundIdentity: DEFAULT_OUTBOUND_SETTING,
       outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,
       guardrails: { ...DEFAULT_GUARDRAILS },
+      features: { ...DEFAULT_WORKBUDDY_FEATURES },
     }
   }
 
@@ -1044,6 +1075,7 @@ export class FileModelSettingsStore {
     checkin?: Partial<WorkBuddyCheckinSettings>
     outboundIdentity?: WorkBuddyOutboundSetting
     guardrails?: Partial<WorkBuddyGuardrails>
+    features?: Partial<WorkBuddyFeatureSettings>
   }): Promise<WorkBuddyModelSettings> {
     const current = await this.read()
     const next: WorkBuddyModelSettings = {
@@ -1072,6 +1104,9 @@ export class FileModelSettingsStore {
       outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,
       ...(patch.guardrails !== undefined
         ? { guardrails: normalizeGuardrails({ ...normalizeGuardrails(current.guardrails), ...patch.guardrails }) }
+        : {}),
+      ...(patch.features !== undefined
+        ? { features: normalizeWorkBuddyFeatures({ ...current.features, ...patch.features }) }
         : {}),
     }
     await this.write(next)

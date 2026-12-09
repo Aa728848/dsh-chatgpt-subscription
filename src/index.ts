@@ -466,6 +466,14 @@ import { createRelayOneImageTool } from './host/providers/relayone/image-tool.ts
 import { createRelayOneVideoTool } from './host/providers/relayone/video-tool.ts'
 import { createGrokImageTool } from './host/providers/grok/image-tool.ts'
 import { createGrokVideoTool } from './host/providers/grok/video-tool.ts'
+import { WorkBuddyAutomationService } from './host/providers/workbuddy/automation.ts'
+import {
+  createWorkBuddyImageTool,
+  createWorkBuddyVideoTool,
+  createWorkBuddyWebFetchTool,
+  createWorkBuddyWebSearchTool,
+} from './host/providers/workbuddy/tools.ts'
+import { DEFAULT_WORKBUDDY_FEATURES, type WorkBuddyFeatureSettings } from './shared/workbuddy-contracts.ts'
 import { RelayOneQuotaReader } from './host/providers/relayone/quota.ts'
 import { ClaudeApiAdapter } from './host/providers/claude-api/adapter.ts'
 import { ClaudeApiAccountPool } from './host/providers/claude-api/account-pool.ts'
@@ -2287,6 +2295,48 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
     const workBuddyCheckinTimer = setInterval(workBuddyCheckinTick, WORKBUDDY_CHECKIN_TICK_MS)
     workBuddyCheckinTick()
+    // Reward automations and the subscription's own tools follow the card's
+    // switches, all off until the user turns one on.
+    let workBuddyFeatures: WorkBuddyFeatureSettings = { ...DEFAULT_WORKBUDDY_FEATURES }
+    const workBuddyToolDisposers = new Map<'webTools' | 'imageTool' | 'videoTool', () => void>()
+    const workBuddyToolFetch = proxyFetchFor('workbuddy-subscription')
+    const registerWorkBuddyTools = (key: 'webTools' | 'imageTool' | 'videoTool'): (() => void) => {
+      if (key === 'imageTool') return ctx.tools.register(createWorkBuddyImageTool(ctx.attachments, workBuddyAccountPool, { fetchFn: workBuddyToolFetch }))
+      if (key === 'videoTool') return ctx.tools.register(createWorkBuddyVideoTool(ctx, workBuddyAccountPool, { fetchFn: workBuddyToolFetch }))
+      const disposeSearch = ctx.tools.register(createWorkBuddyWebSearchTool(workBuddyAccountPool, { fetchFn: workBuddyToolFetch }))
+      const disposeFetch = ctx.tools.register(createWorkBuddyWebFetchTool(workBuddyAccountPool, { fetchFn: workBuddyToolFetch }))
+      return () => { disposeSearch(); disposeFetch() }
+    }
+    const applyWorkBuddyFeatures = (features: WorkBuddyFeatureSettings): void => {
+      workBuddyFeatures = features
+      // Image and video tools also honour the plugin-wide media switch.
+      const media = pluginConfig.mediaTools?.get() !== false
+      const wanted = { webTools: features.webTools, imageTool: features.imageTool && media, videoTool: features.videoTool && media }
+      for (const key of ['webTools', 'imageTool', 'videoTool'] as const) {
+        const current = workBuddyToolDisposers.get(key)
+        if (wanted[key] && current === undefined) workBuddyToolDisposers.set(key, registerWorkBuddyTools(key))
+        else if (!wanted[key] && current !== undefined) {
+          current()
+          workBuddyToolDisposers.delete(key)
+        }
+      }
+    }
+    const workBuddyAutomation = new WorkBuddyAutomationService(workBuddyStore, {
+      fetchFn: workBuddyToolFetch,
+      features: () => workBuddyFeatures,
+      ready: () => workBuddyPreferences.ready(),
+      logger: ctx.logger,
+    })
+    const workBuddyAutomationTick = (): void => {
+      void workBuddyAutomation.tick().catch((error) => {
+        ctx.logger.warn(`[dsh-chatgpt-subscription] WorkBuddy automation tick failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
+    const workBuddyAutomationTimer = setInterval(workBuddyAutomationTick, WORKBUDDY_CHECKIN_TICK_MS)
+    void workBuddyModelSettings.read().then((settings) => {
+      applyWorkBuddyFeatures(settings.features)
+      workBuddyAutomationTick()
+    }).catch(() => undefined)
     const disposeWorkBuddyRoutes = registerWorkBuddyRoutes(
       ctx,
       workBuddyStore,
@@ -2298,6 +2348,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         conflict: () => workBuddyClaim.conflict(),
         accountPool: workBuddyAccountPool,
         checkin: workBuddyCheckin,
+        automation: workBuddyAutomation,
+        onFeaturesChanged: applyWorkBuddyFeatures,
         atRestKey: workBuddyAtRestKey,
       },
     )
@@ -3312,6 +3364,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       disposeWorkBuddyRoutes()
       workBuddyClaim.dispose()
       clearInterval(workBuddyCheckinTimer)
+      clearInterval(workBuddyAutomationTimer)
+      for (const dispose of workBuddyToolDisposers.values()) dispose()
+      workBuddyToolDisposers.clear()
       disposeQianwenRoutes()
       qianwenClaim.dispose()
       disposeCodeartsRoutes()
@@ -4287,6 +4342,7 @@ export {
 } from './host/providers/workbuddy/client.ts'
 export { getWorkBuddyWebStatus, registerWorkBuddyRoutes } from './host/providers/workbuddy/routes.ts'
 export { WorkBuddyCheckinService } from './host/providers/workbuddy/checkin.ts'
+export { WorkBuddyAutomationService } from './host/providers/workbuddy/automation.ts'
 export {
   FALLBACK_MODELS as WORKBUDDY_MODELS,
   WORKBUDDY_MODEL_IDS,

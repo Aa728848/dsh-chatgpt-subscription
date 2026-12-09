@@ -362,13 +362,28 @@
 - **鉴权与区域**：
   - 支持国区 `copilot.tencent.com` 与国际区 `www.workbuddy.ai`（按凭据 `domain` 绑定区域）；
   - 支持浏览器轮询登录或只读采纳本机 CodeBuddy 桌面端登录态（桌面端账号只可隐藏、不可删除）；支持国区每日自动签到与本地用量护栏。
+  - 两区模型目录不同：国区、国际区混合号池在调度时优先挑选所在区域提供该模型的账号（按内置模型表判断，例如 `minimax-m4` 只发给国区账号）；内置表未收录的模型不做区域筛选，若已没有可用的对应区域账号，则仍按原规则选号，并由上游给出最终结果。
 - **协议与风控保护**：
   - 常规模型走 `/v2/chat/completions`，国区 Claude 模型走 `/v1/messages`（保留签名 thinking 与 `output_config.effort`），目录取自 `/v3/config`；已实测转发 `reasoning` 字段的 13 个现役在线思考模型（`minimax-m4` / `minimax-m3.1-flash`、`glm-5.4` / `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx`、`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`、`mimo-v2.6-pro`、`hy4std` / `hy4flash` / `hy4flash-free`、`space-bunny`）均按同线路同模型来源隔离回放自身历史思考（Kimi、Step、V4-Pro / V4-Flash / V3.2 等旧代模型、动态路由、已下线 ID 与外区签名/密文族保持排除）；
-  - 针对上游 `11128` 渠道校验实现窄指纹修正与单次头部指令搬移记忆；遇到 `11140` 账号受限立即停用该账号，若 30 分钟内第二个不同账号再遇 `11140`，整个号池自动熔断暂停 **30 分钟**以保护剩余账号。
+  - 针对上游 `11128` 渠道校验实现窄指纹修正与单次头部指令搬移记忆；遇到 `11140` 账号受限（需同时命中业务码与受限文案）立即停用该账号并结束本次请求，**不换号重放**（避免把同一风控请求扩散到其他账号）；若 30 分钟内第二个不同账号再遇 `11140`，整个号池自动熔断暂停 **30 分钟**以保护剩余账号。
+- **网关拒绝分流**：
+  - `6020` / `6021` 排队满：视为通道繁忙，按上游给出的 `retry_after`（上限 10 分钟）原地退避，不冷却、不换号；
+  - `402` 或 `429` + `14018` 积分耗尽：整号冷却到下一个北京时间 04:00 后换号；
+  - `11158` 账号类型无权使用该模型：只冷却「账号 + 模型」24 小时并换号，冷却写入号池文档，重启后仍生效；
+  - `11101` / `11102` / `11103` / `11151` 属于请求本身问题，直接报错不换号；出站前会把空文本段补成一个空格，避免 `11151`。
+- **计费与缓存**：
+  - 每个对话请求附带按「账号 + 会话」派生的 `prompt_cache_key`（UUID 形态，不含 uid 明文）；上游若以 400/422 点名拒绝该字段，则去掉后重试一次并在本进程内不再发送；
+  - 读取末帧 `usage.credit` 计入本地账本（新增「账号日积分」护栏），`usage.quota` 用量达到「限免额度用到」阈值时把该模型停到上游给出的重置时间；
+  - 部分模型把思考误发在正文里（`<think:…>` 包裹）时，自动移回思考通道。
+- **可选功能（默认全部关闭）**：
+  - 自动领取：新手礼包 / 国际区试用包、连续登录奖励与抽奖（仅国区）、用账号已有的补签卡补本月漏签（仅国区，从最近一天往回补，遇到拒绝即停）、成长任务奖励、猫猫旅行（仅国区），每账号每天一次；
+  - 每日活跃：对话活跃上报（`/v2/report`，国区与国际区）和国际区网页活跃。网页活跃会创建并跑完一条网页 agent 会话，完成后结束并保留历史，失败时删除会话，避免占用活跃名额；
+  - 订阅自带工具：`workbuddy_web_search` / `workbuddy_web_fetch`、`workbuddy_image`（混元生图 / 改图）、`workbuddy_video`；图片与视频工具同时受插件级媒体工具开关约束。
+  - 协议按参考实现的真机抓包对齐，离线测试覆盖事件形状、网页会话收尾与开关行为。
 
 ### 宿主路由（`/workbuddy/api`）
 
-`GET /status` · `POST /login` · `GET /login/status` · `POST /login/cancel` · `POST /logout` · `GET|POST /quota` · `GET|POST /models` · `POST /settings` · `POST /catalog/refresh` · `POST /accounts` · `POST /checkin`
+`GET /status` · `POST /login` · `GET /login/status` · `POST /login/cancel` · `POST /logout` · `GET|POST /quota` · `GET|POST /models` · `POST /settings` · `POST /catalog/refresh` · `POST /accounts` · `POST /checkin` · `POST /automation/now`
 
 ---
 

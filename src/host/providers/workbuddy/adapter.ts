@@ -87,11 +87,19 @@ import { wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-w
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import type { WorkBuddyCredentials } from './token-store.ts'
 import { resolveOutboundProduct } from './outbound-identity.ts'
+import { refusesPromptCacheKey, withPromptCacheKey, workBuddyPromptCacheKey } from './cache-key.ts'
+import type { WorkBuddyStreamState } from './mapper.ts'
 import {
   evaluateGuardrails,
   guardrailsArmed,
   type WorkBuddyUsageLedger,
 } from './guardrails.ts'
+
+/**
+ * Set once the gateway refuses `prompt_cache_key` by name; for the rest of the process the field is
+ * not sent. Process-wide because the refusal describes the endpoint, not one account.
+ */
+let promptCacheKeyRefused = false
 
 /**
  * Transient-failure retry policy for the `workbuddy` route. The subscription proxies to several
@@ -439,6 +447,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
         guardrails: settings.guardrails,
         tokensToday: ledger.tokensToday(account.id),
         modelTokensToday: ledger.modelTokensToday(account.id, model),
+        creditsToday: ledger.creditsToday(account.id),
         // Undefined when this account's billing snapshot was never read: an
         // unmeasured balance is not a low one.
         remainingCredits: getCachedQuotaFor(account.id)?.remainingCredits,
@@ -607,9 +616,19 @@ export class WorkBuddyAdapter extends LlmAdapter {
         }
       }
 
-      let payload: string | Uint8Array = built.encoding === GZIP_CONTENT_ENCODING
-        ? gzipChatBody(built.body)
-        : built.body
+      // The cache key is per ACCOUNT, so it is spliced in here rather than in the
+      // memoized body that every account of a rotation shares.
+      const cacheKey = workBuddyPromptCacheKey(
+        credentials.uid ?? accountId ?? '',
+        requestOptions.sessionId === undefined ? undefined : String(requestOptions.sessionId),
+      )
+      const encode = (text: string): string | Uint8Array => {
+        const keyed = route.protocol === 'chat-completions' && !promptCacheKeyRefused
+          ? withPromptCacheKey(text, cacheKey)
+          : text
+        return built.encoding === GZIP_CONTENT_ENCODING ? gzipChatBody(keyed) : keyed
+      }
+      let payload: string | Uint8Array = encode(built.body)
 
       // Two independent repairs, each allowed ONCE and each replaying the same
       // picked account: a 11128 the system move can fix, and a 401 the token
@@ -659,6 +678,18 @@ export class WorkBuddyAdapter extends LlmAdapter {
         refusedStatus = response.status
         refusedDetail = (await response.text().catch(() => '')).slice(0, 600)
 
+        // Matched on the field NAME only, so a context-overflow 400 can never be
+        // mistaken for a disagreement about the cache key.
+        if (
+          !promptCacheKeyRefused
+          && route.protocol === 'chat-completions'
+          && refusesPromptCacheKey(refusedStatus, refusedDetail)
+        ) {
+          promptCacheKeyRefused = true
+          payload = encode(built.body)
+          continue
+        }
+
         // 11128, chat only, and ONLY the channel wording: the same code also
         // reports a missing conversation header group and a first-message check,
         // neither of which a message move can repair. Spending the one retry on
@@ -678,7 +709,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
               // agent relocates up front instead of being refused first.
               rememberRefusedSystemKey(key)
               built.body = moved
-              payload = built.encoding === GZIP_CONTENT_ENCODING ? gzipChatBody(moved) : moved
+              payload = encode(moved)
               continue
             }
           }
@@ -728,18 +759,16 @@ export class WorkBuddyAdapter extends LlmAdapter {
       if (response.ok) break
 
       // Code 11140 is an ACCOUNT verdict: the gateway barred who is asking, not
-      // one model. The pool freezes the account out of everything; the request
-      // then moves to another account, and when none is left the refusal is the
-      // answer the user gets.
-      const code = readErrorCode(refusedDetail)
-      if (code === ERROR_CODE.ACCOUNT_RESTRICTED) {
+      // one model. The pool freezes the account out of everything, and the
+      // request stops here: the same request replayed on the next account is
+      // what spreads a risk-control flag across the whole pool.
+      if (isAccountRestriction(refusedDetail)) {
         const failure = accountRestrictedFailure(refusedDetail, refusedStatus)
         if (pool !== null && accountId !== undefined) {
           await pool.markAccountRestriction(accountId, {
             code: WORKBUDDY_RESTRICTED_ACCOUNT_CODE,
             ...(refusedDetail === '' ? {} : { message: refusedDetail }),
           })
-          if (await pool.hasAnotherAvailableAccount(tried)) continue rotation
         }
         throw failure
       }
@@ -747,6 +776,24 @@ export class WorkBuddyAdapter extends LlmAdapter {
       const failure = classifyFailure(refusedStatus, refusedDetail, response.headers)
 
       if (pool !== null && accountId !== undefined) {
+        // A full queue or an overloaded vendor is a fact about the CHANNEL: every
+        // account meets the same queue, so nothing is parked and nothing rotates.
+        if (isUpstreamBusy(refusedDetail)) throw failure
+        // Exhausted credits are an ACCOUNT fact that lifts with the next daily
+        // grant, not a model window: the whole account rests until then.
+        if (isCreditExhausted(refusedStatus, refusedDetail)) {
+          await pool.markCooldown(accountId, failure.failure.providerRetryAfterMs ?? POOL_COOLDOWN_MS, `${PROVIDER_NAME} credits exhausted`)
+            .catch(() => undefined)
+          if (await pool.hasAnotherAvailableAccount(tried)) continue
+          throw failure
+        }
+        // 11158: this account's TYPE may not use the model, while another account
+        // type may. Park the pair, keep the account for every other model.
+        if (readErrorCode(refusedDetail) === MODEL_NOT_ENTITLED_CODE) {
+          pool.markModelCooldown(accountId, options.model, MODEL_NOT_ENTITLED_PARK_MS)
+          if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
+          throw failure
+        }
         // The classifier already resolved this: header first, then the reset
         // instant the body named. Reading the header alone would park a 24h
         // allowance for the five-minute default and retry into the same wall.
@@ -781,6 +828,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
     if (response.body === null) throw new LlmError('WorkBuddy returned an empty response body', 'PROVIDER_ERROR')
 
     const recorded = { tokens: 0 }
+    let chatState: WorkBuddyStreamState | undefined
     try {
       if (servedProtocol === 'anthropic-messages') {
         const state = createMessagesStreamState()
@@ -798,6 +846,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
         )
       } else {
         const state = createStreamState(options.model)
+        chatState = state
         yield* this.countedChunks(
           this.drainStream(
             response.body,
@@ -812,10 +861,16 @@ export class WorkBuddyAdapter extends LlmAdapter {
         )
       }
     } finally {
-      if (servedAccountId !== undefined && recorded.tokens > 0) {
+      const credit = chatState?.credit ?? 0
+      if (servedAccountId !== undefined && (recorded.tokens > 0 || credit > 0)) {
         // Fire-and-forget: a counter that fails to persist must not fail a
         // request the user already paid for.
-        void this.options.usageLedger?.record(servedAccountId, options.model, recorded.tokens)
+        void this.options.usageLedger?.record(servedAccountId, options.model, recorded.tokens, credit)
+      }
+      const quota = chatState?.quota ?? null
+      if (pool !== null && servedAccountId !== undefined && quota !== null) {
+        const delay = quotaSkipDelay(settings.guardrails.quotaSkipPercent, quota.percent, quota.resetAt, Date.now())
+        if (delay !== undefined) pool.markModelCooldown(servedAccountId, options.model, delay)
       }
     }
   }
@@ -898,8 +953,80 @@ function namesRejectedCredential(detail: string): boolean {
   return /invalid_grant|invalid_token|invalid credential/i.test(detail)
 }
 
+/**
+ * How long to park a model whose promotional quota crossed the user's threshold, or undefined to keep
+ * serving it. The park ends at the reset the gateway named, so nothing is parked without one.
+ */
+export function quotaSkipDelay(
+  thresholdPercent: number,
+  usedPercent: number,
+  resetAt: number | null,
+  now: number,
+): number | undefined {
+  if (!(thresholdPercent > 0) || usedPercent < thresholdPercent || resetAt === null) return undefined
+  const delay = resetAt - now
+  return delay > 0 ? delay : undefined
+}
+
 /** The gateway's code for a thinking signature it did not make. */
 const SIGNATURE_REFUSED_CODE = 11159
+
+/** "This account type may not use this model": another account type may. */
+export const MODEL_NOT_ENTITLED_CODE = 11158
+
+/** How long an account × model pair stays parked after 11158; an entitlement rarely changes within a day. */
+export const MODEL_NOT_ENTITLED_PARK_MS = 24 * 60 * 60 * 1000
+
+/** Longest wait a queue or overload body may name before it is treated as a parse artefact. */
+const MAX_QUEUE_RETRY_AFTER_MS = 10 * 60 * 1000
+
+/**
+ * Wording the gateway pairs with 11140 when it bars an account. The code alone is not enough: the
+ * same number has been seen on bodies that are not a ban, and a false positive freezes a healthy
+ * account and may pause the whole pool.
+ */
+const ACCOUNT_RESTRICTED_WORDING = /request illegal|unusual activity|restrict|账号存在异常行为|已被限制使用/i
+
+/** Whether a refusal is the account-barring 11140, judged on code AND wording. */
+export function isAccountRestriction(detail: string): boolean {
+  return readErrorCode(detail) === ERROR_CODE.ACCOUNT_RESTRICTED && ACCOUNT_RESTRICTED_WORDING.test(detail)
+}
+
+/** Whether a refusal is the channel's queue (6020 waiting, 6021 full) rather than anything about the account. */
+export function isUpstreamBusy(detail: string): boolean {
+  const code = readErrorCode(detail)
+  return code === 6020 || code === 6021
+}
+
+/** Whether a refusal says the account's credits are spent: 402, or 429 with business code 14018. */
+export function isCreditExhausted(status: number, detail: string): boolean {
+  return status === 402 || (status === 429 && readErrorCode(detail) === 14018)
+}
+
+/**
+ * Seconds-based wait a queue (`data.retry_after`) or overload (`retry_policy.retry_after`) body names, as
+ * milliseconds. These bodies carry no Retry-After header, so the structured field is the only source.
+ */
+export function readQueueRetryAfter(detail: string): number | undefined {
+  const matched = /"retry_after"\s*:\s*(\d+)/.exec(detail)
+  if (matched === null) return undefined
+  const seconds = Number(matched[1])
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined
+  return Math.min(seconds * 1000, MAX_QUEUE_RETRY_AFTER_MS)
+}
+
+/**
+ * Delay until the next 04:00 Beijing time, when the daily credit grant lands. Computed on a fixed
+ * UTC+8 clock rather than the host's zone: the grant follows the service's day, not the user's.
+ */
+export function untilNextCreditReset(now = Date.now()): number {
+  const offsetMs = 8 * 60 * 60 * 1000
+  const shifted = now + offsetMs
+  const dayStart = shifted - (((shifted % 86_400_000) + 86_400_000) % 86_400_000)
+  let target = dayStart + 4 * 60 * 60 * 1000
+  if (target <= shifted) target += 86_400_000
+  return target - shifted
+}
 
 /**
  * The failure a 11140 is reported as.
@@ -980,6 +1107,26 @@ export function classifyFailure(
     )
   }
 
+  if (isCreditExhausted(status, detail)) {
+    return new LlmError(
+      `${PROVIDER_NAME} credits are used up on this account; it rests until the next daily grant (04:00 Beijing time).`
+      + `${detail ? ` ${detail}` : ''}`,
+      'RATE_LIMIT',
+      { status: status === 429 ? 429 : undefined, providerRetryAfterMs: untilNextCreditReset() },
+    )
+  }
+
+  // The channel's own queue, not this account: the body names how long to wait.
+  if (isUpstreamBusy(detail)) {
+    const after = readQueueRetryAfter(detail)
+    return new LlmError(
+      `${PROVIDER_NAME} is queueing requests for this model right now (${code}); try again shortly or pick another model.`
+      + `${detail ? ` ${detail}` : ''}`,
+      'RATE_LIMIT',
+      { status: 429, ...(after === undefined ? {} : { providerRetryAfterMs: after }) },
+    )
+  }
+
   // Quota exhaustion and rate limiting both arrive as 429, and the body says
   // which; either way the account cannot serve this request right now, so the
   // failure is retryable under the bounded policy with the reset instant the
@@ -1010,6 +1157,40 @@ export function classifyFailure(
     )
   }
 
+  if (code === MODEL_NOT_ENTITLED_CODE) {
+    return new LlmError(
+      `${PROVIDER_NAME} does not let this account type use the model (11158); an account of another type may.`
+      + `${detail ? ` ${detail}` : ''}`,
+      'PROVIDER_ERROR',
+      { status },
+    )
+  }
+
+  // Request-level refusals: the same body fails on every account, so none rotates.
+  if (code === 11103) {
+    return new LlmError(
+      `${PROVIDER_NAME} has not enabled the backend this model runs on (11103). Pick a different model.`
+      + `${detail ? ` ${detail}` : ''}`,
+      'PROVIDER_ERROR',
+      { status },
+    )
+  }
+  if (code === 11101) {
+    return new LlmError(
+      `${PROVIDER_NAME} could not parse the request body (11101). This is a request-shape problem, not an account problem.`
+      + `${detail ? ` ${detail}` : ''}`,
+      'PROVIDER_ERROR',
+      { status },
+    )
+  }
+  if (code === 11151) {
+    return new LlmError(
+      `${PROVIDER_NAME} rejected a message with empty content (11151).${detail ? ` ${detail}` : ''}`,
+      'PROVIDER_ERROR',
+      { status },
+    )
+  }
+
   // An unreadable or unsupported image is a request problem, not a transient
   // one; the caller must drop or replace the attachment.
   if (code === 11135 || code === 11133) {
@@ -1025,7 +1206,7 @@ export function classifyFailure(
   // Code 11140 is an ACCOUNT verdict, not a model park: the gateway barred who
   // is asking, so every model of that account is refused at once and no
   // per-model cooldown can express it.
-  if (code === ERROR_CODE.ACCOUNT_RESTRICTED) return accountRestrictedFailure(detail, status)
+  if (isAccountRestriction(detail)) return accountRestrictedFailure(detail, status)
 
   // 11159 is a REFUSED THINKING SIGNATURE, and it must never be read as 11128.
   // the repair is different (drop the block that cannot be verified, never move
@@ -1062,10 +1243,12 @@ export function classifyFailure(
   }
 
   if (status >= 500 || code === 11134) {
+    // An overloaded vendor names its own wait in `retry_policy.retry_after`.
+    const after = code === 11134 ? readQueueRetryAfter(detail) : undefined
     return new LlmError(
       `${PROVIDER_NAME} upstream server error (${status}): ${detail || 'No response'}`,
       'SERVER',
-      { status },
+      { status, ...(after === undefined ? {} : { providerRetryAfterMs: after }) },
     )
   }
 

@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+- **[workbuddy] 混合区域号池按模型区域选号**：`WorkBuddyAccountPool.getEffectiveCredential(…, model)` 先用 `workBuddyModelRegions`（内置 `FALLBACK_MODELS` 精确 id，所有同 id 行的区域并集）排除不提供该模型的区域账号；表外 id 不筛选；若排除后没有可用账号，则退回不筛选，交由网关判定，避免内置表落后于实时目录时导致模型不可用。测试覆盖：锁定国际区账号时 `minimax-m4` 仍发往国区、双区模型与未知 id 保持锁定账号、国区账号用尽后退回国际区。
+- **[workbuddy] 对齐 `misakano7545/workbuddy2api-panel@7268546` 的网关行为（均未在本线路实测）**：
+  - 失败分流：`isAccountRestriction`（11140 需业务码 + 文案，命中后停用且不换号）、`isUpstreamBusy`（6020/6021，RATE_LIMIT + `retry_after`，上限 10 分钟，不冷却不换号）、`isCreditExhausted`（402 或 429+14018，`markCooldown` 到 `untilNextCreditReset` 即 UTC+8 04:00）、11158（`markModelCooldown` 24h 并按模型换号）、11101/11102/11103/11151 直接报错；模型冷却写入号池文档 `pool.modelCooldowns`，首次加载时合并、过期丢弃、清除冷却同步落盘。
+  - 计费：mapper 读取 `usage.credit`、`usage.quota{model,percent,reset_at}`、`prompt_cache_hit_tokens`；账本按 `credits` 累计，新护栏 `dailyCredits`、`quotaSkipPercent`（`quotaSkipDelay` 停到 `reset_at`）。
+  - `prompt_cache_key`：`sha256(account, sessionId)` 截成 UUID v4 形态，在换号循环内按账号拼接进已序列化请求体；400/422 点名该字段时进程内永久关闭一次重试。
+  - 出站修复：`guardEmptyTextParts`（空/缺失/null text 段补空格，字符串内容以 `[` 开头时按 parts 嗅探）；`think-tag.ts` 流式剥离 `<think:SUF>`（跨块安全，属性测试覆盖分块无关性）。
+  - 版本：桌面端 CN 5.11.3 / INTL 5.11.7，CLI 2.176.0；`CLIENT_USER_AGENT` 改为 `CLI/2.176.0 CodeBuddy/2.176.0`。
+  - 可选功能（`features`，全部默认 false）：`automation.ts`（礼包/试用包、连登兑换与抽奖、成长任务接受与网页端领奖、猫猫旅行、每日活跃上报、国际区网页活跃），`tools.ts`（`/agenttool/v1/{search,webfetch}`、`/v2/images/{generations,edits}`、`/v2/videos/{generations,tasks}`），非对话调用走 `https://www.workbuddy.cn`（国际区走账号自身后端）；新路由 `POST /automation/now`；工具按开关动态注册。
+  - 每日活跃：`activity-report.ts` 按 `chat_request_send` 事件形状向 `/v2/report` 上报（国区带 `qimei36`，国际区不带；使用桌面 UA 与 `X-Domain`，不带浏览器 `Origin`/`Referer`）。`web-activity.ts` 仅对国际区执行 `POST /console/as/conversations/` → `GET .../{id}/session` → ACP over SSE（`initialize` → `session/load` → `session/set_model` → `session/prompt`）→ 轮询 `completed` → `stop`；失败轮次再 `delete`，ACP 使用沙箱 token。
+  - 补签卡（`features.makeupCards`）：`GET /activity/growth/streak` 读 `makeup_cards.balance` / `launch_date` / `streak.makeup_dates`，余额为 0 时不读 heatmap；`makeupCandidates` 取本月、早于服务端 today、不早于 max(月初, launch_date, 2026-06-17)、score 为 0 且未补过的日期，倒序、按余额截断，任一字段缺失或格式错误返回空；`POST /activity/growth/makeup-cards/use {target_date}`，首个拒绝即停；在连登兑换前执行。
+
 - **[工程重构 / 性能 / PBT（M1–M4）] 共享层收敛、热路径加速与历史缺陷属性测试清零**：
   - **代码精简与共享抽象**：新建 48 个共享生产模块（涵盖 `src/host/providers/_openai-chat/`、`src/host/providers/_shared/`、`src/host/common/{route-http,sse-reader,json-utils,cache-stats-tracker,scoped-catalog-manager}.ts`、`src/host/runtime/event-host.ts`、`src/host/runtime/guards/cache-guard-shared.ts`、`src/shared/single-key-contracts.ts` 与 `src/client/common/` 设置卡/hooks/基础语言包），`src/` 物理行数由 `251,004` 降至 `233,179`（`-17,825` 行 / `-7.10%`），`lib/index.js` `-9.66%`、`lib/client.js` `-9.54%`、`lib/` 总计 `-1.12 MB`（`-5.74%`），清理孤儿文件与死私有函数。
   - **CPU 微基准（`scripts/benchmark.ts`，21 项）**：`dsml:redos` `26,094x`、`normalizeToolErrorFamily(1.6MB)` `21,899x`、Windows DPAPI `clear()` 改直接 `fs.unlink` `>10,000x`、`offloadOldestRequestImages` `4,941x`、`printedCallHoldIndex` `2,670x`、`reverse:replayReverseEvents(1,500 real nodes)` `1,848x`（热态，懒计算 `routeForNode`）、`stripMetaSchema(48 warm)` `1,389x`、`sharedPrefixGroupKey` `88.2x`、`isHttpContextOverflow` `79.2x`、`isPublicIpAddress` `67.1x`（全 IPv4 商空间穷举校验）。

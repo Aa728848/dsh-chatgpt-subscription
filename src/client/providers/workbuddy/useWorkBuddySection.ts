@@ -6,6 +6,7 @@ import type {
   WorkBuddyAccountQuota,
   WorkBuddyAccountSummaryDto,
   WorkBuddyCheckinSettings,
+  WorkBuddyFeatureSettings,
   WorkBuddyGuardrailsDto,
   WorkBuddyModelOption,
   WorkBuddyOutboundSetting,
@@ -158,6 +159,10 @@ export interface WorkBuddySectionView {
     updateContextDraft(modelId: string, draft: string): void
     updateOutboundIdentity(setting: WorkBuddyOutboundSetting): Promise<void>
     updateGuardrails(guardrails: Partial<WorkBuddyGuardrailsDto>): Promise<void>
+    /** Patch the reward-automation and tool switches; omitted ones keep their value. */
+    updateFeatures(features: Partial<WorkBuddyFeatureSettings>): Promise<void>
+    /** Run today's reward automations for every account, now. */
+    runAutomation(): Promise<void>
     /** Store the desktop client's at-rest key so sealed credentials can be read. */
     saveAtRestKey(key: string): Promise<void>
     /** Forget that key; sealed accounts become unreadable again. */
@@ -325,6 +330,10 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
       updateGuardrails: async (guardrails) => {
         await mutateStatus('/settings', { busy: 'guardrails', body: { guardrails } })
       },
+      updateFeatures: async (features) => {
+        await mutateStatus('/settings', { busy: 'features', body: { features } })
+      },
+      runAutomation: async () => { await mutateStatus('/automation/now', { busy: 'automation' }) },
       saveAtRestKey: async (key) => {
         await mutateStatus('/at-rest-key', { busy: 'atrest', body: { key } })
       },

@@ -1004,6 +1004,22 @@ export function modelsForRegion(
   return groupWorkBuddyModelsByVendor(catalog.filter((model) => model.regions.includes(region)))
 }
 
+/**
+ * Regions the shipped table lists for one exact id, or undefined for an id it
+ * does not describe. Unknown stays unknown: claiming either region for it would
+ * steer requests away from accounts that may well serve it.
+ */
+export function workBuddyModelRegions(
+  id: string,
+  catalog: readonly WorkBuddyModelEntry[] = FALLBACK_MODELS,
+): readonly WorkBuddyRegion[] | undefined {
+  const regions = new Set<WorkBuddyRegion>()
+  for (const model of catalog) {
+    if (model.id === id) for (const region of model.regions) regions.add(region)
+  }
+  return regions.size === 0 ? undefined : [...regions]
+}
+
 /** Whether one model accepts image input. */
 export function workBuddyModelSupportsImage(
   id: string,

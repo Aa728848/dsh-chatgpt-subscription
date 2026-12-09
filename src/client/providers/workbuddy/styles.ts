@@ -41,6 +41,9 @@ export function installWorkBuddyStyles(): void {
 .dsh-wb-inputrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 14px}
 .dsh-wb-inputrow>input{background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;padding:7px 9px;flex:1 1 260px;min-width:220px;max-width:420px;box-sizing:border-box}
 .dsh-wb-inputrow>input:disabled{opacity:.5}
+/* Optional switches stay folded so the card keeps one heading and one hint line. */
+.dsh-wb-details{margin:8px 0 12px}
+.dsh-wb-details>summary{cursor:pointer;font-size:12px;font-weight:600;padding:4px 0}
 
 `, STYLE_ID)
 }

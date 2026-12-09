@@ -179,7 +179,7 @@ describe('printed tool-call recovery', () => {
 describe('outbound identity', () => {
   it('keeps the pinned cli identity free of overrides', () => {
     const identity = outboundIdentity('cli', 'intl', 'uid-1')
-    expect(identity.userAgent).toBe('CLI/2.63.2 CodeBuddy/2.63.2')
+    expect(identity.userAgent).toBe('CLI/2.176.0 CodeBuddy/2.176.0')
     expect(identity.headers({ 'X-Conversation-Request-ID': 'abc' })).toEqual({})
   })
 
@@ -197,19 +197,18 @@ describe('outbound identity', () => {
     expect(outboundIdentity('cli', 'cn', 'uid-1').userAgent.startsWith('WorkBuddy/')).toBe(false)
   })
 
-  it('gives the desktop identity the 5.9.3 build, its bundled CLI and headers', () => {
+  it('gives each region its own desktop build, the bundled CLI and headers', () => {
     const intl = outboundIdentity('workbuddy', 'intl', 'uid-1')
-    // Source: magpie-community/plugins@1e7122e1 packages/workbuddy/index.mjs
-    // L88-103 (app 5.9.3 / cli 2.165.0 / appName workbuddy-ai) and L344-351
-    // (`cliAgent` builds `WorkBuddy/<app> <appName>/<app> CLI/<cli>`).
-    expect(intl.userAgent).toBe('WorkBuddy/5.9.3 workbuddy-ai/5.9.3 CLI/2.165.0')
+    // Shape: `WorkBuddy/<app> <appName>/<app> CLI/<cli>`; the two regions ship separate builds.
+    expect(intl.userAgent).toBe('WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0')
     const cn = outboundIdentity('workbuddy', 'cn', 'uid-1')
-    expect(cn.userAgent).toBe('WorkBuddy/5.9.3 WorkBuddy/5.9.3 CLI/2.165.0')
+    expect(cn.userAgent).toBe('WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0')
 
     const headers = intl.headers({ 'X-Conversation-Request-ID': 'abc' })
     expect(headers['X-IDE-Type']).toBe('WorkBuddy')
     expect(headers['X-IDE-Name']).toBe('WorkBuddy')
-    expect(headers['X-IDE-Version']).toBe('5.9.3')
+    expect(headers['X-IDE-Version']).toBe('5.11.7')
+    expect(cn.headers({})['X-IDE-Version']).toBe('5.11.3')
     expect(headers['X-Agent-Intent']).toBe('craft')
     expect(headers['X-Agent-Purpose']).toBe('conversation')
     expect(headers['X-Agent-Type']).toBe('main')
