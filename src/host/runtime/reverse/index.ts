@@ -8,6 +8,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/mes
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { openReverseStore, reverseRunExists, type ReverseStore } from './store.ts'
 import { createReverseTool, REVERSE_BOARD_TOOL, rootSessionId, sessionDepth } from './tool.ts'
+import { computeFrontier, isGateAction } from './frontier.ts'
 import type { ReverseState } from './types.ts'
 
 export interface ReverseHost {
@@ -116,6 +117,15 @@ export function evaluateHeartbeatWake(
   const maxActions = state.budget?.maxActions
   const actionsUsed = Object.values(state.routes ?? {}).reduce((sum, stat) => sum + (stat.attempts ?? 0), 0)
   const budgetExhausted = typeof maxActions === 'number' && maxActions > 0 && actionsUsed >= maxActions
+  const gateActions = activeClaims.length === 0
+    && state.stop === undefined
+    && state.finish?.status !== 'settled'
+    && state.goal !== undefined
+    && state.nodes !== undefined
+    && state.routes !== undefined
+    ? computeFrontier(state as ReverseState, { limit: 1000, eliteCap: 1000, excludeClaimed: true, now })
+      .filter(isGateAction)
+    : []
 
   const signals: string[] = []
   if (expiredClaims.length > 0) signals.push(`expired:${expiredClaims.map(claim => `${claim.actionId}:${claim.fencing}`).sort().join(',')}`)
@@ -123,6 +133,7 @@ export function evaluateHeartbeatWake(
   if (proposedFinish) signals.push(`finish:${state.finish?.proposedSeq ?? 0}:${(state.finish?.findingIds ?? []).join(',')}`)
   if (deadlineExceeded) signals.push(`deadline:${deadlineRaw ?? ''}`)
   if (budgetExhausted) signals.push(`budget:${maxActions ?? 0}:${actionsUsed}`)
+  if (gateActions.length > 0) signals.push(`gate:${gateActions.map(action => `${action.actionType}:${action.targetId}`).sort().join(',')}`)
   if (signals.length === 0) return { wake: false, key: '' }
   return { wake: true, key: signals.join('|') }
 }
@@ -135,7 +146,7 @@ function heartbeatMessage(): unknown {
   return createUserMessage({
     content: [{
       type: 'text',
-      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act only on an expired claim, pending handoff, proposed finish, a newly verified Finding, an open Question, deadline/budget exhaustion, or an explicit holder failure; do not poll or wait.',
+      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act on an expired claim, pending handoff, proposed finish, a newly verified Finding, an observed/reproduced Finding with no active reproduce/verify claim, an open Question, deadline/budget exhaustion, or an explicit holder failure. If a required criterion is still uncovered, route a Cell or stop; do not declare completion from shell-only work. Do not poll or wait.',
     }],
     source: {
       kind: PLUGIN_MESSAGE_SOURCE_KIND,

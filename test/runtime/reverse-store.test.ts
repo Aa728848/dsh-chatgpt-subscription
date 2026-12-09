@@ -165,6 +165,72 @@ describe('reverse graph store', () => {
     expect((await store.claim(second!.actionId, 'worker-b')).actor).toBe('worker-b')
   })
 
+  it('keeps reproduce ahead of artifact ingest under the elite cap', async () => {
+    const store = await makeStore('run-gate-cap')
+    await openRouteCell(store, 'apk', normalizeRouteContract(javaRoute))
+    await store.bindMember('cell-a', 'cell', undefined, 'apk')
+    const plan = store.frontier({ cell: 'apk' })[0]!
+    const claim = await store.claim(plan.actionId, 'cell-a')
+    for (const key of ['a.bin', 'b.bin']) {
+      await store.record(claim.token, 'cell-a', { node: { kind: 'Artifact', key } })
+    }
+    await store.record(claim.token, 'cell-a', {
+      node: { kind: 'Finding', key: 'summary', attrs: { criteriaIds: ['criterion:goal'] } },
+    })
+    const finding = Object.values(store.state.nodes).find(node => node.kind === 'Finding')!
+    await store.evidence(claim.token, 'cell-a', {
+      targetId: finding.id, tool: 'tool', command: 'run', inputHash: 'sha256:in', content: 'observed',
+    })
+    await store.claim(plan.actionId, 'cell-a', 900, 'release', claim.token)
+
+    const capped = store.frontier({ cell: 'apk', eliteCap: 2 })
+    expect(capped.filter(action => action.actionType === 'ingest')).toHaveLength(1)
+    expect(capped.filter(action => action.actionType === 'reproduce')).toHaveLength(1)
+    expect(store.frontier({ cell: 'apk', eliteCap: 2, limit: 1 })[0]?.actionType).toBe('reproduce')
+    expect(store.frontierView({ cell: 'apk' }).actions.map(action => action.actionType))
+      .toEqual(expect.arrayContaining(['ingest', 'reproduce']))
+  })
+
+  it('keeps verify ahead of high-priority ingest and bounds gate actions by the cap', async () => {
+    const store = await makeStore('run-gate-verify')
+    await openRouteCell(store, 'apk', normalizeRouteContract(javaRoute))
+    await store.bindMember('cell-a', 'cell', undefined, 'apk')
+    const plan = store.frontier({ cell: 'apk' })[0]!
+    const claim = await store.claim(plan.actionId, 'cell-a')
+    for (const key of ['a.bin', 'b.bin']) {
+      await store.record(claim.token, 'cell-a', { node: { kind: 'Artifact', key } })
+    }
+    const addFinding = async (key: string, token = claim.token) => {
+      await store.record(token, 'cell-a', {
+        node: { kind: 'Finding', key, attrs: { criteriaIds: ['criterion:goal'] } },
+      })
+      const finding = Object.values(store.state.nodes).find(node => node.kind === 'Finding' && node.key === key)!
+      await store.evidence(token, 'cell-a', {
+        targetId: finding.id, tool: 'tool', command: 'run', inputHash: 'sha256:in', content: `observed ${key}`,
+      })
+      return finding
+    }
+    const first = await addFinding('first')
+    await store.record(claim.token, 'cell-a', { node: { id: first.id, kind: 'Finding', status: 'reproduced' } })
+    await store.claim(plan.actionId, 'cell-a', 900, 'release', claim.token)
+
+    const capped = store.frontier({ cell: 'apk', eliteCap: 2 })
+    expect(capped).toHaveLength(2)
+    expect(capped.filter(action => action.actionType === 'verify')).toHaveLength(1)
+    expect(capped.some(action => action.actionType === 'ingest')).toBe(true)
+    expect(store.frontier({ cell: 'apk', eliteCap: 2, limit: 1 })[0]?.actionType).toBe('verify')
+
+    const extra = store.frontier({ cell: 'apk', eliteCap: 2 }).find(action => action.actionType === 'ingest')!
+    const extraClaim = await store.claim(extra.actionId, 'cell-a')
+    const second = await addFinding('second', extraClaim.token)
+    const third = await addFinding('third', extraClaim.token)
+    await store.claim(extra.actionId, 'cell-a', 900, 'release', extraClaim.token)
+    const crowded = store.frontier({ cell: 'apk', eliteCap: 2 })
+    expect(crowded).toHaveLength(2)
+    expect(crowded.every(action => action.actionType === 'verify' || action.actionType === 'reproduce')).toBe(true)
+    expect(crowded.some(action => action.targetId === second.id || action.targetId === third.id)).toBe(true)
+  })
+
   it('claims distinct actions atomically for concurrent next requests', async () => {
     const store = await makeStore('run-next', [{ key: 'a.bin' }, { key: 'b.bin' }])
     const [first, second] = await Promise.all([store.claimNext('worker-a'), store.claimNext('worker-b')])
@@ -242,6 +308,48 @@ describe('reverse graph store', () => {
     const proposed = await store.finish('propose', 'verifier', [first.finding.id, second.finding.id])
     expect(proposed.status).toBe('proposed')
     expect(store.report('json')).toMatchObject({ acceptance: [{ covered: true }, { covered: true }] })
+  })
+
+  it('names valid Goal criteria when a Finding cites an unknown id', async () => {
+    const store = await makeStore('run-criteria-hint', [], {
+      criteria: [{ id: 'algorithm', text: 'recover the algorithm', required: true }],
+    })
+    const plan = store.frontier()[0]!
+    const claim = await store.claim(plan.actionId, 'producer')
+    await expect(store.record(claim.token, 'producer', {
+      node: { kind: 'Finding', key: 'unknown', attrs: { criteriaIds: ['missing'] } },
+    })).rejects.toMatchObject({ code: 'CRITERIA_UNKNOWN', message: expect.stringContaining('valid criteria: algorithm') })
+    await expect(store.record(claim.token, 'producer', {
+      node: { kind: 'Finding', key: 'empty', attrs: {} },
+    })).rejects.toMatchObject({ code: 'CRITERIA_REQUIRED', message: expect.stringContaining('valid criteria: algorithm') })
+  })
+
+  it('flags observed Findings awaiting reproduce/verify in the report', async () => {
+    const store = await makeStore('run-pending-finding')
+    const plan = store.frontier()[0]!
+    const claim = await store.claim(plan.actionId, 'producer')
+    await store.record(claim.token, 'producer', {
+      node: { kind: 'Finding', key: 'pending', attrs: { criteriaIds: ['criterion:goal'] } },
+    })
+    const finding = Object.values(store.state.nodes).find(node => node.kind === 'Finding')!
+    await store.evidence(claim.token, 'producer', {
+      targetId: finding.id, tool: 'tool', command: 'run', inputHash: 'sha256:in', content: 'observed',
+    })
+    expect(store.report('json').residualRisk).toContain('1 Finding(s) awaiting reproduce/verify')
+  })
+
+  it('refuses finish while a Finding is only observed', async () => {
+    const store = await makeStore('run-observed-finish')
+    const plan = store.frontier()[0]!
+    const claim = await store.claim(plan.actionId, 'producer')
+    await store.record(claim.token, 'producer', {
+      node: { kind: 'Finding', key: 'observed-only', attrs: { criteriaIds: ['criterion:goal'] } },
+    })
+    const finding = Object.values(store.state.nodes).find(node => node.kind === 'Finding')!
+    await store.evidence(claim.token, 'producer', {
+      targetId: finding.id, tool: 'tool', command: 'run', inputHash: 'sha256:in', content: 'observed',
+    })
+    await expect(store.finish('propose', 'producer', [finding.id])).rejects.toMatchObject({ code: 'FINDING_NOT_READY' })
   })
 
   it('rejects an all-optional acceptance contract and enforces the Jeopardy flag format', async () => {

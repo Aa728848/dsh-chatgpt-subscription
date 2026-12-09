@@ -74,6 +74,22 @@ function project(node: ReverseNode, state: ReverseState, totalAttempts: number):
   }]
 }
 
+/**
+ * Reproduce/verify are state-gate actions: an observed Finding must not be hidden by
+ * artifact intake. Rank gates before ordinary work while keeping the elite cap, so a
+ * later pass can surface the next gate after the current one is claimed or completed.
+ */
+export function isGateAction(action: ReverseAction): boolean {
+  return action.actionType === 'reproduce' || action.actionType === 'verify'
+}
+
+function compareActions(left: ReverseAction, right: ReverseAction): number {
+  return Number(isGateAction(right)) - Number(isGateAction(left))
+    || right.score - left.score
+    || right.priority - left.priority
+    || left.actionId.localeCompare(right.actionId)
+}
+
 export function computeFrontier(state: ReverseState, options: FrontierOptions = {}): ReverseAction[] {
   if (state.goal === undefined) return []
   let totalAttempts = 0
@@ -123,11 +139,11 @@ export function computeFrontier(state: ReverseState, options: FrontierOptions = 
     byRoute.set(action.routeId, list)
   }
   actions = [...byRoute.values()].flatMap(list => list
-    .sort((left, right) => right.score - left.score || right.priority - left.priority || left.actionId.localeCompare(right.actionId))
+    .sort(compareActions)
     .slice(0, eliteCap))
   if (options.posture !== undefined) actions = actions.filter(action => action.posture === options.posture)
   if (options.island !== undefined) actions = actions.filter(action => action.island === options.island)
-  actions.sort((left, right) => right.score - left.score || right.priority - left.priority || left.actionId.localeCompare(right.actionId))
+  actions.sort(compareActions)
   const limit = Math.max(1, Math.min(1000, Math.trunc(options.limit ?? 20)))
   return actions.slice(0, limit)
 }

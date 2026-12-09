@@ -45,7 +45,7 @@ export function assertPathScope(scope: ReverseScope | undefined, candidate: stri
   }
   const allowed = scope.roots.some(root => withinPath(resolve(root), target) && withinPath(resolveReal(root), realTarget))
   if (scope.roots.length === 0 || !allowed) {
-    throw new ReverseError('SCOPE_PATH_DENIED', `path is outside the authorized roots: ${target}; add its root through init`)
+    throw new ReverseError('SCOPE_PATH_DENIED', `path is outside the authorized roots: ${target}; only Steward can add a root through init, so delegated planes must ask Steward or write under an existing root`)
   }
 }
 

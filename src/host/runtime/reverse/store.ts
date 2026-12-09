@@ -16,7 +16,7 @@ import {
   type ReverseAcceptanceCoverage, type ReverseAction, type ReverseBudget, type ReverseBudgetUse, type ReverseClaim, type ReverseEdge, type ReverseEvent,
   type ReverseEventKind, type ReverseEvidence, type ReverseFinish, type ReverseHandoff,
   type ReverseLease, type ReverseMember, type ReverseNode, type ReverseNodeKind,
-  type ReverseMetrics, type ReverseNodeStatus, type ReversePlane, type ReverseReport, type ReverseRouteContract, type ReverseRouteReport,
+  type ReverseCriterion, type ReverseMetrics, type ReverseNodeStatus, type ReversePlane, type ReverseReport, type ReverseRouteContract, type ReverseRouteReport,
   type ReverseRouteStat, type ReverseScope, type ReverseState, type ReverseStop, type ReverseStopReason, type ReverseWatchdog,
 } from './types.ts'
 
@@ -83,6 +83,7 @@ interface FrontierView {
   readonly actions: ReverseAction[]
   readonly available: number
   readonly activeClaims: ReverseClaim[]
+  readonly criteria: readonly ReverseCriterion[]
 }
 
 function positiveInteger(value: unknown, key: string): number | undefined {
@@ -576,6 +577,7 @@ export class ReverseStore {
       actions: claimable.slice(0, limit),
       available: claimable.length,
       activeClaims,
+      criteria: this.stateValue.goal?.criteria ?? [],
     }
   }
 
@@ -777,10 +779,15 @@ export class ReverseStore {
 
   private validateFindingCriteria(node: ReverseNode): void {
     const known = new Set((this.stateValue.goal?.criteria ?? []).map(criterion => criterion.id))
+    const validCriteria = [...known].sort().join(', ') || '(none)'
     const ids = node.attrs.criteriaIds
-    if (!Array.isArray(ids) || ids.length === 0) throw new ReverseError('CRITERIA_REQUIRED', 'a Finding must name at least one Goal criterion in attrs.criteriaIds')
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw new ReverseError('CRITERIA_REQUIRED', `a Finding must name at least one Goal criterion in attrs.criteriaIds; valid criteria: ${validCriteria}`)
+    }
     for (const id of ids) {
-      if (typeof id !== 'string' || !known.has(id)) throw new ReverseError('CRITERIA_UNKNOWN', `Finding criterion ${String(id)} is not part of the Goal`)
+      if (typeof id !== 'string' || !known.has(id)) {
+        throw new ReverseError('CRITERIA_UNKNOWN', `Finding criterion ${String(id)} is not part of the Goal; valid criteria: ${validCriteria}`)
+      }
     }
   }
 
@@ -1319,6 +1326,8 @@ export class ReverseStore {
     }
     const residualRisk: string[] = []
     if (nodes.filter(node => node.kind === 'Finding' && node.status === 'verified').length === 0) residualRisk.push('no independently verified findings')
+    const unverifiedFindings = nodes.filter(node => node.kind === 'Finding' && (node.status === 'observed' || node.status === 'reproduced')).length
+    if (unverifiedFindings > 0) residualRisk.push(`${unverifiedFindings} Finding(s) awaiting reproduce/verify`)
     const missing = acceptance.filter(item => item.criterion.required && !item.covered).map(item => item.criterion.id)
     if (missing.length > 0) residualRisk.push(`required criteria not covered: ${missing.join(', ')}`)
     if (unobservedFacts.length > 0) residualRisk.push(`${unobservedFacts.length} Fact node(s) have no evidence`)

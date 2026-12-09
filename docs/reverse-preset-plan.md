@@ -58,7 +58,7 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 
 非根 Cell 的 route 包含 `surface`、`method`、`toolFamily`、`expectedArtifact`、`stopWhen`、`timeboxSeconds`、`maxAttempts`。route ID 由前三项规范化后确定性生成；活跃 Cell 不允许重复 route ID，同一 tuple 不允许改用冲突契约，route Cell 内的节点也不能覆盖 Cell 契约。
 
-路线统计按 route ID 聚合 attempts、evidence、supported/refuted/inconclusive、verified 和 elapsedMs。frontier 与 `claim next` 都按 route 保留默认两个 elite 动作；`maxAttempts` 耗尽的路线不再产生动作。
+路线统计按 route ID 聚合 attempts、evidence、supported/refuted/inconclusive、verified 和 elapsedMs。frontier 与 `claim next` 都按 route 保留默认两个 elite 动作；`reproduce`/`verify` 是状态门动作，排序时优先于 Artifact `ingest`/`enumerate`，避免待验收的 Finding 被同路线的大量产物操作挤出 frontier；`maxAttempts` 耗尽的路线不再产生动作。
 
 `diversityReserve` 默认 0.2。接近 `maxActions` 时，只要仍存在未尝试路线，原子 `claim next` 只从这些路线选择；显式 `acquire` 绕过保留会返回 `DIVERSITY_RESERVE`。Run deadline 禁止新 claim、renew、Cell open/merge 和 lease acquire/renew；已有 claim 仍可在自己的路线时间盒/TTL 内写入结果。
 
@@ -68,7 +68,7 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 
 `reverse-board` 在 `agent/created` 上为已有 run 的 depth 0 Agent 安装可释放定时器；`init` 成功后也会启动。每次检查先等待 Steward 当前回合结束，再从最新状态判断并投递去重 notice；忙碌期间不会注入或累计待发心跳，回合结束后再判断。存储探测期间若 Agent/插件被释放，会在唤醒前再次检查并退出。非有限配置回退到 60 秒默认值并限制在 1 秒到 10 分钟之间。run settled/stopped 后定时器自行释放。
 
-watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。它是只读观察：重复调用不会追加 watchdog 事件，也不会累积恢复计数或 `needsHuman` 状态；旧运行里的历史 watchdog 事件仍可读取。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、新验证通过的 Finding、开放 Question、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入；同一状态只唤醒一次，无关图事件推进 seq 不会重复触发；普通 evidence/artifact 写入和“暂时无活可做”都不会唤醒，避免停掉子代理后又被自动拉起。
+watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。它是只读观察：重复调用不会追加 watchdog 事件，也不会累积恢复计数或 `needsHuman` 状态；旧运行里的历史 watchdog 事件仍可读取。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、新验证通过的 Finding、已 observed/reproduced 且无活跃 reproduce/verify claim 的 Finding、开放 Question、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入；同一状态只唤醒一次，无关图事件推进 seq 不会重复触发；普通 evidence/artifact 写入和“暂时无活可做”都不会唤醒，避免停掉子代理后又被自动拉起。
 
 ## 7. 报告与指标
 

@@ -14,6 +14,7 @@ interface FrontierReply {
     available: number
     actions: Array<{ actionId: string }>
     activeClaims: Array<{ actionId: string; actor: string; heldByYou: boolean }>
+    criteria: Array<{ id: string; text: string; required: boolean }>
     hint?: string
   }
 }
@@ -112,7 +113,8 @@ describe('reverse_board mounting and planes', () => {
     expect(first.data.status).toBe('ready')
     expect(first.data.available).toBe(1)
     const actionId = first.data.actions[0]!.actionId
-    const claimed = (await tool.execute({ action: 'claim', actionId }, { agent: { session: cell } } as never)) as { data: { claim: { token: string } } }
+    const claimed = (await tool.execute({ action: 'claim', actionId }, { agent: { session: cell } } as never)) as { data: { claim: { token: string }; hint?: string } }
+    expect(claimed.data.hint).toContain('plan claim is intake only')
 
     const blocked = await tool.execute({ action: 'frontier' }, { agent: { session: worker } } as never) as FrontierReply
     expect(blocked.data.status).toBe('blocked')
@@ -148,6 +150,7 @@ describe('reverse_board mounting and planes', () => {
       .rejects.toMatchObject({ code: 'PLANE_DENIED' })
     await tool.execute({ action: 'cell', operation: 'open', cell: 'java', route }, { agent: { session: root } } as never)
     const frontier = await tool.execute({ action: 'frontier', cell: 'java' }, { agent: { session: cell } } as never) as FrontierReply
+    expect(frontier.data.criteria).toEqual([expect.objectContaining({ id: 'algorithm', required: true })])
     const claim = (await tool.execute({ action: 'claim', actionId: frontier.data.actions[0]!.actionId }, { agent: { session: cell } } as never)) as { data: { claim: { token: string } } }
     await tool.execute({ action: 'record', claimToken: claim.data.claim.token, node: { kind: 'Fact', key: 'fact' } }, { agent: { session: cell } } as never)
     const store = await openReverseStore('root', base)
@@ -431,6 +434,79 @@ describe('reverse Steward heartbeat', () => {
     expect(evaluateHeartbeatWake(state, now)).toMatchObject({ wake: false })
     expect(evaluateHeartbeatWake(state, now + 60_000)).toMatchObject({ wake: false })
     expect(evaluateHeartbeatWake(state, now + 300_000)).toMatchObject({ wake: false })
+  })
+
+  it('wakes when an observed Finding has no reproduce claim', () => {
+    const now = Date.parse('2026-12-08T00:00:00.000Z')
+    const state = {
+      goal: {
+        text: 'recover the algorithm', acceptance: 'reproduce it independently', engagement: 'reverse',
+        criteria: [{ id: 'C1', text: 'recover it', required: true }],
+      },
+      nodes: {
+        f1: { id: 'f1', kind: 'Finding', key: 'f1', label: 'f1', status: 'observed', attrs: { cell: 'root' }, evidenceIds: ['e1'], revision: 2 },
+      },
+      claims: {}, handoffs: {}, routes: {}, leases: {}, members: {}, edges: {}, evidence: {},
+    } as never
+    expect(evaluateHeartbeatWake(state, now)).toMatchObject({
+      wake: true,
+      key: expect.stringContaining('gate:reproduce:f1'),
+    })
+  })
+
+  it('delivers one heartbeat per gate state, suppresses active claims and re-arms for a new gate', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const listeners = new Map<string, (session: unknown, event: unknown) => void>()
+    const host = {
+      get: () => undefined,
+      on(event: string, listener: (session: unknown, event: unknown) => void) { listeners.set(event, listener); return () => listeners.delete(event) },
+    }
+    const goal = {
+      text: 'recover the algorithm', acceptance: 'reproduce it independently', engagement: 'reverse',
+      criteria: [{ id: 'C1', text: 'recover it', required: true }],
+    }
+    const stateWith = (keys: string[], claims: Record<string, unknown> = {}) => ({
+      seq: 1, goal,
+      nodes: Object.fromEntries(keys.map(key => [key, {
+        id: key, kind: 'Finding', key, label: key, status: 'observed', attrs: { cell: 'root' }, evidenceIds: ['evidence:test'], revision: 2,
+      }])),
+      claims, handoffs: {}, routes: {}, leases: {}, members: {}, edges: {}, evidence: {},
+    })
+    let current = { state: stateWith(['f1']) } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat(host as never, { intervalMs: 1000, storeFor: async () => current })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+
+    // A new turn resets the delivery lock, but the same gate state stays deduplicated.
+    listeners.get('session/event')?.(root.session, { type: 'turn/start' })
+    listeners.get('session/event')?.(root.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+
+    current = { state: stateWith(['f1', 'f2']) } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(2)
+
+    listeners.get('session/event')?.(root.session, { type: 'turn/start' })
+    listeners.get('session/event')?.(root.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    current = { state: stateWith(['f1', 'f2'], {
+      a1: { actionId: 'a1', actor: 'worker', cell: 'root', fencing: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000, status: 'active', token: 't1' },
+    }) } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(2)
+
+    current = { state: stateWith([]) } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(2)
+    current = { state: stateWith(['f3']) } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(3)
+    heartbeat.dispose()
   })
 
   it('still wakes for a pending handoff while a claim is silent', () => {

@@ -312,7 +312,7 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
               : status === 'blocked'
                 ? 'No unclaimed action is available. Do not poll, wait for the TTL, or retry a held claim; stop or hand off until the holder releases it or new actions are recorded.'
                 : 'No action is available yet. Do not poll; report to the Cell/Steward and stop.'
-          return reply({ runId, cell: member?.cell ?? requestedCell ?? 'all', status, actions: view.actions, available: view.available, activeClaims, ...(hint === undefined ? {} : { hint }) })
+          return reply({ runId, cell: member?.cell ?? requestedCell ?? 'all', status, actions: view.actions, available: view.available, activeClaims, criteria: view.criteria, ...(hint === undefined ? {} : { hint }) })
         }
 
         if (action === 'claim') {
@@ -333,7 +333,10 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
             })
             : await store.claim(actionId, actor, ttlSeconds, operation,
               typeof args.claimToken === 'string' ? args.claimToken : typeof args.token === 'string' ? args.token : undefined)
-          return reply({ runId, claim })
+          const hint = claim.actionType === 'plan'
+            ? 'This plan claim is intake only; record a Step/Question, release it, then claim the next trace/ingest/reproduce/verify action.'
+            : undefined
+          return reply({ runId, claim, ...(hint === undefined ? {} : { hint }) })
         }
 
         if (action === 'record') {
