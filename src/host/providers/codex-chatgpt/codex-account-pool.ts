@@ -23,6 +23,7 @@ import { codexAccountIdentity } from './codex-identity.ts'
 import { OAuthServiceError } from './oauth-service.ts'
 import type { AccountRotationStrategy, PoolAccountQuotaDto, PoolAccountSummaryDto } from '../../../shared/account-pool-contracts.ts'
 import type { QuotaUsageDto } from '../../../shared/contracts.ts'
+import type { CodexModelQuota } from './usage-service.ts'
 import { poolQuota, quotaWindow } from '../../common/account-quota.ts'
 import {
   ADOPTED_CODEX_CREDENTIAL_EXPIRED_HINT,
@@ -225,7 +226,7 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
   private readonly refresherRef: { current?: CodexTokenRefresher }
   private readonly store: TokenStore
   private readonly quotaSnapshotRef: { current?: (account: CodexPoolAccount) => PoolAccountQuotaDto | undefined }
-  private quotaBlockedUntil?: (account: CodexPoolAccount, now: number) => number | undefined
+  private modelQuota?: (account: CodexPoolAccount, now: number) => CodexModelQuota
 
   constructor(options: CodexAccountPoolOptions = {}) {
     const store = options.store ?? createPlatformTokenStore()
@@ -368,12 +369,14 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     this.refresherRef.current = refresher
   }
 
-  /** Wire in a cached-quota verdict. The return value is the time the account's Codex window
-   * reopens; a lookup returning undefined (or a past time) leaves the account routable. This is
-   * how an exhausted window is skipped before a request is even attempted, instead of
-   * discovering it from a 429. */
+  /** A reset-only lookup has no prepaid fallback tier. */
   setQuotaBlockedUntil(lookup: (account: CodexPoolAccount, now: number) => number | undefined): void {
-    this.quotaBlockedUntil = lookup
+    this.setModelQuota(lookup)
+  }
+
+  /** Synchronous cache read; selecting a route must not poll the billing service. */
+  setModelQuota(lookup: (account: CodexPoolAccount, now: number) => CodexModelQuota): void {
+    this.modelQuota = lookup
   }
 
   /** Wire in the account's own newest quota snapshot, for display only. The same map that already
@@ -385,14 +388,19 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     this.quotaSnapshotRef.current = lookup
   }
 
-  protected override isEligible(
-    account: CodexPoolAccount,
-    now: number,
-    triedAccountIds?: ReadonlySet<string>,
-  ): boolean {
-    if (!super.isEligible(account, now, triedAccountIds)) return false
-    const blockedUntil = this.quotaBlockedUntil?.(account, now)
-    return blockedUntil === undefined || blockedUntil <= now
+  protected override modelCandidates(
+    accounts: CodexPoolAccount[], now: number, triedAccountIds?: ReadonlySet<string>,
+  ): CodexPoolAccount[] {
+    const included: CodexPoolAccount[] = [], unknown: CodexPoolAccount[] = [], prepaid: CodexPoolAccount[] = []
+    for (const account of super.modelCandidates(accounts, now, triedAccountIds)) {
+      const quota = this.modelQuota?.(account, now)
+      if (quota === 'included') included.push(account)
+      else if (quota === 'credits') prepaid.push(account)
+      else if (quota === undefined || quota <= now) unknown.push(account)
+    }
+    // Unknowns may still have included usage; do not let them displace a known plan or force a wallet charge.
+    if (included.length > 0) return included
+    return unknown.length > 0 ? unknown : prepaid
   }
 
   async importAccounts(credentials: readonly StoredOAuthCredentials[]): Promise<void> {

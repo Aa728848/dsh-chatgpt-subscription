@@ -589,10 +589,14 @@ export class AccountPoolCore<
     return true
   }
 
+  /** Candidates for a metered request, never used for a tool or quota-card credential read. */
+  protected modelCandidates(accounts: TAccount[], now: number, triedAccountIds?: ReadonlySet<string>): TAccount[] {
+    return accounts.filter((account) => this.isEligible(account, now, triedAccountIds))
+  }
+
   async hasAnotherAvailableAccount(triedAccountIds: ReadonlySet<string>): Promise<boolean> {
     const data = await this.read()
-    const now = Date.now()
-    return data.accounts.some((account) => this.isEligible(account, now, triedAccountIds))
+    return this.modelCandidates(data.accounts, Date.now(), triedAccountIds).length > 0
   }
 
   /**
@@ -894,7 +898,7 @@ export class AccountPoolCore<
     }
 
     const now = Date.now()
-    const eligible = data.accounts.filter((account) => this.isEligible(account, now, excludeIds))
+    const eligible = this.modelCandidates(data.accounts, now, excludeIds)
     if (eligible.length === 0) throw this.allUnavailableError(data, now)
 
     const selected = this.selectAccount(eligible, data, selection)

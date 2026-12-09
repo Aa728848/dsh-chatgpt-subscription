@@ -21,6 +21,9 @@ import type { StoredOAuthCredentials } from '../../infra/storage/token-store.ts'
 
 type FetchLike = typeof fetch
 
+/** Unknown, recently observed included usage, prepaid fallback, or blocked until epoch ms. */
+export type CodexModelQuota = undefined | 'included' | 'credits' | number
+
 /** The quota card reads the same account the conversation uses, but it must keep reading it
  * while that account is cooling down — otherwise the card that exists to explain a spent
  * window is the first thing the spent window breaks. Every credential this service asks for is
@@ -162,27 +165,22 @@ export class UsageService {
     this.invalidated = true
   }
 
-  /** When one credential's Codex window reopens, from the last snapshot. Undefined means nothing
-   * is known or nothing is spent (the account stays routable). A spent window with no stated
-   * reset blocks for the default cooldown rather than forever, so a missing upstream field
-   * cannot strand an account permanently. */
-  blockedUntilFor(
-    accountId: string | undefined,
-    credentials: StoredOAuthCredentials,
-    now: number,
-  ): number | undefined {
-    const snapshot = this.snapshots.get(this.snapshotKeyFor(accountId, credentials))
-    if (snapshot === undefined) return undefined
-    let reopen: number | undefined
-    for (const bucket of snapshot.usage.buckets) {
-      if (bucket.id !== 'codex') continue
-      for (const window of bucket.windows) {
-        if (window.usedPercent < 100) continue
-        const reopenAt = window.resetsAt === null ? now + QUOTA_MIN_UPSTREAM_INTERVAL_MS : window.resetsAt * 1000
-        reopen = reopen === undefined ? reopenAt : Math.max(reopen, reopenAt)
-      }
-    }
-    return reopen !== undefined && reopen > now ? reopen : undefined
+  /** When the included window reopens, regardless of prepaid credits. */
+  blockedUntilFor(accountId: string | undefined, credentials: StoredOAuthCredentials, now: number): number | undefined {
+    const snapshot = this.snapshotFor(accountId, credentials)
+    return snapshot && includedWindowReopensAt(snapshot.usage, now)
+  }
+
+  /** A spent window can still serve via credits, but only after ordinary accounts. */
+  modelQuotaFor(accountId: string | undefined, credentials: StoredOAuthCredentials, now: number): CodexModelQuota {
+    const snapshot = this.snapshotFor(accountId, credentials)
+    if (!snapshot) return undefined
+    const reopen = includedWindowReopensAt(snapshot.usage, now)
+    if (reopen !== undefined) return hasSpendableCredits(snapshot.usage) ? 'credits' : reopen
+    // A missing, old or just-reset window is not evidence that this account still has included usage.
+    const windows = snapshot.usage.buckets.find(bucket => bucket.id === 'codex')?.windows
+    return now - snapshot.fetchedAt < QUOTA_CACHE_MS && windows?.length && windows.every(w => w.usedPercent < 100)
+      ? 'included' : undefined
   }
 
   /** The newest quota snapshot held for one account, if any. Quota follows the account, so the
@@ -461,6 +459,27 @@ function mapWindow(value: unknown): QuotaWindowDto | null {
     windowDurationMins: seconds !== undefined && seconds > 0 ? seconds / 60 : null,
     resetsAt: reset !== undefined && reset > 0 ? reset : null,
   }
+}
+
+function includedWindowReopensAt(usage: QuotaUsageDto, now: number): number | undefined {
+  let reopen: number | undefined
+  for (const bucket of usage.buckets) {
+    if (bucket.id !== 'codex') continue
+    for (const window of bucket.windows) {
+      if (window.usedPercent < 100) continue
+      const reopenAt = window.resetsAt === null ? now + QUOTA_MIN_UPSTREAM_INTERVAL_MS : window.resetsAt * 1000
+      reopen = reopen === undefined ? reopenAt : Math.max(reopen, reopenAt)
+    }
+  }
+  return reopen !== undefined && reopen > now ? reopen : undefined
+}
+
+/** A spend cap wins over the wallet. Reset credits are a separate, manual operation. */
+function hasSpendableCredits({ credits, spendControlReached, individualLimit }: QuotaUsageDto): boolean {
+  if (!credits?.hasCredits || spendControlReached === true || individualLimit?.remainingPercent === 0) return false
+  if (credits.unlimited || credits.balance === null) return true
+  // Numeric balances can stringify in exponential notation; reject hex and non-finite values.
+  return /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/iu.test(credits.balance) && (numeric(credits.balance) ?? 0) > 0
 }
 
 function mapCredits(value: unknown): QuotaUsageDto['credits'] {
