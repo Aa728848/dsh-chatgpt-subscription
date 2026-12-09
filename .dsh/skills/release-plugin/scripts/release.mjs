@@ -83,12 +83,12 @@ async function main() {
   if (fs.existsSync(changelogPath)) {
     let changelog = fs.readFileSync(changelogPath, 'utf8');
     const today = new Date().toISOString().split('T')[0];
-    const unreleasedHeaderRegex = /(# Changelog\s*\r?\n\r?\n)## Unreleased\s*(\r?\n)/i;
+    const unreleasedHeaderRegex = /(^## Unreleased\s*\r?\n)/im;
 
     if (unreleasedHeaderRegex.test(changelog) && !changelog.includes(`## ${targetVersion}`)) {
       changelog = changelog.replace(
         unreleasedHeaderRegex,
-        `$1## Unreleased\n\n## ${targetVersion} - ${today}$2`
+        `## Unreleased\n\n## ${targetVersion} - ${today}\n`
       );
       fs.writeFileSync(changelogPath, changelog, 'utf8');
       console.log(`[2/5] CHANGELOG.md 已将未发布改动归档至 ## ${targetVersion} - ${today}`);
@@ -97,9 +97,10 @@ async function main() {
     }
   }
 
-  console.log('\n[3/5] 执行全量类型检查与单元测试...');
+  console.log('\n[3/5] 执行全量类型检查、模型清单审计与单元测试...');
   run('npx tsc -b --force');
   run('npm run typecheck');
+  run('npm run check:models');
   run('npm test');
 
   console.log('\n[4/5] 清理 lib 并重新纯净构建...');

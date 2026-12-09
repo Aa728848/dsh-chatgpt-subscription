@@ -40,7 +40,7 @@ description: 凡是新增任何模型支持、新增模型别名/变体、新增
 2. **更新线路目录与事实库**：先更新 `src/host/providers/<line>/{model-catalog,catalog}.ts` 与 `src/host/common/model-facts-data.ts`（逐字段带 `source` 和 `asOf`）。
 3. **同步能力三档列表**：在 `src/host/common/model-capability-tier.ts` 中登记精确型号或线路作用域别名（确保全小写、无首尾空白）。
 4. **同步开源模型身份与画像**：若是开源权重模型或需要家族运行时画像，先更新 `src/host/runtime/open-models/identity.ts`，若引入新家族再在 `src/host/runtime/open-models/profiles.ts` 添加对应画像（无新实测需求时保持保守策略）。
-5. **核对缓存、裁剪与思考示范清单**：确认 `prompt-cache-policy.ts`、`cache-liveness.ts`、`tool-result-pruner.ts`、`deferred-batch-pruner.ts`、`reasoning-seed-models.ts` 是否需要同步追加。
+5. **核对缓存、裁剪与思考示范清单**：确认 `prompt-cache-policy.ts`、`cache-liveness.ts`、`tool-result-pruner.ts`、`deferred-batch-pruner.ts`、`reasoning-seed-models.ts` 是否需要同步追加；若新模型默认输出窗口特别大（如 ≥32K/64K），一并确认 `compaction-gate.ts` 扣除最大输出预留后的有效压缩空间是否符合预期。
 6. **核对前端厂商分组**：确认 `src/client/common/model-vendors.ts` 能将新模型归入正确厂商而非 `Other`。
 7. **补全正/负向测试与文档**：
    - 正向覆盖：精确 ID、线路别名、能力档位、画像匹配、有效 TTL、厂商分组；
@@ -57,3 +57,7 @@ npm run typecheck
 npm run build
 npm test -- --reporter=dot
 ```
+
+## 5. 关联维护 Skill
+
+- 如本次变更同时涉及新增运行时护栏、双水位/看门狗压缩策略、内置预设或「运行增强」设置页 UI，请一并遵循 `.dsh/skills/maintain-runtime-and-presets/SKILL.md`。

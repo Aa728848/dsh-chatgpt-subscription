@@ -15,7 +15,7 @@ This skill documents the standard operating procedure (SOP) for releasing versio
 graph TD
     A[Audit commits since last tag] --> B[Decide SemVer target version]
     B --> C[Update package.json & archive CHANGELOG.md]
-    C --> D[Run verification: typecheck & vitest]
+    C --> D[Run verification: typecheck, check:models & vitest]
     D --> E[Clean build: rm -rf lib && npm run build]
     E --> F[Preview pack: npm pack --dry-run]
     F --> G[Git commit & create release tag v*]
@@ -30,7 +30,7 @@ graph TD
    - In `docs/CHANGELOG.md`, move items under `## Unreleased` into a new `## <version> - YYYY-MM-DD` section, leaving a fresh `## Unreleased` placeholder above it. Keep release notes **concise and user-facing** (1–2 plain-language sentences per item; never dump internal function/variable names, package lists, or test-count logs into `docs/CHANGELOG.md`).
 3. **Verification & Clean Build**:
    - Check `git status` to ensure no stray temporary files exist (e.g. `pnpm-lock.yaml` / `pnpm-workspace.yaml` — this repo uses **npm** exclusively).
-   - Run `npx tsc -b --force` (after shared type or harness bumps), `npm run typecheck`, and `npm test`.
+   - Run `npx tsc -b --force` (after shared type or harness bumps), `npm run typecheck`, `npm run check:models`, and `npm test`.
    - Wipe `lib/` and rebuild (`Remove-Item -Recurse -Force lib` on Windows PowerShell / `rm -rf lib` on POSIX, then `npm run build`) to ensure no deleted source declarations leak into the bundle.
    - Run `npm pack --dry-run` to preview published files.
 4. **Git Commit & Tag**:
@@ -93,14 +93,17 @@ As noted in `AGENTS.md`, `lib/` is incremental and keeps declaration files of de
 npx tsc -b --force
 npm run typecheck
 
-# 2. Full test suite (verifies PLUGIN_VERSION sync & BOM-free package integrity)
+# 2. Audit cross-registry model sync (facts, capability tiers, open-model profiles, cache/pruner lists)
+npm run check:models
+
+# 3. Full test suite (verifies PLUGIN_VERSION sync, preset sync & BOM-free package integrity)
 npm test
 
-# 3. Clean build
+# 4. Clean build
 if (Test-Path lib) { Remove-Item -Recurse -Force lib }
 npm run build
 
-# 4. Pack dry-run to verify included files
+# 5. Pack dry-run to verify included files
 npm pack --dry-run
 ```
 
@@ -132,7 +135,7 @@ git push origin v<version>
 ```
 
 Once pushed, GitHub Actions `.github/workflows/release.yml` will automatically:
-1. Validate types and run the test suite.
+1. Validate types, audit model registries (`npm run check:models`), and run the test suite.
 2. Clean and build production assets.
 3. Extract matching release notes from `docs/CHANGELOG.md`.
 4. Publish to npm registry using `NPM_TOKEN`.
@@ -151,7 +154,7 @@ A release helper script is available at `.dsh/skills/release-plugin/scripts/rele
 npm run release 0.13.2
 ```
 
-This helper automatically handles updating `package.json`, archiving `CHANGELOG.md`, running `typecheck` and `test`, cleaning `lib/`, compiling, committing, and tagging.
+This helper automatically handles updating `package.json`, archiving `CHANGELOG.md`, running `typecheck`, `check:models`, and `test`, cleaning `lib/`, compiling, committing, and tagging.
 
 ---
 

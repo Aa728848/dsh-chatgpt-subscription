@@ -96,7 +96,9 @@ Before acceptance, add positive and negative coverage for:
 
 Run `npm run check:models`, `test/infra/model-registry-sync.test.ts`, `test/infra/model-facts.test.ts`, and `test/runtime/open-models-optimizations.test.ts` in addition
 to the line's own catalog/mapper tests. A green catalog test alone is not evidence of runtime quality;
-online A/B remains a separate, explicitly reported measurement step.
+online A/B remains a separate, explicitly reported measurement step. If the new line also introduces
+runtime guardrails, cache/compaction policies, preset changes, or settings under the 「运行增强」
+(Agent runtime) page, follow `.dsh/skills/maintain-runtime-and-presets/SKILL.md`.
 
 ## 2. Freeze the contract first, then work in parallel
 

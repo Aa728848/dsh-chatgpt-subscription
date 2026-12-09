@@ -16,6 +16,7 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `src/shared/`: side-effect-free DTOs and shared wire contracts (including `single-key-contracts.ts`).
 - `assets/`: package SVG icons (`icon.svg`, `progress-updates.svg`).
 - `config/`: split TypeScript configs (`tsconfig.host.json`, `tsconfig.client.json`) referenced by root `tsconfig.json`.
+- `presets/direct/`: bundled `direct` (直通模式) minimalist preset without extra orchestration ceremony.
 - `presets/dispatch/`: bundled `dispatch` orchestrator agent preset.
 - `presets/explore/`: bundled `explore` (探索模式) preset unifying Supervisor, Worker, and Verifier roles; `supervisor` is mounted only by this preset.
 - `presets/reverse/`: bundled `reverse` (逆向模式) preset — a graph/frontier-driven reverse crew; `reverse_board` is mounted only by this preset.
@@ -23,11 +24,11 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `test/`: offline Vitest suite grouped into `providers/<line>/`, `runtime/`, `client/`, `infra/`, and `pbt/` (property-based tests & `fix-commit-ledger.json`).
 - `docs/`: indexed by `docs/README.md` (single index). Core refs (`providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `provider-protocol-test-matrix.md`, `CHANGELOG.md`), preset runtime docs (`supervisor-preset.md`, `supervisor-runtime.md`, `reverse-preset-plan.md`), recent per-line plans (`*-line-plan.md`), and read-only historical archives (`docs/archive/`, except appending technical notes to `docs/archive/changelog-technical.md`).
 - `scripts/`: maintenance utilities, CPU microbenchmarks (`scripts/benchmark.ts`), and live probes (`scripts/probes/`, `scripts/vitest.probe.config.ts`).
-- `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `sync-model-registries`, `dsh-harness-upgrade`, `release-plugin`). Not published with the npm package.
+- `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `sync-model-registries`, `maintain-runtime-and-presets`, `dsh-harness-upgrade`, `release-plugin`). Not published with the npm package.
 
 ## Harness Compatibility
 
-One codebase supports every DSH harness generation from `0.2.1-alpha.5` through `0.2.3-alpha.4` (`peerDependencies` in `package.json`), because users are distributed across npm's `latest`, `next`, and `alpha` dist-tags. The `0.1.x` line is no longer supported: its shims remain in the tree but are unreachable, and a new feature may assume the `0.2.1` row/probe surface. Never simplify an adapter, tool guard, or client slot by assuming only the newest generation's shape. Read `.dsh/skills/dsh-harness-upgrade/SKILL.md` before modifying version-sensitive boundaries, and `.dsh/skills/add-subscription-line/SKILL.md` when adding or extending a provider line.
+One codebase supports every DSH harness generation from `0.2.1-alpha.5` through `0.2.3-alpha.4` (`peerDependencies` in `package.json`), because users are distributed across npm's `latest`, `next`, and `alpha` dist-tags. The `0.1.x` line is no longer supported: its shims remain in the tree but are unreachable, and a new feature may assume the `0.2.1` row/probe surface. Never simplify an adapter, tool guard, or client slot by assuming only the newest generation's shape. Read `.dsh/skills/dsh-harness-upgrade/SKILL.md` before modifying version-sensitive boundaries, `.dsh/skills/add-subscription-line/SKILL.md` when adding or extending a provider line, and `.dsh/skills/maintain-runtime-and-presets/SKILL.md` when adding or changing runtime guardrails, cache/compaction policies, bundled presets, or the "运行增强" (Agent runtime) settings UI.
 
 ## Build, Test, and Development Commands
 
