@@ -12,6 +12,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { isRecord } from '../../common/json-utils.ts'
 import {
   WORKBUDDY_IMAGE_TOOL_NAME,
+  WORKBUDDY_RESTRICTED_ACCOUNT_CODE,
   WORKBUDDY_VIDEO_TOOL_NAME,
   WORKBUDDY_WEB_FETCH_TOOL_NAME,
   WORKBUDDY_WEB_SEARCH_TOOL_NAME,
@@ -35,7 +36,22 @@ import {
   saveGeneratedVideo,
 } from '../_shared/video-tool-helpers.ts'
 import type { WorkBuddyAccountPool } from './account-pool.ts'
-import { envelopeError, envelopeOk, isIntlAccount, workBuddyEnvelopeCall, workBuddyGrowthBase } from './growth.ts'
+import {
+  MODEL_NOT_ENTITLED_CODE,
+  MODEL_NOT_ENTITLED_PARK_MS,
+  isAccountRestriction,
+  isCreditExhausted,
+  readQueueRetryAfter,
+  untilNextCreditReset,
+} from './adapter.ts'
+import {
+  envelopeError,
+  envelopeOk,
+  isIntlAccount,
+  workBuddyEnvelopeCall,
+  workBuddyGrowthBase,
+  type WorkBuddyEnvelope,
+} from './growth.ts'
 import type { WorkBuddyCredentials } from './token-store.ts'
 
 export const WEB_SEARCH_PATH = '/agenttool/v1/search'
@@ -69,11 +85,16 @@ function textBlocks(value: string): ContentBlock[] {
   return [{ type: 'text', text: value }]
 }
 
+interface PickedAccount {
+  account: { id: string }
+  credentials: WorkBuddyCredentials
+}
+
 /** One serving account, optionally of one region. */
-async function pickCredentials(pool: WorkBuddyAccountPool, fetchFn: typeof fetch, region?: Region): Promise<WorkBuddyCredentials> {
+async function pickCredentials(pool: WorkBuddyAccountPool, fetchFn: typeof fetch, region?: Region): Promise<PickedAccount> {
   const tried = new Set<string>()
   for (let attempt = 0; attempt < MAX_ACCOUNT_PICKS; attempt += 1) {
-    let picked: { account: { id: string }; credentials: WorkBuddyCredentials }
+    let picked: PickedAccount
     try {
       picked = await pool.getEffectiveCredential(tried, fetchFn)
     } catch (error) {
@@ -81,16 +102,71 @@ async function pickCredentials(pool: WorkBuddyAccountPool, fetchFn: typeof fetch
       break
     }
     const accountRegion: Region = isIntlAccount(picked.credentials) ? 'intl' : 'cn'
-    if (region === undefined || accountRegion === region) return picked.credentials
+    if (region === undefined || accountRegion === region) return picked
     tried.add(picked.account.id)
   }
   throw new HarnessError(`No ${region === 'intl' ? 'international' : 'China'} WorkBuddy account is available for this tool.`, 'WORKBUDDY_TOOL_NO_ACCOUNT')
 }
 
+/** A tool refusal with no account advice is retried at the next call, never inside a side-effecting one. */
+const TOOL_COOLDOWN_MS = 5 * 60_000
+
+/**
+ * Record an account-level tool refusal in the same pool state chat uses. Deliberately no automatic
+ * replay: image and video submissions can bill or enqueue twice, so the next call skips the account
+ * instead of charging the user for a retry this function cannot prove idempotent.
+ */
+async function recordToolFailure(
+  pool: WorkBuddyAccountPool,
+  fetchFn: typeof fetch,
+  picked: PickedAccount,
+  envelope: WorkBuddyEnvelope,
+  model?: string,
+): Promise<void> {
+  const detail = envelope.text
+  if (envelope.status === 401) {
+    // A refused token is a credential fact, not an account verdict. Renew it for
+    // the next call; if renewal fails, the chat path owns the healing.
+    await pool.renewCredential(picked.account.id, fetchFn, picked.credentials).catch(() => undefined)
+    return
+  }
+  if (isAccountRestriction(detail)) {
+    await pool.markAccountRestriction(picked.account.id, {
+      code: WORKBUDDY_RESTRICTED_ACCOUNT_CODE,
+      ...(detail === '' ? {} : { message: envelopeError(envelope, picked.credentials.accessToken) }),
+    }).catch(() => undefined)
+    return
+  }
+  if (isCreditExhausted(envelope.status, detail)) {
+    await pool.markCooldown(picked.account.id, untilNextCreditReset(), 'WorkBuddy credits exhausted')
+      .catch(() => undefined)
+    return
+  }
+  if (envelope.code === MODEL_NOT_ENTITLED_CODE && model !== undefined) {
+    pool.markModelCooldown(picked.account.id, model, MODEL_NOT_ENTITLED_PARK_MS)
+    return
+  }
+  if (envelope.status === 429) {
+    await pool.markCooldown(picked.account.id, readQueueRetryAfter(detail) ?? TOOL_COOLDOWN_MS, 'WorkBuddy tool 429')
+      .catch(() => undefined)
+  }
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new HarnessError('WorkBuddy task aborted.', 'WORKBUDDY_TOOL_ABORTED')) }, { once: true })
+    if (signal?.aborted === true) {
+      reject(new HarnessError('WorkBuddy task aborted.', 'WORKBUDDY_TOOL_ABORTED'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new HarnessError('WorkBuddy task aborted.', 'WORKBUDDY_TOOL_ABORTED'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -142,12 +218,16 @@ export function createWorkBuddyWebSearchTool(pool: WorkBuddyAccountPool, options
       if (query === '') throw new HarnessError('Search query cannot be empty.', 'WORKBUDDY_SEARCH_QUERY_EMPTY')
       const maxResults = args.maxResults === undefined ? 5 : Number(args.maxResults)
       if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10) throw new HarnessError('maxResults must be an integer from 1 through 10.', 'WORKBUDDY_SEARCH_LIMIT_INVALID')
-      const credentials = await pickCredentials(pool, fetchFn)
+      const picked = await pickCredentials(pool, fetchFn)
+      const { credentials } = picked
       const result = await workBuddyEnvelopeCall(fetchFn, credentials, 'POST', workBuddyGrowthBase(credentials) + WEB_SEARCH_PATH, {
         body: { query, type: 'text2text', max_results: maxResults },
         signal: exec.signal,
       })
-      if (!envelopeOk(result)) throw new HarnessError('WorkBuddy search failed: ' + envelopeError(result, credentials.accessToken), 'WORKBUDDY_SEARCH_FAILED')
+      if (!envelopeOk(result)) {
+        await recordToolFailure(pool, fetchFn, picked, result)
+        throw new HarnessError('WorkBuddy search failed: ' + envelopeError(result, credentials.accessToken), 'WORKBUDDY_SEARCH_FAILED')
+      }
       const root = isRecord(result.data) ? result.data : {}
       const rows = (Array.isArray(root.results) ? root.results : []).filter(isRecord).map((row) => ({
         title: typeof row.title === 'string' ? row.title : '',
@@ -185,12 +265,16 @@ export function createWorkBuddyWebFetchTool(pool: WorkBuddyAccountPool, options:
     async execute(args, exec) {
       const url = typeof args.url === 'string' ? args.url.trim() : ''
       if (!/^https?:\/\//i.test(url)) throw new HarnessError('url must be an absolute http(s) URL.', 'WORKBUDDY_FETCH_URL_INVALID')
-      const credentials = await pickCredentials(pool, fetchFn)
+      const picked = await pickCredentials(pool, fetchFn)
+      const { credentials } = picked
       const result = await workBuddyEnvelopeCall(fetchFn, credentials, 'POST', workBuddyGrowthBase(credentials) + WEB_FETCH_PATH, {
         body: { url },
         signal: exec.signal,
       })
-      if (!envelopeOk(result)) throw new HarnessError('WorkBuddy page fetch failed: ' + envelopeError(result, credentials.accessToken), 'WORKBUDDY_FETCH_FAILED')
+      if (!envelopeOk(result)) {
+        await recordToolFailure(pool, fetchFn, picked, result)
+        throw new HarnessError('WorkBuddy page fetch failed: ' + envelopeError(result, credentials.accessToken), 'WORKBUDDY_FETCH_FAILED')
+      }
       const root = isRecord(result.data) ? result.data : {}
       const content = typeof root.content === 'string' ? root.content : ''
       return {
@@ -228,7 +312,8 @@ export function createWorkBuddyImageTool(attachments: AttachmentStore, pool: Wor
       const references = await readLocalImageReferences(args.referenceImagePaths, 'WORKBUDDY_IMAGE')
       const edit = references.length > 0
       const model = edit ? IMAGE_MODELS[region].edit : IMAGE_MODELS[region].generate
-      const credentials = await pickCredentials(pool, fetchFn, region)
+      const picked = await pickCredentials(pool, fetchFn, region)
+      const { credentials } = picked
       // The gateway produces one image per call, so n is not offered.
       const body: Record<string, unknown> = {
         model, prompt, n: 1,
@@ -237,7 +322,10 @@ export function createWorkBuddyImageTool(attachments: AttachmentStore, pool: Wor
       }
       const result = await workBuddyEnvelopeCall(fetchFn, credentials, 'POST',
         workBuddyGrowthBase(credentials) + (edit ? IMAGE_EDITS_PATH : IMAGE_GENERATIONS_PATH), { body, signal: exec.signal })
-      if (!envelopeOk(result)) throw new HarnessError('WorkBuddy image request failed: ' + envelopeError(result, credentials.accessToken), 'WORKBUDDY_IMAGE_REQUEST_FAILED')
+      if (!envelopeOk(result)) {
+        await recordToolFailure(pool, fetchFn, picked, result, model)
+        throw new HarnessError('WorkBuddy image request failed: ' + envelopeError(result, credentials.accessToken), 'WORKBUDDY_IMAGE_REQUEST_FAILED')
+      }
       const rawImages: Uint8Array[] = []
       for (const row of imageRows(result.data)) {
         const base64 = nonEmptyTrimmed(row.b64_json)
@@ -277,10 +365,14 @@ export function createWorkBuddyVideoTool(ctx: Context, pool: WorkBuddyAccountPoo
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
       if (prompt === '') throw new HarnessError('Video prompt cannot be empty.', 'WORKBUDDY_VIDEO_PROMPT_EMPTY')
       const model = args.model === 'kling-video-v3' ? 'kling-video-v3' : DEFAULT_VIDEO_MODEL
-      const credentials = await pickCredentials(pool, fetchFn)
+      const picked = await pickCredentials(pool, fetchFn)
+      const { credentials } = picked
       const base = workBuddyGrowthBase(credentials)
       const submitted = await workBuddyEnvelopeCall(fetchFn, credentials, 'POST', base + VIDEO_GENERATIONS_PATH, { body: { model, prompt }, signal: exec.signal })
-      if (!envelopeOk(submitted)) throw new HarnessError('WorkBuddy video submission failed: ' + envelopeError(submitted, credentials.accessToken), 'WORKBUDDY_VIDEO_SUBMIT_FAILED')
+      if (!envelopeOk(submitted)) {
+        await recordToolFailure(pool, fetchFn, picked, submitted, model)
+        throw new HarnessError('WorkBuddy video submission failed: ' + envelopeError(submitted, credentials.accessToken), 'WORKBUDDY_VIDEO_SUBMIT_FAILED')
+      }
       const nested = ['data', 'result', 'output', 'video'] as const
       const first = collectVideoRecords(submitted.data, nested)
       const taskId = first.map((record) => nonEmptyTrimmed(record.id) ?? nonEmptyTrimmed(record.task_id)).find((id) => id !== undefined)
@@ -299,7 +391,10 @@ export function createWorkBuddyVideoTool(ctx: Context, pool: WorkBuddyAccountPoo
       while (url === undefined && now() <= deadline) {
         await sleep(options.pollIntervalMs ?? 5_000, exec.signal)
         const polled = await workBuddyEnvelopeCall(fetchFn, credentials, 'POST', base + VIDEO_TASKS_PATH, { body: { task_id: taskId }, signal: exec.signal })
-        if (!envelopeOk(polled)) throw new HarnessError('WorkBuddy video task query failed: ' + envelopeError(polled, credentials.accessToken), 'WORKBUDDY_VIDEO_POLL_FAILED')
+        if (!envelopeOk(polled)) {
+          await recordToolFailure(pool, fetchFn, picked, polled, model)
+          throw new HarnessError('WorkBuddy video task query failed: ' + envelopeError(polled, credentials.accessToken), 'WORKBUDDY_VIDEO_POLL_FAILED')
+        }
         const records = collectVideoRecords(polled.data, nested)
         const phase = extractVideoState(records)
         if (['completed', 'complete', 'succeeded', 'success', 'done'].includes(phase)) {

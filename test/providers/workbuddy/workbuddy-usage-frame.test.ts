@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { closeStream, createStreamState, processStreamLine } from '../../../src/host/providers/workbuddy/mapper.ts'
+import {
+  closeMessagesStream,
+  closeStream,
+  createMessagesStreamState,
+  createStreamState,
+  processMessagesStreamLine,
+  processStreamLine,
+} from '../../../src/host/providers/workbuddy/mapper.ts'
 
 function feed(lines: readonly unknown[]) {
   const state = createStreamState('hy4')
@@ -35,6 +42,23 @@ describe('WorkBuddy final usage frame', () => {
     ])
     expect(state.credit).toBeNull()
     expect(state.quota).toBeNull()
+  })
+
+  it('reads the same credit and quota from an anthropic messages stream', () => {
+    const state = createMessagesStreamState()
+    const line = (payload: unknown) => processMessagesStreamLine(`data: ${JSON.stringify(payload)}`, state)
+    line({
+      type: 'message_start',
+      message: { usage: { input_tokens: 10, credit: 0.03, quota: { model: 'claude-x', percent: 75, reset_at: 1_900_000_000 } } },
+    })
+    line({
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn' },
+      usage: { output_tokens: 5, credit: 0.04, quota: { model: 'claude-x', percent: 80, reset_at: 1_900_000_000 } },
+    })
+    expect(state.credit).toBe(0.04)
+    expect(state.quota).toEqual({ model: 'claude-x', percent: 80, resetAt: 1_900_000_000_000 })
+    closeMessagesStream(state)
   })
 })
 

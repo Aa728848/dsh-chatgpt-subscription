@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { toToolCallId as ToolCallId } from '../../../src/host/common/brand-compat.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { WorkBuddyAdapter, type WorkBuddyAccountPool } from '../../../src/host/providers/workbuddy/adapter.ts'
+import { WorkBuddyAdapter, isAccountRestriction, type WorkBuddyAccountPool } from '../../../src/host/providers/workbuddy/adapter.ts'
+import { refusesPromptCacheKey } from '../../../src/host/providers/workbuddy/cache-key.ts'
 import { FileCredentialStore, FileModelSettingsStore, type WorkBuddyCredentials } from '../../../src/host/providers/workbuddy/token-store.ts'
 import { backendForDomain, isIntlDomain } from '../../../src/host/providers/workbuddy/types.ts'
 import type { WorkBuddyModelEntry } from '../../../src/host/providers/workbuddy/model-catalog.ts'
@@ -61,10 +62,15 @@ async function writeDesktopFile(dir: string, options: DesktopFileOptions = {}): 
   }), 'utf8')
 }
 
-function makeAdapter(store: FileCredentialStore, fetchFn: typeof fetch, accountPool?: WorkBuddyAccountPool): WorkBuddyAdapter {
+function makeAdapter(
+  store: FileCredentialStore,
+  fetchFn: typeof fetch,
+  accountPool?: WorkBuddyAccountPool,
+  modelSettings = new FileModelSettingsStore(path.join(os.tmpdir(), `wb-models-${Date.now()}-${Math.random()}.json`)),
+): WorkBuddyAdapter {
   return new WorkBuddyAdapter(
     store,
-    new FileModelSettingsStore(path.join(os.tmpdir(), `wb-models-${Date.now()}-${Math.random()}.json`)),
+    modelSettings,
     undefined,
     { fetchFn, loadCatalog: async () => CATALOG, ...(accountPool === undefined ? {} : { accountPool }) },
   )
@@ -687,5 +693,55 @@ describe('prompt cache key', () => {
     expect(bodies[0]!.prompt_cache_key).toBeTypeOf('string')
     expect(bodies[1]!.prompt_cache_key).toBeUndefined()
     expect(bodies[2]!.prompt_cache_key).toBeUndefined()
+  })
+
+  it('parks the model the usage frame names, not the requested alias', async () => {
+    const { store } = await makeStore()
+    const account = await credentialsFor(store, 'uid-quota')
+    const { pool, calls } = makePool([{ id: 'acct-quota', credentials: account }])
+    const settings = new FileModelSettingsStore(path.join(os.tmpdir(), `wb-quota-${Date.now()}-${Math.random()}.json`))
+    await settings.updateSettings({ guardrails: { quotaSkipPercent: 50 } })
+    const body = [
+      'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+      'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"quota":{"model":"served-model","percent":90,"reset_at":1900000000}}}',
+      'data: [DONE]',
+      '',
+    ].join('\n\n')
+    await drain(makeAdapter(store, async () => sseResponse(body), pool, settings), options({ model: 'glm-5.3' }))
+    expect(calls.modelCooldown[0]).toMatchObject({ id: 'acct-quota', model: 'served-model' })
+  })
+
+  it('disables the key only for the backend that refused it', async () => {
+    const { store } = await makeStore()
+    const cn = { ...(await credentialsFor(store, 'uid-cn')), backend: 'https://cache-cn.example' }
+    const intl = { ...(await credentialsFor(store, 'uid-intl')), backend: 'https://cache-intl.example' }
+    const cnBodies: any[] = []
+    const intlBodies: any[] = []
+    const cnAdapter = makeAdapter(store, async (_url, init) => {
+      cnBodies.push(requestBody(init))
+      return cnBodies.length === 1
+        ? new Response(JSON.stringify({ error: { message: 'Unrecognized request argument: prompt_cache_key' } }), { status: 400 })
+        : chatOk()
+    }, makePool([{ id: 'acct-cn', credentials: cn }]).pool)
+    await drain(cnAdapter, options({ model: 'glm-5.3' }))
+    const intlAdapter = makeAdapter(store, async (_url, init) => {
+      intlBodies.push(requestBody(init))
+      return chatOk()
+    }, makePool([{ id: 'acct-intl', credentials: intl }]).pool)
+    await drain(intlAdapter, options({ model: 'glm-5.3' }))
+    expect(cnBodies[0]!.prompt_cache_key).toBeTypeOf('string')
+    expect(cnBodies[1]!.prompt_cache_key).toBeUndefined()
+    expect(intlBodies[0]!.prompt_cache_key).toBeTypeOf('string')
+  })
+
+  it('does not treat a body that merely echoes the field as a cache-key refusal', () => {
+    expect(refusesPromptCacheKey(400, 'context overflow: {"prompt_cache_key":"x"}')).toBe(false)
+    expect(refusesPromptCacheKey(400, 'Unrecognized request argument: prompt_cache_key')).toBe(true)
+  })
+
+  it('requires account wording on 11140 so a content-policy refusal does not bar the account', () => {
+    expect(isAccountRestriction(JSON.stringify({ code: 11140, msg: 'request restricted by content policy' }))).toBe(false)
+    expect(isAccountRestriction(JSON.stringify({ code: 11140, msg: 'your account has been restricted' }))).toBe(true)
+    expect(isAccountRestriction(JSON.stringify({ code: 11140, msg: '账号存在异常行为' }))).toBe(true)
   })
 })

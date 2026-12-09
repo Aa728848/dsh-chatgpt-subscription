@@ -36,13 +36,24 @@ function credentials(uid: string, domain: string): WorkBuddyCredentials {
   } as WorkBuddyCredentials
 }
 
-function pool(accounts: WorkBuddyCredentials[]): WorkBuddyAccountPool {
+interface PoolCalls {
+  cooldown: Array<{ id: string; ms: number; reason: string }>
+  restriction: Array<{ id: string; code: number }>
+  modelCooldown: Array<{ id: string; model: string; durationMs: number }>
+  renew: string[]
+}
+
+function pool(accounts: WorkBuddyCredentials[], calls: PoolCalls = { cooldown: [], restriction: [], modelCooldown: [], renew: [] }): WorkBuddyAccountPool {
   return {
     getEffectiveCredential: async (tried: ReadonlySet<string>) => {
       const next = accounts.find((account) => !tried.has(account.uid!))
       if (next === undefined) throw new Error('no account left')
       return { account: { id: next.uid }, credentials: next }
     },
+    markCooldown: async (id: string, ms: number, reason: string) => { calls.cooldown.push({ id, ms, reason }) },
+    markAccountRestriction: async (id: string, restriction: { code: number }) => { calls.restriction.push({ id, code: restriction.code }) },
+    markModelCooldown: (id: string, model: string, durationMs: number) => { calls.modelCooldown.push({ id, model, durationMs }) },
+    renewCredential: async (id: string) => { calls.renew.push(id); return accounts.find((account) => account.uid === id)! },
   } as unknown as WorkBuddyAccountPool
 }
 
@@ -86,6 +97,23 @@ describe('WorkBuddy subscription tools', () => {
     const error = await tool.execute({ url: 'https://a.example' }, exec()).catch((caught: unknown) => caught) as Error
     expect(error.message).toMatch(/HTTP 403/)
     expect(error.message).not.toContain('token-u1')
+  })
+
+  it('records a credit exhaustion on the pool before failing the tool', async () => {
+    const calls: PoolCalls = { cooldown: [], restriction: [], modelCooldown: [], renew: [] }
+    const { fetchFn } = fetchDouble(() => new Response(JSON.stringify({ code: 14018, msg: 'insufficient credits' }), { status: 429 }))
+    const tool = createWorkBuddyWebSearchTool(pool([credentials('u1', 'copilot.tencent.com')], calls), { fetchFn }) as unknown as Executable
+    await expect(tool.execute({ query: 'news' }, exec())).rejects.toThrow(/search failed/i)
+    expect(calls.cooldown[0]).toMatchObject({ id: 'u1' })
+    expect(calls.cooldown[0]!.ms).toBeGreaterThan(0)
+  })
+
+  it('records an account restriction on the pool before failing the tool', async () => {
+    const calls: PoolCalls = { cooldown: [], restriction: [], modelCooldown: [], renew: [] }
+    const { fetchFn } = fetchDouble(() => new Response(JSON.stringify({ code: 11140, msg: 'your account has been restricted' }), { status: 400 }))
+    const tool = createWorkBuddyWebSearchTool(pool([credentials('u1', 'copilot.tencent.com')], calls), { fetchFn }) as unknown as Executable
+    await expect(tool.execute({ query: 'news' }, exec())).rejects.toThrow(/search failed/i)
+    expect(calls.restriction).toEqual([{ id: 'u1', code: 11140 }])
   })
 
   it('reads a page through the international host for an international account', async () => {

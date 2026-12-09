@@ -88,7 +88,7 @@ import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import type { WorkBuddyCredentials } from './token-store.ts'
 import { resolveOutboundProduct } from './outbound-identity.ts'
 import { refusesPromptCacheKey, withPromptCacheKey, workBuddyPromptCacheKey } from './cache-key.ts'
-import type { WorkBuddyStreamState } from './mapper.ts'
+import type { MessagesStreamState, WorkBuddyStreamState } from './mapper.ts'
 import {
   evaluateGuardrails,
   guardrailsArmed,
@@ -96,10 +96,11 @@ import {
 } from './guardrails.ts'
 
 /**
- * Set once the gateway refuses `prompt_cache_key` by name; for the rest of the process the field is
- * not sent. Process-wide because the refusal describes the endpoint, not one account.
+ * Backends that refused `prompt_cache_key` by name. The refusal describes ONE endpoint, and the
+ * pool can hold accounts on different deployments (CN and international), so it is scoped by
+ * backend instead of disabling the field for every account in the process.
  */
-let promptCacheKeyRefused = false
+const promptCacheKeyRefused = new Set<string>()
 
 /**
  * Transient-failure retry policy for the `workbuddy` route. The subscription proxies to several
@@ -622,8 +623,9 @@ export class WorkBuddyAdapter extends LlmAdapter {
         credentials.uid ?? accountId ?? '',
         requestOptions.sessionId === undefined ? undefined : String(requestOptions.sessionId),
       )
+      const cacheKeyScope = `${credentials.backend}\u0000${route.protocol}`
       const encode = (text: string): string | Uint8Array => {
-        const keyed = route.protocol === 'chat-completions' && !promptCacheKeyRefused
+        const keyed = route.protocol === 'chat-completions' && !promptCacheKeyRefused.has(cacheKeyScope)
           ? withPromptCacheKey(text, cacheKey)
           : text
         return built.encoding === GZIP_CONTENT_ENCODING ? gzipChatBody(keyed) : keyed
@@ -678,14 +680,15 @@ export class WorkBuddyAdapter extends LlmAdapter {
         refusedStatus = response.status
         refusedDetail = (await response.text().catch(() => '')).slice(0, 600)
 
-        // Matched on the field NAME only, so a context-overflow 400 can never be
-        // mistaken for a disagreement about the cache key.
+        // The refusal is scoped to this backend: another deployment in the same pool may still
+        // accept the field. `refusesPromptCacheKey` also requires a rejection word, so a 400 that
+        // merely echoes the body cannot disable it.
         if (
-          !promptCacheKeyRefused
+          !promptCacheKeyRefused.has(cacheKeyScope)
           && route.protocol === 'chat-completions'
           && refusesPromptCacheKey(refusedStatus, refusedDetail)
         ) {
-          promptCacheKeyRefused = true
+          promptCacheKeyRefused.add(cacheKeyScope)
           payload = encode(built.body)
           continue
         }
@@ -829,9 +832,11 @@ export class WorkBuddyAdapter extends LlmAdapter {
 
     const recorded = { tokens: 0 }
     let chatState: WorkBuddyStreamState | undefined
+    let messagesState: MessagesStreamState | undefined
     try {
       if (servedProtocol === 'anthropic-messages') {
         const state = createMessagesStreamState()
+        messagesState = state
         yield* this.countedChunks(
           this.drainStream(
             response.body,
@@ -861,16 +866,19 @@ export class WorkBuddyAdapter extends LlmAdapter {
         )
       }
     } finally {
-      const credit = chatState?.credit ?? 0
+      const usageState = chatState ?? messagesState
+      const credit = usageState?.credit ?? 0
       if (servedAccountId !== undefined && (recorded.tokens > 0 || credit > 0)) {
         // Fire-and-forget: a counter that fails to persist must not fail a
         // request the user already paid for.
         void this.options.usageLedger?.record(servedAccountId, options.model, recorded.tokens, credit)
       }
-      const quota = chatState?.quota ?? null
+      const quota = usageState?.quota ?? null
       if (pool !== null && servedAccountId !== undefined && quota !== null) {
         const delay = quotaSkipDelay(settings.guardrails.quotaSkipPercent, quota.percent, quota.resetAt, Date.now())
-        if (delay !== undefined) pool.markModelCooldown(servedAccountId, options.model, delay)
+        // Park the model the quota actually names when the gateway names one; the
+        // requested id may be an alias of the served id.
+        if (delay !== undefined) pool.markModelCooldown(servedAccountId, quota.model ?? options.model, delay)
       }
     }
   }
@@ -983,9 +991,10 @@ const MAX_QUEUE_RETRY_AFTER_MS = 10 * 60 * 1000
 /**
  * Wording the gateway pairs with 11140 when it bars an account. The code alone is not enough: the
  * same number has been seen on bodies that are not a ban, and a false positive freezes a healthy
- * account and may pause the whole pool.
+ * account and may pause the whole pool. `restrict` must name the ACCOUNT; a content-policy refusal
+ * ("request restricted") is a request problem, not an account verdict.
  */
-const ACCOUNT_RESTRICTED_WORDING = /request illegal|unusual activity|restrict|账号存在异常行为|已被限制使用/i
+const ACCOUNT_RESTRICTED_WORDING = /request illegal|unusual activity|"(?:msg|message)"\s*:\s*"restricted"|account[^.]{0,60}restrict|restrict(?:ed|ion)?[^.]{0,60}account|账号存在异常行为|账号[^。]{0,20}限制|已被限制使用/i
 
 /** Whether a refusal is the account-barring 11140, judged on code AND wording. */
 export function isAccountRestriction(detail: string): boolean {

@@ -822,6 +822,15 @@ describe('WorkBuddy register-backed preference migration', () => {
     await store.ready()
     expect(seam.writes()).toBe(1)
   })
+
+  it('round-trips the activity switches through the register seam', async () => {
+    const seam = fakeRegisterSeam({ features: { activityReport: true, webActivity: true } })
+    const store = registerWorkBuddyPreferenceStore(seam.service, await fallbackStore())
+    expect(store.status().features).toMatchObject({ activityReport: true, webActivity: true })
+    const updated = await store.update({ features: { activityReport: false } })
+    expect(updated.features).toMatchObject({ activityReport: false, webActivity: true })
+    expect(seam.stored().features).toMatchObject({ activityReport: false, webActivity: true })
+  })
 })
 
 describe('WorkBuddy pool storage reuses the shared DTO', () => {

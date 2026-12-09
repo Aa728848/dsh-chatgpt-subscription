@@ -663,6 +663,12 @@ export function readUsageQuota(value: unknown): WorkBuddyUsageQuota | null {
   return { model: asString(value.model) ?? null, percent: Math.min(100, percent), resetAt }
 }
 
+/** Read `usage.credit`; anything non-finite or negative is dropped rather than counted. */
+function readUsageCredit(value: unknown): number | undefined {
+  const credit = typeof value === 'number' ? value : Number(value)
+  return value !== undefined && Number.isFinite(credit) && credit >= 0 ? credit : undefined
+}
+
 /**
  * Fill empty text parts so the gateway does not refuse the whole request with 11151. It rejects a text
  * part whose text is empty, null or missing — and it reads a STRING content that starts with `[` as a
@@ -923,8 +929,8 @@ export function processStreamLine(line: string, state: WorkBuddyStreamState): St
       state.reasoningTokens = numberOr(usage.completion_tokens_details.reasoning_tokens, state.reasoningTokens)
     }
     // A malformed credit is dropped rather than counted: it feeds a spending guardrail.
-    const credit = typeof usage.credit === 'number' ? usage.credit : Number(usage.credit)
-    if (usage.credit !== undefined && Number.isFinite(credit) && credit >= 0) state.credit = credit
+    const credit = readUsageCredit(usage.credit)
+    if (credit !== undefined) state.credit = credit
     const quota = readUsageQuota(usage.quota)
     if (quota !== null) state.quota = quota
   }
@@ -1555,6 +1561,10 @@ export interface MessagesStreamState {
   cacheReadTokens: number
   cacheWriteTokens: number
   reasoningTokens: number
+  /** Credits the gateway billed this reply (`usage.credit`); null when the final frame named none. */
+  credit: number | null
+  /** Promotional quota the final frame reported for this model, when it reported one. */
+  quota: WorkBuddyUsageQuota | null
   finished: boolean
 }
 
@@ -1574,6 +1584,8 @@ export function createMessagesStreamState(): MessagesStreamState {
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
     reasoningTokens: 0,
+    credit: null,
+    quota: null,
     finished: false,
   }
 }
@@ -1710,6 +1722,10 @@ function messagesAccumulateUsage(state: MessagesStreamState, usage: Record<strin
   state.cacheReadTokens = cached
   state.cacheWriteTokens = written
   state.outputTokens = numberOr(usage.output_tokens, state.outputTokens)
+  const credit = readUsageCredit(usage.credit)
+  if (credit !== undefined) state.credit = credit
+  const quota = readUsageQuota(usage.quota)
+  if (quota !== null) state.quota = quota
 }
 
 /**

@@ -4,11 +4,12 @@
 
 ## Unreleased
 
+- **[workbuddy] 评审跟进修复**：`prompt_cache_key` 的拒绝标记改为按 `credentials.backend + protocol` 作用域，并要求错误体出现明确的“未知/不支持/非法”措辞，避免无关 400 回显字段名时误降级；工具（搜索/读页/生图/视频）失败现在会按 401 续期、11140 限制、402/14018 冷却、429 冷却、11158 模型停用写入号池，且不自动重放有副作用的生成请求；`usage.quota.model` 优先作为停用模型；`MessagesStreamState` 也解析 `usage.credit`/`usage.quota`，两条流共用账本与额度护栏；features schema 补齐 `activityReport`/`webActivity`；11140 文案只把“账号 + restrict”或精确 `restricted` 视为风控；网页活跃与视频轮询的 sleep 可被 abort 打断；补了缓存键后端隔离、工具失败写池、messages usage、quota 模型与 features 往返测试。
 - **[workbuddy] 混合区域号池按模型区域选号**：`WorkBuddyAccountPool.getEffectiveCredential(…, model)` 先用 `workBuddyModelRegions`（内置 `FALLBACK_MODELS` 精确 id，所有同 id 行的区域并集）排除不提供该模型的区域账号；表外 id 不筛选；若排除后没有可用账号，则退回不筛选，交由网关判定，避免内置表落后于实时目录时导致模型不可用。测试覆盖：锁定国际区账号时 `minimax-m4` 仍发往国区、双区模型与未知 id 保持锁定账号、国区账号用尽后退回国际区。
 - **[workbuddy] 对齐 `misakano7545/workbuddy2api-panel@7268546` 的网关行为（均未在本线路实测）**：
   - 失败分流：`isAccountRestriction`（11140 需业务码 + 文案，命中后停用且不换号）、`isUpstreamBusy`（6020/6021，RATE_LIMIT + `retry_after`，上限 10 分钟，不冷却不换号）、`isCreditExhausted`（402 或 429+14018，`markCooldown` 到 `untilNextCreditReset` 即 UTC+8 04:00）、11158（`markModelCooldown` 24h 并按模型换号）、11101/11102/11103/11151 直接报错；模型冷却写入号池文档 `pool.modelCooldowns`，首次加载时合并、过期丢弃、清除冷却同步落盘。
-  - 计费：mapper 读取 `usage.credit`、`usage.quota{model,percent,reset_at}`、`prompt_cache_hit_tokens`；账本按 `credits` 累计，新护栏 `dailyCredits`、`quotaSkipPercent`（`quotaSkipDelay` 停到 `reset_at`）。
-  - `prompt_cache_key`：`sha256(account, sessionId)` 截成 UUID v4 形态，在换号循环内按账号拼接进已序列化请求体；400/422 点名该字段时进程内永久关闭一次重试。
+  - 计费：mapper 读取 `usage.credit`、`usage.quota{model,percent,reset_at}`、`prompt_cache_hit_tokens`；账本按 `credits` 累计，新护栏 `dailyCredits`、`quotaSkipPercent`（`quotaSkipDelay` 停到 `reset_at`）；chat 与 anthropic-messages 两条流都覆盖。
+  - `prompt_cache_key`：`sha256(account, sessionId)` 截成 UUID v4 形态，在换号循环内按账号拼接进已序列化请求体；400/422 明确点名该字段不可用时，只在该 backend 上关闭，并去掉后重试一次。
   - 出站修复：`guardEmptyTextParts`（空/缺失/null text 段补空格，字符串内容以 `[` 开头时按 parts 嗅探）；`think-tag.ts` 流式剥离 `<think:SUF>`（跨块安全，属性测试覆盖分块无关性）。
   - 版本：桌面端 CN 5.11.3 / INTL 5.11.7，CLI 2.176.0；`CLIENT_USER_AGENT` 改为 `CLI/2.176.0 CodeBuddy/2.176.0`。
   - 可选功能（`features`，全部默认 false）：`automation.ts`（礼包/试用包、连登兑换与抽奖、成长任务接受与网页端领奖、猫猫旅行、每日活跃上报、国际区网页活跃），`tools.ts`（`/agenttool/v1/{search,webfetch}`、`/v2/images/{generations,edits}`、`/v2/videos/{generations,tasks}`），非对话调用走 `https://www.workbuddy.cn`（国际区走账号自身后端）；新路由 `POST /automation/now`；工具按开关动态注册。

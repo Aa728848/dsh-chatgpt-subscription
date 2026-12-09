@@ -98,6 +98,25 @@ function stringField(value: unknown, key: string): string {
   return isRecord(value) && typeof value[key] === 'string' ? value[key] : ''
 }
 
+/** Wait without swallowing an abort: a cancelled pass must not sit out the poll interval. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? new Error('web activity aborted'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(signal.reason ?? new Error('web activity aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 async function webJson<T>(
   fetchFn: typeof fetch,
   credentials: WorkBuddyCredentials,
@@ -174,7 +193,7 @@ async function waitForSession(
       lastError = error
     }
     if (now() >= deadline) throw lastError
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    await sleep(1_000, signal)
   }
 }
 
@@ -313,7 +332,7 @@ async function runTurn(
         throw new Error(`web activity: conversation status=${status}`)
       }
       if (now() >= deadline) throw new Error(`web activity: conversation did not complete (status=${status})`)
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+      await sleep(POLL_MS, signal)
     }
   } finally {
     streamAbort.abort()

@@ -273,12 +273,14 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
     const summary = await this.call(credentials, 'GET', base + LOTTERY_SUMMARY_PATH)
     this.failIfServer(summary, credentials)
     const chances = Math.min(MAX_DRAWS_PER_PASS, Math.max(0, Math.floor(readNumber(isRecord(summary.data) ? summary.data.chances : undefined) ?? 0)))
+    let used = 0
     for (let draw = 0; draw < chances; draw += 1) {
       const result = await this.call(credentials, 'POST', base + LOTTERY_DRAW_PATH, { client_token: randomUUID() })
       this.failIfServer(result, credentials)
       if (!envelopeOk(result)) break
+      used += 1
     }
-    if (chances > 0) this.logger?.info(`[workbuddy-automation] ${id} used ${chances} lottery draw(s)`)
+    if (used > 0) this.logger?.info(`[workbuddy-automation] ${id} used ${used} lottery draw(s)`)
   }
 
   private async makeupMissedDays(credentials: WorkBuddyCredentials, id: string): Promise<void> {

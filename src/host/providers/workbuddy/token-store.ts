@@ -263,6 +263,8 @@ export function registerWorkBuddyPreferenceStore(
         growthTaskRewards: z.boolean().default(false),
         catTravel: z.boolean().default(false),
         welcomeGift: z.boolean().default(false),
+        activityReport: z.boolean().default(false),
+        webActivity: z.boolean().default(false),
         webTools: z.boolean().default(false),
         imageTool: z.boolean().default(false),
         videoTool: z.boolean().default(false),

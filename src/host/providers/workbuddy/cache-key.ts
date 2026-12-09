@@ -31,7 +31,13 @@ export function withPromptCacheKey(body: string, key: string): string {
   return `{"prompt_cache_key":${JSON.stringify(key)}${rest.startsWith('}') ? '' : ','}${rest}`
 }
 
-/** Whether a 400/422 refusal names the cache-key field, which is the only thing that justifies dropping it. */
+/**
+ * Whether a 400/422 refusal is ABOUT the cache-key field. The field name alone is not enough: a
+ * gateway that echoes the request body in an unrelated refusal would otherwise disable the key for
+ * the whole backend. Require a rejection word next to the field as well.
+ */
 export function refusesPromptCacheKey(status: number, detail: string): boolean {
-  return (status === 400 || status === 422) && /prompt_cache_key/i.test(detail)
+  if (status !== 400 && status !== 422) return false
+  if (!/prompt_cache_key/i.test(detail)) return false
+  return /(?:unrecognized|unknown|unsupported|unexpected|not\s+support|not\s+allowed|invalid|extra|illegal)/i.test(detail)
 }

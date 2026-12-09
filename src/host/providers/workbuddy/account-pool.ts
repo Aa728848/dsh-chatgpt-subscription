@@ -608,8 +608,9 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     this.pause = pool?.pause
     // Parks are hydrated ONCE: afterwards this process's map is the authority and
     // every change is written through, so a later load cannot resurrect a park the
-    // user just cleared.
-    if (!this.modelCooldownsHydrated) {
+    // user just cleared. A store read that failed returns an empty document; leave
+    // hydration open so the next successful load still sees the persisted parks.
+    if (!this.modelCooldownsHydrated && (data.accounts.length > 0 || pool !== undefined)) {
       this.modelCooldownsHydrated = true
       for (const [accountId, models] of Object.entries(pool?.modelCooldowns ?? {})) {
         const forAccount = this.modelCooldowns.get(accountId) ?? new Map<string, number>()
