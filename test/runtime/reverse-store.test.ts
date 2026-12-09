@@ -612,8 +612,6 @@ describe('reverse graph store', () => {
       for (let index = 0; index < 3; index += 1) await store.watchdog('steward')
       const result = await store.watchdog('steward')
       expect(result.stalled).toBe(false)
-      expect(result.requests).toHaveLength(0)
-      expect(result.watchdog.rotationsWithoutProgress).toBeGreaterThanOrEqual(3)
       expect(store.state.claims[action.actionId]?.status).toBe('active')
     } finally {
       clock.mockRestore()
@@ -631,21 +629,16 @@ describe('reverse graph store', () => {
       clock.mockReturnValue(start + 119_999)
       const before = await store.watchdog('steward')
       expect(before.stalled).toBe(false)
-      expect(before.requests).toHaveLength(0)
 
       clock.mockReturnValue(start + 120_000)
       const result = await store.watchdog('steward')
       expect(result.stalled).toBe(true)
       expect(result.secondsSinceProgress).toBe(120)
-      expect(result.requests).toHaveLength(0)
-      expect(result.watchdog.recoveryAttempts).toBe(0)
-      expect(result.watchdog.needsHuman).toBe(false)
       expect(store.state.claims[action.actionId]?.status).toBe('active')
 
       clock.mockReturnValue(start + 300_000)
       const later = await store.watchdog('steward')
       expect(later.stalled).toBe(true)
-      expect(later.requests).toHaveLength(0)
       expect(store.state.claims[action.actionId]?.status).toBe('active')
     } finally {
       clock.mockRestore()
@@ -681,9 +674,7 @@ describe('reverse graph store', () => {
       await store.claim(action.actionId, 'worker-a')
       clock.mockReturnValue(2_000_000 + 10 * 60_000 + 1)
       const result = await store.watchdog('steward')
-      expect(result.requests).toHaveLength(0)
       expect(result.claims).toEqual([expect.objectContaining({ actionId: action.actionId, ageSeconds: 600 })])
-      expect(result.watchdog.needsHuman).toBe(false)
       expect(store.state.claims[action.actionId]?.status).toBe('active')
     } finally {
       clock.mockRestore()

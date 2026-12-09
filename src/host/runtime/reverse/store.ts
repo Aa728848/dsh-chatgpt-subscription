@@ -1143,9 +1143,8 @@ export class ReverseStore {
     })
   }
 
-  async watchdog(actor: string): Promise<{
+  async watchdog(_actor: string): Promise<{
     watchdog: ReverseWatchdog
-    requests: ReverseHandoff[]
     claims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
     stalled: boolean
     secondsSinceProgress: number
@@ -1154,29 +1153,20 @@ export class ReverseStore {
   }> {
     return this.withLock(async () => {
       const now = Date.now()
-      const previous = this.stateValue.watchdog
-      const noProgress = this.stateValue.progress.lastSeq === previous.lastProgressSeq
       const progressAt = Date.parse(this.stateValue.progress.lastAt)
       const startedAt = Date.parse(this.eventsValue[0]?.time ?? '')
       const activeClaims = Object.values(this.stateValue.claims)
         .filter(claim => claim.status === 'active' && claim.expiresAt > now)
       const claimProgressAt = (claim: ReverseClaim): number => Number.isFinite(progressAt) ? Math.max(claim.createdAt, progressAt) : claim.createdAt
-      const stalledClaims = activeClaims.filter(claim => noProgress && now - claimProgressAt(claim) >= PROGRESS_STALL_AFTER_MS)
+      const stalledClaims = activeClaims.filter(claim => now - claimProgressAt(claim) >= PROGRESS_STALL_AFTER_MS)
       const fallbackProgressAt = Number.isFinite(progressAt) ? progressAt : Number.isFinite(startedAt) ? startedAt : now
       const secondsSinceProgress = activeClaims.length > 0
         ? Math.max(0, Math.floor(Math.max(...activeClaims.map(claim => now - claimProgressAt(claim))) / 1000))
         : Math.max(0, Math.floor((now - fallbackProgressAt) / 1000))
-      let rotations = noProgress ? previous.rotationsWithoutProgress + 1 : 0
-      const requests: ReverseHandoff[] = []
       const stalled = stalledClaims.length > 0
-      const watchdog: ReverseWatchdog = {
-        lastProgressSeq: this.stateValue.progress.lastSeq, rotationsWithoutProgress: rotations,
-        recoveryAttempts: noProgress ? previous.recoveryAttempts : 0,
-        needsHuman: noProgress ? previous.needsHuman : false,
-      }
-      await this.appendUnlocked('watchdog', { watchdog, requestIds: requests.map(item => item.id) }, actor)
+      const watchdog: ReverseWatchdog = { lastProgressSeq: this.stateValue.progress.lastSeq }
       return {
-        watchdog, requests,
+        watchdog,
         claims: activeClaims.map(claim => ({
           actionId: claim.actionId, actor: claim.actor, cell: claim.cell,
           ageSeconds: Math.floor((now - claim.createdAt) / 1000), expiresAt: new Date(claim.expiresAt).toISOString(),
@@ -1294,7 +1284,6 @@ export class ReverseStore {
     if (activeClaims.length > 0) residualRisk.push(`${activeClaims.length} active claim(s)`)
     const activeLeases = Object.values(state.leases).filter(lease => lease.status === 'active' && lease.expiresAt > Date.now())
     if (activeLeases.length > 0) residualRisk.push(`${activeLeases.length} active lease(s)`)
-    if (state.watchdog.needsHuman) residualRisk.push('watchdog reports needsHuman')
     if (budgetUse.deadlineExceeded) residualRisk.push('run deadline exceeded')
     if (state.budget?.maxActions !== undefined && actionsUsed >= state.budget.maxActions) residualRisk.push('action budget exhausted')
     for (const item of routeStats) {

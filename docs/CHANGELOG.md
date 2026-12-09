@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **[逆向模式] 停止子代理后不再自动拉起**：frontier 暂时没有可领取动作时不再唤醒主代理，停掉全部子代理后保持空闲；仍只在验证通过的 Finding、开放 Question、handoff、finish、deadline/budget 等真正需要处理的变化时提醒，同一状态只提醒一次，普通图事件不会重复触发。
+- **[逆向模式] watchdog 改为只读观察**：重复调用不再写入审计事件或累积恢复计数，遗留恢复字段从状态中移除，减少无意义的图增长；旧运行中的历史记录仍可读取。
+
 ## 1.25.1 - 2026-12-08
 
 - **[逆向模式] 心跳只对可执行变化唤醒**：普通 evidence/artifact 不再唤醒主代理；新增验证通过的 Finding、开放 Question 或 frontier 无活可做时各提醒一次，并保留 handoff、finish、deadline/budget 告警。

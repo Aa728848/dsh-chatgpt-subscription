@@ -116,7 +116,7 @@ type ReverseStep =
   | { kind: 'lease'; resource: string; actor: string; status: string }
   | { kind: 'member'; actor: string; plane: string; cell: string }
   | { kind: 'handoff'; id: string; actor: string; status: string }
-  | { kind: 'watchdog'; rotations: number; needsHuman: boolean }
+  | { kind: 'watchdog' }
   | { kind: 'evidence'; id: string; targetId: string; targetKind: string; routeId: string | undefined }
   | { kind: 'merge'; from: string; to: string }
   | { kind: 'finish'; status: string }
@@ -201,11 +201,7 @@ function makeReverseEventStreamArb() {
       actor: actorArb,
       status: arb.constantFrom('requested', 'completed'),
     }),
-    arb.record({
-      kind: arb.constant('watchdog' as const),
-      rotations: arb.integer({ min: 0, max: 5 }),
-      needsHuman: arb.boolean(),
-    }),
+    arb.record({ kind: arb.constant('watchdog' as const) }),
     arb.record({
       kind: arb.constant('evidence' as const),
       id: arb.constantFrom('ev:1', 'ev:2', 'ev:3', 'ev:4'),
@@ -355,7 +351,7 @@ function makeReverseEventStreamArb() {
           break
         case 'watchdog':
           payload = {
-            watchdog: { lastProgressSeq: seq, rotationsWithoutProgress: s.rotations, recoveryAttempts: 0, needsHuman: s.needsHuman },
+            watchdog: { lastProgressSeq: seq },
           }
           break
         case 'evidence':

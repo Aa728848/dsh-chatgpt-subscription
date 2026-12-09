@@ -17,7 +17,7 @@ ${DSH_HOME}/reverse/<rootSessionId>/
   cells/<cell>.jsonl   # Cell 分片
   claims.jsonl         # claim acquire/renew/release
   leases.jsonl         # 资源租约
-  audit.jsonl          # denied/handoff/watchdog/stop
+  audit.jsonl          # denied/handoff/stop（旧运行可能含历史 watchdog 事件）
   evidence/<id>.txt    # 可选证据正文，记录实际 SHA-256
   briefs/<cell>.md     # Cell brief 与路线契约
   run.lock             # pid 活锁；防止其他活进程打开同一 run
@@ -37,7 +37,7 @@ ${DSH_HOME}/reverse/<rootSessionId>/
 | cell | open 需要显式 route；close 可由所属 Cell 执行；merge 仅 Steward 且源 Cell 不得有活跃 claim | Steward/Cell |
 | lease | scope 内资源的 acquire/renew/release | Cell/Worker/Subworker |
 | handoff | request/complete；完成只释放仍活跃的 claim 一次，action 保持开放 | Steward 请求，holder 完成 |
-| watchdog | 按实质进展、claim 年龄、deadline 和 budget 返回观察结果；不自动催促、交接或停止 | Steward |
+| watchdog | 只读返回实质进展、claim 年龄、deadline 和 budget 的观察结果；不自动催促、交接或停止，也不追加事件 | Steward |
 | finish | propose 需要 verified Finding 覆盖全部必需 criterion；Jeopardy 校验 `attrs.submission`；settle 要求无有效 claim/lease | Worker propose，Steward settle |
 | stop | 以 deadline/budget/watchdog/operator 终止；保留部分结果，不等同验收 | Steward |
 | report | 图派生的覆盖、路线、预算、指标和风险 | Steward |
@@ -68,7 +68,7 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 
 `reverse-board` 在 `agent/created` 上为已有 run 的 depth 0 Agent 安装可释放定时器；`init` 成功后也会启动。每次检查先等待 Steward 当前回合结束，再从最新状态判断并投递去重 notice；忙碌期间不会注入或累计待发心跳，回合结束后再判断。存储探测期间若 Agent/插件被释放，会在唤醒前再次检查并退出。非有限配置回退到 60 秒默认值并限制在 1 秒到 10 分钟之间。run settled/stopped 后定时器自行释放。
 
-watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、新验证通过的 Finding、开放 Question、frontier 无活可做、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入；普通 evidence/artifact 写入不会唤醒。
+watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。它是只读观察：重复调用不会追加 watchdog 事件，也不会累积恢复计数或 `needsHuman` 状态；旧运行里的历史 watchdog 事件仍可读取。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、新验证通过的 Finding、开放 Question、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入；同一状态只唤醒一次，无关图事件推进 seq 不会重复触发；普通 evidence/artifact 写入和“暂时无活可做”都不会唤醒，避免停掉子代理后又被自动拉起。
 
 ## 7. 报告与指标
 

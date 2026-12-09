@@ -258,10 +258,10 @@ describe('reverse Steward heartbeat', () => {
     expect(root.followup).toHaveBeenCalledTimes(1)
     expect(child.followup).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(root.followup).toHaveBeenCalledTimes(2)
+    expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
     await vi.advanceTimersByTimeAsync(2000)
-    expect(root.followup).toHaveBeenCalledTimes(2)
+    expect(root.followup).toHaveBeenCalledTimes(1)
   })
 
   it('never wakes for silent active work', async () => {
@@ -335,27 +335,18 @@ describe('reverse Steward heartbeat', () => {
     heartbeat.dispose()
   })
 
-  it('wakes when the frontier becomes empty again after new work appears', async () => {
+  it('stays asleep when every subagent is stopped and the frontier is empty', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
-    let view: { actions: Array<{ actionId: string }>; activeClaims: unknown[] } = { actions: [], activeClaims: [] }
     const store = {
       state: { seq: 12, claims: {}, handoffs: {}, routes: {}, nodes: {} },
-      frontierView: () => view,
+      frontierView: () => ({ actions: [], activeClaims: [] }),
     } as unknown as ReverseStore
     const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
     const root = fakeAgent(0)
     heartbeat.start('root', root)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(root.followup).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(root.followup).toHaveBeenCalledTimes(1)
-    view = { actions: [{ actionId: 'a1' }], activeClaims: [] }
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(root.followup).toHaveBeenCalledTimes(1)
-    view = { actions: [], activeClaims: [] }
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(root.followup).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(root.followup).not.toHaveBeenCalled()
     heartbeat.dispose()
   })
 
@@ -380,7 +371,7 @@ describe('reverse Steward heartbeat', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(root.followup).not.toHaveBeenCalled()
 
-    // Static deadline exhaustion without active claims wakes once per seq instead of spinning every tick.
+    // Static deadline exhaustion without active claims wakes once per alert instead of spinning every tick.
     current = {
       state: {
         seq: 3,
@@ -388,6 +379,11 @@ describe('reverse Steward heartbeat', () => {
         budget: { deadline: new Date(Date.now() - 1000).toISOString() },
       },
     } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+
+    // An unrelated graph event advances seq; the same static alert must not fire again.
+    current = { state: { ...current.state, seq: 4 } } as unknown as ReverseStore
     await vi.advanceTimersByTimeAsync(3000)
     expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
@@ -420,11 +416,11 @@ describe('reverse Steward heartbeat', () => {
     const state = {
       seq: 7,
       claims: { a1: claim },
-      handoffs: { h1: { status: 'requested' } },
+      handoffs: { h1: { id: 'h1', status: 'requested' } },
       routes: {},
       progress: { lastSeq: 3, lastAt: new Date(now - 10 * 60_000).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
     } as never
-    expect(evaluateHeartbeatWake(state, now)).toMatchObject({ wake: true, recurring: true, key: '7:handoff' })
+    expect(evaluateHeartbeatWake(state, now)).toMatchObject({ wake: true, key: 'handoff:h1' })
   })
 
   it('does not wake a terminal run', async () => {

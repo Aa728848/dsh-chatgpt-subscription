@@ -55,6 +55,6 @@
 4. Finding 写入证据后进入 `observed`，`frontier` 先产出 `reproduce` 动作；记录 `reproduced` 后才产出 `verify` 动作，由另一个 actor 独立复现并记录 `verified`。Finding 必须在 `attrs.criteriaIds` 中关联 Goal 条件；producer 不可改，criteria 与 Jeopardy `attrs.submission` 在证据出现后冻结。
 5. 非 Steward 成员结束任务并释放活跃 claim / lease 后，可调用 `reverse_board { "action": "member", "operation": "release" }`（或由 Steward / 同 Cell 传 `targetActor` 释放）归还 `maxAgents` 名额，无需关闭整个 Cell。执行层守卫会禁止 `Subworker`（depth ≥ 3）继续调用 `subagent*`，并禁止所有子平面调用 `ask_user_question`（改为写 `Question` 节点）、`plugin_manager`、`present`、`ralph` 与 `workflow`。
 6. `finish propose` 只有覆盖全部必需条件时才接受，Jeopardy 还要求提交值匹配 `flagFormat`；settle 前必须没有活跃 claim 或 lease。截止/预算耗尽后仍可完成已覆盖的验收，未完成时 Steward 使用 `stop` 保留部分证据。
-7. 宿主每 60 秒检查一次运行状态，并先等待根 Steward 当前回合结束后再判断和投递；主代理忙碌时不注入 notice，也不会积累一串 steer。仅在存在过期 claim、待处理 handoff、待结算 `finish propose`、新验证通过的 Finding、开放 `Question`、frontier 无活可做或到期/预算耗尽告警时唤醒；空闲运行与等待人类回答 `Question` 期间保持静默。连续两分钟无实质进展只作为 `watchdog` 的观察结果，不催促、不交接、不中断正在工作的成员。Steward 唤醒后调用 `watchdog` 和 `frontier` 决定继续、换路、交接或停止。
+7. 宿主每 60 秒检查一次运行状态，并先等待根 Steward 当前回合结束后再判断和投递；主代理忙碌时不注入 notice，也不会积累一串 steer。仅在存在过期 claim、待处理 handoff、待结算 `finish propose`、新验证通过的 Finding、开放 `Question` 或到期/预算耗尽告警时唤醒；同一状态只提醒一次，普通图事件不会重复触发；空闲运行与等待人类回答 `Question` 期间保持静默。`watchdog` 只读观察，重复调用不会追加事件；连续两分钟无实质进展只作为观察结果，不催促、不交接、不中断正在工作的成员。Steward 唤醒后调用 `watchdog` 和 `frontier` 决定继续、换路、交接或停止。
 
 心跳间隔由预设行的 `stewardWakeSeconds` 配置。运行数据位于 `${DSH_HOME}/reverse/<rootSessionId>/`；不要直接编辑事件文件。完整协议见 `docs/reverse-preset-plan.md`。

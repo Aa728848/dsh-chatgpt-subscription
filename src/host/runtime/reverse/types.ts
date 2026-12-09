@@ -90,9 +90,6 @@ export interface ReverseHandoff {
 
 export interface ReverseWatchdog {
   readonly lastProgressSeq: number
-  readonly rotationsWithoutProgress: number
-  readonly recoveryAttempts: number
-  readonly needsHuman: boolean
 }
 
 export interface ReverseFinish {
@@ -345,6 +342,6 @@ export function emptyReverseState(runId: string): ReverseState {
     evidence: {},
     routes: {},
     progress: { lastSeq: 0, lastAt: '', fingerprint: '', kind: 'artifact', seen: {} },
-    watchdog: { lastProgressSeq: 0, rotationsWithoutProgress: 0, recoveryAttempts: 0, needsHuman: false },
+    watchdog: { lastProgressSeq: 0 },
   }
 }

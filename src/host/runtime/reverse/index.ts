@@ -100,13 +100,12 @@ export function reverseRoleGuard(
 export function evaluateHeartbeatWake(
   state: Partial<ReverseState> | undefined,
   now: number,
-): { readonly wake: boolean; readonly recurring: boolean; readonly key: string } {
-  if (state === undefined) return { wake: false, recurring: false, key: '' }
+): { readonly wake: boolean; readonly key: string } {
+  if (state === undefined) return { wake: false, key: '' }
   const claims = Object.values(state.claims ?? {})
   const activeClaims = claims.filter(claim => claim.status === 'active')
-  const liveClaims = activeClaims.filter(claim => claim.expiresAt > now)
-  const expiredCount = activeClaims.length - liveClaims.length
-  const pendingHandoffs = Object.values(state.handoffs ?? {}).filter(item => item.status === 'requested').length
+  const expiredClaims = activeClaims.filter(claim => claim.expiresAt <= now)
+  const pendingHandoffs = Object.values(state.handoffs ?? {}).filter(item => item.status === 'requested')
   const proposedFinish = state.finish?.status === 'proposed'
     && (typeof state.lastFactSeq !== 'number' || state.lastFactSeq <= state.finish.proposedSeq)
   const deadlineRaw = state.budget?.deadline
@@ -116,15 +115,14 @@ export function evaluateHeartbeatWake(
   const actionsUsed = Object.values(state.routes ?? {}).reduce((sum, stat) => sum + (stat.attempts ?? 0), 0)
   const budgetExhausted = typeof maxActions === 'number' && maxActions > 0 && actionsUsed >= maxActions
 
-  const recurring = expiredCount > 0 || pendingHandoffs > 0
   const signals: string[] = []
-  if (expiredCount > 0) signals.push('expired')
-  if (pendingHandoffs > 0) signals.push('handoff')
-  if (proposedFinish) signals.push('finish')
-  if (deadlineExceeded) signals.push('deadline')
-  if (budgetExhausted) signals.push('budget')
-  if (signals.length === 0) return { wake: false, recurring: false, key: '' }
-  return { wake: true, recurring, key: `${state.seq ?? 0}:${signals.join(',')}` }
+  if (expiredClaims.length > 0) signals.push(`expired:${expiredClaims.map(claim => `${claim.actionId}:${claim.fencing}`).sort().join(',')}`)
+  if (pendingHandoffs.length > 0) signals.push(`handoff:${pendingHandoffs.map(item => item.id).sort().join(',')}`)
+  if (proposedFinish) signals.push(`finish:${state.finish?.proposedSeq ?? 0}:${(state.finish?.findingIds ?? []).join(',')}`)
+  if (deadlineExceeded) signals.push(`deadline:${deadlineRaw ?? ''}`)
+  if (budgetExhausted) signals.push(`budget:${maxActions ?? 0}:${actionsUsed}`)
+  if (signals.length === 0) return { wake: false, key: '' }
+  return { wake: true, key: signals.join('|') }
 }
 
 function asAgent(value: unknown): AgentLike | undefined {
@@ -135,7 +133,7 @@ function heartbeatMessage(): unknown {
   return createUserMessage({
     content: [{
       type: 'text',
-      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act only on an expired claim, pending handoff, proposed finish, a newly verified Finding, an open Question, no work left in the frontier, deadline/budget exhaustion, or an explicit holder failure; do not poll or wait.',
+      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act only on an expired claim, pending handoff, proposed finish, a newly verified Finding, an open Question, deadline/budget exhaustion, or an explicit holder failure; do not poll or wait.',
     }],
     source: {
       kind: PLUGIN_MESSAGE_SOURCE_KIND,
@@ -176,7 +174,6 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     let pending = false
     let stopped = false
     let lastStaticWakeKey = ''
-    let lastNoWork = false
     const seenVerified = new Set<string>()
     const seenQuestions = new Set<string>()
     let disposeEffect: (() => void) | undefined
@@ -201,7 +198,6 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           active.delete(agent)
           return
         }
-        const view = typeof store.frontierView === 'function' ? store.frontierView({ limit: 1 }) : undefined
         const freshMilestones: string[] = []
         for (const node of Object.values(store.state.nodes ?? {})) {
           if (node.kind === 'Finding' && node.status === 'verified' && !seenVerified.has(node.id)) {
@@ -213,13 +209,10 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
             freshMilestones.push(`question:${node.id}`)
           }
         }
-        const noWork = view !== undefined && view.actions.length === 0 && view.activeClaims.length === 0
-        if (noWork && !lastNoWork) freshMilestones.push('no-work')
-        lastNoWork = noWork
         const decision = evaluateHeartbeatWake(store.state, now())
         if (!decision.wake && freshMilestones.length === 0) return
-        if (decision.wake && !decision.recurring && decision.key === lastStaticWakeKey && freshMilestones.length === 0) return
-        if (decision.wake) lastStaticWakeKey = decision.recurring ? '' : decision.key
+        if (decision.wake && decision.key === lastStaticWakeKey && freshMilestones.length === 0) return
+        if (decision.wake) lastStaticWakeKey = decision.key
         agent.followup?.(heartbeatMessage())
       } finally {
         pending = false
