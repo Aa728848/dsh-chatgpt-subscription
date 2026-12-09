@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[workbuddy] 混合区域号池按模型区域选号**：`WorkBuddyAccountPool.getEffectiveCredential(…, model)` 先用 `workBuddyModelRegions`（内置 `FALLBACK_MODELS` 精确 id，所有同 id 行的区域并集）排除不提供该模型的区域账号；表外 id 不筛选；若排除后没有可用账号，则退回不筛选，交由网关判定，避免内置表落后于实时目录时导致模型不可用。测试覆盖：锁定国际区账号时 `minimax-m4` 仍发往国区、双区模型与未知 id 保持锁定账号、国区账号用尽后退回国际区。
 - **[workbuddy] 对齐 `misakano7545/workbuddy2api-panel@7268546` 的网关行为（均未在本线路实测）**：
   - 失败分流：`isAccountRestriction`（11140 需业务码 + 文案，命中后停用且不换号）、`isUpstreamBusy`（6020/6021，RATE_LIMIT + `retry_after`，上限 10 分钟，不冷却不换号）、`isCreditExhausted`（402 或 429+14018，`markCooldown` 到 `untilNextCreditReset` 即 UTC+8 04:00）、11158（`markModelCooldown` 24h 并按模型换号）、11101/11102/11103/11151 直接报错；模型冷却写入号池文档 `pool.modelCooldowns`，首次加载时合并、过期丢弃、清除冷却同步落盘。
   - 计费：mapper 读取 `usage.credit`、`usage.quota{model,percent,reset_at}`、`prompt_cache_hit_tokens`；账本按 `credits` 累计，新护栏 `dailyCredits`、`quotaSkipPercent`（`quotaSkipDelay` 停到 `reset_at`）。

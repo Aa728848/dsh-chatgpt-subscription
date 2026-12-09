@@ -28,6 +28,7 @@ import { refreshCredentials, getCachedQuotaFor } from './client.ts'
 import { poolQuota, quotaWindow } from '../../common/account-quota.ts'
 import { hasStableIdentity, withResolvedIdentity } from './identity.ts'
 import { PROVIDER_ID, PROVIDER_NAME, regionForDomain } from './types.ts'
+import { workBuddyModelRegions } from './model-catalog.ts'
 import type { PoolAccountQuotaDto } from '../../../shared/account-pool-contracts.ts'
 import {
   WORKBUDDY_RESTRICTED_ACCOUNT_CODE,
@@ -902,8 +903,9 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     // A model park is an exclusion for THIS request only: the account stays in
     // rotation for every other model, which is what makes the park worth having.
     const parked = model === undefined ? new Set<string>() : this.parkedAccountIds(model)
+    const excluded = parked.size === 0 ? excludeIds : new Set<string>([...(excludeIds ?? []), ...parked])
     const effective = await this.getEffectiveAccount(
-      parked.size === 0 ? excludeIds : new Set<string>([...(excludeIds ?? []), ...parked]),
+      model === undefined ? excluded : await this.withOffRegionExcluded(excluded, model),
       fetchFn,
     )
     if (effective.account.source !== 'desktop' || effective.account.sourceFile === undefined) {
@@ -928,6 +930,29 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
       }
     }
     return { account: effective.account, credentials: live }
+  }
+
+  /**
+   * Add the accounts whose region does not serve `model`, while an eligible account of a serving region
+   * remains. The two regions publish different catalogs, and a region asked for a model it lacks refuses
+   * the request, so a region-blind pick fails a model the pool could serve. The shipped table only
+   * steers: with no serving-region account left the exclusion is dropped and the gateway decides, so a
+   * table that lags the live catalog can never take a model offline.
+   */
+  private async withOffRegionExcluded(
+    excluded: ReadonlySet<string> | undefined,
+    model: string,
+  ): Promise<ReadonlySet<string> | undefined> {
+    const regions = workBuddyModelRegions(model)
+    if (regions === undefined) return excluded
+    const data = await this.read()
+    const offRegion = data.accounts
+      .filter((account) => !regions.includes(account.region ?? account.credentials.region))
+      .map((account) => account.id)
+    if (offRegion.length === 0) return excluded
+    const narrowed = new Set<string>([...(excluded ?? []), ...offRegion])
+    const now = Date.now()
+    return data.accounts.some((account) => this.isEligible(account, now, narrowed)) ? narrowed : excluded
   }
 
   /**

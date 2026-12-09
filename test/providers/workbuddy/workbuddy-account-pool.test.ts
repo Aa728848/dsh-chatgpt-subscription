@@ -532,6 +532,43 @@ describe('WorkBuddy pool scheduling', () => {
     }
     expect(new Set(seen).size).toBe(2)
   })
+
+  describe('region-scoped models', () => {
+    function intlCredential(n: number): WorkBuddyCredentials {
+      return { ...credential(n), region: 'intl', domain: 'www.codebuddy.ai', backend: 'https://www.codebuddy.ai' }
+    }
+
+    async function mixedPool() {
+      const dir = await makeAuthDir({})
+      const store = createWorkBuddyStore(dir)
+      // The intl account is pinned, so a region-blind pick would always choose it.
+      const { pool } = makePool(store, {
+        selection: () => ({ selectedAccountId: 'intl:u2', hiddenAccountIds: [] }),
+      })
+      await pool.addAccount(credential(1))
+      await pool.addAccount(intlCredential(2))
+      return pool
+    }
+
+    it('serves a cn-only model from a cn account even while an intl account is pinned', async () => {
+      const pool = await mixedPool()
+      const { account } = await pool.getEffectiveCredential(new Set(), fetch, 'minimax-m4')
+      expect(account.id).toBe('cn:u1')
+    })
+
+    it('keeps the pinned account for a model both regions serve and for an unknown id', async () => {
+      const pool = await mixedPool()
+      expect((await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('intl:u2')
+      expect((await pool.getEffectiveCredential(new Set(), fetch, 'brand-new-model')).account.id).toBe('intl:u2')
+      expect((await pool.getEffectiveCredential(new Set(), fetch)).account.id).toBe('intl:u2')
+    })
+
+    it('leaves the verdict to the gateway when no account of a serving region remains', async () => {
+      const pool = await mixedPool()
+      const { account } = await pool.getEffectiveCredential(new Set(['cn:u1']), fetch, 'minimax-m4')
+      expect(account.id).toBe('intl:u2')
+    })
+  })
 })
 
 describe('WorkBuddy stale auth markers', () => {
@@ -968,6 +1005,29 @@ describe('WorkBuddy adapter over an account pool', () => {
     expect(chatCalls).toBe(2)
     expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
     expect((await pool.listAccounts())[0]?.authStatus).toBeUndefined()
+  })
+
+  it('never asks a pinned intl account for a cn-only model', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'intl:u2', hiddenAccountIds: [] }) })
+    await pool.addAccount({
+      accessToken: 'at-1', refreshToken: 'rt-1', expiresAt: Date.now() + 3_600_000, region: 'cn',
+      domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: 'u1',
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    })
+    await pool.addAccount({
+      accessToken: 'at-2', refreshToken: 'rt-2', expiresAt: Date.now() + 3_600_000, region: 'intl',
+      domain: 'www.codebuddy.ai', backend: 'https://www.codebuddy.ai', uid: 'u2',
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    })
+    const sent: string[] = []
+    const fetchFn = (async (url: string, init: any) => {
+      sent.push(`${new URL(String(url)).host} ${String(init.headers.authorization)}`)
+      return new Response(SSE_BODY, { status: 200 })
+    }) as unknown as typeof fetch
+    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream({ ...options(), model: 'minimax-m4' })) { }
+    expect(sent).toEqual(['copilot.tencent.com Bearer at-1'])
   })
 
   it('writes a rotated desktop token back to the IDE file so the IDE is not signed out', async () => {
