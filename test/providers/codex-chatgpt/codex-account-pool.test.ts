@@ -526,6 +526,61 @@ describe('Codex pool request paths', () => {
     oauth.dispose()
   })
 
+  it('sends the model request when a spent subscription window has usable credits', async () => {
+    const { pool, mirror } = harness()
+    await pool.addAccount(credential(1))
+    const oauth = new OAuthService(mirror, { pool })
+    try {
+      const usage = new UsageService(oauth, { fetchFn: async () => Response.json({
+        rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18_000, reset_at: Math.floor(Date.now() / 1000) + 600 } },
+        credits: { has_credits: true, unlimited: false, balance: '0.50' },
+        spend_control: { reached: false },
+      }) })
+      pool.setModelQuota((row, now) => usage.modelQuotaFor(row.id, row.credentials, now))
+      expect((await usage.status(true)).state).toBe('ready')
+      const transport = vi.fn(async () => sse([{ type: 'response.completed', response: {} }]))
+      const client = new ResponsesClient(oauth, { readImage: async () => { throw new Error('unused') } }, { accountPool: pool, fetchFn: transport })
+      const options = { provider: 'codex-chatgpt', model: 'gpt-6.2-astra', messages: [] } as GenerateOptions
+      expect((await collect(client.stream(options))).some(chunk => chunk.type === 'finish')).toBe(true)
+      expect(transport).toHaveBeenCalledTimes(1)
+      transport.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '60' } }))
+      await expect(collect(client.stream(options))).rejects.toMatchObject({ code: 'RATE_LIMIT' })
+      await expect(collect(client.stream(options))).rejects.toMatchObject({ code: 'RATE_LIMIT' })
+      expect(transport).toHaveBeenCalledTimes(2) // The upstream 429 holds even with credits.
+    } finally { oauth.dispose() }
+  })
+
+  it.each(['sequential', 'sticky', 'round-robin'] as const)('uses the subscription tier before credits under %s rotation, including failover', async (strategy) => {
+    const { pool, mirror } = harness()
+    const unseen = await pool.addAccount(credential(3))
+    const wallet = await pool.addAccount(credential(1))
+    const plan = await pool.addAccount(credential(2))
+    const oauth = new OAuthService(mirror, { pool })
+    try {
+      const usage = new UsageService(oauth, { fetchFn: async (_url, init) => Response.json({
+        rate_limit: { primary_window: { used_percent: new Headers(init?.headers).get('chatgpt-account-id') === 'acct-1' ? 100 : 99, reset_at: Math.floor(Date.now() / 1000) + 600 } },
+        credits: { has_credits: true, unlimited: false, balance: '4.00' },
+      }) })
+      pool.setModelQuota((row, now) => usage.modelQuotaFor(row.id, row.credentials, now))
+      for (const account of [plan, wallet]) {
+        await pool.setPrimary(account.id)
+        expect((await usage.status(true, true)).state).toBe('ready')
+      }
+      await pool.setPrimary(unseen.id)
+      await pool.setStrategy(strategy)
+      const attempts: string[] = []
+      const client = new ResponsesClient(oauth, { readImage: async () => { throw new Error('unused') } }, {
+        accountPool: pool, fetchFn: async (_url, init) => {
+          const id = new Headers(init?.headers).get('chatgpt-account-id')!
+          attempts.push(id)
+          return id === 'acct-1' ? sse([{ type: 'response.completed', response: {} }]) : new Response(null, { status: 429, headers: { 'retry-after': '60' } })
+        },
+      })
+      await collect(client.stream({ provider: 'codex-chatgpt', model: 'gpt-6.2-astra', messages: [] } as GenerateOptions))
+      expect(attempts).toEqual(['acct-2', 'acct-3', 'acct-1'])
+    } finally { oauth.dispose() }
+  })
+
   // Regression, end to end with real pool wiring: the live bug was a spent Codex
   // window making `oauth.credentials()` throw, which turned every web search into
   // "ChatGPT subscription credentials are required" — and the quota card that

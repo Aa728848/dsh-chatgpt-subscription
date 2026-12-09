@@ -127,6 +127,7 @@
   - 生图 / 参考图改图：`https://chatgpt.com/backend-api/codex/images/generations` 与 `https://chatgpt.com/backend-api/codex/images/edits`（对应工具 `codex_image_generate`）
   - 搜索：`https://chatgpt.com/backend-api/codex/alpha/search`（可在设置页切换为 DSH 搜索后端）
   - 额度：`https://chatgpt.com/backend-api/wham/usage`（含 Codex、Code Review 窗口、Credits 与 Reset Credits）
+- **额度与多账号轮换**：优先使用最近额度快照显示仍有套餐额度的可用账号，再试额度未知的账号；最后才选已知套餐用完、仍有可用 Codex credits 且未达到消费上限的账号。同一优先级内保持已有轮换策略。插件不会为选账号而轮询账单，也不会自动充值或兑换重置券；实际扣费由上游决定。
 - **协议与参数对齐官方 Codex CLI**：
   - 支持标准 Responses 与 `Responses Lite`（按模型目录声明自动切换 `additional_tools` 等请求形状）；
   - 多轮会话携带稳定的 `prompt_cache_key`，并在上游下发 `x-codex-turn-state` 时回传续接；基础指令是 `input` 内的 developer 消息，标准和 Lite 请求均按实际基础指令与工具声明协调并发冷前缀；

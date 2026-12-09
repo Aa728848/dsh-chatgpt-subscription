@@ -2229,8 +2229,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const codexAccountPool = new CodexAccountPool({ store })
     const oauth = new OAuthService(store, { fetchFn: proxyFetch, logger: ctx.logger, pool: codexAccountPool })
     const usage = new UsageService(oauth, { fetchFn: proxyFetch })
-    // Skip an account whose known Codex window is spent instead of rediscovering its 429.
-    codexAccountPool.setQuotaBlockedUntil((account, now) => usage.blockedUntilFor(account.id, account.credentials, now))
+    codexAccountPool.setModelQuota((account, now) => usage.modelQuotaFor(account.id, account.credentials, now))
     // Per-account snapshots let each card row draw its own window. The row id keys them, so
     // a token refresh cannot strand meters on the old credential.
     codexAccountPool.setQuotaSnapshot((account) => {

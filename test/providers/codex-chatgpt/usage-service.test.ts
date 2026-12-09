@@ -61,6 +61,56 @@ describe('Codex usage mapping', () => {
     expect(usage.resetCredits).toEqual({ availableCount: 3, expiresAt: null })
   })
 
+  it.each([
+    ['an explicit positive balance', { has_credits: true, balance: '0.0001' }, {}, true],
+    ['unlimited credits', { unlimited: true }, {}, true],
+    ['confirmed credits with an undisclosed balance', { has_credits: true }, {}, true],
+    ['balance-only payload', { balance: '2.50' }, {}, true],
+    ['a fractional numeric balance', { balance: 1e-7 }, {}, true],
+    ['an explicit denial even with a balance', { has_credits: false, balance: '10' }, {}, false],
+    ['missing credits', null, {}, false],
+    ['zero without a flag', { balance: '0.00' }, {}, false],
+    ['a negative balance', { has_credits: true, balance: '-1' }, {}, false],
+    ['an invalid amount', { balance: '0x10' }, {}, false],
+    ['a reached spend cap', { has_credits: true, unlimited: true }, { reached: true }, false],
+    ['an exhausted individual cap', { balance: '2' }, { individual_limit: { remaining_percent: 0 } }, false],
+  ] as const)('routes a spent Codex window with %s', async (_label, credits, spendControl, canContinue) => {
+    const now = 1_000_000, resetAt = 2_000
+    const credentials = { accessToken: 'a', refreshToken: 'r', expiresAt: now + 3_600_000 }
+    const store = new MemoryTokenStore()
+    await store.save(credentials)
+    const oauth = new OAuthService(store, { now: () => now })
+    try {
+      const service = new UsageService(oauth, { now: () => now, fetchFn: async () => Response.json({
+        rate_limit: { secondary_window: { used_percent: 100, reset_at: resetAt } },
+        credits, spend_control: spendControl,
+      }) })
+      expect((await service.status(true)).state).toBe('ready')
+      expect(service.modelQuotaFor(undefined, credentials, now)).toBe(canContinue ? 'credits' : resetAt * 1000)
+      // A reset-only caller must not silently treat a prepaid account as an included one.
+      expect(service.blockedUntilFor(undefined, credentials, now)).toBe(resetAt * 1000)
+      expect(service.modelQuotaFor(undefined, credentials, resetAt * 1000)).toBeUndefined()
+    } finally { oauth.dispose() }
+  })
+
+  it('only prefers fresh observations of the model window, not the review window', async () => {
+    const now = 1_000_000
+    const credentials = { accessToken: 'a', refreshToken: 'r', expiresAt: now + 3_600_000 }
+    const store = new MemoryTokenStore()
+    await store.save(credentials)
+    const oauth = new OAuthService(store, { now: () => now })
+    try {
+      const service = new UsageService(oauth, { now: () => now, fetchFn: async () => Response.json({
+        rate_limit: { primary_window: { used_percent: 99 } },
+        code_review_rate_limit: { primary_window: { used_percent: 100 } },
+      }) })
+      expect(service.modelQuotaFor(undefined, credentials, now)).toBeUndefined()
+      await service.status(true)
+      expect(service.modelQuotaFor(undefined, credentials, now)).toBe('included')
+      expect(service.modelQuotaFor(undefined, credentials, now + 60_000)).toBeUndefined()
+    } finally { oauth.dispose() }
+  })
+
   it('maps available reset credits and selects the earliest expiry first', () => {
     expect(parseResetCredits({
       available_count: 2,
