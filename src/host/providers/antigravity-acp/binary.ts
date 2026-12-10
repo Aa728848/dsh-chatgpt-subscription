@@ -21,6 +21,8 @@ export interface AcpBinaryRelease {
   sha256: string
   /** Executable inside the extracted archive, relative to the extraction root. */
   executable: string
+  /** Executables the server spawns itself; they must sit beside it with execute permission. */
+  companions: string[]
 }
 
 /**
@@ -36,41 +38,47 @@ export const ACP_BINARY_RELEASES: Readonly<Record<string, AcpBinaryRelease>> = {
     url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-x86_64.zip',
     sha256: '5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6',
     executable: 'agy_acp_server.exe',
+    companions: ['localharness_external.exe'],
   },
   'win32-arm64': {
     version: ACP_BINARY_VERSION,
     url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-arm64.zip',
     sha256: '8a4b2ea8df2ffefae33309348752e9119d21a6d36090c0eb48631c2e8f5781ab',
     executable: 'agy_acp_server.exe',
+    companions: ['localharness_external.exe'],
   },
   'darwin-arm64': {
     version: ACP_BINARY_VERSION,
     url: 'https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-arm64.zip',
     sha256: '123a16d5c40a8ac99e20f01a62b68dd860fd96b1c528dfb8eaa37ca8733d4845',
     executable: 'agy_acp_server.par',
+    companions: ['localharness_external'],
   },
   'darwin-x64': {
     version: ACP_BINARY_VERSION,
     url: 'https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-x86_64.zip',
     sha256: '92addb5580577b5356d35484d72d1a113d9c5312ad766bcb304983aa8e3fbb06',
     executable: 'agy_acp_server.par',
+    companions: ['localharness_external'],
   },
   'linux-x64': {
     version: ACP_BINARY_VERSION,
     url: 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip',
     sha256: '99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852',
     executable: 'agy_acp_server.par',
+    companions: ['localharness_external'],
   },
   'linux-arm64': {
     version: ACP_BINARY_VERSION,
     url: 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-arm64.zip',
     sha256: 'e729e05ef54ef0763e48900032466b47fa7c9939cde257f93ba49410ab577acb',
     executable: 'agy_acp_server.par',
+    companions: ['localharness_external'],
   },
 }
 
-/** Largest archive this line will download; the Windows build is ~80 MB. */
-export const ACP_MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
+/** Largest archive this line will download; the Linux x86_64 1.5.2 build is ~274 MB. */
+export const ACP_MAX_ARCHIVE_BYTES = 384 * 1024 * 1024
 
 export interface ResolvedAcpBinary {
   /** Absolute path to the executable. */
@@ -151,6 +159,28 @@ export function cachedExecutablePath(root: string, release: AcpBinaryRelease): s
 }
 
 /**
+ * Check that a downloaded release is complete and executable. A cache written by an older
+ * build kept both files but dropped their Unix modes, so repair only their owner execute bit.
+ * A missing companion forces the caller to download again rather than return half a cache.
+ */
+async function prepareCachedRelease(directory: string, release: AcpBinaryRelease): Promise<boolean> {
+  for (const name of [release.executable, ...release.companions]) {
+    const target = path.join(directory, name)
+    const stat = await fs.stat(target).catch(() => undefined)
+    if (stat === undefined || !stat.isFile()) return false
+    if (process.platform === 'win32' || (stat.mode & 0o100) !== 0) continue
+    try {
+      await fs.chmod(target, (stat.mode & 0o777) | 0o100)
+    } catch {
+      return false
+    }
+    const repaired = await fs.stat(target).catch(() => undefined)
+    if (repaired === undefined || (repaired.mode & 0o100) === 0) return false
+  }
+  return true
+}
+
+/**
  * Resolve the executable this line should run. Order: an explicit setting, the environment override,
  * the local Antigravity CLI, then the verified download. A candidate that exists but does not answer
  * `--version` is skipped rather than reported as usable - a broken shim on PATH is the commonest way
@@ -192,7 +222,7 @@ export async function resolveAcpBinary(
   const root = options.cacheRoot?.() ?? path.join(dshHomeDir(), 'cache', BINARY_CACHE_DIR)
   const cachedPath = cachedExecutablePath(root, release)
   tried.push(cachedPath)
-  if (await exists(cachedPath)) {
+  if (await prepareCachedRelease(path.dirname(cachedPath), release)) {
     return { binary: { path: cachedPath, kind: 'downloaded', version: release.version }, diagnostics: { tried } }
   }
   if (options.download === false) {
@@ -319,8 +349,9 @@ export async function downloadRelease(release: AcpBinaryRelease, root: string, f
     await fs.writeFile(archivePath, bytes)
     await extractZipEntries(archivePath, directory)
     const executable = path.join(directory, release.executable)
-    if (!(await exists(executable))) throw new Error(`The Antigravity ACP archive did not contain ${release.executable}.`)
-    if (process.platform !== 'win32') await fs.chmod(executable, 0o755).catch(() => undefined)
+    if (!(await prepareCachedRelease(directory, release))) {
+      throw new Error(`The Antigravity ACP archive did not provide usable executables: ${[release.executable, ...release.companions].join(', ')}.`)
+    }
     return executable
   } catch (error) {
     // Remove the partial archive by name. A recursive delete of the cache root is
@@ -377,11 +408,13 @@ export async function extractZipEntries(archivePath: string, destination: string
   let offset = bytes.readUInt32LE(eocd + 16)
   for (let index = 0; index < entryCount; index += 1) {
     if (bytes.readUInt32LE(offset) !== 0x02014b50) break
+    const versionMadeBy = bytes.readUInt16LE(offset + 4)
     const method = bytes.readUInt16LE(offset + 10)
     const compressedSize = bytes.readUInt32LE(offset + 20)
     const nameLength = bytes.readUInt16LE(offset + 28)
     const extraLength = bytes.readUInt16LE(offset + 30)
     const commentLength = bytes.readUInt16LE(offset + 32)
+    const externalAttributes = bytes.readUInt32LE(offset + 38)
     const localOffset = bytes.readUInt32LE(offset + 42)
     const rawName = bytes.subarray(offset + 46, offset + 46 + nameLength).toString('utf8')
     offset += 46 + nameLength + extraLength + commentLength
@@ -400,7 +433,27 @@ export async function extractZipEntries(archivePath: string, destination: string
     if (content === undefined) continue
     await fs.mkdir(path.dirname(target), { recursive: true })
     await fs.writeFile(target, content)
+    await applyZipEntryMode(target, versionMadeBy, externalAttributes)
   }
+}
+
+/**
+ * Restore the execute bits a Unix-built ZIP records in its central directory. Only those bits are
+ * merged into the usual 0644 mode: setuid/setgid/sticky and group-write bits are never carried over.
+ * Returns undefined for non-executable entries and for archives built on other host systems.
+ */
+export function zipEntryExecutableMode(versionMadeBy: number, externalAttributes: number): number | undefined {
+  if ((versionMadeBy >>> 8) !== 3) return undefined
+  const executeBits = (externalAttributes >>> 16) & 0o111
+  return executeBits === 0 ? undefined : 0o644 | executeBits
+}
+
+/** Apply one ZIP entry mode without letting a chmod failure abort extraction. */
+async function applyZipEntryMode(target: string, versionMadeBy: number, externalAttributes: number): Promise<void> {
+  if (process.platform === 'win32') return
+  const mode = zipEntryExecutableMode(versionMadeBy, externalAttributes)
+  if (mode === undefined) return
+  await fs.chmod(target, mode).catch(() => undefined)
 }
 
 /** Locate the ZIP end-of-central-directory record. */

@@ -2,14 +2,16 @@
  * Binary resolution and download. No test here touches the network: the archive is either already a
  * fixture file or fetched through an injected `fetch`. What is asserted is the order in which
  * candidates are tried, and the two safety properties that make the download acceptable at all - a
- * redirect is refused, and a hash mismatch deletes the bytes instead of executing them.
+ * redirect is refused, and a hash mismatch deletes the bytes instead of executing them - plus the
+ * executable bits and companion files on which the extracted server depends.
  */
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import {
+  ACP_MAX_ARCHIVE_BYTES,
   ACP_BINARY_RELEASES,
   AcpBinaryCache,
   acpLaunchArgs,
@@ -17,37 +19,62 @@ import {
   downloadRelease,
   localCliCandidates,
   resolveAcpBinary,
+  zipEntryExecutableMode,
 } from '../../../src/host/providers/antigravity-acp/binary.ts'
 
-/** Build a ZIP with one deflated entry. */
-function zipOf(name: string, content: string): Buffer {
-  const nameBytes = Buffer.from(name, 'utf8')
-  const raw = Buffer.from(content, 'utf8')
-  const compressed = deflateRawSync(raw)
-  const local = Buffer.alloc(30)
-  local.writeUInt32LE(0x04034b50, 0)
-  local.writeUInt16LE(20, 4)
-  local.writeUInt16LE(0, 6)
-  local.writeUInt16LE(8, 8)
-  local.writeUInt32LE(compressed.length, 18)
-  local.writeUInt32LE(raw.length, 22)
-  local.writeUInt16LE(nameBytes.length, 26)
-  const central = Buffer.alloc(46)
-  central.writeUInt32LE(0x02014b50, 0)
-  central.writeUInt16LE(20, 4)
-  central.writeUInt16LE(20, 6)
-  central.writeUInt16LE(8, 10)
-  central.writeUInt32LE(compressed.length, 20)
-  central.writeUInt32LE(raw.length, 24)
-  central.writeUInt16LE(nameBytes.length, 28)
-  central.writeUInt32LE(0, 42)
+interface ZipFixtureEntry {
+  name: string
+  content: string
+  /** Unix permission bits recorded in the central directory. */
+  mode?: number
+}
+
+/** Build a ZIP whose central directory records Unix permissions, as the official archive does. */
+function zipOfEntries(entries: readonly ZipFixtureEntry[]): Buffer {
+  const localParts: Buffer[] = []
+  const centralParts: Buffer[] = []
+  let localOffset = 0
+  let centralSize = 0
+  for (const entry of entries) {
+    const nameBytes = Buffer.from(entry.name, 'utf8')
+    const raw = Buffer.from(entry.content, 'utf8')
+    const compressed = deflateRawSync(raw)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(8, 8)
+    local.writeUInt32LE(compressed.length, 18)
+    local.writeUInt32LE(raw.length, 22)
+    local.writeUInt16LE(nameBytes.length, 26)
+    localParts.push(local, nameBytes, compressed)
+
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    // Version made by Unix (3.x), so the upper half of the external attributes is a mode.
+    central.writeUInt16LE(0x0314, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(8, 10)
+    central.writeUInt32LE(compressed.length, 20)
+    central.writeUInt32LE(raw.length, 24)
+    central.writeUInt16LE(nameBytes.length, 28)
+    central.writeUInt32LE(((entry.mode ?? 0o644) & 0o777) << 16, 38)
+    central.writeUInt32LE(localOffset, 42)
+    centralParts.push(central, nameBytes)
+    localOffset += local.length + nameBytes.length + compressed.length
+    centralSize += central.length + nameBytes.length
+  }
   const end = Buffer.alloc(22)
   end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(1, 8)
-  end.writeUInt16LE(1, 10)
-  end.writeUInt32LE(central.length + nameBytes.length, 12)
-  end.writeUInt32LE(local.length + nameBytes.length + compressed.length, 16)
-  return Buffer.concat([local, nameBytes, compressed, central, nameBytes, end])
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralSize, 12)
+  end.writeUInt32LE(localOffset, 16)
+  return Buffer.concat([...localParts, ...centralParts, end])
+}
+
+function zipOf(name: string, content: string, mode = 0o644): Buffer {
+  return zipOfEntries([{ name, content, mode }])
 }
 
 function workspace(): { dir: string; dispose(): void } {
@@ -131,11 +158,15 @@ describe('downloadRelease', () => {
     url: 'https://example.invalid/archive.zip',
     sha256: '',
     executable: 'agy_acp_server.exe',
+    companions: ['localharness_external.exe'],
   }
 
   it('extracts a verified archive into the cache and returns the executable', async () => {
     const space = workspace()
-    const archive = zipOf(release.executable, 'MZ fake binary')
+    const archive = zipOfEntries([
+      { name: release.executable, content: 'MZ fake binary' },
+      { name: release.companions[0] ?? 'localharness_external.exe', content: 'helper' },
+    ])
     const withHash = { ...release, sha256: (await import('node:crypto')).createHash('sha256').update(archive).digest('hex') }
     try {
       const path = await downloadRelease(withHash, space.dir, (async () => new Response(archive)) as unknown as typeof fetch)
@@ -165,6 +196,107 @@ describe('downloadRelease', () => {
       await expect(
         downloadRelease({ ...release, sha256: 'x' }, space.dir, (async () => new Response('moved', { status: 302, headers: { location: 'https://elsewhere.invalid/x.zip' } })) as unknown as typeof fetch),
       ).rejects.toThrow(/302/)
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('refuses an archive whose declared size exceeds the download bound', async () => {
+    const space = workspace()
+    try {
+      const response = new Response('', { headers: { 'content-length': String(ACP_MAX_ARCHIVE_BYTES + 1) } })
+      await expect(
+        downloadRelease({ ...release, sha256: 'x' }, space.dir, (async () => response) as unknown as typeof fetch),
+      ).rejects.toThrow(/larger/)
+    } finally {
+      space.dispose()
+    }
+  })
+})
+
+describe('archive permissions', () => {
+  const release = {
+    version: '9.9.9',
+    url: 'https://example.invalid/archive.zip',
+    sha256: '',
+    executable: 'agy_acp_server.par',
+    companions: ['localharness_external'],
+  }
+
+  it('reads execute bits only from Unix-built ZIP metadata', () => {
+    expect(zipEntryExecutableMode(0x0314, 0o100755 << 16)).toBe(0o755)
+    expect(zipEntryExecutableMode(0x0314, 0o100575 << 16)).toBe(0o755)
+    expect(zipEntryExecutableMode(0x0314, 0o100700 << 16)).toBe(0o744)
+    expect(zipEntryExecutableMode(0x0314, 0o100644 << 16)).toBeUndefined()
+    expect(zipEntryExecutableMode(0x0014, 0o100755 << 16)).toBeUndefined()
+  })
+
+  it('does not reuse a cached executable when its companion is missing', async () => {
+    const space = workspace()
+    const linux = ACP_BINARY_RELEASES['linux-x64']
+    if (linux === undefined) throw new Error('the Linux ACP release must be pinned')
+    const cacheRoot = join(space.dir, 'cache')
+    const directory = join(cacheRoot, linux.version)
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, linux.executable), 'main', 'utf8')
+    try {
+      const resolved = await resolveAcpBinary(null, {
+        platform: 'linux-x64',
+        home: () => join(space.dir, 'home'),
+        env: {},
+        cacheRoot: () => cacheRoot,
+        fetchFn: (async () => { throw new Error('redownload attempted') }) as unknown as typeof fetch,
+      })
+      expect(resolved.binary).toBeUndefined()
+      expect(resolved.diagnostics.error).toContain('redownload attempted')
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('restores execute bits for every executable in the archive', async () => {
+    const space = workspace()
+    const helper = 'localharness_external'
+    const archive = zipOfEntries([
+      { name: release.executable, content: 'MZ fake binary', mode: 0o775 },
+      { name: helper, content: '#!/bin/sh\n', mode: 0o575 },
+    ])
+    const withHash = { ...release, sha256: (await import('node:crypto')).createHash('sha256').update(archive).digest('hex') }
+    try {
+      const executable = await downloadRelease(withHash, space.dir, (async () => new Response(archive)) as unknown as typeof fetch)
+      const helperPath = join(dirname(executable), helper)
+      expect(readFileSync(helperPath, 'utf8')).toBe('#!/bin/sh\n')
+      expect(statSync(executable).mode & 0o111).toBe(0o111)
+      expect(statSync(helperPath).mode & 0o111).toBe(0o111)
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('repairs a cached release installed without execute bits', async () => {
+    const space = workspace()
+    const linux = ACP_BINARY_RELEASES['linux-x64']
+    if (linux === undefined) throw new Error('the Linux ACP release must be pinned')
+    const cacheRoot = join(space.dir, 'cache')
+    const directory = join(cacheRoot, linux.version)
+    mkdirSync(directory, { recursive: true })
+    const executable = join(directory, linux.executable)
+    const helper = join(directory, linux.companions[0] ?? 'localharness_external')
+    writeFileSync(executable, 'main', 'utf8')
+    writeFileSync(helper, 'helper', 'utf8')
+    chmodSync(executable, 0o644)
+    chmodSync(helper, 0o644)
+    try {
+      const resolved = await resolveAcpBinary(null, {
+        platform: 'linux-x64',
+        home: () => join(space.dir, 'home'),
+        env: {},
+        cacheRoot: () => cacheRoot,
+        fetchFn: (async () => { throw new Error('a complete cache must not download again') }) as unknown as typeof fetch,
+      })
+      expect(resolved.binary?.path).toBe(executable)
+      expect(statSync(executable).mode & 0o100).toBe(0o100)
+      expect(statSync(helper).mode & 0o100).toBe(0o100)
     } finally {
       space.dispose()
     }
@@ -263,4 +395,3 @@ describe('AcpBinaryCache', () => {
     expect(calls).toEqual([false, true])
   })
 })
-
