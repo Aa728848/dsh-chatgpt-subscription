@@ -50,6 +50,17 @@ function sseResponse(frames: readonly string[], status = 200, headers: Record<st
   })
 }
 
+function qoderBudgetResponse(url: unknown): Response | undefined {
+  if (!String(url).includes('/qcs/config/resolve')) return undefined
+  return Response.json({
+    configs: {
+      'qodercli-feature-gates': {
+        model_max_output_tokens: { value: { default: 32_000, models: {} } },
+      },
+    },
+  })
+}
+
 function headerOf(init: RequestInit | undefined, name: string): string {
   const h = new Headers(init?.headers)
   return h.get(name) ?? ''
@@ -220,6 +231,8 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
         const seenAuthHeaders: string[] = []
         const mockFetch = (async (url: unknown, init?: RequestInit) => {
           const u = String(url)
+          const budget = qoderBudgetResponse(url)
+          if (budget !== undefined) return budget
           if (u.includes('/business/finish')) return new Response('{}', { status: 200 })
           const auth = headerOf(init, 'authorization') || headerOf(init, 'x-cosy-token') || `call-${seenAuthHeaders.length}`
           seenAuthHeaders.push(auth)
@@ -306,6 +319,8 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
           accountPool: pool,
           queueSleep: async () => {},
           fetchFn: (async (url: unknown) => {
+            const budget = qoderBudgetResponse(url)
+            if (budget !== undefined) return budget
             if (String(url).includes('/business/finish')) return new Response('{}', { status: 200 })
             chatAttempts += 1
             return sseResponse([
@@ -345,6 +360,8 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
           queueSleep: async (ms) => { sleeps.push(ms) },
           timing: (rec) => { timingModels.push(rec.model) },
           fetchFn: (async (url: unknown, init?: RequestInit) => {
+            const budget = qoderBudgetResponse(url)
+            if (budget !== undefined) return budget
             if (String(url).includes('/business/finish')) return new Response('{}', { status: 200 })
             const decoded = JSON.parse(decodeQoderBody(String(init?.body ?? ''))) as { model_config?: { key?: string } }
             const modelKey = decoded.model_config?.key
@@ -405,6 +422,8 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
           queueSleep: async (ms) => { sleeps.push(ms) },
           timing: (rec) => { outageModels.push(rec.model) },
           fetchFn: (async (url: unknown) => {
+            const budget = qoderBudgetResponse(url)
+            if (budget !== undefined) return budget
             if (String(url).includes('/business/finish')) return new Response('{}', { status: 200 })
             calls += 1
             if (calls === 1) {

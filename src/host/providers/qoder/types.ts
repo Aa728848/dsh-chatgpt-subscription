@@ -139,9 +139,12 @@ export const QODER_MACHINE_ID_FILE = 'machine_id'
 export const QODER_ADOPT_KEY_LENGTH = 16
 
 /**
- * 输出上限兜底：32768。
+ * 输出预算兜底：官方客户端在服务端没有下发模型覆盖时使用 32000。
+ *
+ * 逐模型预算由 QCS 的 `model_max_output_tokens` 特性开关给出；目录若明确声明
+ * 输出上限则优先采用。这里只保留无配置、离线或配置服务不可用时的保守值。
  */
-export const QODER_MAX_OUTPUT_TOKENS = 32_768
+export const QODER_DEFAULT_MAX_OUTPUT_TOKENS = 32_000
 
 /**
  * 上下文窗口兜底（目录缺 `context_config` 时）。

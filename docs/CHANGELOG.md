@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[Qoder] 输出长度跟随账号实际额度并自动续写**：请求会按账号或模型目录下发的额度发送，不再统一限制在约 32K；长回答触顶且没有工具调用时会自动接着生成，最多两次，并只显示一次合并后的用量。
+
 ## 1.29.0 - 2026-12-10
 
 - **[OpenDesign] 模型列表同步到最新公开目录**：新增 GPT-6.2 Astra / Sol、Gemini 4 Carbon / Hydrogen / Neon、GLM-5.4、Qwen4 Max、Muse Ember 与 Hunyuan H4 Flash 等；移除已下线的 GLM-5.3 Flash-X，并更新公开单价。

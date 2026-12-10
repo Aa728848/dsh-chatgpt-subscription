@@ -157,15 +157,48 @@ describe('buildQoderChatRequest', () => {
     )
     expect(withTemp.parameters).toEqual({ max_tokens: 1000, temperature: 0.5 })
     const plain = buildQoderChatRequest(options(), undefined as never, DEFAULT_QODER_WIRE_REQUEST_OPTIONS, CTX)
-    expect(plain.parameters).toEqual({ max_tokens: 32768 })
-    // DSH 的模型元数据仍可能给 131072：发送前必须钳到上游接受的 [1, 32768]。
+    expect(plain.parameters).toEqual({ max_tokens: 32_000 })
+    // DSH 的模型元数据仍可能给 131072：发送前钳到本次解析出的模型预算。
     const oversized = buildQoderChatRequest(
       options({ maxTokens: 131_072 }),
       undefined as never,
-      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { ...DEFAULT_QODER_WIRE_REQUEST_OPTIONS, defaultMaxTokens: 64_000 },
       CTX,
     )
-    expect(oversized.parameters).toEqual({ max_tokens: 32768 })
+    expect(oversized.parameters).toEqual({ max_tokens: 64_000 })
+    const belowCap = buildQoderChatRequest(
+      options({ maxTokens: 48_000 }),
+      undefined as never,
+      { ...DEFAULT_QODER_WIRE_REQUEST_OPTIONS, defaultMaxTokens: 64_000 },
+      CTX,
+    )
+    expect(belowCap.parameters).toEqual({ max_tokens: 48_000 })
+  })
+
+  it('续写覆盖保持首段的 request_set_id 与 business 名称', () => {
+    const continuation = options({
+      sessionId: 'session-a' as never,
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: '第一问' }] },
+        { role: 'assistant', content: [{ type: 'text', text: '未完答案' }] },
+        { role: 'user', content: [{ type: 'text', text: '内部续写指令' }] },
+      ],
+    })
+    const first = buildQoderChatRequest(
+      options({ sessionId: 'session-a' as never, messages: [continuation.messages[0]!] }),
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { ...CTX, sessionId: 'session-a', requestSetId: 'fixed-set', businessName: '第一问' },
+    )
+    const next = buildQoderChatRequest(
+      continuation,
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { ...CTX, sessionId: 'session-a', requestSetId: 'fixed-set', businessName: '第一问' },
+    )
+    expect(next.request_set_id).toBe('fixed-set')
+    expect(first.request_set_id).toBe('fixed-set')
+    expect((next.business as { id?: unknown; name?: unknown })).toMatchObject({ id: 'fixed-set', name: '第一问' })
   })
 })
 

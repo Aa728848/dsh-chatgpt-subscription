@@ -19,6 +19,7 @@ const MINIMAX_MODEL_DOC = 'https://platform.minimaxi.com/docs/guides/models'
 const MINIMAX_RESPONSES_SCHEMA = 'https://platform.minimax.io/docs/api-reference/text/api/openapi-responses.json'
 const MINIMAX_M4_REPORT = 'https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf'
 const QODER_MODEL_LIST = 'https://api3.qoder.sh/algo/api/v2/model/list?Encode=1'
+const QODER_QCS_CONFIG = 'https://openapi.qoder.sh/api/v1/qcs/config/resolve'
 const COMMAND_CODE_MODEL_REGISTRY = 'https://api.commandcode.ai/provider/v1/models'
 const OPENDESIGN_MODEL_PRICES = 'https://amr-api.open-design.ai/api/v1/public/model-prices'
 const TENCENT_MINIMAX_DOC = 'https://cloud.tencent.com/document/product/1823/132246'
@@ -235,6 +236,24 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
         ['text', 'image'],
         QODER_MODEL_LIST,
         'is_vl=true. The MiniMax model card also lists video, but this route does not expose a video bridge.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'Qwen4-Max',
+    provider: 'qoder',
+    wireId: 'Qwen4-Max',
+    identity: 'provider-alias',
+    canonicalId: 'Qwen4-Max',
+    resolvedVersion: 'Qwen4-Max',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      maxOutputTokens: conflictingFact(
+        QODER_QCS_CONFIG,
+        'The official Qoder 1.1.96 client logged model_max_output_tokens.models.qmodel_latest=64000, '
+        + 'while a live global account on 2026-12-10 received the namespace without that key and resolved to the '
+        + '32000 default. The output limit is account/config-dependent, not a fixed model fact.',
       ),
     },
   }),

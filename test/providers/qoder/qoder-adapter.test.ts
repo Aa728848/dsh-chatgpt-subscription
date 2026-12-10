@@ -18,6 +18,22 @@ import {
 import { mkdtempSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { loadQoderOutputBudget } from '../../../src/host/providers/qoder/output-budget.ts'
+import { QODER_OUTPUT_CONTINUATION_PROMPT } from '../../../src/host/providers/qoder/continuation.ts'
+
+// 适配器测试的 fetch 同时充当聊天、目录与队列传输；输出预算改用独立模块测试，
+// 这里固定成默认预算，避免 QCS 探测被这些传输夹具误记成一次聊天请求。
+vi.mock('../../../src/host/providers/qoder/output-budget.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/host/providers/qoder/output-budget.ts')>()
+  return {
+    ...actual,
+    loadQoderOutputBudget: vi.fn(async () => ({ defaultTokens: 32_000, models: new Map<string, number>() })),
+  }
+})
+
+beforeEach(() => {
+  vi.mocked(loadQoderOutputBudget).mockResolvedValue({ defaultTokens: 32_000, models: new Map() })
+})
 
 class MemoryBackend<T> {
   private data: unknown = null
@@ -137,6 +153,259 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(timings.at(-1)).toMatchObject({ provider: 'qoder', model: 'Lite', outcome: 'completed' })
     expect(timings.at(-1)?.headersMs).toBeGreaterThanOrEqual(0)
     expect(timings.at(-1)?.firstContentMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('max_tokens 触顶且没有工具调用时续写：预算取 QCS，request set 稳定，usage 只汇总一次', async () => {
+    vi.mocked(loadQoderOutputBudget).mockResolvedValue({
+      defaultTokens: 32_000,
+      models: new Map([['lite', 64_000]]),
+    })
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const firstSse = frame({ id: 'rsp-1', model: 'lite', choices: [{ delta: { content: '前半' } }] })
+      + frame({
+        id: 'rsp-1',
+        choices: [{ delta: { content: '段' }, finish_reason: 'length' }],
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 4,
+          prompt_tokens_details: { cached_tokens: 2 },
+          completion_tokens_details: { reasoning_tokens: 1 },
+        },
+      })
+      + 'data:[DONE]\n'
+    const secondSse = frame({
+      id: 'rsp-2',
+      model: 'lite',
+      choices: [{ delta: { content: '后半' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 20, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 5 } },
+    }) + 'data:[DONE]\n'
+    const chatBodies: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/business/finish')) return new Response('success')
+      if (!url.includes('agent_chat_generation')) return new Response('', { status: 404 })
+      chatBodies.push(typeof init?.body === 'string' ? init.body : '')
+      return sseResponse(chatBodies.length === 1 ? firstSse : secondSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder',
+      model: 'Lite',
+      sessionId: 'continuation-session',
+      messages: [{ id: 'user-continuation', role: 'user', content: [{ type: 'text', text: '写完整答案' }] }],
+    } as never)) chunks.push(chunk as Record<string, unknown>)
+
+    expect(chatBodies).toHaveLength(2)
+    const firstBody = decodeQoderBody(chatBodies[0]!)
+    const secondBody = decodeQoderBody(chatBodies[1]!)
+    expect(firstBody.parameters).toMatchObject({ max_tokens: 64_000 })
+    expect(secondBody.parameters).toMatchObject({ max_tokens: 64_000 })
+    expect(secondBody.request_set_id).toBe(firstBody.request_set_id)
+    expect(secondBody.business).toMatchObject({
+      id: firstBody.request_set_id,
+      name: (firstBody.business as { name: string }).name,
+      begin_at: (firstBody.business as { begin_at: number }).begin_at,
+    })
+    const secondMessages = secondBody.messages as Array<Record<string, unknown>>
+    expect(secondMessages.at(-2)).toMatchObject({ role: 'assistant', content: '前半段' })
+    expect(secondMessages.at(-1)).toMatchObject({ role: 'user', content: QODER_OUTPUT_CONTINUATION_PROMPT })
+
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('前半段后半')
+    expect(chunks.filter((chunk) => chunk.type === 'block-start').map((chunk) => chunk.index)).toEqual([0, 1])
+    expect(chunks.filter((chunk) => chunk.type === 'block-end').map((chunk) => chunk.index)).toEqual([0, 1])
+    expect(chunks.filter((chunk) => chunk.type === 'usage')).toHaveLength(1)
+    expect(chunks.find((chunk) => chunk.type === 'usage')).toMatchObject({
+      usage: { inputTokens: 23, outputTokens: 7, cacheReadTokens: 7, reasoningTokens: 1 },
+    })
+    const finishes = chunks.filter((chunk) => chunk.type === 'finish')
+    expect(finishes).toHaveLength(1)
+    expect(finishes[0]).toMatchObject({ reason: { kind: 'stop' } })
+  })
+
+  it('触顶片段带工具调用时不续写，完整工具调用交给宿主', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-tool-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const toolSse = frame({
+      id: 'rsp-tool',
+      choices: [{
+        delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
+        finish_reason: 'length',
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    }) + 'data:[DONE]\n'
+    let chatCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      chatCalls += 1
+      return sseResponse(toolSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder', model: 'Lite', sessionId: 'continuation-tool',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '调用工具' }] }],
+    } as never)) chunks.push(chunk as Record<string, unknown>)
+
+    expect(chatCalls).toBe(1)
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
+      expect.objectContaining({ reason: { kind: 'max-tokens' } }),
+    ])
+  })
+
+  it('连续触顶最多续写两次，第三次保留 max-tokens 终止', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-limit-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const maxTokensSse = frame({ id: 'rsp-max', model: 'lite', choices: [{ delta: { content: '未完' } }] })
+      + frame({
+        id: 'rsp-max',
+        choices: [{ delta: {}, finish_reason: 'length' }],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      })
+      + 'data:[DONE]\n'
+    let chatCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      chatCalls += 1
+      return sseResponse(maxTokensSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder', model: 'Lite', sessionId: 'continuation-limit',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '一直写' }] }],
+    } as never)) chunks.push(chunk as Record<string, unknown>)
+
+    expect(chatCalls).toBe(3)
+    expect(chunks.filter((chunk) => chunk.type === 'block-start').map((chunk) => chunk.index)).toEqual([0, 1, 2])
+    expect(chunks.filter((chunk) => chunk.type === 'usage')).toEqual([
+      expect.objectContaining({ usage: expect.objectContaining({ inputTokens: 30, outputTokens: 6 }) }),
+    ])
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
+      expect.objectContaining({ reason: { kind: 'max-tokens' } }),
+    ])
+  })
+
+  it('续写请求在出字前失败时直接报错，不重放上一段的终止帧', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-failure-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const maxTokensSse = frame({ id: 'rsp-max', model: 'lite', choices: [{ delta: { content: '未完' }, finish_reason: 'length' }] })
+      + 'data:[DONE]\n'
+    let chatCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      chatCalls += 1
+      if (chatCalls === 1) return sseResponse(maxTokensSse)
+      return new Response('upstream unavailable', { status: 500 })
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    await expect((async () => {
+      for await (const chunk of prepared.stream({
+        provider: 'qoder', model: 'Lite', sessionId: 'continuation-failure',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '写答案' }] }],
+      } as never)) chunks.push(chunk as Record<string, unknown>)
+    })()).rejects.toThrow(/500/)
+
+    expect(chatCalls).toBe(2)
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('未完')
+    expect(chunks.some((chunk) => chunk.type === 'finish' || chunk.type === 'usage')).toBe(false)
+  })
+
+  it('续写请求排队时留在同一模型，等待后继续而不拼接其它模型', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-model-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const settingsStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    await settingsStore.updateSettings({ enabledModelIds: ['Lite', 'Qwen3.8-Flash'] })
+    const maxTokensSse = frame({
+      id: 'rsp-max',
+      model: 'lite',
+      choices: [{ delta: { content: '前半' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    }) + 'data:[DONE]\n'
+    const stopSse = frame({
+      id: 'rsp-stop',
+      model: 'lite',
+      choices: [{ delta: { content: '后半' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 20, completion_tokens: 2 },
+    }) + 'data:[DONE]\n'
+    const requestedModelKeys: string[] = []
+    let chatCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/ask/queue/status')) return Response.json({ isQueued: false })
+      if (url.includes('/ask/finish') || url.includes('/business/finish')) return new Response('success')
+      if (!url.includes('agent_chat_generation')) return new Response('', { status: 404 })
+      chatCalls += 1
+      requestedModelKeys.push(new Headers(init?.headers).get('x-model-key') ?? '')
+      if (chatCalls === 1) return sseResponse(maxTokensSse)
+      if (chatCalls === 2) {
+        return new Response(JSON.stringify({
+          code: 10605,
+          subCode: 'RESOURCE_LIMIT',
+          queueCount: 4,
+          retryAfterSeconds: 1,
+          serviceAvailable: true,
+        }), { status: 403, headers: { 'content-type': 'application/json' } })
+      }
+      return sseResponse(stopSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      settingsStore,
+      undefined,
+      { accountPool: pool, fetchFn, queueSleep: async () => undefined },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder', model: 'Lite', sessionId: 'continuation-model',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '写答案' }] }],
+    } as never)) chunks.push(chunk as Record<string, unknown>)
+
+    expect(requestedModelKeys).toEqual(['lite', 'lite', 'lite'])
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('前半后半')
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
+      expect.objectContaining({ reason: { kind: 'stop' } }),
+    ])
   })
 
   it('工具步不闭合 business，最终回答只闭合一次且 begin_at 不变', async () => {
@@ -757,6 +1026,53 @@ function quotaPayload(withSota: boolean): Record<string, unknown> {
     }],
   }
 }
+
+describe('QoderAdapter 输出预算解析', () => {
+  beforeEach(() => {
+    clearCachedQoderModelCatalog()
+  })
+
+  afterEach(() => {
+    clearCachedQoderModelCatalog()
+  })
+
+  async function adapterWithPool(): Promise<QoderAdapter> {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-budget-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    return new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool },
+    )
+  }
+
+  it('模型解析向宿主报告 QCS 的逐模型预算', async () => {
+    vi.mocked(loadQoderOutputBudget).mockResolvedValue({
+      defaultTokens: 32_000,
+      models: new Map([['lite', 64_000]]),
+    })
+    const resolved = await (await adapterWithPool()).resolveModel('qoder', 'Lite')
+    expect(resolved.defaultMaxTokens).toBe(64_000)
+  })
+
+  it('目录明确声明的输出上限优先于 QCS 覆盖', async () => {
+    const fetchFn = (async () => Response.json({
+      chat: [{ key: 'lite', display_name: 'Lite', enable: true, max_output_tokens: 48_000 }],
+    })) as unknown as typeof fetch
+    await loadQoderModelCatalog(
+      { accessToken: 'jt-test', region: 'global', uid: 'u-1', email: null, accountName: null },
+      { fetchFn },
+    )
+    vi.mocked(loadQoderOutputBudget).mockResolvedValue({
+      defaultTokens: 32_000,
+      models: new Map([['lite', 64_000]]),
+    })
+    const resolved = await (await adapterWithPool()).resolveModel('qoder', 'Lite')
+    expect(resolved.defaultMaxTokens).toBe(48_000)
+  })
+})
 
 describe('QoderAdapter SOTA 专属积分保护', () => {
   beforeEach(() => {

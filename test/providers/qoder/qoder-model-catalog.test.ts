@@ -24,7 +24,7 @@ import {
   toQoderModelId,
   undeclaredQoderModelEntry,
 } from '../../../src/host/providers/qoder/model-catalog.ts'
-import { convergeQoderEffort, QODER_MAX_OUTPUT_TOKENS } from '../../../src/host/providers/qoder/types.ts'
+import { convergeQoderEffort, QODER_DEFAULT_MAX_OUTPUT_TOKENS } from '../../../src/host/providers/qoder/types.ts'
 
 function mockCatalogFetch(modelIds: string[]): typeof fetch {
   return (async (input: RequestInfo | URL) => {
@@ -62,8 +62,22 @@ describe('parseQoderModelListing', () => {
       supportsImages: false,
       reasoning: false,
       defaultContextWindow: 500_000,
-      defaultMaxTokens: QODER_MAX_OUTPUT_TOKENS,
+      defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
     })
+  })
+
+  it('目录明确声明输出上限时原样采用，并随快照往返', () => {
+    const entries = parseQoderModelListing({
+      chat: [{
+        key: 'qmodel_latest',
+        display_name: 'Qwen4-Max',
+        enable: true,
+        max_output_tokens: 64_000,
+      }],
+    }, 'global')
+    expect(entries[0]).toMatchObject({ catalogMaxTokens: 64_000, defaultMaxTokens: 32_000 })
+    expect(parsePersistedQoderModelEntries([persistedQoderModelRecord(entries[0]!)], 'global')[0])
+      .toMatchObject({ catalogMaxTokens: 64_000 })
   })
 
   it('display_name 去空白成为公开 id（pi-provider toQoderModelId 同一规则）', () => {

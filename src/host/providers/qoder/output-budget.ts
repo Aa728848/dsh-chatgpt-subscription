@@ -1,0 +1,212 @@
+import { createHash } from 'node:crypto'
+import { isRecord } from '../../common/json-utils.ts'
+import type { QoderRegion } from '../../../shared/qoder-contracts.ts'
+import {
+  DISCOVERY_TIMEOUT_MS,
+  QODER_DEFAULT_MAX_OUTPUT_TOKENS,
+  openapiBaseForRegion,
+} from './types.ts'
+
+export const QODER_OUTPUT_BUDGET_NAMESPACE = 'qodercli-feature-gates'
+export const QODER_OUTPUT_BUDGET_KEY = 'model_max_output_tokens'
+export const QODER_OUTPUT_BUDGET_PATH = '/api/v1/qcs/config/resolve'
+export const QODER_OUTPUT_BUDGET_BASE_URL_ENV = 'QODER_CONFIG_SERVICE_URL'
+
+/** 官方客户端每 10 分钟轮询一次；本线路沿用同一刷新节奏。 */
+export const QODER_OUTPUT_BUDGET_TTL_MS = 10 * 60 * 1000
+
+export interface QoderOutputBudget {
+  defaultTokens: number
+  /** 上游模型 key → 单次请求的 `max_tokens` 上限。 */
+  models: ReadonlyMap<string, number>
+}
+
+export interface QoderOutputBudgetCredential {
+  readonly accessToken: string
+  readonly region: QoderRegion
+  readonly uid: string | null
+  readonly organizationId?: string | null
+}
+
+export interface QoderOutputBudgetOptions {
+  fetchFn?: typeof fetch
+  signal?: AbortSignal
+  env?: NodeJS.ProcessEnv
+  now?: () => number
+}
+
+const DEFAULT_BUDGET: QoderOutputBudget = {
+  defaultTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
+  models: new Map(),
+}
+
+function positiveToken(value: unknown): number | undefined {
+  const parsed = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  let source = value
+  if (typeof source === 'string') {
+    const trimmed = source.trim()
+    if (trimmed === '') return undefined
+    try {
+      source = JSON.parse(trimmed) as unknown
+    } catch {
+      return undefined
+    }
+  }
+  return isRecord(source) ? source : undefined
+}
+
+/**
+ * 解析 QCS 的 `model_max_output_tokens` 值。
+ *
+ * 与官方客户端同一口径：值可以是对象或 JSON 字符串；非法数字逐项忽略，
+ * 缺失或整体不可识别时回到默认 32000，绝不把 0、负数或小数当成预算。
+ */
+export function parseQoderOutputBudget(value: unknown): QoderOutputBudget {
+  const source = recordOf(value)
+  if (source === undefined) return DEFAULT_BUDGET
+
+  const defaultTokens = positiveToken(source.default) ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
+  const models = new Map<string, number>()
+  const rawModels = recordOf(source.models)
+  if (rawModels !== undefined) {
+    for (const [modelKey, rawLimit] of Object.entries(rawModels)) {
+      const limit = positiveToken(rawLimit)
+      if (modelKey.trim() !== '' && limit !== undefined) models.set(modelKey, limit)
+    }
+  }
+  return { defaultTokens, models }
+}
+
+/** 从 QCS resolve 应答里取出目标特性值；配置项既可能是裸值，也可能包在 `value` 里。 */
+export function readQoderOutputBudgetValue(payload: unknown): unknown {
+  if (!isRecord(payload) || !isRecord(payload.configs)) return undefined
+  const namespace = payload.configs[QODER_OUTPUT_BUDGET_NAMESPACE]
+  if (!isRecord(namespace)) return undefined
+  const entry = namespace[QODER_OUTPUT_BUDGET_KEY]
+  return isRecord(entry) && Object.hasOwn(entry, 'value') ? entry.value : entry
+}
+
+/** 目录声明优先，其次是 QCS 的模型覆盖，最后才是默认预算。 */
+export function resolveQoderOutputTokens(
+  modelKey: string,
+  catalogMaxTokens: number | undefined,
+  budget: QoderOutputBudget = DEFAULT_BUDGET,
+): number {
+  return positiveToken(catalogMaxTokens) ?? budget.models.get(modelKey) ?? budget.defaultTokens
+}
+
+interface CachedBudget {
+  budget: QoderOutputBudget
+  fetchedAt: number
+}
+
+const budgetCache = new Map<string, CachedBudget>()
+const budgetInFlight = new Map<string, Promise<QoderOutputBudget>>()
+
+function cacheKey(credentials: QoderOutputBudgetCredential): string {
+  const tokenScope = createHash('sha256').update(credentials.accessToken).digest('hex').slice(0, 16)
+  return JSON.stringify([
+    credentials.region,
+    credentials.uid,
+    credentials.organizationId ?? null,
+    tokenScope,
+  ])
+}
+
+function timeoutSignal(): AbortSignal {
+  return AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)
+}
+
+/** 与官方客户端一致：配置服务地址可单独覆盖，缺协议时按本地 HTTP 处理。 */
+function outputBudgetBaseUrl(region: QoderRegion, env: NodeJS.ProcessEnv): string {
+  const override = (env[QODER_OUTPUT_BUDGET_BASE_URL_ENV] ?? '').trim().replace(/\/+$/u, '')
+  if (override !== '') return /^https?:\/\//iu.test(override) ? override : 'http://' + override
+  return openapiBaseForRegion(region, env)
+}
+
+async function requestQoderOutputBudget(
+  credentials: QoderOutputBudgetCredential,
+  options: QoderOutputBudgetOptions,
+): Promise<QoderOutputBudget> {
+  const fetchFn = options.fetchFn ?? fetch
+  const url = outputBudgetBaseUrl(credentials.region, options.env ?? process.env) + QODER_OUTPUT_BUDGET_PATH
+  const response = await fetchFn(url, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      authorization: 'Bearer ' + credentials.accessToken,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ namespaces: [QODER_OUTPUT_BUDGET_NAMESPACE], keys: [] }),
+    signal: timeoutSignal(),
+  })
+  if (!response.ok) throw new Error('Qoder output budget request failed with HTTP ' + response.status)
+  const payload = (await response.json().catch(() => undefined)) as unknown
+  return parseQoderOutputBudget(readQoderOutputBudgetValue(payload))
+}
+
+/** 调用方取消只让本次调用回默认预算，不能取消其它调用方共用的在飞探测。 */
+function budgetForCaller(
+  request: Promise<QoderOutputBudget>,
+  signal: AbortSignal | undefined,
+): Promise<QoderOutputBudget> {
+  if (signal === undefined) return request
+  if (signal.aborted) return Promise.resolve(DEFAULT_BUDGET)
+  return new Promise((resolve) => {
+    const onAbort = (): void => resolve(DEFAULT_BUDGET)
+    signal.addEventListener('abort', onAbort, { once: true })
+    void request.then((budget) => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(budget)
+    })
+  })
+}
+
+/**
+ * 读取当前账号的逐模型输出预算。
+ *
+ * 配置服务不可用、鉴权失败或载荷改版时静默回到默认预算：输出预算不能阻断对话。
+ * 成功结果按账号缓存 10 分钟，并发请求共用同一次在飞请求。
+ */
+export async function loadQoderOutputBudget(
+  credentials: QoderOutputBudgetCredential,
+  options: QoderOutputBudgetOptions = {},
+): Promise<QoderOutputBudget> {
+  if (credentials.accessToken.trim() === '') return DEFAULT_BUDGET
+  const now = options.now ?? Date.now
+  const currentTime = now()
+  for (const [cachedKey, cached] of budgetCache) {
+    if (currentTime - cached.fetchedAt >= QODER_OUTPUT_BUDGET_TTL_MS) budgetCache.delete(cachedKey)
+  }
+  const key = cacheKey(credentials)
+  const cached = budgetCache.get(key)
+  if (cached !== undefined) return cached.budget
+
+  const inFlight = budgetInFlight.get(key)
+  if (inFlight !== undefined) return budgetForCaller(inFlight, options.signal)
+  // 共享探测只受自身超时约束；调用方 signal 在 budgetForCaller 里单独结算。
+  const { signal, ...sharedOptions } = options
+  const request = requestQoderOutputBudget(credentials, sharedOptions)
+    .then((budget) => {
+      budgetCache.set(key, { budget, fetchedAt: now() })
+      return budget
+    })
+    .catch(() => DEFAULT_BUDGET)
+    .finally(() => {
+      if (budgetInFlight.get(key) === request) budgetInFlight.delete(key)
+    })
+  budgetInFlight.set(key, request)
+  return budgetForCaller(request, signal)
+}
+
+/** 测试用：清空逐账号输出预算缓存。 */
+export function clearQoderOutputBudgetCache(): void {
+  budgetCache.clear()
+  budgetInFlight.clear()
+}

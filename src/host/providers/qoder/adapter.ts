@@ -44,7 +44,6 @@ import {
   bundledQoderCatalog,
   catalogSize,
   convergeQoderEnabledModelIds,
-  maxOutputTokensFor,
   resolveQoderModel,
   type QoderModelEntry,
 } from './model-catalog.ts'
@@ -64,12 +63,23 @@ import {
   offloadOldestQoderRequestImages,
   processQoderStreamLine,
   qoderBusinessName,
+  type QoderStreamState,
   qoderRequestOptionsFor,
   qoderRequestSetId,
   qoderSessionId,
   resolveRequestImages,
 } from './mapper.ts'
 import { clearQoderQueuePosition, recordQoderQueuePosition, recordQoderQueueWait } from './queue-state.ts'
+import { loadQoderOutputBudget, resolveQoderOutputTokens } from './output-budget.ts'
+import {
+  addQoderUsage,
+  canContinueQoderOutput,
+  createQoderUsageTotals,
+  offsetQoderStreamChunk,
+  qoderContinuationOptions,
+  qoderFinishWithReplay,
+  qoderUsageChunk,
+} from './continuation.ts'
 import { parseQoderQueueComment, QoderQueueLease, type QoderQueueStatus } from './queue-lifecycle.ts'
 import {
   QoderCredentialStore,
@@ -545,6 +555,12 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     }
     const catalog = this.catalog(region)
     const entry = resolveQoderModel(model, catalog, region)
+    const outputBudget = credentials === null
+      ? undefined
+      : await loadQoderOutputBudget(credentials, {
+        fetchFn: this.options.fetchFn,
+        ...(signal === undefined ? {} : { signal }),
+      })
     return buildResolvedRegionalModelInfo({
       provider,
       model,
@@ -552,7 +568,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       supportsImages: entry.supportsImages,
       contextWindowOverride: settings.contextWindowOverrides[model],
       defaultContextWindow: entry.defaultContextWindow,
-      declaredMaxOutputTokens: maxOutputTokensFor(model, catalog),
+      declaredMaxOutputTokens: resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget),
       efforts: entry.reasoningEfforts,
       configuredEffort: settings.defaultReasoningEffort,
       toolUpdate: null,
@@ -614,6 +630,15 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     // 于是「缩放后其实只有 ~350 KB、装得下」的图被当成超限而丢掉。
     const images = await resolveRequestImages(normalized, this.options.attachments, signal)
     const requestOptions = offloadOldestQoderRequestImages(normalized, images)
+    // 续写属于同一个用户 turn：request_set_id、business 名称与起始时刻都取首段，
+    // 后续片段只追加消息，不重新开一个 business。
+    const turnRequestSetId = qoderRequestSetId(options.sessionId, requestOptions.messages)
+    const turnBusinessName = qoderBusinessName(requestOptions.messages)
+    let activeRequestOptions = requestOptions
+    let outputContinuations = 0
+    let blockIndexOffset = 0
+    const continuationStates: QoderStreamState[] = []
+    const usageTotals = createQoderUsageTotals()
 
     const triedAccounts = new Set<string>()
     const triedModels = new Set<string>([options.model])
@@ -633,13 +658,18 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     let queueLease: QoderQueueLease | undefined
     let queueLeaseUid: string | null | undefined
     let queueLeaseModel: string | undefined
+    let queueLeaseRequestId: string | undefined
     let terminalKind: 'tool-calls' | 'max-tokens' | 'stop' | 'error' | 'aborted' | null = null
     let streamFailed = false
 
     const ensureQueueLease = (): QoderQueueLease | undefined => {
       if (currentRequestSetId === undefined || currentRequestId === undefined) return undefined
       const uid = picked.credentials.uid
-      if (queueLease !== undefined && (queueLeaseUid !== uid || queueLeaseModel !== currentUpstreamKey)) {
+      if (queueLease !== undefined && (
+        queueLeaseUid !== uid
+        || queueLeaseModel !== currentUpstreamKey
+        || queueLeaseRequestId !== currentRequestId
+      )) {
         void queueLease.finish()
         queueLease = undefined
       }
@@ -655,6 +685,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
         })
         queueLeaseUid = uid
         queueLeaseModel = currentUpstreamKey
+        queueLeaseRequestId = currentRequestId
       }
       return queueLease
     }
@@ -710,16 +741,20 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
           && (hint.queueCount ?? 0) === 0
         if (qoderQueueMode() === 'fast') throw failure
         if (!serviceOutage) {
-          const nextModel = await this.nextQueuedFallbackModel(
-            currentModel,
-            triedModels,
-            picked.credentials.region,
-            settings,
-          )
-          if (nextModel !== undefined) {
-            triedModels.add(nextModel)
-            currentModel = nextModel
-            return true
+          // 已经续写过就不能换模型：前一段文本来自当前模型，跨模型拼接会破坏回答连续性。
+          // 账号轮换仍允许，预算与凭据都按新账号重新读取。
+          if (outputContinuations === 0) {
+            const nextModel = await this.nextQueuedFallbackModel(
+              currentModel,
+              triedModels,
+              picked.credentials.region,
+              settings,
+            )
+            if (nextModel !== undefined) {
+              triedModels.add(nextModel)
+              currentModel = nextModel
+              return true
+            }
           }
           if (picked.accountId !== null && this.accountPool !== null) {
             if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
@@ -803,23 +838,26 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       const region = picked.credentials.region
       const catalog = this.catalog(region)
       const entry = resolveQoderModel(currentModel, catalog, region)
+      // 输出预算按账号缓存；配置服务不可用时 loadQoderOutputBudget 自己回默认预算。
+      activity?.pulse()
+      const outputBudget = await loadQoderOutputBudget(picked.credentials, { fetchFn, signal })
+      activity?.pulse()
       const wireOptions = qoderRequestOptionsFor(entry, {
-        defaultMaxTokens: maxOutputTokensFor(currentModel, catalog),
+        defaultMaxTokens: resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget),
       })
       // 请求体拼一次、串行化一次；编码与签名都吃这同一份字节。
       const replay = createQoderReplayDiagnostics()
-      const requestSetId = qoderRequestSetId(options.sessionId, requestOptions.messages)
       const businessBeginAt = this.business.begin({
-        id: requestSetId,
+        id: turnRequestSetId,
         sessionId: qoderSessionId(picked.credentials.uid ?? '', entry.upstreamKey, options.sessionId),
         modelKey: entry.upstreamKey,
-        name: qoderBusinessName(requestOptions.messages),
+        name: turnBusinessName,
         product: 'cli',
         version: getQoderCosyVersion(),
         auxiliary: options.purpose !== undefined,
       }).beginAt
       const chatRequest = buildQoderChatRequest(
-        requestOptions,
+        activeRequestOptions,
         images,
         wireOptions,
         {
@@ -827,6 +865,8 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
           entry,
           cosyVersion: getQoderCosyVersion(),
           businessBeginAt,
+          requestSetId: turnRequestSetId,
+          businessName: turnBusinessName,
           sessionId: options.sessionId,
           uid: picked.credentials.uid,
           // 诊断只进本进程的计数器，不进 body：body 的字节是被签名覆盖的那一份。
@@ -908,23 +948,49 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
 
       // 上行模型 key 随状态走：终止时写进 replayState，下一轮据此判断能不能回放思考。
       const state = createQoderStreamState(entry.upstreamKey)
+      const terminalChunks: StreamChunk[] = []
       let yielded = false
 
       try {
-        yield* consumeSseStream({
+        for await (const chunk of consumeSseStream({
           body: response.body,
           state,
           activity,
           onLine: observeQueueComment,
-          onChunk: (chunk) => {
-            observeTerminal(chunk)
-            if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
-            yielded = true
-          },
           processLine: processQoderStreamLine,
           assertComplete: assertQoderStreamComplete,
           closeStream: closeQoderStream,
-        })
+        })) {
+          yielded = true
+          // 中间片段的 usage / finish 先留在本线路：续写成功时宿主只能看到一次汇总与最终终止。
+          if (chunk.type === 'usage' || chunk.type === 'finish') {
+            terminalChunks.push(chunk)
+            continue
+          }
+          if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
+          yield offsetQoderStreamChunk(chunk, blockIndexOffset)
+        }
+
+        const finish = terminalChunks.find((chunk) => chunk.type === 'finish')
+        for (const chunk of terminalChunks) {
+          if (chunk.type === 'usage') addQoderUsage(usageTotals, chunk.usage)
+        }
+        if (finish === undefined) {
+          throw new LlmError(PROVIDER_NAME + ' stream ended before its terminal event', 'PROVIDER_ERROR')
+        }
+        if (!signal.aborted && canContinueQoderOutput(state, outputContinuations)) {
+          continuationStates.push(state)
+          activeRequestOptions = qoderContinuationOptions(activeRequestOptions, state)
+          outputContinuations += 1
+          blockIndexOffset += state.blocks.length
+          continue
+        }
+
+        const usage = qoderUsageChunk(usageTotals)
+        if (usage !== undefined) yield usage
+        const finalFinish = qoderFinishWithReplay(finish, [...continuationStates, state], entry.upstreamKey)
+        observeTerminal(finalFinish)
+        yield finalFinish
         return
       } catch (error) {
         timingOutcome = signal.aborted ? 'aborted' : 'error'

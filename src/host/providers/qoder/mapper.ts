@@ -9,7 +9,7 @@ const QODER_V41_FLASH_REPLAY_NAMES: ReadonlySet<string> = new Set(['DeepSeek-Fla
 import { asString, isRecord, safeJsonParse, stripNul } from '../../common/json-utils.ts'
 import { randomUUID, createHash } from 'node:crypto'
 import type { QoderModelEntry } from './model-catalog.ts'
-import { PROVIDER_ID, PROVIDER_NAME, QODER_MAX_OUTPUT_TOKENS, convergeQoderEffort } from './types.ts'
+import { PROVIDER_ID, PROVIDER_NAME, QODER_DEFAULT_MAX_OUTPUT_TOKENS, convergeQoderEffort } from './types.ts'
 import type { QoderReasoningEffort } from '../../../shared/qoder-contracts.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -17,6 +17,7 @@ import {
   midConversationSystemToUserMessage,
   type GenerateOptions,
   type Message,
+  type OutboundContentBlock,
   type StreamChunk,
   type TokenUsage,
 } from '../../common/llm-compat.ts'
@@ -74,6 +75,10 @@ function optionalBoolean(value: unknown): boolean | undefined {
 
 function numberOr(value: unknown, fallback: number): number {
   return optionalNumber(value) ?? fallback
+}
+
+function positiveOutputLimit(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
 }
 
 /**
@@ -340,6 +345,10 @@ export interface QoderChatRequestContext {
   entry: QoderModelEntry | undefined
   cosyVersion: string
   businessBeginAt?: number
+  /** 整个用户 turn 内复用的 request_set_id；续写时不能被内部续写消息改掉。 */
+  requestSetId?: string
+  /** business.name 保持首段用户输入；续写消息不参与命名。 */
+  businessName?: string
   sessionId?: string
   /**
    * 推理回放的诊断累计（由本函数填入，调用方读回记账）。
@@ -383,12 +392,12 @@ export function buildQoderChatRequest(
 
   const entry = context.entry
   const modelKey = context.modelKey
-  // 上游参数校验的硬上限：DSH 按旧模型元数据可能传 131072，这里必须钳回 32768，
-  // 否则请求在到达模型前就被 400 拒绝；比上限小得多的请求保持原值。
-  const outputLimit = Math.min(
-    request.defaultMaxTokens ?? entry?.defaultMaxTokens ?? QODER_MAX_OUTPUT_TOKENS,
-    QODER_MAX_OUTPUT_TOKENS,
-  )
+  // 预算由适配器按「目录声明 → QCS 模型覆盖 → QCS 默认值」解析后传进来。
+  // DSH 仍可能按旧模型元数据传更大的值，因此只钳到当前模型预算，不再全局写死 32K。
+  const outputLimit = positiveOutputLimit(request.defaultMaxTokens)
+    ?? positiveOutputLimit(entry?.catalogMaxTokens)
+    ?? positiveOutputLimit(entry?.defaultMaxTokens)
+    ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
   const maxTokens = Math.max(1, Math.min(options.maxTokens ?? outputLimit, outputLimit))
   const tools = options.tools && options.tools.length > 0
     ? mapOpenAiCompatTools(options.tools, stripMetaSchema)
@@ -397,7 +406,7 @@ export function buildQoderChatRequest(
   for (let index = 0; index < messages.length; index++) {
     messages[index] = guardQoderWireMessage(messages[index]!)
   }
-  const requestSetId = qoderRequestSetId(context.sessionId, options.messages)
+  const requestSetId = context.requestSetId ?? qoderRequestSetId(context.sessionId, options.messages)
   const requestId = randomUUID()
 
   const thinking = resolveQoderThinking(options.reasoningEffort, request)
@@ -409,7 +418,7 @@ export function buildQoderChatRequest(
     if (thinking.reasoning_effort !== undefined) parameters.reasoning_effort = thinking.reasoning_effort
   }
 
-  const lastUserText = qoderBusinessName(options.messages)
+  const lastUserText = context.businessName ?? qoderBusinessName(options.messages)
 
   // 字段顺序按 fixture 的 lexical 序（它是签名覆盖的字节的一部分；顺序本身
   // 不影响服务端，但固定顺序让 fixture 对照与排障可读）。
@@ -622,13 +631,20 @@ export function closeQoderStream(state: QoderStreamState): StreamChunk[] {
 }
 
 /** 按块索引生成来源标记；无推理块时省略（避免空数组被误判为「每块均未标记」）。 */
-function qoderReplayState(state: QoderStreamState): { response: unknown; blocks: unknown[] } | undefined {
-  if (state.replayModel === null) return undefined
-  if (!state.blocks.some((block) => block.type === 'reasoning')) return undefined
+export function qoderReplayStateFor(
+  blocks: readonly OutboundContentBlock[],
+  modelKey: string | null,
+): { response: unknown; blocks: unknown[] } | undefined {
+  if (modelKey === null) return undefined
+  if (!blocks.some((block) => block.type === 'reasoning')) return undefined
   return {
-    response: { provider: PROVIDER_ID, model: state.replayModel, form: 'plaintext' },
-    blocks: state.blocks.map((block) => (block.type === 'reasoning' ? {} : null)),
+    response: { provider: PROVIDER_ID, model: modelKey, form: 'plaintext' },
+    blocks: blocks.map((block) => (block.type === 'reasoning' ? {} : null)),
   }
+}
+
+function qoderReplayState(state: QoderStreamState): { response: unknown; blocks: unknown[] } | undefined {
+  return qoderReplayStateFor(state.blocks, state.replayModel)
 }
 
 /** 没有终止事件的流是被截断的回复，不是一份完整答案。 */
