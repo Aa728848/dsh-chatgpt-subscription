@@ -103,13 +103,32 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'claude-fable-5-2', endpoint: 'anthropic', contextWindow: 1000000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'claude-haiku-4-5-20251001', endpoint: 'anthropic', contextWindow: 200000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'gemini-4-carbon', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-4-neon', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-4-hydrogen-按次', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'gemini-3.8-flash', contextWindow: 1000000, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'glm-5.3', contextWindow: 1048576, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'glm-5.4', contextWindow: 1048576, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'grok-4.5', contextWindow: 500000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'grok-4.6', contextWindow: 500000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'grok-4.7', contextWindow: 500000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'grok-4.7-build-fast', contextWindow: 500000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'hy4-preview', contextWindow: 1048576, maxOutputTokens: 16384, supportsImages: false, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'kimi-k3', contextWindow: 1048576, maxOutputTokens: 32768, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'kimi-k2.7-code', contextWindow: 262144, maxOutputTokens: 262144, supportsImages: true, reasoningEfforts: ['none', 'low', 'medium', 'high'] },
+    { id: 'minimax-m3', contextWindow: 1000000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'minimax-m4', contextWindow: 1000000, maxOutputTokens: 262144, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'qwen3.7-max', contextWindow: 1000000, maxOutputTokens: 65536, supportsImages: false, reasoningEfforts: ['low', 'high', 'xhigh'] },
+    { id: 'qwen3.8-max', contextWindow: 1000000, maxOutputTokens: 131072, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
     { id: 'moonshotai/kimi-k3.1-pro', contextWindow: 1048576, maxOutputTokens: 32768, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
     { id: 'MiniMax-M3.1-Flash', contextWindow: 1000000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'qwen4-max', contextWindow: 1000000, maxOutputTokens: 262144, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
     { id: 'qwen-3.8-flash', contextWindow: 1000000, maxOutputTokens: 131072, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
     { id: 'free/deepseek-v4.1-flash-1017', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'DeepSeek-V4-Pro', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4-flash-0731', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4-pro-0813', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4.1-flash-pj', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4.1-flash-abliterated', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'glm-5.3-flash', contextWindow: 1048576, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
     { id: 'step-5', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'step-5-preview', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
@@ -117,6 +136,15 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'swe-2-flash', contextWindow: 128000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: ['medium', 'high', 'max'] },
   ])('publishes the vendor capabilities of $id', ({ id, endpoint, ...expected }) => {
     expect(liveEntry(id, endpoint)).toMatchObject(expected)
+  })
+  it.each([
+    { id: 'gemini-4-neon (0.55x)', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'glm-5.4 (0.25x)', contextWindow: 1_048_576, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'grok-4.7 (0.15x)', contextWindow: 500_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'minimax-m4 (0.18x)', contextWindow: 1_000_000, maxOutputTokens: 262_144, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'qwen3.8-max (0.12x)', contextWindow: 1_000_000, maxOutputTokens: 131_072, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
+  ])('resolves the current gateway price decoration on $id', ({ id, ...expected }) => {
+    expect(liveEntry(id)).toMatchObject({ id, ...expected })
   })
   it.each([
     { id: 'claude-opus-5-5[1m] (0.1x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -137,6 +165,13 @@ describe('RelayOne live catalog and protocol policy', () => {
   ])('does not inherit capabilities through an unrecognized suffix: $id', ({ id, ...expected }) => {
     expect(liveEntry(id, id.startsWith('claude-') ? 'anthropic' : 'openai')).toMatchObject({
       id, supportsImages: true, ...expected,
+    })
+  })
+
+  it('keeps a same-family model that is not in the live list on the conservative generic row', () => {
+    expect(liveEntry('glm-5.5')).toMatchObject({
+      contextWindow: 200_000, maxOutputTokens: 16_384, supportsImages: false,
+      reasoningEfforts: ['low', 'medium', 'high'],
     })
   })
 

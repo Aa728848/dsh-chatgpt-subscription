@@ -60,7 +60,7 @@
 | `step-code` | Step Code（Step Plan 订阅） | OpenAI Chat Completions | 云端轮询浏览器授权 / Platform API Key / 只读导入 `stepcode` | 纯实时运行时发现 | `/step-code/api` |
 | `cline-pass` | Cline Pass | OpenAI Chat Completions | WorkOS 设备码 OAuth（自动续期）/ API Key 兼容回退 | 随包兜底 + `recommended-models` / models.dev / 网关目录 | `/cline-pass/api` |
 | `qoder` | Qoder（订阅） | Qoder 自有（COSY 签名 + 信封 SSE） | 浏览器设备流（全球区）/ 粘贴 PAT / 只读导入 `qodercli` | 实时 COSY 签名发现 + 随包能力兜底表 | `/qoder/api` |
-| `opendesign` | OpenDesign | OpenAI Chat Completions | AMR 浏览器设备授权（签发控制 Key + 运行时 Key）/ 粘贴 API Key | 随包 41 模型表 + AMR 控制面与实时 `/v1/models` | `/opendesign/api` |
+| `opendesign` | OpenDesign | OpenAI Chat Completions | AMR 浏览器设备授权（签发控制 Key + 运行时 Key）/ 粘贴 API Key | 随包 52 模型表 + AMR 控制面与实时 `/v1/models` | `/opendesign/api` |
 | `workbuddy-subscription` | WorkBuddy（CodeBuddy 订阅） | OpenAI `/v2/chat/completions`；国区 Claude 走 `/v1/messages` | 浏览器轮询授权 / 只读采纳 CodeBuddy 桌面端登录态 | 实时 `/v3/config` + 本地快照与随包兜底 | `/workbuddy/api` |
 | `ollama` | Ollama | Ollama Native `/api/chat` + OpenAI `/v1/chat/completions` | 粘贴 Ollama Cloud API Key | 实时 `/api/tags` + `/api/show` 按模型元数据探测 | `/ollama/api` |
 | `antigravity-acp` | Antigravity（ACP） | ACP v1 / stdio JSON-RPC（官方 `agy acp` 服务端） | 复用官方 CLI 自己的登录态（`agy acp --login`）；插件不读取、不保存凭据 | 实时 ACP `session/new` 目录 + 本地快照 | `/antigravity-acp/api` |
@@ -347,7 +347,7 @@
   - **推荐浏览器设备授权**：签发 `vela_ctrl_…` 控制 Key（读取钱包余额与 Go / Plus / Pro / Max 账单周期摘要）与 `sk-amr-…` 运行时 Key（走 `https://amr-link.open-design.ai/v1` 对话）；
   - **回退粘贴 API Key**（或环境变量 `OPENDESIGN_API_KEY`）：仅用于对话，不含控制 Key 故不展示账单摘要。
 - **模型目录与预算**：
-  - 随包内置 42 款模型及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；
+  - 随包内置 52 款模型（2026-12-10 公开价格表）及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；
   - 按官方规则自动区分 `max_tokens` 与 `max_completion_tokens`，并对特定字段拒收 400 做单次精确降级重试。
 - **思考回放**：只回放同一 OpenDesign 线路、同一模型产生的 reasoning；流结束会写入来源标记，切换模型后不会把上一模型的思考回传给新模型。
 
@@ -444,7 +444,7 @@
 ## 17. MOSBRIDGE：`relayone`
 
 - **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只标记该 Key 失效、429 只记 60 秒冷却，两者都不会偷偷换号——请求照常失败并提示切换，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
-- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。
+- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限、图片输入和思考档位；目录外的未知 id 保持保守默认值。
 - **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。仅明确协议不支持且在流输出前回退。
 - **原生 remote-v2 上下文压缩**：GPT/Codex/o 系列模型的原生 Responses 主回合在窗口 90% 处先发送带 `x-codex-beta-features: remote_compaction_v2` 的 `compaction_trigger`，加密 checkpoint 按 Key 指纹与模型隔离回放。上游忽略/拒绝 trigger 或 checkpoint 时恢复完整历史并交还 DSH 压力/溢出压缩；设 `DSH_RELAYONE_REMOTE_COMPACTION=0` 可关闭。
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。

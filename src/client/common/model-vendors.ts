@@ -95,6 +95,7 @@ const FAMILY_RULES: ReadonlyArray<{ re: RegExp; vendor: VendorSpec }> = [
   { re: /^(llama|codellama)/, vendor: META },
   { re: /^(mistral|mixtral|codestral|devstral|magistral|ministral|pixtral)/, vendor: MISTRAL },
   { re: /^(hunyuan|hy[0-9])/, vendor: TENCENT },
+  { re: /^muse-/, vendor: META },
   { re: /^mimo/, vendor: XIAOMI },
   { re: /^(nemotron|nvidia)/, vendor: NVIDIA },
   { re: /^longcat/, vendor: MEITUAN },

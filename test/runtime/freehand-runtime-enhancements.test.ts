@@ -474,7 +474,9 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
   it('精确模型能力三档严格按 2026-12 权威实测梯队查表，绝不按宽泛前缀或未知后缀盲猜', () => {
     // Frontier (passes all 4 cross-source gates): Claude 5.x + Opus 4.8, GPT Astra/Sol + 5.5, Gemini 4
     expect(resolveModelCapabilityTier('claude-fable-5-2', 'claude')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-fable-5.2', 'opendesign')).toBe('frontier')
     expect(resolveModelCapabilityTier('claude-opus-5-5', 'claude')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-opus-5.5', 'opendesign')).toBe('frontier')
     expect(resolveModelCapabilityTier('claude-opus-4-8', 'claude')).toBe('frontier')
     expect(resolveModelCapabilityTier('anthropic/claude-sonnet-5-5[1m]', 'claude-api')).toBe('frontier')
     expect(resolveModelCapabilityTier('gpt-6.2-astra', 'codex-chatgpt')).toBe('frontier')
@@ -485,6 +487,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveModelCapabilityTier('gpt-5.5', 'codex-chatgpt')).toBe('frontier')
     expect(resolveModelCapabilityTier('gemini-4-neon', 'antigravity-acp')).toBe('frontier')
     expect(resolveModelCapabilityTier('gemini-4-carbon', 'antigravity-acp')).toBe('frontier')
+    expect(resolveModelCapabilityTier('gemini-4-hydrogen', 'opendesign')).toBe('standard')
 
     // Standard (AA Index v5 35-51): Terra, prior-gen 4.x/5.x, Grok 4.7, MiniMax M4, Qwen4-Max, GLM-5.4, Kimi K3.1, DeepSeek V4.1 Flash
     expect(resolveModelCapabilityTier('gpt-6.1-terra', 'codex-chatgpt')).toBe('standard')
@@ -502,10 +505,13 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveModelCapabilityTier('gpt-6-luna', 'codex-chatgpt')).toBe('lightweight')
     expect(resolveModelCapabilityTier('gpt-5.6-luna', 'codex-chatgpt')).toBe('lightweight')
     expect(resolveModelCapabilityTier('claude-haiku-5-5', 'claude')).toBe('lightweight')
+    expect(resolveModelCapabilityTier('claude-haiku-5.5', 'opendesign')).toBe('lightweight')
     expect(resolveModelCapabilityTier('claude-haiku-4-5', 'claude')).toBe('lightweight')
     expect(resolveModelCapabilityTier('gpt-5.4-mini', 'openai')).toBe('lightweight')
     expect(resolveModelCapabilityTier('qwen4-35b-a3b', 'ollama')).toBe('lightweight')
     expect(resolveModelCapabilityTier('glm-5.3-flash', 'glm-coding-plan')).toBe('lightweight')
+    expect(resolveModelCapabilityTier('muse-ember-1.0', 'opendesign')).toBe('lightweight')
+    expect(resolveModelCapabilityTier('muse-ember-1.1', 'opendesign')).toBe('lightweight')
 
     // 禁止靠前缀或剥离未知后缀做推断
     expect(resolveModelCapabilityTier('claude-opus-99-unknown', 'claude')).toBeUndefined()

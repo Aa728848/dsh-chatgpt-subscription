@@ -113,12 +113,15 @@ export interface OpenDesignModelMeta {
 
 /**
  * The subscription's models at release time, keyed by wire id. Id spellings and prices are
- * transcribed from MODEL_PRICES_URL (fetched 2026-11-07, 41 entries, all chat models — the
- * plan's image models are priced per call and are not in it).
+ * transcribed from MODEL_PRICES_URL (fetched 2026-12-10, 52 entries, all chat models — the
+ * plan's image models are priced per call and are not in it). A variant whose own source
+ * publishes no separate window, cap, modality or ladder inherits its sibling row; the live
+ * AMR catalog and per-model overrides still take precedence.
  */
 export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Object.freeze({
   'claude-fable-5': { name: 'Claude Fable 5', pricing: { input: 10, output: 50 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-fable-5.1': { name: 'Claude Fable 5.1', pricing: { input: 10, output: 50 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  'claude-fable-5.2': { name: 'Claude Fable 5.2', pricing: { input: 8, output: 40 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-haiku-5.5': { name: 'Claude Haiku 5.5', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_000_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-opus-4.8': { name: 'Claude Opus 4.8', pricing: { input: 5, output: 25 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-opus-5': { name: 'Claude Opus 5', pricing: { input: 5, output: 25 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -131,28 +134,36 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   'deepseek-v4-flash': { name: 'DeepSeek V4 Flash', pricing: { input: 0.44, output: 1.32 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text'], efforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'high' },
   'deepseek-v4-flash-vision-exp': { name: 'DeepSeek V4 Flash Vision Exp', pricing: { input: 0.44, output: 1.32 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['none', 'high', 'max'], defaultEffort: 'high' },
   'deepseek-v4-pro': { name: 'DeepSeek V4 Pro', pricing: { input: 1.32, output: 3.96 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
-  'gemini-3.7-flash': { name: 'Gemini 3.7 Flash', pricing: { input: 0.75, output: 3.75 }, contextWindow: 1_048_576, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
-  'gemini-3.8-flash': { name: 'Gemini 3.8 Flash', pricing: { input: 0.75, output: 3.75 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
-  'gemini-4-argon': { name: 'Gemini 4 Argon', pricing: { input: 2, output: 10 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+  'gemini-3.7-flash': { name: 'Gemini 3.7 Flash', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_048_576, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+  'gemini-3.8-flash': { name: 'Gemini 3.8 Flash', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+  'gemini-4-argon': { name: 'Gemini 4 Argon', pricing: { input: 4, output: 20 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+  'gemini-4-carbon': { name: 'Gemini 4 Carbon', pricing: { input: 4, output: 20 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+  'gemini-4-hydrogen': { name: 'Gemini 4 Hydrogen', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+  'gemini-4-neon': { name: 'Gemini 4 Neon', pricing: { input: 3, output: 15 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
   'glm-5.2': { name: 'GLM-5.2', pricing: { input: 1.4, output: 4.4 }, contextWindow: 1_000_000, maxTokens: 131_072, input: ['text'], efforts: ['none', 'high', 'max'] },
   'glm-5.3-flash': { name: 'GLM-5.3 Flash', pricing: { input: 0.075, output: 0.25 }, contextWindow: 1_048_576, maxTokens: 131_072, input: ['text', 'image'], efforts: ['low', 'high', 'max'] },
-  'glm-5.3-flashx': { name: 'GLM-5.3 Flash-X', pricing: { input: 0.37, output: 1.25 }, contextWindow: 1_000_000, maxTokens: 131_072, input: ['text', 'image'], efforts: ['low', 'high', 'max'] },
+  'glm-5.4': { name: 'GLM-5.4', pricing: { input: 1.4, output: 4.4 }, contextWindow: 1_048_576, maxTokens: 128_000, input: ['text'], efforts: ['low', 'high', 'max'] },
   'gpt-5.6-luna': { name: 'GPT-5.6 Luna', pricing: { input: 0.2, output: 1.2 }, contextWindow: 1_050_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  'gpt-5.6-sol': { name: 'GPT-5.6 Sol', pricing: { input: 4, output: 20 }, contextWindow: 1_050_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  'gpt-5.6-sol': { name: 'GPT-5.6 Sol', pricing: { input: 5, output: 30 }, contextWindow: 1_050_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'gpt-5.6-terra': { name: 'GPT-5.6 Terra', pricing: { input: 2, output: 12 }, contextWindow: 1_050_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'gpt-6.1-sol': { name: 'GPT-6.1 Sol', pricing: { input: 2, output: 10 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   // Price from the public list; window, cap, modalities and ladder inherited
   // from `gpt-6.1-sol`, the sibling this one is the cheaper member of.
   'gpt-6.1-terra': { name: 'GPT-6.1 Terra', pricing: { input: 1, output: 5 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  // The API-tier window is 1.05M; RelayOne keeps a smaller local GPT budget.
+  'gpt-6.2-astra': { name: 'GPT-6.2 Astra', pricing: { input: 8, output: 40 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  'gpt-6.2-sol': { name: 'GPT-6.2 Sol', pricing: { input: 2, output: 10 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'gpt-6-astra': { name: 'GPT-6 Astra', pricing: { input: 10, output: 50 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'gpt-6-luna': { name: 'GPT-6 Luna', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'gpt-6-sol': { name: 'GPT-6 Sol', pricing: { input: 2, output: 10 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'grok-4.5': { name: 'Grok 4.5', pricing: { input: 2, output: 6 }, contextWindow: 500_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
   'grok-4.6': { name: 'Grok 4.6', pricing: { input: 2, output: 6 }, contextWindow: 500_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh'] },
   'grok-4.7': { name: 'Grok 4.7', pricing: { input: 2, output: 6 }, contextWindow: 500_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh'] },
-  // Price from the public list; the row is `hy4-preview`'s, this being the same
-  // family's listing at half the price.
-  'hy4': { name: 'Hunyuan H4', pricing: { input: 0.417, output: 1.2505 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
+  // `hy4` and `hy4-preview` now share the same public price and capability row.
+  'hy4': { name: 'Hunyuan H4', pricing: { input: 0.834, output: 2.501 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
+  // The model card publishes a 1M window and text/image input, but this gateway has no
+  // documented image bridge for the family; the table stays text-only like `hy4`.
+  'hy4-flash': { name: 'Hunyuan H4 Flash', pricing: { input: 0.07, output: 0.281 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
   'hy4-preview': { name: 'Hunyuan H4 Preview', pricing: { input: 0.834, output: 2.501 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
   'kimi-k2.7-code': { name: 'Kimi K2.7 Code', pricing: { input: 0.95, output: 4 }, contextWindow: 262_144, maxTokens: 262_144, input: ['text', 'image'], efforts: ['none', 'low', 'medium', 'high'] },
   'kimi-k3': { name: 'Kimi K3', pricing: { input: 3, output: 15 }, contextWindow: 1_048_576, maxTokens: 131_072, input: ['text', 'image'], efforts: ['low', 'high', 'max'] },
@@ -168,6 +179,8 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   // model card's figures. The gateway publishes no image bridge for this row, so
   // the static entry stays text-only instead of importing the model's vision.
   'minimax-m4': { name: 'MiniMax M4', pricing: { input: 0.8, output: 3.1 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  'muse-ember-1.0': { name: 'Muse Ember 1.0', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
+  'muse-ember-1.1': { name: 'Muse Ember 1.1', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
   'muse-spark-1.3': { name: 'Muse Spark 1.3', pricing: { input: 1.25, output: 4.25 }, contextWindow: 1_048_576, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   // No sibling table documents this model: its window, output cap and ladder
   // stay unset and the line's defaults apply (the editor can override).
@@ -175,6 +188,7 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   // 同 mimo 两行的依据：cline-pass 的同族行写作 `reasoning: true`，空档位不是
   // 非推理的声明，所以这里同样不写 `reasoning` 字段（默认三档）。
   'qwen3.7-max': { name: 'Qwen3.7 Max', pricing: { input: 2.5, output: 7.5 }, contextWindow: 1_000_000, maxTokens: 65_536, input: ['text'] },
+  'qwen4-max': { name: 'Qwen4 Max', pricing: { input: 1.5, output: 4.5 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text', 'image'], efforts: ['low', 'high', 'xhigh'] },
 })
 
 /** Subscription models current at release time; the live catalog extends this. */

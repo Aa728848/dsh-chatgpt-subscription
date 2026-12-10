@@ -33,11 +33,16 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'claude-fable-5-2': 'frontier',
   'claude-fable-5-1': 'frontier',
   'claude-fable-5': 'frontier',
+  // OpenDesign spells the same Anthropic ids with dotted point versions.
+  'claude-fable-5.2': 'frontier',
   'claude-opus-5-5': 'frontier',
   'claude-opus-5': 'frontier',
   'claude-opus-4-8': 'frontier',
   'claude-sonnet-5-5': 'frontier',
   'claude-sonnet-5': 'frontier',
+  'claude-opus-5.5': 'frontier',
+  'claude-opus-4.8': 'frontier',
+  'claude-sonnet-5.5': 'frontier',
   // OpenAI Astra, Sol (flagship astronomical tier) & GPT-5.5 (MRCR v2 ~87.5%, Terminal-Bench leader)
   'gpt-6.2-astra': 'frontier',
   'gpt-6-astra': 'frontier',
@@ -50,6 +55,7 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'gemini-4-neon': 'frontier',
   'gemini-4-carbon': 'frontier',
   'gemini-4-argon': 'frontier',
+  'gemini-4-hydrogen': 'standard',
 
   // Standard tier: balanced workhorses, earlier-gen flagships, and top open-weight models
   // (including strong open-weights like Kimi K3.1 Pro, DeepSeek V4.1 Flash, MiniMax M4, GLM-5.4
@@ -210,6 +216,7 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'o4-mini': 'lightweight',
   // Anthropic Haiku
   'claude-haiku-5-5': 'lightweight',
+  'claude-haiku-5.5': 'lightweight',
   'claude-haiku-4-5': 'lightweight',
   'claude-haiku-4-5-20251001': 'lightweight',
   // Google Flash & Gemma
@@ -265,6 +272,8 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'ling-3.2-air': 'lightweight',
   'ling-3.2-air:free': 'lightweight',
   'hy4-flash': 'lightweight',
+  'muse-ember-1.0': 'lightweight',
+  'muse-ember-1.1': 'lightweight',
   'openpangu-2.0-flash': 'lightweight',
   'inkling-small': 'lightweight',
   'gpt-oss-20b': 'lightweight',

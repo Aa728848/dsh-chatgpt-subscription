@@ -102,6 +102,8 @@ const LOW_HIGH_MAX_REASONING: readonly RelayOneReasoningEffort[] = ['low', 'high
 const DEEPSEEK_REASONING: readonly RelayOneReasoningEffort[] = ['none', ...LOW_HIGH_MAX_REASONING]
 const QWEN_REASONING: readonly RelayOneReasoningEffort[] = ['low', 'high', 'xhigh']
 const SWE_REASONING: readonly RelayOneReasoningEffort[] = ['medium', 'high', 'max']
+const KIMI_K27_REASONING: readonly RelayOneReasoningEffort[] = ['none', 'low', 'medium', 'high']
+const GROK_47_REASONING: readonly RelayOneReasoningEffort[] = ['low', 'medium', 'high', 'xhigh']
 
 interface AdaptiveThinkingPolicy {
   efforts: readonly RelayOneReasoningEffort[]
@@ -168,9 +170,9 @@ export function relayOneClaudeAdaptiveThinking(id: string, forceAdaptive = false
 
 /** RelayOne passes requests through to the vendor, so model facts follow the vendor's public
  * contract rather than a subscription line's lower plan cap. Sources include the Claude/Gemini
- * model tables, Alibaba's Qwen4-Max guide, Step's Step-5 reasoning guide, and the sibling
- * official-client registries in kimi-code, minimax-code, glm-coding-plan and
- * qianwen-token-plan. */
+ * model tables, Alibaba's Qwen4-Max and Qwen3.8 guides, xAI's Grok guides, MiniMax's M4 page,
+ * Step's Step-5 reasoning guide, and the sibling official-client registries in kimi-code,
+ * minimax-code, glm-coding-plan and qianwen-token-plan. */
 function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pick<RelayOneModelEntry, 'contextWindow' | 'maxOutputTokens' | 'supportsImages' | 'reasoningEfforts'> {
   if (/^(gpt-|o[134](?:-|$)|codex)/.test(model)) {
     return { contextWindow: 272_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: RELAYONE_REASONING_EFFORTS }
@@ -189,11 +191,30 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
   if (/^gemini-4-(?:argon|carbon|hydrogen)$/.test(model)) {
     return { contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }
   }
+  if (model === 'gemini-4-neon') {
+    return { contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }
+  }
+  // The `-按次` wire ids are the same Gemini 4 models sold per call; only the price suffix differs.
+  if (/^gemini-4-(?:argon|carbon|hydrogen|neon)-按次$/.test(model)) {
+    return { contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }
+  }
   if (model === 'gemini-3.8-flash') {
     return { contextWindow: 1_000_000, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }
   }
+  if (model === 'minimax-m4') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 262_144, supportsImages: true, reasoningEfforts: ADAPTIVE_REASONING }
+  }
+  if (model === 'minimax-m3') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ADAPTIVE_REASONING }
+  }
   if (model === 'minimax-m3.1-flash') {
     return { contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ADAPTIVE_REASONING }
+  }
+  if (model === 'kimi-k3') {
+    return { contextWindow: 1_048_576, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
+  }
+  if (model === 'kimi-k2.7-code') {
+    return { contextWindow: 262_144, maxOutputTokens: 262_144, supportsImages: true, reasoningEfforts: KIMI_K27_REASONING }
   }
   if (model === 'kimi-k3.1-pro') {
     return { contextWindow: 1_048_576, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
@@ -203,6 +224,12 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
   }
   if (model === 'qwen-3.8-flash' || model === 'qwen3.8-flash') {
     return { contextWindow: 1_000_000, maxOutputTokens: 131_072, supportsImages: true, reasoningEfforts: QWEN_REASONING }
+  }
+  if (model === 'qwen3.8-max') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 131_072, supportsImages: true, reasoningEfforts: QWEN_REASONING }
+  }
+  if (model === 'qwen3.7-max') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 65_536, supportsImages: false, reasoningEfforts: QWEN_REASONING }
   }
   if (model === 'deepseek-v4.1-flash' || model === 'deepseek-v4.1-flash-1017') {
     return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: DEEPSEEK_REASONING }
@@ -215,8 +242,32 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
   if (model === 'deepseek-flash' || model === 'deepseek-v4-flash' || model === 'deepseek-v4-flash-vision-exp') {
     return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: DEEPSEEK_REASONING }
   }
+  if (model === 'deepseek-v4-flash-0731') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: DEEPSEEK_REASONING }
+  }
+  if (model === 'deepseek-v4-pro-0813') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: false, reasoningEfforts: DEEPSEEK_REASONING }
+  }
+  if (model === 'deepseek-v4.1-flash-pj' || model === 'deepseek-v4.1-flash-abliterated') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: DEEPSEEK_REASONING }
+  }
+  if (model === 'glm-5.2') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 131_072, supportsImages: true, reasoningEfforts: ['none', 'high', 'max'] }
+  }
+  if (model === 'glm-5.3' || model === 'glm-5.4') {
+    return { contextWindow: 1_048_576, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
+  }
   if (model === 'glm-5.3-flash') {
     return { contextWindow: 1_048_576, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
+  }
+  if (model === 'grok-4.7' || model === 'grok-4.7-build-fast') {
+    return { contextWindow: 500_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: GROK_47_REASONING }
+  }
+  if (model === 'grok-4.5' || model === 'grok-4.6') {
+    return { contextWindow: 500_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }
+  }
+  if (model === 'hy4' || model === 'hy4-preview') {
+    return { contextWindow: 1_048_576, maxOutputTokens: 16_384, supportsImages: false, reasoningEfforts: DEFAULT_REASONING }
   }
   if (model === 'step-5') {
     return { contextWindow: 1_000_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts: ADAPTIVE_REASONING }

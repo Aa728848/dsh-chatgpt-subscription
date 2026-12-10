@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isModelServed, resolveModelInfo, resolveOutputBudget } from '../../../src/host/providers/opendesign/catalog.ts'
 import { openDesignKnownModelIds, openDesignVisibleModelIds } from '../../../src/host/providers/opendesign/line.ts'
 import { defaultOpenDesignModelSettings } from '../../../src/host/providers/opendesign/token-store.ts'
-import { DEFAULT_MODELS } from '../../../src/host/providers/opendesign/types.ts'
+import { DEFAULT_MODELS, MODEL_CATALOG } from '../../../src/host/providers/opendesign/types.ts'
 
 describe('resolveModelInfo', () => {
   it('carries the shipped vendor facts: window, output cap, modalities, ladder, price', () => {
@@ -90,15 +90,15 @@ describe('resolveModelInfo', () => {
     }
   })
 
-  it('advertises the four models the price list gained after the 2026-10-21 transcription', () => {
+  it('keeps the rows added after the earlier price-list transcription', () => {
     // Prices are the public list's own figures (MODEL_PRICES_URL, fetched
-    // 2026-11-07: 41 chat models). Window, output cap, modalities and ladder are
+    // 2026-12-10: 52 chat models). Window, output cap, modalities and ladder are
     // inherited from each variant's sibling row, because no source publishes
     // them per variant — the same rule `deepseek-v4-flash-vision-exp` follows.
     const expected = [
       { id: 'deepseek-v4.1-flash-eco', name: 'DeepSeek V4.1 Flash Eco', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000 },
       { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', pricing: { input: 1, output: 5 }, contextWindow: 1_050_000 },
-      { id: 'hy4', name: 'Hunyuan H4', pricing: { input: 0.417, output: 1.2505 }, contextWindow: 1_048_576 },
+      { id: 'hy4', name: 'Hunyuan H4', pricing: { input: 0.834, output: 2.501 }, contextWindow: 1_048_576 },
       { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', pricing: { input: 2, output: 10 }, contextWindow: 1_048_576 },
     ]
     for (const want of expected) {
@@ -107,6 +107,49 @@ describe('resolveModelInfo', () => {
       expect(info.displayName, want.id).toBe(want.name)
       expect(info.pricing, want.id).toEqual(want.pricing)
       expect(info.contextWindow, want.id).toBe(want.contextWindow)
+    }
+  })
+
+  it('matches the current public price list and fills new rows from their siblings', () => {
+    const additions: ReadonlyArray<{
+      id: string
+      pricing: { input: number; output: number }
+      contextWindow: number
+      maxTokens?: number
+      input: readonly string[]
+      efforts?: readonly string[]
+    }> = [
+      { id: 'claude-fable-5.2', pricing: { input: 8, output: 40 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gemini-4-carbon', pricing: { input: 4, output: 20 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+      { id: 'gemini-4-hydrogen', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+      { id: 'gemini-4-neon', pricing: { input: 3, output: 15 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
+      { id: 'glm-5.4', pricing: { input: 1.4, output: 4.4 }, contextWindow: 1_048_576, maxTokens: 128_000, input: ['text'], efforts: ['low', 'high', 'max'] },
+      { id: 'gpt-6.2-astra', pricing: { input: 8, output: 40 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-6.2-sol', pricing: { input: 2, output: 10 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'hy4-flash', pricing: { input: 0.07, output: 0.281 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
+      { id: 'muse-ember-1.0', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
+      { id: 'muse-ember-1.1', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
+      { id: 'qwen4-max', pricing: { input: 1.5, output: 4.5 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text', 'image'], efforts: ['low', 'high', 'xhigh'] },
+    ]
+    expect(DEFAULT_MODELS).toHaveLength(52)
+    for (const want of additions) {
+      expect(DEFAULT_MODELS, want.id).toContain(want.id)
+      const info = resolveModelInfo(want.id, { synced: [] })
+      expect(info.pricing, want.id).toEqual(want.pricing)
+      expect(info.contextWindow, want.id).toBe(want.contextWindow)
+      expect(info.input, want.id).toEqual(want.input)
+      expect(info.efforts, want.id).toEqual(want.efforts ?? ['low', 'medium', 'high'])
+      expect(MODEL_CATALOG[want.id]?.maxTokens, want.id).toBe(want.maxTokens)
+    }
+    expect(DEFAULT_MODELS).not.toContain('glm-5.3-flashx')
+    for (const [id, pricing] of Object.entries({
+      'gemini-3.7-flash': { input: 1.5, output: 7.5 },
+      'gemini-3.8-flash': { input: 1.5, output: 7.5 },
+      'gemini-4-argon': { input: 4, output: 20 },
+      'gpt-5.6-sol': { input: 5, output: 30 },
+      'hy4': { input: 0.834, output: 2.501 },
+    })) {
+      expect(resolveModelInfo(id, { synced: [] }).pricing, id).toEqual(pricing)
     }
   })
 

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **[OpenDesign] 模型列表同步到最新公开目录**：新增 GPT-6.2 Astra / Sol、Gemini 4 Carbon / Hydrogen / Neon、GLM-5.4、Qwen4 Max、Muse Ember 与 Hunyuan H4 Flash 等；移除已下线的 GLM-5.3 Flash-X，并更新公开单价。
+- **[MOSBRIDGE] 新模型显示真实能力**：Gemini 4 Neon、Grok 4.x、GLM-5.3 / 5.4、Kimi K3、MiniMax M3 / M4、Qwen3.7 / 3.8 Max 等会显示对应的上下文、输出上限、图片输入和思考档位，不再落回通用小窗口。
+
 ## 1.28.1 - 2026-12-10
 
 - **[Antigravity ACP] 修复下载后的服务端无法启动并误报未登录**：解压官方归档时会恢复主程序与随包辅助程序的执行权限，旧版本已经缓存的文件也会自动修复；同时放宽归档大小上限，当前 Linux 官方包可以正常下载。
