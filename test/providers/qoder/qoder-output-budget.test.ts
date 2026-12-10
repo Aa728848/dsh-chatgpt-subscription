@@ -4,6 +4,7 @@ import {
   loadQoderOutputBudget,
   parseQoderOutputBudget,
   QODER_OUTPUT_BUDGET_KEY,
+  QODER_OUTPUT_BUDGET_FAILURE_TTL_MS,
   QODER_OUTPUT_BUDGET_NAMESPACE,
   QODER_OUTPUT_BUDGET_TTL_MS,
   readQoderOutputBudgetValue,
@@ -152,10 +153,15 @@ describe('Qoder output budget', () => {
     expect(seenUrl).toBe(expectedUrl)
   })
 
-  it('配置服务失败时静默回默认预算，且不缓存失败', async () => {
+  it('配置服务失败时静默回默认预算，并短时负缓存后重试', async () => {
+    let now = 1_000
     const fetchFn = vi.fn(async () => new Response('unavailable', { status: 503 }))
-    const options = { fetchFn: fetchFn as unknown as typeof fetch }
+    const options = { fetchFn: fetchFn as unknown as typeof fetch, now: () => now }
     expect((await loadQoderOutputBudget(CREDENTIALS, options)).defaultTokens).toBe(32_000)
+    expect((await loadQoderOutputBudget(CREDENTIALS, options)).defaultTokens).toBe(32_000)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+
+    now += QODER_OUTPUT_BUDGET_FAILURE_TTL_MS
     expect((await loadQoderOutputBudget(CREDENTIALS, options)).defaultTokens).toBe(32_000)
     expect(fetchFn).toHaveBeenCalledTimes(2)
   })

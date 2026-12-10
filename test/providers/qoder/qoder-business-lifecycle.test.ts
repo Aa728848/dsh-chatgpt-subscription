@@ -22,7 +22,7 @@ function decode(encoded: string): any {
 function begin(auxiliary = false): any {
   return {
     id: 'set-1', sessionId: 'wire-session-1', modelKey: 'mmodel_latest', name: '修复问题',
-    product: 'cli' as const, version: '1.1.94', auxiliary,
+    product: 'cli' as const, version: '1.1.94', auxiliary, credentials,
   }
 }
 
@@ -59,5 +59,23 @@ describe('QoderBusinessLifecycle', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
     const outer = decode((fetchFn as any).mock.calls[0][1].body)
     expect(JSON.parse(outer.payload).event_data.business.stage).toBe('abort')
+  })
+
+  it('同一 request set 换号时按账号分别闭合 business', async () => {
+    const lifecycle = new QoderBusinessLifecycle()
+    const other = { ...credentials, accessToken: 'jt-other', uid: 'u-2' }
+    lifecycle.begin({ ...begin(), now: () => 1_000 })
+    lifecycle.begin({ ...begin(), sessionId: 'wire-session-2', credentials: other, now: () => 2_000 })
+    const fetchFn = vi.fn(async () => new Response('success')) as unknown as typeof fetch
+
+    await lifecycle.finish('set-1', credentials, fetchFn, 'abort', () => 3_000)
+    await lifecycle.finish('set-1', other, fetchFn, 'complete', () => 4_000)
+
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    const sessions = (fetchFn as any).mock.calls.map((call: any[]) => {
+      const outer = decode(call[1].body)
+      return JSON.parse(outer.payload).event_data.session_id
+    })
+    expect(sessions).toEqual(['wire-session-1', 'wire-session-2'])
   })
 })

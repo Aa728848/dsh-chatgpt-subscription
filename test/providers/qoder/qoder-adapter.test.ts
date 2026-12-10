@@ -348,10 +348,11 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(chunks.some((chunk) => chunk.type === 'finish' || chunk.type === 'usage')).toBe(false)
   })
 
-  it('续写请求排队时留在同一模型，等待后继续而不拼接其它模型', async () => {
+  it('续写请求排队时留在同一模型和账号，等待后继续而不拼接其它路由', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-model-'))
     const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
     await pool.addAccount(credentials())
+    await pool.addAccount({ ...credentials(), uid: 'u-2', accessToken: 'jt-2' })
     const settingsStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
     await settingsStore.updateSettings({ enabledModelIds: ['Lite', 'Qwen3.8-Flash'] })
     const maxTokensSse = frame({
@@ -367,6 +368,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       usage: { prompt_tokens: 20, completion_tokens: 2 },
     }) + 'data:[DONE]\n'
     const requestedModelKeys: string[] = []
+    const requestedUsers: string[] = []
     let chatCalls = 0
     const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -375,6 +377,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       if (!url.includes('agent_chat_generation')) return new Response('', { status: 404 })
       chatCalls += 1
       requestedModelKeys.push(new Headers(init?.headers).get('x-model-key') ?? '')
+      requestedUsers.push(new Headers(init?.headers).get('cosy-user') ?? '')
       if (chatCalls === 1) return sseResponse(maxTokensSse)
       if (chatCalls === 2) {
         return new Response(JSON.stringify({
@@ -402,10 +405,65 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     } as never)) chunks.push(chunk as Record<string, unknown>)
 
     expect(requestedModelKeys).toEqual(['lite', 'lite', 'lite'])
+    expect(requestedUsers).toEqual(['u-1', 'u-1', 'u-1'])
     expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('前半后半')
     expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
       expect.objectContaining({ reason: { kind: 'stop' } }),
     ])
+  })
+
+  it('辅助请求续写时沿用首段 begin_at，且不闭合 business', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-auxiliary-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const firstSse = frame({
+      id: 'rsp-aux-1',
+      model: 'lite',
+      choices: [{ delta: { content: '标题' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    }) + 'data:[DONE]\n'
+    const secondSse = frame({
+      id: 'rsp-aux-2',
+      model: 'lite',
+      choices: [{ delta: { content: '完成' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 20, completion_tokens: 2 },
+    }) + 'data:[DONE]\n'
+    const chatBodies: string[] = []
+    let finishCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/business/finish')) {
+        finishCalls += 1
+        return new Response('success')
+      }
+      if (!url.includes('agent_chat_generation')) return new Response('', { status: 404 })
+      chatBodies.push(typeof init?.body === 'string' ? init.body : '')
+      return sseResponse(chatBodies.length === 1 ? firstSse : secondSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+    let now = 1_000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => { now += 1; return now })
+    try {
+      const prepared = await adapter.prepareCall('qoder', 'Lite')
+      for await (const _chunk of prepared.stream({
+        provider: 'qoder', model: 'Lite', sessionId: 'continuation-auxiliary',
+        purpose: 'session-title',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '生成标题' }] }],
+      } as never)) void _chunk
+    } finally {
+      nowSpy.mockRestore()
+    }
+
+    expect(chatBodies).toHaveLength(2)
+    const firstBusiness = decodeQoderBody(chatBodies[0]!).business as { begin_at: number }
+    const secondBusiness = decodeQoderBody(chatBodies[1]!).business as { begin_at: number }
+    expect(secondBusiness.begin_at).toBe(firstBusiness.begin_at)
+    expect(finishCalls).toBe(0)
   })
 
   it('工具步不闭合 business，最终回答只闭合一次且 begin_at 不变', async () => {
@@ -754,10 +812,14 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     await pool.addAccount({ ...credentials(), uid: 'u-2', accessToken: 'jt-2' })
 
     const seenUsers: string[] = []
+    const finishUsers: string[] = []
     const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(_input).includes('/business/finish')) return new Response('success')
       const headers = Object.fromEntries(new Headers(init?.headers).entries())
       const user = headers['cosy-user'] ?? ''
+      if (String(_input).includes('/business/finish')) {
+        finishUsers.push(user)
+        return new Response('success')
+      }
       seenUsers.push(user)
       if (user === 'u-1') {
         return new Response(
@@ -791,6 +853,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     }
 
     expect(seenUsers).toEqual(['u-1', 'u-2'])
+    expect(finishUsers).toEqual(['u-1', 'u-2'])
     const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
     expect(text).toBe('你好，世界')
     // 每日额度只让这个账号冷却，不能把它标成「需重新登录」。

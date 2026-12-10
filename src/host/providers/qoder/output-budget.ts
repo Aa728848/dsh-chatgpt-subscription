@@ -15,6 +15,8 @@ export const QODER_OUTPUT_BUDGET_BASE_URL_ENV = 'QODER_CONFIG_SERVICE_URL'
 
 /** 官方客户端每 10 分钟轮询一次；本线路沿用同一刷新节奏。 */
 export const QODER_OUTPUT_BUDGET_TTL_MS = 10 * 60 * 1000
+/** 配置服务失败后的短时负缓存：避免同一账号每个回合都再等一次完整超时。 */
+export const QODER_OUTPUT_BUDGET_FAILURE_TTL_MS = 5 * 60 * 1000
 
 export interface QoderOutputBudget {
   defaultTokens: number
@@ -104,7 +106,7 @@ export function resolveQoderOutputTokens(
 
 interface CachedBudget {
   budget: QoderOutputBudget
-  fetchedAt: number
+  expiresAt: number
 }
 
 const budgetCache = new Map<string, CachedBudget>()
@@ -188,7 +190,7 @@ function budgetForCaller(
  * 读取当前账号的逐模型输出预算。
  *
  * 配置服务不可用、鉴权失败或载荷改版时静默回到默认预算：输出预算不能阻断对话。
- * 成功结果按账号缓存 10 分钟，并发请求共用同一次在飞请求。
+ * 成功结果按账号缓存 10 分钟，失败回默认预算后负缓存 5 分钟；并发请求共用同一次在飞请求。
  */
 export async function loadQoderOutputBudget(
   credentials: QoderOutputBudgetCredential,
@@ -198,7 +200,7 @@ export async function loadQoderOutputBudget(
   const now = options.now ?? Date.now
   const currentTime = now()
   for (const [cachedKey, cached] of budgetCache) {
-    if (currentTime - cached.fetchedAt >= QODER_OUTPUT_BUDGET_TTL_MS) budgetCache.delete(cachedKey)
+    if (currentTime >= cached.expiresAt) budgetCache.delete(cachedKey)
   }
   const key = cacheKey(credentials)
   const cached = budgetCache.get(key)
@@ -210,10 +212,13 @@ export async function loadQoderOutputBudget(
   const { signal, ...sharedOptions } = options
   const request = requestQoderOutputBudget(credentials, sharedOptions)
     .then((budget) => {
-      budgetCache.set(key, { budget, fetchedAt: now() })
+      budgetCache.set(key, { budget, expiresAt: now() + QODER_OUTPUT_BUDGET_TTL_MS })
       return budget
     })
-    .catch(() => DEFAULT_BUDGET)
+    .catch(() => {
+      budgetCache.set(key, { budget: DEFAULT_BUDGET, expiresAt: now() + QODER_OUTPUT_BUDGET_FAILURE_TTL_MS })
+      return DEFAULT_BUDGET
+    })
     .finally(() => {
       if (budgetInFlight.get(key) === request) budgetInFlight.delete(key)
     })

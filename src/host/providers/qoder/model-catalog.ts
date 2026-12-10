@@ -558,6 +558,8 @@ export interface QoderCatalogOptionOverrides {
    */
   enabledModelIds?: readonly string[] | null
   contextWindowOverrides?: Readonly<Record<string, number | null | undefined>>
+  /** 状态面账号的生效输出预算；缺省时只展示目录声明或随包默认值。 */
+  outputTokens?: (entry: QoderModelEntry) => number
 }
 
 function positiveInt(value: unknown): number | undefined {
@@ -589,7 +591,7 @@ export function catalogModelOptions(
       enabled: picked === null || picked.has(entry.id),
       defaultContextWindow: entry.defaultContextWindow,
       contextWindow,
-      defaultMaxTokens: entry.catalogMaxTokens ?? entry.defaultMaxTokens,
+      defaultMaxTokens: overrides.outputTokens?.(entry) ?? entry.catalogMaxTokens ?? entry.defaultMaxTokens,
       reasoningEfforts: entry.reasoningEfforts,
       thinkingDisableable: entry.thinkingDisableable,
       supportsImages: entry.supportsImages,

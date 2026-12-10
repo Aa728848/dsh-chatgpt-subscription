@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { buildQoderCosyHeaders, encodeQoderBody } from './cosy.ts'
 import { qoderCosyIdentityOf, type QoderUpstreamCredential } from './client.ts'
 import { inferenceBaseForRegion } from './types.ts'
@@ -11,6 +11,8 @@ export interface QoderBusinessBegin {
   product: 'cli'
   version: string
   auxiliary: boolean
+  /** 发起该 business 的账号快照；同一 request set 换号时必须能分开闭合。 */
+  credentials: QoderUpstreamCredential
   now?: () => number
 }
 
@@ -22,9 +24,21 @@ interface BusinessRecord {
   product: 'cli'
   version: string
   beginAt: number
+  credentials: QoderUpstreamCredential
 }
 
 const BUSINESS_RECORD_LIMIT = 512
+
+function recordKey(id: string, credentials: QoderUpstreamCredential): string {
+  const tokenScope = createHash('sha256').update(credentials.accessToken).digest('hex').slice(0, 16)
+  return JSON.stringify([
+    id,
+    credentials.region,
+    credentials.uid,
+    credentials.organizationId ?? null,
+    tokenScope,
+  ])
+}
 
 export class QoderBusinessLifecycle {
   private readonly active = new Map<string, BusinessRecord>()
@@ -32,14 +46,17 @@ export class QoderBusinessLifecycle {
 
   begin(input: QoderBusinessBegin): { beginAt: number } {
     const now = (input.now ?? Date.now)()
-    const existing = this.active.get(input.id)
+    const key = recordKey(input.id, input.credentials)
+    const existing = this.active.get(key)
     if (existing !== undefined) return { beginAt: existing.beginAt }
     if (!input.auxiliary && input.id !== '') {
+      // 同一账号的旧 model 已闭合后，同一 request set 仍可开启新记录并再次闭合。
+      this.closed.delete(key)
       if (this.active.size >= BUSINESS_RECORD_LIMIT) {
         const oldest = this.active.keys().next().value
         if (oldest !== undefined) this.active.delete(oldest)
       }
-      this.active.set(input.id, {
+      this.active.set(key, {
         id: input.id,
         sessionId: input.sessionId,
         modelKey: input.modelKey,
@@ -47,6 +64,7 @@ export class QoderBusinessLifecycle {
         product: input.product,
         version: input.version,
         beginAt: now,
+        credentials: { ...input.credentials },
       })
     }
     return { beginAt: now }
@@ -59,17 +77,18 @@ export class QoderBusinessLifecycle {
     stage: 'complete' | 'abort',
     now: () => number = Date.now,
   ): Promise<void> {
-    if (this.closed.has(id)) return
-    const record = this.active.get(id)
+    const key = recordKey(id, credentials)
+    if (this.closed.has(key)) return
+    const record = this.active.get(key)
     if (record === undefined) return
-    this.active.delete(id)
-    this.closed.add(id)
+    this.active.delete(key)
+    this.closed.add(key)
     if (this.closed.size > BUSINESS_RECORD_LIMIT) {
       const oldest = this.closed.values().next().value
       if (oldest !== undefined) this.closed.delete(oldest)
     }
     const endAt = now()
-    const url = inferenceBaseForRegion(credentials.region) + '/algo/api/v2/service/business/finish?Encode=1'
+    const url = inferenceBaseForRegion(record.credentials.region) + '/algo/api/v2/service/business/finish?Encode=1'
     const body = JSON.stringify({
       payload: JSON.stringify({
         event_time: endAt,
@@ -97,7 +116,7 @@ export class QoderBusinessLifecycle {
       encodeVersion: '1',
     })
     const encodedBody = encodeQoderBody(body)
-    const headers = buildQoderCosyHeaders(qoderCosyIdentityOf(credentials), {
+    const headers = buildQoderCosyHeaders(qoderCosyIdentityOf(record.credentials), {
       encodedBody,
       url,
       accept: 'application/json',

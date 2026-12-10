@@ -661,6 +661,16 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     let queueLeaseRequestId: string | undefined
     let terminalKind: 'tool-calls' | 'max-tokens' | 'stop' | 'error' | 'aborted' | null = null
     let streamFailed = false
+    let businessCredentials: QoderUpstreamCredential | undefined
+    let auxiliaryBusinessBeginAt: number | undefined
+
+    /** 换模型或换账号前闭合旧账号的 business；新记录仍沿用同一个用户 turn id。 */
+    const closeBusiness = async (): Promise<void> => {
+      const credentials = businessCredentials
+      if (credentials === undefined) return
+      businessCredentials = undefined
+      await this.business.finish(turnRequestSetId, credentials, fetchFn, 'abort')
+    }
 
     const ensureQueueLease = (): QoderQueueLease | undefined => {
       if (currentRequestSetId === undefined || currentRequestId === undefined) return undefined
@@ -741,8 +751,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
           && (hint.queueCount ?? 0) === 0
         if (qoderQueueMode() === 'fast') throw failure
         if (!serviceOutage) {
-          // 已经续写过就不能换模型：前一段文本来自当前模型，跨模型拼接会破坏回答连续性。
-          // 账号轮换仍允许，预算与凭据都按新账号重新读取。
+          // 已经续写过就不能换模型或账号：前一段文本与 business 都属于当前路由，跨路由拼接会破坏连续性。
           if (outputContinuations === 0) {
             const nextModel = await this.nextQueuedFallbackModel(
               currentModel,
@@ -751,15 +760,18 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
               settings,
             )
             if (nextModel !== undefined) {
+              await closeBusiness()
               triedModels.add(nextModel)
               currentModel = nextModel
               return true
             }
-          }
-          if (picked.accountId !== null && this.accountPool !== null) {
-            if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-              picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
-              return true
+            if (picked.accountId !== null && this.accountPool !== null) {
+              if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
+                const nextPicked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
+                await closeBusiness()
+                picked = nextPicked
+                return true
+              }
             }
           }
         }
@@ -800,8 +812,11 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
         : failure.code === 'AUTH'
           ? { kind: 'auth', reason: failure.message }
           : { kind: 'none' }
+      if (outputContinuations > 0) return false
       if (await rotatePooledAccount(this.accountPool, picked.accountId, triedAccounts, rotation)) {
-        picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
+        const nextPicked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
+        await closeBusiness()
+        picked = nextPicked
         return true
       }
       return false
@@ -847,7 +862,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       })
       // 请求体拼一次、串行化一次；编码与签名都吃这同一份字节。
       const replay = createQoderReplayDiagnostics()
-      const businessBeginAt = this.business.begin({
+      const businessBegun = this.business.begin({
         id: turnRequestSetId,
         sessionId: qoderSessionId(picked.credentials.uid ?? '', entry.upstreamKey, options.sessionId),
         modelKey: entry.upstreamKey,
@@ -855,7 +870,13 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
         product: 'cli',
         version: getQoderCosyVersion(),
         auxiliary: options.purpose !== undefined,
-      }).beginAt
+        credentials: picked.credentials,
+      })
+      // 辅助请求不进 lifecycle 账本；续写仍必须沿用首段的 begin_at。
+      const businessBeginAt = options.purpose !== undefined
+        ? auxiliaryBusinessBeginAt ??= businessBegun.beginAt
+        : businessBegun.beginAt
+      if (options.purpose === undefined) businessCredentials = picked.credentials
       const chatRequest = buildQoderChatRequest(
         activeRequestOptions,
         images,
@@ -1059,8 +1080,8 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
             : terminalKind === null && !streamFailed
               ? 'abort'
               : null
-      if (finishStage !== null && currentRequestSetId !== undefined) {
-        void this.business.finish(currentRequestSetId, picked.credentials, fetchFn, finishStage)
+      if (finishStage !== null && businessCredentials !== undefined) {
+        void this.business.finish(turnRequestSetId, businessCredentials, fetchFn, finishStage)
       }
       const lease = queueLease
       queueLease = undefined

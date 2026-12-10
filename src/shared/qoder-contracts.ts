@@ -110,6 +110,7 @@ export interface QoderModelOption {
   defaultContextWindow: number
   /** 生效窗口：有覆盖值时用覆盖值，否则等于 `defaultContextWindow`。 */
   contextWindow: number
+  /** 当前状态账号解析后的单次输出上限；无 QCS 配置时为目录声明或随包默认值。 */
   defaultMaxTokens: number
   reasoningEfforts: readonly QoderReasoningEffort[]
   thinkingDisableable: boolean

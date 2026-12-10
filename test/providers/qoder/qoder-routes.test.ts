@@ -11,6 +11,11 @@ import { QoderModelSettingsStore, type QoderCredentials } from '../../../src/hos
 import { QODER_ROUTE_PREFIX, type QoderStatusDto } from '../../../src/shared/qoder-contracts.ts'
 import { QODER_MODEL_CATALOG_GLOBAL } from '../../../src/host/providers/qoder/model-catalog.ts'
 import { resetQoderLogin } from '../../../src/host/providers/qoder/oauth.ts'
+import {
+  clearQoderOutputBudgetCache,
+  QODER_OUTPUT_BUDGET_KEY,
+  QODER_OUTPUT_BUDGET_NAMESPACE,
+} from '../../../src/host/providers/qoder/output-budget.ts'
 
 const HOST = '127.0.0.1:3000'
 const ORIGIN = 'http://127.0.0.1:3000'
@@ -148,6 +153,7 @@ describe('Qoder 路由', () => {
   // 会让「空缓存要拉一次」直接失效。
   beforeEach(() => {
     clearCachedQoderModelCatalog()
+    clearQoderOutputBudgetCache()
   })
 
   it('注册在同一个前缀下', () => {
@@ -172,6 +178,31 @@ describe('Qoder 路由', () => {
     // 没有任何凭据片段越过边界。
     expect(captured.raw).not.toContain('jt-secret')
     expect(captured.raw).not.toContain('jrt-1')
+  })
+
+  it('GET /status 按当前账号的 QCS 覆盖展示生效输出上限', async () => {
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/v1/qcs/config/resolve')) {
+        return Response.json({
+          configs: {
+            [QODER_OUTPUT_BUDGET_NAMESPACE]: {
+              [QODER_OUTPUT_BUDGET_KEY]: {
+                value: { default: 32_000, models: { qmodel_latest: 64_000 } },
+              },
+            },
+          },
+        })
+      }
+      return Response.json({})
+    }) as unknown as typeof fetch
+    const { pool, call, dispose } = setup({ fetchFn })
+    await pool.addAccount(credentials())
+    const captured = await call({ url: QODER_ROUTE_PREFIX + '/status' })
+    dispose()
+
+    const status = captured.body.value as QoderStatusDto
+    expect(status.models.find((model) => model.id === 'Qwen4-Max')?.defaultMaxTokens).toBe(64_000)
+    expect(captured.raw).not.toContain('jt-secret')
   })
 
   it('SOTA 保护默认关闭，POST /settings 后状态如实带回', async () => {
@@ -572,7 +603,8 @@ describe('签到路由：开启后可用', () => {
         url: QODER_ROUTE_PREFIX + '/checkin', method: 'POST', body: { campaignId: 'c-1' },
       })
       expect((claimed.body.value as { grantId?: string }).grantId).toBe('g-1')
-      expect(calls).toEqual([
+      // 设置响应会顺带读取一次 QCS 输出预算；这里只断言签到面自己的上游调用。
+      expect(calls.filter((call) => call.includes('/sash/'))).toEqual([
         'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',
         // 手动领取也先读一次活动，用上游 endAt 计算窗口键，避免和自动领取重复提交。
         'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',

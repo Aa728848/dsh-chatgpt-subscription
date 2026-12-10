@@ -61,6 +61,11 @@ import { buildQoderCosyHeaders } from './cosy.ts'
 import { catalogModelOptions, parseQoderModelListing, type QoderModelEntry } from './model-catalog.ts'
 import { beginQoderLogin, getQoderLoginStatus, qoderCredentialsFromPat, resetQoderLogin } from './oauth.ts'
 import { currentQoderQueuePosition } from './queue-state.ts'
+import {
+  loadQoderOutputBudget,
+  resolveQoderOutputTokens,
+  type QoderOutputBudget,
+} from './output-budget.ts'
 import { isQoderSotaModelEntry, qoderSotaRemaining } from './sota.ts'
 import {
   QoderCredentialStore,
@@ -124,10 +129,13 @@ export interface QoderStatusSources extends OAuthBaseStatusSources<
 > {
   region: QoderRegion
   catalogRefreshing: boolean
+  /** 当前状态账号的 QCS 输出预算；没有可用账号时不提供。 */
+  outputBudget?: QoderOutputBudget
 }
 
 export async function getQoderStatus(sources: QoderStatusSources): Promise<QoderStatusDto> {
   const settingsValue = await sources.settings.status()
+  const outputBudget = sources.outputBudget
   // Share the adapter's convergence rule so fallback catalogs are not wiped by live-catalog allowlists.
   const enabledModelIds = convergeQoderSelection(
     settingsValue.enabledModelIds,
@@ -145,6 +153,9 @@ export async function getQoderStatus(sources: QoderStatusSources): Promise<Qoder
     models: catalogModelOptions(sources.catalog, {
       enabledModelIds,
       contextWindowOverrides: settingsValue.contextWindowOverrides,
+      ...(outputBudget === undefined
+        ? {}
+        : { outputTokens: (entry) => resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget) }),
     }),
     enabledModelIds,
   }
@@ -205,6 +216,14 @@ export function registerQoderRoutes(
   const sotaRefresh = new QuotaRefresh()
   // Used only when no account pool is mounted (headless host / tests).
   const singleCredentialStore = new QoderCredentialStore()
+
+  const readOutputBudget = async (): Promise<QoderOutputBudget | undefined> => {
+    const credentials = accountPool === undefined
+      ? await singleCredentialStore.read().catch(() => null)
+      : (await accountPool.getQuotaReadTarget(fetchFn).catch(() => null))?.credentials ?? null
+    if (credentials === null) return undefined
+    return loadQoderOutputBudget(upstreamCredentialOf(credentials), { fetchFn, ...envOpt })
+  }
 
   // Regions with remaining SOTA credits from the latest full-pool sweep; null = not yet scanned.
   let sotaRegions: Set<QoderRegion> | null = null
@@ -299,6 +318,7 @@ export function registerQoderRoutes(
       ? catalog.filter((model) => !isQoderSotaModelEntry(model))
       : catalog
     const catalogWanted = accountPool !== undefined && pool.accounts.length > 0 && qoderCatalogNeedsRefresh(region)
+    const outputBudget = await readOutputBudget()
     const status = await getQoderStatus({
       options: accountPool === undefined ? { ...options, accountPool: undefined } : options,
       settings,
@@ -309,6 +329,7 @@ export function registerQoderRoutes(
       quota: quota.snapshot(),
       quotaRefreshing: quota.refreshing(),
       catalogRefreshing: catalogRefresh.refreshing || (catalogWanted && accountPool !== undefined),
+      ...(outputBudget === undefined ? {} : { outputBudget }),
       // Suppress empty-pool target lookup errors on signed-out cards.
       quotaError: pool.accounts.length === 0 ? null : quota.error(),
       cacheStats: readQoderCacheStats(),

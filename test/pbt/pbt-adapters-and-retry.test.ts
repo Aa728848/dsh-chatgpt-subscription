@@ -556,8 +556,12 @@ describe('Adapters, Retry Classification, Compaction & Local Brokers (PBT)', () 
     expect(qQueue.code).not.toBe('AUTH')
     expect(qQueue.code).not.toBe('INVALID_CREDENTIAL')
     const lifecycle = new QoderBusinessLifecycle()
-    const b1 = lifecycle.begin({ id: 'req-1', sessionId: 's1', modelKey: 'm1', name: 'chat', product: 'cli', version: '1.0.0', auxiliary: false, now: () => 1000 })
-    expect(lifecycle.begin({ id: 'req-1', sessionId: 's1', modelKey: 'm1', name: 'chat', product: 'cli', version: '1.0.0', auxiliary: false, now: () => 2000 }).beginAt).toBe(b1.beginAt)
+    const qoderBusinessCredentials = {
+      accessToken: 'jt-test', region: 'global' as const, uid: 'u-1', email: null, accountName: null,
+      organizationId: null, organizationTags: [], dataPolicyAgreed: false,
+    }
+    const b1 = lifecycle.begin({ id: 'req-1', sessionId: 's1', modelKey: 'm1', name: 'chat', product: 'cli', version: '1.0.0', auxiliary: false, credentials: qoderBusinessCredentials, now: () => 1000 })
+    expect(lifecycle.begin({ id: 'req-1', sessionId: 's1', modelKey: 'm1', name: 'chat', product: 'cli', version: '1.0.0', auxiliary: false, credentials: qoderBusinessCredentials, now: () => 2000 }).beginAt).toBe(b1.beginAt)
 
     // ACP structured errors
     const ae = acpError('ACP_RPC_ERROR', 'bad frame')
