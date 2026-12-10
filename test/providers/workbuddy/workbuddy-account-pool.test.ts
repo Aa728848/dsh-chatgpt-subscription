@@ -568,6 +568,7 @@ describe('WorkBuddy pool scheduling', () => {
       const { account } = await pool.getEffectiveCredential(new Set(['cn:u1']), fetch, 'minimax-m4')
       expect(account.id).toBe('intl:u2')
     })
+
   })
 })
 
@@ -642,6 +643,14 @@ describe('WorkBuddy 11140 restrictions and the pool-wide pause', () => {
     for (let n = 1; n <= count; n += 1) await pool.addAccount(credential(n))
     return { pool, backend, store }
   }
+
+  it('reads the pool once for region filtering and selection', async () => {
+    const { pool } = await makeAccountedPool(2)
+    await pool.listAccounts()
+    const reads = vi.spyOn(pool, 'read')
+    await pool.getEffectiveCredential(new Set(), fetch, 'minimax-m4')
+    expect(reads).toHaveBeenCalledTimes(1)
+  })
 
   it('takes only the barred account out of rotation and persists the restriction', async () => {
     const { pool, backend } = await makeAccountedPool(3)

@@ -13,6 +13,8 @@ import {
   AccountPoolCore,
   normalizeRotationStrategy,
   type AccountPoolHooks,
+  type AccountPoolRefreshOptions,
+  type AccountSelectionHint,
   type PoolAccountShape,
   type PoolData,
 } from '../../common/account-pool.ts'
@@ -876,17 +878,23 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     excludeIds?: ReadonlySet<string>,
     fetchFn: typeof fetch = fetch,
     forceRefresh = false,
+    options?: AccountPoolRefreshOptions,
+    selection?: AccountSelectionHint,
+    preloaded?: PoolData<WorkBuddyPoolAccount>,
   ): Promise<{ account: WorkBuddyPoolAccount; credentials: WorkBuddyCredentials }> {
-    const data = await this.read()
+    let data = preloaded ?? await this.read()
     // Checked before the heal and before any candidate is considered: while the
     // pool is paused NOTHING may be selected, so this is a refusal rather than
     // an exclusion that would let the caller rotate elsewhere.
     const pause = this.activePause()
     if (pause !== undefined) throw this.pausedError(pause)
     if (data.accounts.some(isMarkedFailed)) {
-      await this.healStaleAuthFailures(data).catch(() => undefined)
+      const healed = await this.healStaleAuthFailures(data).catch(() => false)
+      // The heal commits through a fresh transaction; the preloaded copy still
+      // carries the marker, so only the healing path pays for a second read.
+      if (healed) data = await this.read()
     }
-    return await super.getEffectiveAccount(excludeIds, fetchFn, forceRefresh)
+    return await super.getEffectiveAccount(excludeIds, fetchFn, forceRefresh, options, selection, data)
   }
 
   /**
@@ -905,9 +913,12 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     // rotation for every other model, which is what makes the park worth having.
     const parked = model === undefined ? new Set<string>() : this.parkedAccountIds(model)
     const excluded = parked.size === 0 ? excludeIds : new Set<string>([...(excludeIds ?? []), ...parked])
+    // One read serves the region filter and the selection below; only a stale-auth
+    // heal (which commits in its own transaction) needs a fresh copy.
+    const data = await this.read()
     const effective = await this.getEffectiveAccount(
-      model === undefined ? excluded : await this.withOffRegionExcluded(excluded, model),
-      fetchFn,
+      model === undefined ? excluded : this.withOffRegionExcluded(excluded, model, data),
+      fetchFn, false, undefined, undefined, data,
     )
     if (effective.account.source !== 'desktop' || effective.account.sourceFile === undefined) {
       return effective
@@ -940,13 +951,13 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
    * steers: with no serving-region account left the exclusion is dropped and the gateway decides, so a
    * table that lags the live catalog can never take a model offline.
    */
-  private async withOffRegionExcluded(
+  private withOffRegionExcluded(
     excluded: ReadonlySet<string> | undefined,
     model: string,
-  ): Promise<ReadonlySet<string> | undefined> {
+    data: PoolData<WorkBuddyPoolAccount>,
+  ): ReadonlySet<string> | undefined {
     const regions = workBuddyModelRegions(model)
     if (regions === undefined) return excluded
-    const data = await this.read()
     const offRegion = data.accounts
       .filter((account) => !regions.includes(account.region ?? account.credentials.region))
       .map((account) => account.id)

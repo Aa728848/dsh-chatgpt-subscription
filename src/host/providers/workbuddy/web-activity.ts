@@ -255,6 +255,9 @@ async function runTurn(
   signal.addEventListener('abort', onAbort, { once: true })
   let readerDone: Promise<void> | null = null
   try {
+    // The SSE handshake allocates the `acp-connection-id` that every ACP POST below must
+    // carry, including `initialize`. The GET therefore precedes the first POST by design;
+    // the order comes from the reference capture and still needs a live-account check.
     const response = await fetchFn(session.link, {
       method: 'GET',
       headers: {

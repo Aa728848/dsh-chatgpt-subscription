@@ -891,8 +891,10 @@ export class AccountPoolCore<
     forceRefresh = false,
     options?: AccountPoolRefreshOptions,
     selection?: AccountSelectionHint,
+    /** A caller that just read the pool may pass it in to avoid a second store round-trip. */
+    preloaded?: PoolData<TAccount>,
   ): Promise<{ account: TAccount; credentials: TCredentials }> {
-    const data = await this.read()
+    const data = preloaded ?? await this.read()
     if (data.accounts.length === 0) {
       throw new Error(this.hooks.emptyMessage ?? t('pool.notSignedIn', { provider: this.hooks.displayName }))
     }
