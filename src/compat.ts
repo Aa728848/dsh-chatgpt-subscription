@@ -41,7 +41,7 @@ export const ROUTE_PREFIX = '/api/dsh-chatgpt-subscription' as const
  * Must equal `package.json`'s version: a stale value reports a release that
  * never shipped, and nothing else in the build notices.
  */
-export const PLUGIN_VERSION = '1.27.1' as const
+export const PLUGIN_VERSION = '1.28.0' as const
 export const CODEX_CHATGPT_PROVIDER_ID = 'codex-chatgpt' as const
 
 // Provider id and route prefix come from the shared contract. This line's
