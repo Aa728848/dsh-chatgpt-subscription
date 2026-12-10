@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isRecord } from '../../common/json-utils.ts'
+import { isLoopbackAuthority } from '../../common/same-origin.ts'
 import type { QoderRegion } from '../../../shared/qoder-contracts.ts'
 import {
   DISCOVERY_TIMEOUT_MS,
@@ -123,11 +124,26 @@ function timeoutSignal(): AbortSignal {
   return AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)
 }
 
-/** 与官方客户端一致：配置服务地址可单独覆盖，缺协议时按本地 HTTP 处理。 */
+/**
+ * 配置服务地址可单独覆盖；携带 Bearer 令牌时远程地址只允许 HTTPS，HTTP 仅限显式回环。
+ * 缺协议时回环按 HTTP、其余按 HTTPS；无效或不安全的值回官方区域地址。
+ */
 function outputBudgetBaseUrl(region: QoderRegion, env: NodeJS.ProcessEnv): string {
-  const override = (env[QODER_OUTPUT_BUDGET_BASE_URL_ENV] ?? '').trim().replace(/\/+$/u, '')
-  if (override !== '') return /^https?:\/\//iu.test(override) ? override : 'http://' + override
-  return openapiBaseForRegion(region, env)
+  const fallback = openapiBaseForRegion(region, env)
+  const override = (env[QODER_OUTPUT_BUDGET_BASE_URL_ENV] ?? '').trim()
+  if (override === '') return fallback
+  try {
+    const explicitScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(override)
+    const parsed = explicitScheme
+      ? new URL(override)
+      : new URL((isLoopbackAuthority(new URL('http://' + override).host) ? 'http' : 'https') + '://' + override)
+    const safeTransport = parsed.protocol === 'https:'
+      || (parsed.protocol === 'http:' && isLoopbackAuthority(parsed.host))
+    if (!safeTransport || parsed.username !== '' || parsed.password !== '') return fallback
+    return parsed.toString().replace(/\/+$/u, '')
+  } catch {
+    return fallback
+  }
 }
 
 async function requestQoderOutputBudget(

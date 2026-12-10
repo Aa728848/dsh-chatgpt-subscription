@@ -49,6 +49,7 @@ const AS_OF_M4 = '2026-12-03'
 const AS_OF_DEEPSEEK = '2026-12-05'
 const AS_OF_QODER_SOTA = '2026-12-07'
 const AS_OF_OPEN_MODELS = '2026-12-08'
+const AS_OF_QODER_QCS = '2026-12-10'
 
 function relayOneDeepSeekFields(supportsImages: boolean): ModelFactsRecord['fields'] {
   return {
@@ -247,7 +248,7 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     identity: 'provider-alias',
     canonicalId: 'Qwen4-Max',
     resolvedVersion: 'Qwen4-Max',
-    asOf: AS_OF_OPEN_MODELS,
+    asOf: AS_OF_QODER_QCS,
     fields: {
       maxOutputTokens: conflictingFact(
         QODER_QCS_CONFIG,

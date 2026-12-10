@@ -133,7 +133,13 @@ describe('Qoder output budget', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2)
   })
 
-  it('官方配置服务地址环境变量优先于区域 OpenAPI 基址', async () => {
+  it.each([
+    ['config.local/', 'https://config.local/api/v1/qcs/config/resolve'],
+    ['http://config.local', 'https://openapi.qoder.sh/api/v1/qcs/config/resolve'],
+    ['ftp://config.local', 'https://openapi.qoder.sh/api/v1/qcs/config/resolve'],
+    ['http://127.0.0.1:8787', 'http://127.0.0.1:8787/api/v1/qcs/config/resolve'],
+    ['localhost:8787', 'http://localhost:8787/api/v1/qcs/config/resolve'],
+  ])('配置服务覆盖 %s 只在安全传输下生效', async (override, expectedUrl) => {
     let seenUrl = ''
     const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
       seenUrl = String(input)
@@ -141,9 +147,9 @@ describe('Qoder output budget', () => {
     })
     await loadQoderOutputBudget(CREDENTIALS, {
       fetchFn: fetchFn as unknown as typeof fetch,
-      env: { QODER_CONFIG_SERVICE_URL: 'config.local/' } as NodeJS.ProcessEnv,
+      env: { QODER_CONFIG_SERVICE_URL: override } as NodeJS.ProcessEnv,
     })
-    expect(seenUrl).toBe('http://config.local/api/v1/qcs/config/resolve')
+    expect(seenUrl).toBe(expectedUrl)
   })
 
   it('配置服务失败时静默回默认预算，且不缓存失败', async () => {

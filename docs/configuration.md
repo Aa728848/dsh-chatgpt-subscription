@@ -322,6 +322,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | | `QODER_UMID_CACHE_PATH` | 覆盖官方桌面端 `umid-cache.json` 路径（默认 `~/.qoder/umid-cache.json`；只读） |
 | | `DSH_QODER_CONTEXT_WINDOW_CAP` | 把目录里的 1M 上下文档收紧到指定值；默认 500000，设为 1000000 可恢复目录原值 |
 | | `DSH_QODER_REQUEST_COMPRESSION` | 默认开启请求体 zstd 压缩；设为 `0` 强制 identity 上传 |
+| | `QODER_CONFIG_SERVICE_URL` | 覆盖 Qoder 配置服务基址；远程地址必须使用 HTTPS，只有 `localhost`、`127.0.0.1`、`[::1]` 可使用 HTTP，无效或不安全的值回官方区域地址 |
 | **诊断** | `DSH_PROVIDER_TIMING` | 设为 `1` 时按请求输出 `[provider-timing]` 日志：发包前准备、响应头等待、首个内容块等待三段耗时 |
 | **OpenDesign** | `OPENDESIGN_API_KEY` | 号池为空时自动投射为首要账号的静态 API Key（不落盘） |
 | **WorkBuddy** | `CODEBUDDY_AUTH_DIR` / `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` | 覆盖本机 CodeBuddy / WorkBuddy 桌面端凭据与密钥目录 |

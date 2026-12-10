@@ -479,12 +479,6 @@ export function qoderReasoningEfforts(
   return resolveQoderModel(id, catalog).reasoningEfforts
 }
 
-/** 目录声明的输出上限；目录没报时取随包默认预算，QCS 覆盖由适配器叠加。 */
-export function maxOutputTokensFor(id: string, catalog: readonly QoderModelEntry[]): number {
-  const entry = resolveQoderModel(id, catalog)
-  return entry.catalogMaxTokens ?? entry.defaultMaxTokens
-}
-
 /** 该模型的上下文窗口；不在目录里时取区域兜底。 */
 export function defaultContextWindowFor(
   id: string,
