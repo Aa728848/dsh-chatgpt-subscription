@@ -189,6 +189,33 @@ export class RegionalAccountPool<
     return data.accounts.filter((account) => wanted.has(account.region)).map((account) => account.id)
   }
 
+  /**
+   * Prefer accounts of `regions` while selecting, using the same pool snapshot for the preference
+   * and the selection. A caller that already knows the model is region-scoped should use this
+   * instead of `accountIdsInRegions` followed by `getEffectiveCredential`, which reads the store
+   * twice for one request.
+   */
+  async getEffectiveCredentialForRegions(
+    regions: readonly TRegion[],
+    excludeIds?: ReadonlySet<string>,
+    fetchFn: typeof fetch = fetch,
+    selection?: AccountSelectionHint,
+  ): Promise<{ account: TAccount; credentials: TCredentials }> {
+    if (regions.length === 0) return this.getEffectiveCredential(excludeIds, fetchFn, selection)
+    const data = await this.read()
+    const wanted = new Set(regions)
+    const regionIds = data.accounts.filter((account) => wanted.has(account.region)).map((account) => account.id)
+    const preferred = [...new Set([...regionIds, ...(selection?.preferAccountIds ?? [])])]
+    return this.getEffectiveAccount(
+      excludeIds,
+      fetchFn,
+      false,
+      undefined,
+      preferred.length === 0 ? selection : { preferAccountIds: preferred },
+      data,
+    )
+  }
+
   /** Pick active -> primary -> first account and load a fresh credential for quota attribution. */
   protected async resolveQuotaReadTarget(
     fetchFn: typeof fetch,

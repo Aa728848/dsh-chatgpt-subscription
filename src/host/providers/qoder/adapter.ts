@@ -403,12 +403,10 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       // 模型只在一个区域存在时，先把该区域账号排在前面；两区都有或目录没这个 id
       // 时保持原来的亲和/轮转顺序，绝不按猜测硬过滤。
       const modelRegions = model === undefined ? [] : this.modelRegions(model)
-      const regionIds = modelRegions.length === 1
-        ? await this.accountPool.accountIdsInRegions(modelRegions)
-        : []
-      const preferred = [...new Set([...regionIds, ...(affinity?.preferAccountIds ?? [])])]
-      const selection = preferred.length === 0 ? undefined : { preferAccountIds: preferred }
-      const effective = await this.accountPool.getEffectiveCredential(excludeIds, fetchFn, selection)
+      // 单区域模型把区域偏好和选号放在同一次池读取里；两区模型或未知 id 走普通亲和。
+      const effective = modelRegions.length === 1
+        ? await this.accountPool.getEffectiveCredentialForRegions(modelRegions, excludeIds, fetchFn, affinity)
+        : await this.accountPool.getEffectiveCredential(excludeIds, fetchFn, affinity)
       rememberQoderAffinity(sessionId, effective.account.id)
       return {
         accountId: effective.account.id,

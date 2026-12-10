@@ -517,6 +517,10 @@ class FakePool {
     return { account: { id: 'kc-1' }, credentials: credentials({ accessToken: 'at-1' }) }
   }
 
+  async getEffectiveCredentialWithHint() {
+    return this.getEffectiveCredential()
+  }
+
   async hasAnotherAvailableAccount(triedAccountIds: ReadonlySet<string>): Promise<boolean> {
     return !triedAccountIds.has('kc-1')
   }
@@ -1401,6 +1405,11 @@ function fakePool(input: { ids: string[]; defaultId: string; region?: string }):
   const selections: string[][] = []
   const cooldowns: Array<{ id: string; ms: number }> = []
   const credentialsFor = (id: string) => credentials({ accessToken: `at-${id}` })
+  const choose = (selection?: { preferAccountIds?: readonly string[] }) => {
+    selections.push([...selection?.preferAccountIds ?? []])
+    const chosen = selection?.preferAccountIds?.find((id) => input.ids.includes(id)) ?? defaultId
+    return { account: { id: chosen }, credentials: credentialsFor(chosen) }
+  }
   const pool = {
     async getEffectiveCredential(
       _exclude?: ReadonlySet<string>,
@@ -1408,9 +1417,16 @@ function fakePool(input: { ids: string[]; defaultId: string; region?: string }):
       _options?: unknown,
       selection?: { preferAccountIds?: readonly string[] },
     ) {
-      selections.push([...selection?.preferAccountIds ?? []])
-      const chosen = selection?.preferAccountIds?.find((id) => input.ids.includes(id)) ?? defaultId
-      return { account: { id: chosen }, credentials: credentialsFor(chosen) }
+      return choose(selection)
+    },
+    async getEffectiveCredentialWithHint(
+      _exclude: ReadonlySet<string> | undefined,
+      _fetchFn: typeof fetch,
+      _options: unknown,
+      deriveHint: (data: any) => Promise<{ preferAccountIds?: readonly string[] } | undefined> | { preferAccountIds?: readonly string[] } | undefined,
+    ) {
+      const data = { accounts: input.ids.map((id) => ({ id, region, credentials: credentialsFor(id) })) }
+      return choose(await deriveHint(data))
     },
     async accountScopes() {
       return input.ids.map((id) => ({ id, region }))

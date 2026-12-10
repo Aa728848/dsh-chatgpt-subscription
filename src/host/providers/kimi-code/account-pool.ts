@@ -184,6 +184,29 @@ export class KimiCodeAccountPool extends CliMirroredAccountPool<
     return this.getEffectiveAccount(excludeIds, fetchFn, false, options, selection)
   }
 
+  /**
+   * Pick an account while letting the caller derive its affinity hint from the SAME pool snapshot.
+   * The cache-affinity path used to read the pool once for scopes and again for selection; this
+   * keeps one read per attempt and still gives every retry a fresh snapshot.
+   */
+  async getEffectiveCredentialWithHint(
+    excludeIds: ReadonlySet<string> | undefined,
+    fetchFn: typeof fetch,
+    options: AccountPoolRefreshOptions | undefined,
+    deriveHint: (data: PoolData<KimiCodePoolAccount>) => AccountSelectionHint | undefined | Promise<AccountSelectionHint | undefined>,
+  ): Promise<{ account: KimiCodePoolAccount; credentials: KimiCodeCredentials }> {
+    let data: PoolData<KimiCodePoolAccount>
+    try {
+      data = await this.read()
+    } catch {
+      // The hint is optional; a failed snapshot must not be the reason this request has no
+      // account. Let the plain path read again and report the pool problem itself.
+      return this.getEffectiveCredential(excludeIds, fetchFn, options)
+    }
+    const selection = await deriveHint(data)
+    return this.getEffectiveAccount(excludeIds, fetchFn, false, options, selection, data)
+  }
+
   /** Account id + region scope list used for prefix-cache affinity routing. */
   async accountScopes(): Promise<Array<{ id: string; region: KimiCodeRegion | null }>> {
     const data = await this.read()

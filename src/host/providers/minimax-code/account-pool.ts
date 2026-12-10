@@ -8,6 +8,8 @@ import {
   AccountPoolCore,
   normalizeRotationStrategy,
   type AccountPoolHooks,
+  type AccountPoolRefreshOptions,
+  type AccountSelectionHint,
   type PoolAccountShape,
   type PoolData,
 } from '../../common/account-pool.ts'
@@ -391,12 +393,18 @@ export class MinimaxCodeAccountPool extends AccountPoolCore<
   override async getEffectiveAccount(
     excludeIds?: ReadonlySet<string>,
     fetchFn: typeof fetch = fetch,
+    forceRefresh = false,
+    options?: AccountPoolRefreshOptions,
+    selection?: AccountSelectionHint,
+    preloaded?: PoolData<MinimaxCodePoolAccount>,
   ): Promise<{ account: MinimaxCodePoolAccount; credentials: MinimaxCodeCredentials }> {
-    const data = await this.read()
+    let data = preloaded ?? await this.read()
     if (data.accounts.some(isMarkedFailed)) {
-      await this.healStaleAuthFailures(data).catch(() => undefined)
+      const healed = await this.healStaleAuthFailures(data).catch(() => false)
+      // The heal commits through a fresh transaction; only that path pays a second read.
+      if (healed) data = await this.read()
     }
-    return await super.getEffectiveAccount(excludeIds, fetchFn)
+    return await super.getEffectiveAccount(excludeIds, fetchFn, forceRefresh, options, selection, data)
   }
 
   /**

@@ -188,8 +188,8 @@ import {
   reclassifyInBandError,
   reclassifyInBandResponsesError,
 } from '../../common/stream-error.ts'
-import { KimiCodeAccountPool } from './account-pool.ts'
-import type { AccountSelectionHint } from '../../common/account-pool.ts'
+import { KimiCodeAccountPool, type KimiCodePoolAccount } from './account-pool.ts'
+import type { AccountSelectionHint, PoolData } from '../../common/account-pool.ts'
 import {
   orderAffinityCandidates,
   remainingQuotaShare,
@@ -1125,22 +1125,15 @@ export class KimiCodeAdapter extends LlmAdapter {
    * Which accounts this request would rather be served by, when the prefix cache can say something useful about it. The service keeps one prefix cache per account, so rotation — which knows
    * cooldowns, tokens and last use, never prompt content — can spend a request on an account that has never seen this prompt while another one has it hot. Both facts needed to do better are already
    * in this process: the cold-start gate records which (prefix, account) pairs are warm, and the quota cache says how much each account has left. Returns undefined — no preference at all — wherever
-   * a preference would be a guess: the switch is off, there is no pool or only one account, the pool document cannot be read, a region cannot be resolved, or no account has this prefix warm. The
-   * pool then applies its rotation strategy exactly as it would have without this method. static bootstrap are what decide the prefix identity.
+   * a preference would be a guess: the switch is off, there is only one account, a region cannot be resolved, or no account has this prefix warm. The caller supplies scopes from the same pool
+   * snapshot it selected from; a failed pool read is handled before this method. The pool then applies its rotation strategy exactly as it would have without this method. Static bootstrap and
+   * the durable session hint still decide the prefix identity.
    */
   private async cacheAffinityHint(
-    pool: KimiCodeAccountPool | null,
+    scopes: ReadonlyArray<{ id: string; region: KimiCodeRegion | null }>,
     options: NormalizedGenerateOptions,
   ): Promise<AccountSelectionHint | undefined> {
-    if (pool === null || !this.cacheAffinityEnabled()) return undefined
-    let scopes: Array<{ id: string; region: KimiCodeRegion | null }>
-    try {
-      scopes = await pool.accountScopes()
-    } catch {
-      // A pool document that cannot be read must never be the reason a request
-      // has no account; the rotation path reports pool problems itself.
-      return undefined
-    }
+    if (!this.cacheAffinityEnabled()) return undefined
     // One account has nothing to prefer, and the check would resolve a region
     // only to compare a set against itself.
     if (scopes.length < 2) return undefined
@@ -1568,11 +1561,24 @@ export class KimiCodeAdapter extends LlmAdapter {
     // This request's account preference, computed once instead of per rotation attempt: a warm prefix only
     // ever narrows as `tried` grows, and the pool skips tried ids itself, so recomputing would spend quota
     // reads to learn the same answer. Only the TITLE request has no account preference worth computing.
-    // the pool read behind it would be spent for a prompt nobody can reuse.
-    const cacheAffinity = titleSideChannel ? undefined : await this.cacheAffinityHint(pool, requestOptions)
-    const affinity: AccountSelectionHint | undefined = sameAccountRetryId === undefined
-      ? cacheAffinity
-      : { preferAccountIds: [...new Set([sameAccountRetryId, ...cacheAffinity?.preferAccountIds ?? []])] }
+    // The hint is derived from the same snapshot the first selection uses, so the affinity path does not
+    // pay a second pool read; later attempts still read a fresh snapshot.
+    let cacheAffinity: AccountSelectionHint | undefined
+    let affinityComputed = false
+    const deriveAffinity = async (data: PoolData<KimiCodePoolAccount>): Promise<AccountSelectionHint | undefined> => {
+      if (!affinityComputed) {
+        affinityComputed = true
+        if (!titleSideChannel) {
+          cacheAffinity = await this.cacheAffinityHint(data.accounts.map((account) => ({
+            id: account.id,
+            region: account.region ?? account.credentials.region ?? null,
+          })), requestOptions)
+        }
+      }
+      return sameAccountRetryId === undefined
+        ? cacheAffinity
+        : { preferAccountIds: [...new Set([sameAccountRetryId, ...cacheAffinity?.preferAccountIds ?? []])] }
+    }
     // Hoisted out of the rotation loop so the account that actually served the
     // response is still in scope when the stream closes and files its usage, and
     // when a failure reported inside the stream takes that account out of
@@ -1606,9 +1612,9 @@ export class KimiCodeAdapter extends LlmAdapter {
         try {
           // One refresh attempt for the same reason as the single-credential
           // path above: the harness owns this request's retry budget.
-          effective = await pool.getEffectiveCredential(tried, fetchFn, {
+          effective = await pool.getEffectiveCredentialWithHint(tried, fetchFn, {
             maxAttempts: MODEL_REFRESH_MAX_ATTEMPTS,
-          }, affinity)
+          }, deriveAffinity)
         } catch (error) {
           throw credentialFailure(error, signal)
         }

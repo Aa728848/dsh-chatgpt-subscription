@@ -322,6 +322,15 @@ describe('the account row heals itself after a rotation race', () => {
     expect(effective.credentials.refreshToken).toBe('rt-winner')
   })
 
+  it('reads the pool once on the normal selection path', async () => {
+    const store = new MinimaxCodeCredentialStore()
+    const pool = new MinimaxCodeAccountPool({ store, backend: new PoolBackend() as never })
+    await pool.addAccount(credential({ refreshToken: 'rt-live', expiresAtMs: Date.now() + 3_600_000 }))
+    const reads = vi.spyOn(pool, 'read')
+    await pool.getEffectiveCredential()
+    expect(reads).toHaveBeenCalledTimes(1)
+  })
+
   it('renews a rotation the pool did not perform instead of spending a dead token', async () => {
     const store = new MinimaxCodeCredentialStore()
     const pool = new MinimaxCodeAccountPool({ store, backend: new PoolBackend() as never })

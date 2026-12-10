@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   QoderAccountPool,
   parseQoderPoolData,
@@ -103,6 +103,16 @@ describe('刷新钩子（这条线路的凭据会过期）', () => {
     expect(await pool.accountIdsInRegions(['cn'])).toEqual([cn.id])
     expect((await pool.accountIdsInRegions(['global', 'cn'])).sort()).toEqual([global.id, cn.id].sort())
     expect(await pool.accountIdsInRegions([])).toEqual([])
+  })
+
+  it('单区域选号与偏好共用同一次池读取', async () => {
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials({ uid: 'g-1' }))
+    const cn = await pool.addAccount(credentials({ uid: 'c-1', region: 'cn' }))
+    const reads = vi.spyOn(pool, 'read')
+    const picked = await pool.getEffectiveCredentialForRegions(['cn'])
+    expect(picked.account.id).toBe(cn.id)
+    expect(reads).toHaveBeenCalledTimes(1)
   })
 })
 
