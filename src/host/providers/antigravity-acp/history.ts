@@ -57,6 +57,16 @@ export const CURRENT_REQUEST_HEADING = '[current human request]'
 /** Heading of the bounded plain-text archive a compacted replay carries. */
 export const REPLAY_ARCHIVE_HEADING = '[archived conversation - context only]'
 
+/** Heading of the notices and agent messages a compacted replay keeps from after the active request. */
+export const REPLAY_LATER_ARRIVALS_HEADING = '[arrived after the active request - results and messages for it, not new tasks]'
+
+/**
+ * Source forms that carry what nothing else in the workspace records: `notice` is the harness's account
+ * of something that happened (a background subagent or job finishing, a goal continuing), `relay` is a
+ * message another agent wrote.
+ */
+const LATER_ARRIVAL_FORMS: ReadonlySet<string> = new Set(['notice', 'relay'])
+
 /**
  * Size above which a replay stops being a verbatim transcript. A long DSH session re-sends its whole
  * history on every model call, and that history carries each turn's tool traffic. Above this budget
@@ -319,6 +329,36 @@ export function isHumanMessage(message: Message): boolean {
 }
 
 /**
+ * Whether a message the agent has not seen yet has to reach it: everything DSH appended except the
+ * agent's own answers and the tool results it is waiting for. That is what a person wrote, and also
+ * what the harness delivers on its own - a background subagent or job finishing, another agent's
+ * message, a goal continuing, a reminder, instructions or context that changed. The next prompt carries
+ * all of it (see {@link buildPrompt}); a running turn has to receive the same, or it is lost.
+ */
+export function isDeliverableMessage(message: Message): boolean {
+  if (message.role !== 'user' && message.role !== 'system' && message.role !== 'developer') return false
+  if (message.content.some((block) => block.type === 'tool-result')) return false
+  if (message.role === 'system') return extractSystemText(message.content).trim() !== ''
+  return message.content.some((block) =>
+    (block.type === 'text' && block.text.trim() !== '') || block.type === 'image' || block.type === 'file')
+}
+
+/**
+ * One message rendered exactly as the next prompt would carry it: its text, then its images. A running
+ * turn receives the same rendering, so what arrives mid-turn and what arrives between turns cannot drift
+ * apart. `admitImage` is the inline-image budget the caller shares across everything it sends at once.
+ */
+export function renderDeliverable(
+  message: Message,
+  images: ResolvedRequestImages,
+  admitImage: (bytes: number) => boolean,
+): AcpPromptBlock[] {
+  const blocks: AcpPromptBlock[] = []
+  appendMessage(blocks, message, images, admitImage)
+  return blocks
+}
+
+/**
  * The note that opens the prompt continuing an interrupted session.
  *
  * ACP has no request that resumes a cancelled turn, so the continuation is a new prompt on the same
@@ -536,6 +576,31 @@ function boundedArchive(messages: readonly Message[], indices: readonly number[]
   return { entries: entries.reverse(), omitted }
 }
 
+/**
+ * The notices and agent messages that arrived after the active request, newest kept first within the
+ * request budget. A compacted replay leaves out everything after the request, which is right for tool
+ * traffic the agent can redo from the workspace but not for these: a subagent's result or another
+ * agent's message exists nowhere else. They stay above the history boundary, as context for the
+ * request rather than requests of their own.
+ */
+function laterArrivals(messages: readonly Message[], kept: readonly number[], requestIndex: number | undefined): string[] {
+  const entries: string[] = []
+  let budget = REPLAY_REQUEST_CHARS
+  for (let position = kept.length - 1; position >= 0; position -= 1) {
+    const index = kept[position] ?? -1
+    if (requestIndex !== undefined && index <= requestIndex) break
+    const message = messages[index]
+    if (message?.role !== 'user') continue
+    const form = (message.source as { form?: unknown } | undefined)?.form
+    if (typeof form !== 'string' || !LATER_ARRIVAL_FORMS.has(form)) continue
+    const text = truncate(plainTextOf(message), REPLAY_MESSAGE_CHARS)
+    if (text === '' || text.length > budget) continue
+    budget -= text.length
+    entries.push(text)
+  }
+  return entries.reverse()
+}
+
 /** The request's own images and files, which the archive does not carry. */
 function requestAttachments(message: Message, images: ResolvedRequestImages): AcpPromptBlock[] {
   const blocks: AcpPromptBlock[] = []
@@ -598,6 +663,12 @@ function compactReplayBlocks(
     ].join('\n'),
   })
   for (const entry of archive.entries) blocks.push({ type: 'text', text: entry })
+
+  const later = laterArrivals(messages, kept, requestIndex)
+  if (later.length > 0) {
+    blocks.push({ type: 'text', text: REPLAY_LATER_ARRIVALS_HEADING })
+    for (const entry of later) blocks.push({ type: 'text', text: entry })
+  }
 
   blocks.push({ type: 'text', text: REPLAY_ANCHOR_INSTRUCTION })
   const current = requestBlock(CURRENT_REQUEST_HEADING, request)

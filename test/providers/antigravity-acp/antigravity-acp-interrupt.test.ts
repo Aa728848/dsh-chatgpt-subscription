@@ -18,13 +18,16 @@ import { join } from 'node:path'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import {
   AntigravityAcpAdapter,
-  HUMAN_MESSAGE_DURING_TURN_NOTE,
+  ARRIVED_DURING_TURN_NOTE,
+  FROM_DSH_LABEL,
+  FROM_USER_LABEL,
   type AntigravityAcpAdapterOptions,
 } from '../../../src/host/providers/antigravity-acp/adapter.ts'
 import {
   canContinueInterrupted,
   fingerprintMessages,
   interruptionNotice,
+  isDeliverableMessage,
   isHumanMessage,
 } from '../../../src/host/providers/antigravity-acp/history.ts'
 import { McpBridge } from '../../../src/host/providers/antigravity-acp/mcp-bridge.ts'
@@ -152,6 +155,9 @@ async function stopAfterFirstWord(adapter: AntigravityAcpAdapter, sessionId: str
 const user = (text: string): Message => ({ role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
 const assistant = (text: string): Message => ({ role: 'assistant', content: [{ type: 'text', text }] })
 const injected = (text: string, kind: string): Message => ({ role: 'user', content: [{ type: 'text', text }], source: { kind } })
+/** A message DSH delivers on its own, with the context form its producer stamps on it. */
+const delivered = (text: string, kind: string, form: string): Message =>
+  ({ role: 'user', content: [{ type: 'text', text }], source: { kind, form } } as unknown as Message)
 
 const READ_FILE = { name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: {} } }
 
@@ -379,6 +385,29 @@ describe('a timed-out turn keeps working for the retry', () => {
       where.dispose()
     }
   })
+
+  it('does not re-attach when a subagent finished in the meantime, and delivers its notice', async () => {
+    const where = space()
+    const { adapter, settings } = lineFor(where)
+    try {
+      await settings.update({ streamIdleTimeoutMs: 200 })
+      const interrupted = [user('HANG-notice write the long document')]
+      await expect(generate(adapter, 'dsh-notice-wake', interrupted)).rejects.toThrow(/idle timeout/)
+
+      // Not a retry: the history grew by a notice the agent has to see.
+      const notice = delivered('Background subagent researcher finished. Result: the codeword is HERON.', 'subagent-settled', 'notice')
+      const output = await generate(adapter, 'dsh-notice-wake', [...interrupted, notice])
+      expect(output.text).toBe('ok')
+      expect(count(where, 'session/cancel')).toBe(1)
+      expect(count(where, 'session/new')).toBe(1)
+      const last = prompts(where).at(-1)!
+      expect(last.sessionId).toBe('s1')
+      expect(last.text).toContain('the codeword is HERON')
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
 })
 
 describe('a message written while the agent works', () => {
@@ -400,10 +429,9 @@ describe('a message written while the agent works', () => {
       ], { tools: [READ_FILE] })
 
       expect(second.text).toContain('GOT=file body')
-      expect(second.text).toContain(HUMAN_MESSAGE_DURING_TURN_NOTE)
-      expect(second.text).toContain('please also check the tests')
-      // Context the harness injects on its own is still not forwarded mid-turn.
-      expect(second.text).not.toContain('Time sampled')
+      expect(second.text).toContain(ARRIVED_DURING_TURN_NOTE)
+      // In order, each under the label of who it is from: the next prompt would have carried both.
+      expect(second.text).toContain(`${FROM_USER_LABEL}\nplease also check the tests\n${FROM_DSH_LABEL}\nTime sampled while preparing turn 1`)
       // Still one prompt: the message rode on the running turn instead of starting another.
       expect(count(where, 'session/prompt')).toBe(1)
     } finally {
@@ -412,7 +440,38 @@ describe('a message written while the agent works', () => {
     }
   })
 
-  it('leaves a tool result untouched when nobody wrote anything', async () => {
+  it('delivers what DSH sends on its own - a subagent finishing, another agent, a reminder', async () => {
+    const where = space()
+    const { adapter } = lineFor(where)
+    try {
+      const request = user('TOOL read the file')
+      const first = await generate(adapter, 'dsh-notices', [request], { tools: [READ_FILE] })
+      const callId = first.callIds[0]!
+      const second = await generate(adapter, 'dsh-notices', [
+        request,
+        { role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'read_file', arguments: '{}' }] } as never,
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'file body' }] }] } as never,
+        delivered('Background subagent checker finished. Result: 17 + 25 = 42.', 'subagent-settled', 'notice'),
+        delivered('Message from agent reviewer: the tests pass.', 'agent-message', 'relay'),
+        injected('<system-reminder>progress nudge</system-reminder>', 'progress-updates-nudge'),
+      ], { tools: [READ_FILE] })
+      expect(second.text).toContain('GOT=file body')
+      expect(second.text).toContain([
+        ARRIVED_DURING_TURN_NOTE,
+        FROM_DSH_LABEL, 'Background subagent checker finished. Result: 17 + 25 = 42.',
+        FROM_DSH_LABEL, 'Message from agent reviewer: the tests pass.',
+        FROM_DSH_LABEL, '<system-reminder>progress nudge</system-reminder>',
+      ].join('\n'))
+      // None of it is passed off as the user's words.
+      expect(second.text).not.toContain(FROM_USER_LABEL)
+      expect(count(where, 'session/prompt')).toBe(1)
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('leaves a tool result untouched when nothing arrived', async () => {
     const where = space()
     const { adapter } = lineFor(where)
     try {
@@ -423,7 +482,8 @@ describe('a message written while the agent works', () => {
         request,
         { role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'read_file', arguments: '{}' }] } as never,
         { role: 'tool', content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'file body' }] }] } as never,
-        injected('<system-reminder>progress nudge</system-reminder>', 'progress-updates-nudge'),
+        // Bookkeeping with nothing to render reaches nobody, mid-turn or in the next prompt.
+        injected('   ', 'tool-registry'),
       ], { tools: [READ_FILE] })
       expect(second.text).toBe('GOT=file body')
     } finally {
@@ -441,6 +501,20 @@ describe('interruption helpers', () => {
     expect(canContinueInterrupted([...messages, user('third')], 3, fingerprint)).toBe(true)
     expect(canContinueInterrupted([user('first'), assistant('ok'), user('edited')], 3, fingerprint)).toBe(false)
     expect(canContinueInterrupted(messages.slice(0, 2), 3, fingerprint)).toBe(false)
+  })
+
+  it('delivers everything DSH appended except the agent\'s own answers and tool results', () => {
+    expect(isDeliverableMessage(user('hello'))).toBe(true)
+    expect(isDeliverableMessage(delivered('Background subagent x finished.', 'subagent-settled', 'notice'))).toBe(true)
+    expect(isDeliverableMessage(delivered('hi', 'agent-message', 'relay'))).toBe(true)
+    expect(isDeliverableMessage(injected('Time sampled', 'time-context'))).toBe(true)
+    expect(isDeliverableMessage(injected('  ', 'tool-registry'))).toBe(false)
+    expect(isDeliverableMessage(assistant('answer'))).toBe(false)
+    expect(isDeliverableMessage({
+      role: 'user',
+      content: [{ type: 'tool-result', toolCallId: 'c1', content: [{ type: 'text', text: 'r' }] }],
+      source: { kind: 'tool' },
+    })).toBe(false)
   })
 
   it('counts only what a person wrote as a human message', () => {

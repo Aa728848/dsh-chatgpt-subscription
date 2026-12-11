@@ -69,8 +69,10 @@ import {
   fingerprintMessages,
   fingerprintTools,
   interruptionNotice,
+  isDeliverableMessage,
   isHumanMessage,
   recoveryTextSequence,
+  renderDeliverable,
   restoredPromptStart,
   type AcpPrompt,
   type AcpPromptBlock,
@@ -634,9 +636,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       if (live !== undefined && live.detached === undefined
         && live.model === options.model && live.effort === effort
         && canContinue(options.messages, live.covered, live.fingerprint)
-        // A person's message can only reach a running prompt on a tool result it is waiting for;
-        // without one, the turn is interrupted below and the message goes out as the next prompt.
-        && (live.surfaced.size > 0 || !options.messages.slice(live.covered).some(isHumanMessage))) {
+        // A message can only reach a running prompt on a tool result it is waiting for; without one,
+        // the turn is interrupted below and the message goes out as the next prompt.
+        && (live.surfaced.size > 0 || !options.messages.slice(live.covered).some(isDeliverableMessage))) {
         return this.continueTurn(live, options, images, signal, activity)
       }
       // A live turn this generation does not continue is interrupted rather than dropped: once the
@@ -980,12 +982,13 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   ): AsyncGenerator<StreamChunk> {
     const appended = options.messages.slice(turn.covered)
     const results = collectToolResults(appended, images)
-    const said = collectHumanMessages(appended, images)
+    // Everything else DSH appended since the agent's last step reaches it on the last result.
+    const arrived = appended.filter(isDeliverableMessage)
     const callIds = [...turn.surfaced]
     callIds.forEach((callId, index) => {
       const outcome = results.get(callId)
         ?? { text: 'The harness did not return a result for this tool call.', isError: true }
-      turn.bridge.settle(callId, index === callIds.length - 1 ? withHumanMessages(outcome, said) : outcome)
+      turn.bridge.settle(callId, index === callIds.length - 1 ? withArrivedMessages(outcome, arrived, images) : outcome)
       turn.surfaced.delete(callId)
     })
     turn.awaitingHarness = false
@@ -1254,7 +1257,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     return turn.model === options.model
       && turn.effort === effort
       && canContinueInterrupted(options.messages, turn.covered, turn.fingerprint)
-      && !options.messages.slice(turn.covered).some(isHumanMessage)
+      // A retry re-sends what the step was answering. Anything new - a person's message, a subagent
+      // finishing - means this is not a retry, and the turn is interrupted so the next prompt carries it.
+      && !options.messages.slice(turn.covered).some(isDeliverableMessage)
   }
 
   /** Pick a detached turn back up: replay its step so far, then stream on. */
@@ -1984,75 +1989,53 @@ function collectToolResults(
 }
 
 /**
- * The line that introduces a person's message carried on a tool result. It says plainly that the
- * words are the user's and not the tool's, so the agent neither ignores them as output nor mistakes
- * tool output for an instruction.
+ * The line that introduces what reached the conversation while the agent worked, carried on a tool
+ * result. It says plainly that none of it is the tool's output, so the agent neither ignores it as
+ * output nor mistakes tool output for an instruction.
  */
-export const HUMAN_MESSAGE_DURING_TURN_NOTE = [
-  '[message from the user]',
-  'The user sent the following while you were working. It is not part of the tool result above.',
+export const ARRIVED_DURING_TURN_NOTE = [
+  '[arrived while you were working]',
+  'The following reached this conversation while you were working. It is not part of the tool result above.',
   'Read it and take it into account before you continue.',
 ].join(' ')
 
-/** What a person wrote in the newly appended messages: their text, and the images they attached. */
-interface HumanMessages {
-  texts: string[]
-  images: ToolCallImage[]
-  /** Images that could not be carried, so the note can say something was left out. */
-  omittedImages: number
-}
+/** Label in front of a message a person wrote. */
+export const FROM_USER_LABEL = '[from the user]'
 
 /**
- * The messages a person wrote among the newly appended ones, in order. Tool results and context the
- * harness injected are left out; see {@link isHumanMessage}. Images share the inline budget a single
- * tool result has, because both end up in the same answer to the agent.
+ * Label in front of a message DSH delivered on its own: a background subagent or job finishing, another
+ * agent's message, a goal continuing, a reminder, instructions or context that changed. Its own text
+ * says what it is; the label keeps it from being taken for the user's words.
  */
-function collectHumanMessages(
-  messages: readonly GenerateOptions['messages'][number][],
+export const FROM_DSH_LABEL = '[from DSH]'
+
+/**
+ * One tool outcome with the messages that arrived while the agent worked appended after the tool's own
+ * text: each labelled with who it is from and rendered as the next prompt would carry it. Their images
+ * join the outcome's while the inline budget of a single tool result lasts; past it, the rendered text
+ * says which image was left out.
+ */
+function withArrivedMessages(
+  outcome: ToolCallOutcome,
+  arrived: readonly GenerateOptions['messages'][number][],
   images: ResolvedRequestImages,
-): HumanMessages {
-  const said: HumanMessages = { texts: [], images: [], omittedImages: 0 }
-  for (const message of messages) {
-    if (!isHumanMessage(message)) continue
-    const text = message.content
-      .map((block) => (block.type === 'text' ? block.text : ''))
-      .filter((part) => part.trim() !== '')
-      .join('\n')
-    if (text !== '') said.texts.push(text)
-    for (const block of message.content) {
-      if (block.type !== 'image') continue
-      const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-      if (inline === undefined) {
-        said.omittedImages += 1
-        continue
-      }
-      said.images.push({ mediaType: inline.mediaType, data: inline.data })
-    }
-  }
-  return said
-}
-
-/**
- * One tool outcome with a person's messages appended after the tool's own text. Their images join
- * the outcome's images while the inline budget lasts; the rest are counted in the note instead of
- * being dropped without a word.
- */
-function withHumanMessages(outcome: ToolCallOutcome, said: HumanMessages): ToolCallOutcome {
-  if (said.texts.length === 0 && said.images.length === 0 && said.omittedImages === 0) return outcome
+): ToolCallOutcome {
+  if (arrived.length === 0) return outcome
   const carried: ToolCallImage[] = [...(outcome.images ?? [])]
   let budget = ACP_MAX_INLINE_IMAGE_BYTES - carried.reduce((sum, image) => sum + Math.ceil(image.data.length * 0.75), 0)
-  let omitted = said.omittedImages
-  for (const image of said.images) {
-    const bytes = Math.ceil(image.data.length * 0.75)
-    if (bytes > budget) {
-      omitted += 1
-      continue
-    }
+  const admitImage = (bytes: number): boolean => {
+    if (bytes > budget) return false
     budget -= bytes
-    carried.push(image)
+    return true
   }
-  const lines = [HUMAN_MESSAGE_DURING_TURN_NOTE, ...said.texts]
-  if (omitted > 0) lines.push(`[${omitted} attached image(s) could not be forwarded]`)
+  const lines = [ARRIVED_DURING_TURN_NOTE]
+  for (const message of arrived) {
+    lines.push(isHumanMessage(message) ? FROM_USER_LABEL : FROM_DSH_LABEL)
+    for (const block of renderDeliverable(message, images, admitImage)) {
+      if (block.type === 'text') lines.push(block.text)
+      else carried.push({ mediaType: block.mimeType, data: block.data })
+    }
+  }
   const note = lines.join('\n')
   return {
     ...outcome,
