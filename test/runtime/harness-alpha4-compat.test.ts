@@ -19,7 +19,7 @@ import { isRealUserMessage } from '../../src/host/runtime/deepseek-v41-flash/goa
 import { readSubagentCatalog } from '../../src/client/features/subagent/subagent-card-controller.ts'
 import { appendSessionRecord, evaluateSessionState, latestRecordData, type SessionStateDefinitionCompat } from '../../src/host/runtime/session-records.ts'
 import { TURN_SETTLEMENT_RECORD } from '../../src/host/runtime/turn-settlement/index.ts'
-import { createTestSession } from './_helpers/create-test-session.ts'
+import { createTestSession, testSessionDataFor } from './_helpers/create-test-session.ts'
 
 describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
   it('appendSessionRecord 可在当前世代真实 Session 上写入 ignorable 插件记录', () => {
@@ -114,8 +114,9 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     expect(derivesFromTool(other, base)).toBe(false)
     expect(derivesFromTool(cyclic, base)).toBe(false)
 
-    const tagged = withToolEnvironment({ name: 'sample' }, 'independent') as { name: string; environment?: string }
+    const tagged = withToolEnvironment({ name: 'sample' }, 'independent') as { name: string; environment?: string; host?: string }
     expect(tagged.environment).toBe('independent')
+    expect(tagged.host).toBe('independent')
   })
 
   it('协调/规划/发现工具声明 environment: independent，code_run 声明 bound 并透传 token/environment', async () => {
@@ -273,22 +274,27 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     const tools = root.get('tools') as {
       register(def: unknown): () => void
       setRoot?(reg: unknown): () => void
+      setHosts?(reg: unknown): () => void
       setEnvironments?(reg: unknown): () => void
       get(name: string, scope?: object): unknown
       getAll(scope?: object): readonly unknown[]
     } | undefined
-    if (tools === undefined || typeof tools.setRoot !== 'function' || typeof tools.setEnvironments !== 'function') return
+    if (tools === undefined || typeof tools.setRoot !== 'function'
+      || (typeof tools.setHosts !== 'function' && typeof tools.setEnvironments !== 'function')) return
 
     let observedParent: unknown
     let observedEnvironment: unknown
+    let observedHost: unknown
     tools.register({
       name: 'remote_echo',
       environment: 'bound',
+      host: 'bound',
       description: 'echo in remote env',
       parameters: { type: 'object', additionalProperties: false, properties: { value: { type: 'string' } } },
-      execute: async (args: { value?: string }, exec: { parent?: unknown; environment?: unknown }) => {
+      execute: async (args: { value?: string }, exec: { parent?: unknown; environment?: unknown; host?: unknown }) => {
         observedParent = exec.parent
         observedEnvironment = exec.environment
+        observedHost = exec.host
         return { echoed: args.value ?? '' }
       },
     })
@@ -321,11 +327,17 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
         signal: new AbortController().signal,
         token: outerToken,
         environment: remoteEnv,
+        host: remoteEnv,
       },
     )
     expect(result.logs.join('')).toContain('ssh-ok')
-    expect(observedParent).toEqual({ token: outerToken, environment: remoteEnv })
-    expect(observedEnvironment).toEqual(remoteEnv)
+    if (typeof tools.setHosts === 'function') {
+      expect(observedParent).toEqual({ token: outerToken, host: remoteEnv })
+      expect(observedHost).toEqual(remoteEnv)
+    } else {
+      expect(observedParent).toEqual({ token: outerToken, environment: remoteEnv })
+      expect(observedEnvironment).toEqual(remoteEnv)
+    }
   })
 
   it('cline_pass_* 全部 5 个工具与 minimax_list_voices 声明 environment: independent，本地媒体工具保持默认', () => {
@@ -366,14 +378,14 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
       },
     }
     const session = createTestSession('alpha4-eval-state')
-    expect(evaluateSessionState(session, countDef)).toBe(0)
+    expect(evaluateSessionState(session, countDef, testSessionDataFor(session))).toBe(0)
     expect(appendSessionRecord(session, TURN_SETTLEMENT_RECORD, { version: 1, turn: 1 } as never)).toBe(true)
-    expect(evaluateSessionState(session, countDef)).toBe(1)
+    expect(evaluateSessionState(session, countDef, testSessionDataFor(session))).toBe(1)
     expect(realApplies).toBe(1)
-    expect(evaluateSessionState(session, countDef)).toBe(1)
+    expect(evaluateSessionState(session, countDef, testSessionDataFor(session))).toBe(1)
     expect(realApplies).toBe(1)
     expect(appendSessionRecord(session, TURN_SETTLEMENT_RECORD, { version: 1, turn: 2 } as never)).toBe(true)
-    expect(evaluateSessionState(session, countDef)).toBe(2)
+    expect(evaluateSessionState(session, countDef, testSessionDataFor(session))).toBe(2)
     expect(realApplies).toBe(2)
 
     let stubApplies = 0
@@ -566,6 +578,7 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     const tools = root.get('tools') as {
       register(def: unknown): () => void
       setRoot?(reg: unknown): () => void
+      setHosts?(reg: unknown): () => void
       setEnvironments?(reg: unknown): () => void
       get(name: string, scope?: object): unknown
     } | undefined
@@ -602,7 +615,7 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
       { callId: 'local-1', rootCallId: 'local-1', signal: new AbortController().signal, token: outerToken },
     )
     expect(result.logs.join('')).toContain('local-ok')
-    if (typeof tools.setEnvironments === 'function') {
+    if (typeof tools.setHosts === 'function' || typeof tools.setEnvironments === 'function') {
       expect(observedParent).toEqual({ token: outerToken })
     } else {
       expect(observedParent).toBe(outerToken)

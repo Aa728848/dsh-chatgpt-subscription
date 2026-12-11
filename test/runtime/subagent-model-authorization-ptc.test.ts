@@ -14,6 +14,7 @@ import {
   type SessionsResolver,
   installSubagentModelAuthorization,
 } from '../../src/host/runtime/guards/subagent-model-authorization.ts'
+import { mountTestSessionData } from './_helpers/create-test-session.ts'
 
 /**
  * PTC dispatches every program sub-call through the same registry scheduler
@@ -68,6 +69,7 @@ function recordingAgent(routes: readonly AllowedModelRoute[]): Agent {
 
 async function setup(): Promise<{ ctx: Context; runtime: FakeRuntime; mode: 'registry' | 'executor' | 'legacy' }> {
   const ctx = new Context()
+  await mountTestSessionData(ctx)
   ctx.provide('workingDirectory', {
     ensure: () => Promise.resolve(process.cwd()),
   } as never)

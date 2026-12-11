@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { apply, resolveHostPtcRuntimeClasses } from '../../src/entries/codemode.ts'
 import { PTC_IMAGE_TAG, PtcImageLike, SandboxEscalationError } from '../../src/host/runtime/codemode/transport.ts'
+import { mountTestSessionData } from './_helpers/create-test-session.ts'
 
 function kernelRuntime(seen: { spec?: Record<string, unknown>; policyRequest?: Record<string, unknown> }[], deployment = 'read-only') {
   return {
@@ -622,6 +623,7 @@ describe('Code Mode 入口的会话授权', () => {
 
     const ctx = new Context()
     try {
+      await mountTestSessionData(ctx)
       try {
         const sessionProjectionPkg = '@deepseek-ai/dsh-session-projection'
         const projections = (await import(sessionProjectionPkg)) as {

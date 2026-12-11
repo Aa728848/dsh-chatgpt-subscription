@@ -24,6 +24,7 @@ import {
 } from '../../src/host/runtime/advisor/prompt.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET, ADVISOR_STATE_PATH } from '../../src/shared/advisor-contracts.ts'
 import { translate } from '../../src/host/common/i18n/index.ts'
+import { mountTestSessionData } from './_helpers/create-test-session.ts'
 
 const files: string[] = []
 afterEach(async () => {
@@ -202,6 +203,7 @@ describe('advisor tool visibility', () => {
   }
   async function mountTools(): Promise<{ ctx: Context; scope: ScopeModule }> {
     const ctx = new Context()
+    await mountTestSessionData(ctx)
     const projections = await optionalModule('@deepseek-ai/dsh-session-projection')
     if (projections !== undefined) {
       const plugin = projections.default ?? projections.SessionProjections ?? projections

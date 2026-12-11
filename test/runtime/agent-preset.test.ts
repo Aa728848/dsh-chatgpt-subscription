@@ -32,6 +32,7 @@ import {
   presetTargetRoot,
 } from '../../src/host/runtime/presets/preset-sync.ts'
 import { dshHomeDir } from '../../src/host/common/home.ts'
+import { mountTestSessionData } from './_helpers/create-test-session.ts'
 
 function allRows(rows: readonly PresetRow[] = DISPATCH_PRESET.plugins): PresetRow[] {
   return rows.flatMap(row => [row, ...(Array.isArray(row.config) ? allRows(row.config as PresetRow[]) : [])])
@@ -293,6 +294,7 @@ describe('the dispatch definition', () => {
     const { Context } = await import('@deepseek-ai/cordis')
     const ctx = new Context()
     try {
+      await mountTestSessionData(ctx)
       try {
         const sessionProjectionPkg = '@deepseek-ai/dsh-session-projection'
         const projections = (await import(sessionProjectionPkg)) as {

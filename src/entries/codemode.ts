@@ -11,7 +11,7 @@ import * as dshLlm from '@deepseek-ai/dsh-llm'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../host/common/llm-compat.ts'
-import { derivesFromTool } from '../host/common/tool-environment-compat.ts'
+import { derivesFromTool, executionHostOf, withToolEnvironment } from '../host/common/tool-environment-compat.ts'
 import { isToolNameVisible, isToolVisible, setToolVisibility, toolVisibilityOf } from '../host/runtime/advisor/tool-visibility.ts'
 import { candidatePackageRoots } from '../host/runtime/presets/preset-sync.ts'
 import { createDiscoveryDefinitions } from '../host/runtime/codemode/discovery.ts'
@@ -409,6 +409,7 @@ function loadPtcRuntimeClassesFor(runtime: unknown, ctx?: unknown): Promise<Host
 interface ToolsServiceLike {
   register(definition: unknown): () => void
   setRoot?(registry: unknown): () => void
+  setHosts?(registry: unknown): () => void
   setEnvironments?(registry: unknown): () => void
   setExecutor?(executor: unknown): () => void
   execute(input: unknown): Promise<ToolBatchResultLike>
@@ -824,20 +825,23 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
             }
             const step = request.toolStep ?? request.toolSet
             const pipeline = rootPipelineInstance
-            // DSH 0.2.3-alpha.3+ passes the outer token as `parent`; alpha.4+ wraps it as
-            // `{ token, environment }`, while alpha.3 passes the bare token.
+            // Current hosts wrap `{ token, host }`; the previous generation wraps
+            // `{ token, environment }`, and older registries take the bare token.
             if (
               request.token !== undefined
               && typeof pipeline.prepare === 'function'
               && typeof pipeline.dispatch === 'function'
               && typeof pipeline.complete === 'function'
             ) {
-              const parent = typeof tools.setEnvironments === 'function'
-                ? {
-                    token: request.token,
-                    ...(request.environment === undefined ? {} : { environment: request.environment }),
-                  }
-                : request.token
+              const host = request.host ?? request.environment
+              const parent = typeof tools.setHosts === 'function'
+                ? { token: request.token, ...(host === undefined ? {} : { host }) }
+                : typeof tools.setEnvironments === 'function'
+                  ? {
+                      token: request.token,
+                      ...(host === undefined ? {} : { environment: host }),
+                    }
+                  : request.token
               const prepared = await pipeline.prepare({
                 callId: request.callId,
                 rootCallId: request.rootCallId ?? request.callId,

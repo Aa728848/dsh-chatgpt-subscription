@@ -196,7 +196,7 @@
 
 ## 6. 跨代际 DSH Harness 兼容策略
 
-**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.2.3-alpha.4` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.2.4-0`，逐包细节见 `peerDependencies`）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
+**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.3.0-alpha.1` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.3.1-0`，逐包细节见 `peerDependencies`）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
 
 1. **消息与工具结果模型（0.1.7 分界）**：`<= 0.1.6` 将工具结果放在 user 消息的 `tool-result` 内容块中；`>= 0.1.7` 改为独立 `role: 'tool'` 消息（且 `toolCallId` 可能位于顶层、`source.callId` 或内部块上）。所有适配器统一经 `llm-compat` 归一化，严禁假设单一形态。
 2. **偏好设置持久化（0.1.7 分界）**：`<= 0.1.6` 使用 `settings.register`（经 `createRegisteredPreferenceStore` 复用）；`>= 0.1.7` 改用插件自持 `<dshHome>/storages/*` 原子 JSON 存储并在首次启动时无感迁移旧配置。
@@ -205,7 +205,7 @@
 5. **客户端远程文件与图片解析**：同时兼容 `uiConversation.imageUrl` / `conversation.resolveImage`，以及 `workspaceFiles.readBytes(id, path, {})` / `workspaceFiles.readAll`。
 6. **PTC executor 拆分与 Code Mode 降级（0.2.2 / 0.2.3-alpha.3 分界）**：`resolveDispatchPreset` 按内核安装树能否解析到可选 peer `@deepseek-ai/dsh-tool-registry-native` / `@deepseek-ai/dsh-tool-executor-native` 优先挂载 `./codemode`；解析不到时检测对应 PTC 包，更早代次保留 `@deepseek-ai/dsh-agent-tool-presentation` 的 `{ mode: 'ptc' }` 兼容行。
 7. **结构化错误码收窄与 `resolveImageAttachmentAccess` 三参签名（0.2.2-rc.3 分界）**：`src/host/common/llm-compat.ts` 保持原生 `LlmError` 运行时同引用不变，编译期将自定义错误码放宽为 `string`；`src/entries/codemode.ts` 调用 `resolveImageAttachmentAccess(attachments, mapHostPath, ref)` 三参签名并保留单参兼容回退。
-8. **会话存储拆分与实验性 SSH 远端环境（0.2.3-alpha.4 分界）**：通过 `src/host/runtime/session-records.ts` 桥接 `dsh-session` 与 `dsh-session-store`/`dsh-session-data`，按工具声明区分 `environment: 'bound'`（如 `code_run`）与 `environment: 'independent'`（协调、规划、看板与纯云端查询工具）。
+8. **会话存储、状态表与执行宿主（0.2.3-alpha.4 / 0.3.0-alpha.1 分界）**：通过 `src/host/runtime/session-records.ts` 桥接 `dsh-session`、`dsh-session-store`/`dsh-session-data` 与新版 `sessionData` 状态注册读取；工具声明同时携带旧代 `environment` 与当前 `host`，`code_run` 为 `'bound'`，协调、规划、看板与纯云端查询工具为 `'independent'`。
 
 > 涉及跨代际兼容接缝的修改前，请先阅读仓库内 `.dsh/skills/dsh-harness-upgrade/SKILL.md`；新增供应线路前，请遵循 `.dsh/skills/add-subscription-line/SKILL.md` 的冻结契约与检查清单。
 

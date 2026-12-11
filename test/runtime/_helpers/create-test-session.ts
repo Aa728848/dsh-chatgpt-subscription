@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import * as dshSession from '@deepseek-ai/dsh-session'
+import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 
 const req = createRequire(import.meta.url)
@@ -29,13 +30,42 @@ export function createTestSession(id: string, meta?: Record<string, unknown>): S
     Session: { fromData(data: unknown, options: { mode: 'create' }): Session }
   }
   const dataMod = req('@deepseek-ai/dsh-session-data') as {
-    ArraySessionData: new (log: { header: unknown; inheritedEventCount: number; events: unknown[] }) => unknown
+    ArraySessionData: new (log: { header: unknown; inheritedEventCount: number; events: unknown[] }, service?: unknown) => unknown
   }
   const resolvedHeader = meta === undefined ? buildHeader!(id) : buildHeader!(id, meta)
-  const data = new dataMod.ArraySessionData({
+  const log = {
     header: resolvedHeader,
     inheritedEventCount: 0,
     events: [],
-  })
-  return storeMod.Session.fromData(data, { mode: 'create' })
+  }
+  if (dataMod.ArraySessionData.length >= 2) {
+    const { Context } = req('@deepseek-ai/cordis') as typeof import('@deepseek-ai/cordis')
+    const { MemorySessionDataService } = req('@deepseek-ai/dsh-agent-loop-testkit') as {
+      MemorySessionDataService: new (ctx: InstanceType<typeof Context>) => object
+    }
+    const service = new MemorySessionDataService(new Context())
+    const session = storeMod.Session.fromData(new dataMod.ArraySessionData(log, service), { mode: 'create' })
+    testSessionServices.set(session, service)
+    return session
+  }
+  return storeMod.Session.fromData(new dataMod.ArraySessionData(log), { mode: 'create' })
+}
+
+const testSessionServices = new WeakMap<object, object>()
+
+export function testSessionDataFor(session: Session): unknown {
+  return testSessionServices.get(session)
+}
+
+export async function mountTestSessionData(ctx: Context): Promise<unknown> {
+  const testkitPkg = '@deepseek-ai/dsh-agent-loop-testkit'
+  let testkit: { MemorySessionDataService?: new (ctx: Context) => unknown }
+  try {
+    testkit = await import(testkitPkg) as { MemorySessionDataService?: new (ctx: Context) => unknown }
+  } catch {
+    return undefined
+  }
+  if (typeof testkit.MemorySessionDataService !== 'function') return undefined
+  await ctx.plugin(testkit.MemorySessionDataService)
+  return ctx.get('sessionData')
 }

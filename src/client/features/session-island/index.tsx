@@ -112,6 +112,22 @@ interface SessionActivitiesServiceLike {
   }): () => void
 }
 
+interface SessionPanelActivityItemLike extends Omit<PluginIslandActivity, 'status'> {
+  readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
+  readonly text: string
+}
+
+interface SessionPanelActivitiesServiceLike {
+  register(source: {
+    readonly id: string
+    readonly title: () => string
+    readonly observe: (sessionId: unknown) => {
+      getSnapshot: () => readonly SessionPanelActivityItemLike[]
+      subscribe: (listener: () => void) => () => void
+    }
+  }): () => void
+}
+
 interface SessionIslandSlotsLike {
   inject?(slotName: string, callback: () => () => void): unknown
   register?(meta: { name: string; key: string }, component: () => ReactElement): () => void
@@ -123,10 +139,50 @@ interface SessionIslandContextLike {
   readonly slots?: SessionIslandSlotsLike
   get?(name: string): unknown
   inject?(deps: readonly string[], callback: (scope: {
+    readonly sessionPanelActivities?: SessionPanelActivitiesServiceLike
     readonly sessionActivities?: SessionActivitiesServiceLike
     readonly slots?: SessionIslandSlotsLike
     effect(fn: () => () => void, label?: string): unknown
   }) => void): unknown
+}
+
+function observePanelToolSet(
+  sessions: SessionsServiceLike | undefined,
+  sessionId: unknown,
+  toolNames: ReadonlySet<string>,
+  text: string,
+): { getSnapshot: () => readonly SessionPanelActivityItemLike[]; subscribe: (listener: () => void) => () => void } {
+  const source = observeToolSet(sessions, sessionId, toolNames)
+  let raw: readonly PluginIslandActivity[] = EMPTY_ACTIVITIES
+  let mapped: readonly SessionPanelActivityItemLike[] = []
+  return {
+    getSnapshot: () => {
+      const next = source.getSnapshot()
+      if (next !== raw) {
+        raw = next
+        mapped = next.map(item => ({
+          ...item,
+          status: item.status === 'queued' ? 'waiting' : item.status === 'stopping' ? 'running' : item.status,
+          text,
+        }))
+      }
+      return mapped
+    },
+    subscribe: source.subscribe,
+  }
+}
+
+function registerActivityIcons(slots: SessionIslandSlotsLike | undefined): void {
+  const slotName = 'conversation.session.panel.activity.icon'
+  const injectSlot = slots?.inject
+  const registerSlot = slots?.register
+  if (typeof injectSlot !== 'function' || typeof registerSlot !== 'function') return
+  try {
+    injectSlot.call(slots, slotName, () => registerSlot.call(slots, { name: slotName, key: ADVISOR_ACTIVITY_ID }, AdvisorActivityIcon))
+    injectSlot.call(slots, slotName, () => registerSlot.call(slots, { name: slotName, key: MEDIA_ACTIVITY_ID }, MediaActivityIcon))
+  } catch {
+    // Older hosts do not declare the activity icon slot.
+  }
 }
 
 export function installSessionIslandActivities(ctx: SessionIslandContextLike): void {
@@ -134,9 +190,27 @@ export function installSessionIslandActivities(ctx: SessionIslandContextLike): v
     ? ctx.locale.bind(NS)
     : ((key: LocaleKey) => (key === 'sessionIslandAdvisor' ? '顾问评审' : '媒体任务'))
   const sessions = ctx.sessions ?? (ctx.get?.('sessions') as SessionsServiceLike | undefined)
-  const slotName = 'conversation.session.panel.activity.icon'
-
   if (typeof ctx.inject !== 'function') return
+
+  try {
+    ctx.inject(['sessionPanelActivities'], (scope) => {
+      const svc = scope.sessionPanelActivities
+      if (typeof svc?.register !== 'function') return
+      scope.effect(() => svc.register({
+        id: ADVISOR_ACTIVITY_ID,
+        title: () => t('sessionIslandAdvisor'),
+        observe: sessionId => observePanelToolSet(sessions, sessionId, ADVISOR_TOOLS, t('sessionIslandAdvisor')),
+      }), 'dsh-chatgpt-subscription: session panel advisor activity')
+      scope.effect(() => svc.register({
+        id: MEDIA_ACTIVITY_ID,
+        title: () => t('sessionIslandMedia'),
+        observe: sessionId => observePanelToolSet(sessions, sessionId, MEDIA_TOOLS, t('sessionIslandMedia')),
+      }), 'dsh-chatgpt-subscription: session panel media activity')
+    })
+  } catch {
+    // The previous generation has no sessionPanelActivities service.
+  }
+
   try {
     ctx.inject(['sessionActivities'], (scope) => {
       const svc = scope.sessionActivities
@@ -157,19 +231,10 @@ export function installSessionIslandActivities(ctx: SessionIslandContextLike): v
         }),
         'dsh-chatgpt-subscription: session island media activity',
       )
-      const slots = scope.slots ?? ctx.slots
-      const injectSlot = slots?.inject
-      const registerSlot = slots?.register
-      if (typeof injectSlot === 'function' && typeof registerSlot === 'function') {
-        try {
-          injectSlot.call(slots, slotName, () => registerSlot.call(slots, { name: slotName, key: ADVISOR_ACTIVITY_ID }, AdvisorActivityIcon))
-          injectSlot.call(slots, slotName, () => registerSlot.call(slots, { name: slotName, key: MEDIA_ACTIVITY_ID }, MediaActivityIcon))
-        } catch {
-          // ignore on older hosts without the activity icon slot
-        }
-      }
     })
   } catch {
-    // ignore unsupported inject host
+    // Current hosts replace sessionActivities with sessionPanelActivities.
   }
+
+  registerActivityIcons(ctx.slots)
 }

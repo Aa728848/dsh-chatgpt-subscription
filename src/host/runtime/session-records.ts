@@ -102,10 +102,16 @@ interface SessionFoldSourceLike {
   evaluateState?<S>(definition: SessionStateDefinitionCompat<string, S>): S
   readonlyView?(): {
     evaluateState?<S>(definition: SessionStateDefinitionCompat<string, S>): S
+    getState?<S>(key: string): { readonly value: S } | undefined
   }
 }
 
+interface SessionDataServiceLike {
+  register?(definition: SessionStateDefinitionCompat<string, unknown>): unknown
+}
+
 const fallbackFoldsBySession = new WeakMap<object, Map<object, SessionStateFoldEntry>>()
+const registeredDefinitionsByService = new WeakMap<object, WeakSet<object>>()
 
 function fallbackEventsOf(session: SessionFoldSourceLike): readonly unknown[] {
   if (Array.isArray(session.events)) return session.events
@@ -117,24 +123,53 @@ function fallbackEventsOf(session: SessionFoldSourceLike): readonly unknown[] {
   }
 }
 
+function evaluateRegisteredState<K extends string, S>(
+  view: { getState?<T>(key: string): { readonly value: T } | undefined },
+  service: unknown,
+  definition: SessionStateDefinitionCompat<K, S>,
+): { readonly value: S } | undefined {
+  if (typeof service !== 'object' || service === null || typeof view.getState !== 'function') return undefined
+  const registrar = service as SessionDataServiceLike
+  if (typeof registrar.register !== 'function') return undefined
+  let definitions = registeredDefinitionsByService.get(service)
+  if (definitions === undefined) {
+    definitions = new WeakSet()
+    registeredDefinitionsByService.set(service, definitions)
+  }
+  if (!definitions.has(definition)) {
+    registrar.register(definition as SessionStateDefinitionCompat<string, unknown>)
+    definitions.add(definition)
+  }
+  const entry = view.getState<S>(definition.key)
+  return entry === undefined ? undefined : { value: entry.value }
+}
+
 /**
- * 跨代增量折叠会话状态：新版委托给 `evaluateState`；旧代按会话缓存折叠进度，避免每次
- * 重扫全量事件。
+ * Fold through the State Map on current hosts, `evaluateState` on the previous
+ * generation, and an incremental per-session cache on older hosts and test doubles.
  */
 export function evaluateSessionState<K extends string, S>(
   session: unknown,
   definition: SessionStateDefinitionCompat<K, S>,
+  sessionData?: unknown,
 ): S {
   if (typeof session !== 'object' || session === null) {
     return definition.init(undefined, 0)
   }
   const source = session as SessionFoldSourceLike
   if (typeof source.readonlyView === 'function') {
-    let view: { evaluateState?<T>(def: SessionStateDefinitionCompat<string, T>): T } | undefined
+    let view: {
+      evaluateState?<T>(def: SessionStateDefinitionCompat<string, T>): T
+      getState?<T>(key: string): { readonly value: T } | undefined
+    } | undefined
     try {
       view = source.readonlyView()
     } catch {
       view = undefined
+    }
+    if (view !== undefined) {
+      const current = evaluateRegisteredState(view, sessionData, definition)
+      if (current !== undefined) return current.value
     }
     if (typeof view?.evaluateState === 'function') {
       return view.evaluateState(definition)

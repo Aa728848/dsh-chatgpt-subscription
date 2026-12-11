@@ -36,7 +36,7 @@ describe('Package Integrity & BOM Checks', () => {
 
   it('declares an engines.dsh range that covers every supported harness generation', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-    expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.2.4-0')
+    expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.3.1-0')
   })
 
   it('ensures all source, config, and documentation files contain no UTF-8 BOM', () => {

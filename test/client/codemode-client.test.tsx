@@ -292,16 +292,28 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     expect(container.querySelector('.dshc-code-card')).toBeNull()
   })
 
-  it('installSessionIslandActivities：宿主支持 sessionActivities 时注册来源与图标，旧代静默跳过', () => {
+  it('installSessionIslandActivities：新旧活动服务均注册来源与图标', () => {
     // Older generation without inject: no throw and no slot registrations.
     const legacySlots = { inject: vi.fn(), register: vi.fn() }
     installSessionIslandActivities({ slots: legacySlots })
     expect(legacySlots.inject).not.toHaveBeenCalled()
 
-    // New sessionActivities: two sources and two keyed icons.
     const sources: Array<{ id: string; title: () => string }> = []
+    const panelSources: Array<{
+      id: string
+      observe: (sessionId: unknown) => { getSnapshot: () => ReadonlyArray<{ id: string; status: string; text: string }> }
+    }> = []
     const slotIcons: Array<{ name: string; key: string }> = []
     installSessionIslandActivities({
+      sessions: {
+        binding: () => ({
+          session: { getSnapshot: () => ({ running: true }) },
+          eventSource: {
+            getSnapshot: () => ({ entries: [{ type: 'tool/call', data: { callId: 'call-1', name: 'consult_advisor' } }] }),
+            subscribe: () => () => undefined,
+          },
+        }),
+      },
       slots: {
         inject: (_name, cb) => cb(),
         register: (meta) => {
@@ -310,6 +322,18 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
         },
       },
       inject: (deps, cb) => {
+        if (deps[0] === 'sessionPanelActivities') {
+          cb({
+            sessionPanelActivities: {
+              register: (src) => {
+                panelSources.push(src)
+                return () => undefined
+              },
+            },
+            effect: (fn) => fn(),
+          })
+          return
+        }
         expect(deps).toEqual(['sessionActivities'])
         cb({
           sessionActivities: {
@@ -323,6 +347,10 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
       },
     })
     expect(sources.map(s => s.id)).toEqual(['dsh-chatgpt-advisor', 'dsh-chatgpt-media'])
+    expect(panelSources.map(s => s.id)).toEqual(['dsh-chatgpt-advisor', 'dsh-chatgpt-media'])
+    expect(panelSources[0]?.observe('session-1').getSnapshot()).toEqual([
+      { id: 'call-1', status: 'running', text: '顾问评审' },
+    ])
     expect(slotIcons).toEqual([
       { name: 'conversation.session.panel.activity.icon', key: 'dsh-chatgpt-advisor' },
       { name: 'conversation.session.panel.activity.icon', key: 'dsh-chatgpt-media' },

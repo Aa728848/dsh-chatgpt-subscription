@@ -3,6 +3,7 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { executionHostOf } from '../../common/tool-environment-compat.ts'
 
 import { actionableProgramErrorHint } from './error-hints.ts'
 import { ADVISOR_TOOL_TIMEOUT_MS } from '../../../shared/advisor-contracts.ts'
@@ -176,6 +177,7 @@ export interface CallToolRequest {
   readonly rootCallId?: unknown
   readonly token?: unknown
   readonly environment?: unknown
+  readonly host?: unknown
 }
 
 export interface CallToolOutcome {
@@ -706,7 +708,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                   ...(exec.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
                   ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
                   ...(exec.token === undefined ? {} : { token: exec.token }),
-                  ...(exec.environment === undefined ? {} : { environment: exec.environment }),
+                  ...(executionHostOf(exec) === undefined ? {} : { environment: executionHostOf(exec), host: executionHostOf(exec) }),
                 }))
               } finally {
                 runController.signal.removeEventListener('abort', stopSubDispatch)
@@ -1252,6 +1254,7 @@ export interface TransportExecution {
   readonly rootCallId?: unknown
   readonly token?: unknown
   readonly environment?: unknown
+  readonly host?: unknown
   deferContext?(message: unknown): void
   concludeTurn?(): void
 }
@@ -1931,7 +1934,7 @@ async function forwardNarration(
       ...(exec.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
       ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
       ...(exec.token === undefined ? {} : { token: exec.token }),
-      ...(exec.environment === undefined ? {} : { environment: exec.environment }),
+      ...(executionHostOf(exec) === undefined ? {} : { environment: executionHostOf(exec), host: executionHostOf(exec) }),
     })
   } catch {
     // 见函数文档：简报是界面提示，不是运行结果。

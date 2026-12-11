@@ -1,20 +1,27 @@
 /**
- * 旧代 `@deepseek-ai/dsh-tools` 未声明 `environment`，直接写入字面量会触发
- * TS2353；原地附加保持对象引用与 Symbol 元数据不变，旧代内核会忽略该字段。
+ * Attach both generations' execution-target declaration without changing object identity.
+ * Older kernels read `environment`; current kernels read `host` and ignore the legacy key.
  */
 
 export type ToolEnvironmentModeCompat = 'bound' | 'explicit' | 'independent'
 
 export function withToolEnvironment<T extends object>(definition: T, mode: ToolEnvironmentModeCompat): T {
   try {
-    return Object.assign(definition, { environment: mode })
+    return Object.assign(definition, { environment: mode, host: mode })
   } catch {
-    return Object.defineProperty(Object.create(Object.getPrototypeOf(definition)), 'environment', {
-      value: mode,
-      enumerable: true,
-      configurable: true,
-    }) as T
+    const fallback = Object.create(Object.getPrototypeOf(definition)) as T
+    Object.defineProperties(fallback, {
+      environment: { value: mode, enumerable: true, configurable: true },
+      host: { value: mode, enumerable: true, configurable: true },
+    })
+    return fallback
   }
+}
+
+export function executionHostOf(exec: unknown): unknown {
+  if (typeof exec !== 'object' || exec === null) return undefined
+  const value = exec as { readonly host?: unknown; readonly environment?: unknown }
+  return value.host ?? value.environment
 }
 
 /** 判断值是否等于 target，或沿 `origin` 派生链指向 target。 */

@@ -6,7 +6,7 @@ description: Use when the DSH harness this plugin supports moves to a new releas
 # Keeping this plugin working across DSH generations
 
 This plugin ships **one code base for every supported harness generation**
-(0.2.1-alpha.5 through 0.2.3-alpha.4 today). Users are
+(0.2.1-alpha.5 through 0.3.0-alpha.1 today). Users are
 spread across `latest` / `next` / `alpha`, so a new harness release never licenses
 dropping an old one: every breaking change gets bridged at a boundary, and both
 generations keep passing tests. This skill is the procedure, the seams, and the
@@ -445,7 +445,9 @@ Record the detailed verification numbers from all three runs in `references/<har
 
 ## 7. Current state
 
-- Tested baseline: **0.2.3-alpha.4** (`^0.2.3-alpha.4` in `devDependencies`, `peerDependencies` covering `0.2.1-alpha.5` through `^0.2.3-alpha.4`, with optional peers `@deepseek-ai/dsh-session-store`, `@deepseek-ai/dsh-tool-registry-native`, and `@deepseek-ai/dsh-tool-executor-native`, Cordis `4.2.0-alpha.3`, Loader `1.2.0-alpha.3`, Schemastery `3.20.0-alpha.3`, and `react@^18.2.0 || ^19.0.0` tested against React `19.3.1` & `18.3.1`), aligned with local `dsh-v0.2.3-alpha.4` (`da0d984253`). Forced host/client/test/scripts typecheck, clean build, lockfile (`npm ci --dry-run`) and package checks pass (`npm pack --dry-run`: **1796 files / 5.4 MB**, `20.9 MB` unpacked); full verification across `0.2.3-alpha.4` (53 DSH pkgs), `0.2.3-alpha.3` (51 exact DSH pkgs), and `0.2.2-rc.5` (52 exact DSH pkgs, `latest`/`next`, React `18.3.1`) all reach **567 passed | 3 skipped (570)** files, **8658 passed | 10 skipped (8668)** tests, **0 failed**. Details are recorded in `references/0.2.3-alpha.4.md`.
+- Tested baseline: **0.3.0-alpha.1** (`^0.3.0-alpha.1` in `devDependencies`, `peerDependencies` covering `0.2.1-alpha.5` through `^0.3.0-alpha.1`, with optional peers `@deepseek-ai/dsh-session-store`, `@deepseek-ai/dsh-tool-registry-native`, and `@deepseek-ai/dsh-tool-executor-native`, Cordis `4.2.0-alpha.4`, Loader `1.2.0-alpha.4`, Schemastery `3.20.0-alpha.4`, and `react@^18.2.0 || ^19.0.0`), aligned with local `dsh-v0.3.0-alpha.1` (`8d5a8f0d76`). Forced host/client/test/scripts typecheck, build, lockfile (`npm ci --dry-run`) and package checks pass (`npm pack --dry-run`: **2046 files / 4.7 MB**, `19.0 MB` unpacked). Both the new baseline and the exact `0.2.3-alpha.4` clean room reach **613 passed | 3 skipped (616)** files, **9492 passed | 12 skipped (9504)** tests, **0 failed**. Details are recorded in `references/0.3.0-alpha.1.md`.
+- `references/0.3.0-alpha.1.md` covers `0.3.0-alpha.1`: dual-generation `environment` / `host` tool declarations and parent propagation, `sessionData` state registration and service-bound test data, `sessionActivities` / `sessionPanelActivities` registration with new item text and statuses, unchanged four-preset behavior, and identical new/old-generation verification results.
+- Tested baseline retained for the previous round: **0.2.3-alpha.4** (`da0d984253`).
 - What 0.1.7 changed, and how each was bridged: `references/0.1.7-alpha.1.md` — the
   two fatal-at-boot rewrites (conversation model, settings API). `references/0.1.7-rc.1.md`
   covers the rc.1 delta: **no behavioural change was needed**, the only seam touched

@@ -16,6 +16,7 @@ interface SessionEventLike {
 
 interface RetrievalAgentLike {
   readonly session?: unknown
+  readonly ctx?: { get?(name: string): unknown }
 }
 
 interface RetrievalIntentState {
@@ -111,7 +112,15 @@ const RETRIEVAL_INTENT_STATE: SessionStateDefinitionCompat<
 }
 
 function retrievalIntentStateOf(agent: unknown): RetrievalIntentState {
-  return evaluateSessionState(sessionOf(agent), RETRIEVAL_INTENT_STATE)
+  let sessionData: unknown
+  try {
+    sessionData = typeof agent === 'object' && agent !== null
+      ? (agent as RetrievalAgentLike).ctx?.get?.('sessionData')
+      : undefined
+  } catch {
+    sessionData = undefined
+  }
+  return evaluateSessionState(sessionOf(agent), RETRIEVAL_INTENT_STATE, sessionData)
 }
 
 export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
