@@ -127,6 +127,89 @@ describe('McpBridge', () => {
     }
   })
 
+  it('exposes only dsh_call and keeps every original description and schema in the system prompt', async () => {
+    const schema = { type: 'object', properties: { path: { type: 'string', minLength: 1 } }, required: ['path'] }
+    const tools: ToolSchema[] = [
+      { name: 'read_file', description: 'Read the complete file without truncation.', parameters: schema },
+      { name: 'mcp__plugin_drawio_drawio__create_semantic_diagram', description: 'Draw the exact diagram.', parameters: { type: 'object', properties: { xml: { type: 'string' } } } },
+    ]
+    const bridge = new McpBridge(tools)
+    const meta = bridge.configureSystemPrompt(true)
+    const append = (meta as { _meta: { antigravity: { systemPrompt: { append: string } } } })._meta.antigravity.systemPrompt.append
+    expect(append).toContain('Read the complete file without truncation.')
+    expect(append).toContain(JSON.stringify(schema, null, 2))
+    expect(append).toContain('mcp__plugin_drawio_drawio__create_semantic_diagram')
+    expect(append).toContain('Draw the exact diagram.')
+    const descriptor = await bridge.start()
+    try {
+      const listed = await rpc(descriptor.url, descriptor.headers[0]!.value, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      const advertised = (listed.json as { result: { tools: { name: string; inputSchema: unknown }[] } }).result.tools
+      expect(advertised).toHaveLength(1)
+      expect(advertised[0]!.name).toBe('dsh_call')
+      expect(advertised[0]!.inputSchema).toMatchObject({ required: ['tool', 'arguments'] })
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('answers gateway errors immediately and still routes the next valid call to the original tool', async () => {
+    const bridge = new McpBridge(TOOLS)
+    bridge.configureSystemPrompt(true)
+    const descriptor = await bridge.start()
+    try {
+      const token = descriptor.headers[0]!.value
+      const unknown = await rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'dsh_call', arguments: { tool: 'read_fiel', arguments: {} } },
+      })
+      expect(JSON.stringify(unknown.json)).toContain('read_file')
+      expect(unknown.json).toMatchObject({ result: { isError: true } })
+      expect(bridge.takeParked()).toHaveLength(0)
+      const invalid = await rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'dsh_call', arguments: { tool: 'read_file', arguments: 'not-an-object' } },
+      })
+      expect(invalid.json).toMatchObject({ result: { isError: true } })
+      expect(bridge.takeParked()).toHaveLength(0)
+      const call = rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'dsh_call', arguments: { tool: 'read_file', arguments: { path: '/tmp/x' } } },
+      })
+      await bridge.waitForWork()
+      const parked = bridge.takeParked()
+      expect(parked).toHaveLength(1)
+      expect(parked[0]).toMatchObject({ name: 'read_file', argumentsText: '{"path":"/tmp/x"}' })
+      bridge.settle(parked[0]!.callId, { text: 'ok', isError: false })
+      expect(await call).toMatchObject({ json: { result: { content: [{ type: 'text', text: 'ok' }] } } })
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('keeps a catalogue larger than the agy customization budget intact', () => {
+    const tools: ToolSchema[] = Array.from({ length: 70 }, (_, index) => ({
+      name: `large_tool_${index}`,
+      description: `tool-${index}:` + 'x'.repeat(1500),
+      parameters: { type: 'object', properties: { value: { type: 'string', description: `parameter-${index}` } } },
+    }))
+    const bridge = new McpBridge(tools)
+    const meta = bridge.configureSystemPrompt(true)
+    const append = (meta as { _meta: { antigravity: { systemPrompt: { append: string } } } })._meta.antigravity.systemPrompt.append
+    expect(append.length).toBeGreaterThan(100_000)
+    for (const tool of tools) {
+      expect(append).toContain(`Tool: ${tool.name}\nDescription: ${tool.description}`)
+      expect(append).toContain(`parameter-${tools.indexOf(tool)}`)
+    }
+  })
+
+  it('refuses to restore a gateway without its extension and keeps legacy sessions on direct tools', async () => {
+    const restored = new McpBridge(TOOLS)
+    expect(() => restored.configureSystemPrompt(false, true)).toThrow('systemPrompt.append')
+    const legacy = new McpBridge(TOOLS)
+    expect(legacy.configureSystemPrompt(true, false)).toBeUndefined()
+    expect(legacy.usesGateway).toBe(false)
+  })
+
   it('refuses a browser origin even with the right token', async () => {
     const bridge = new McpBridge(TOOLS)
     const descriptor = await bridge.start()

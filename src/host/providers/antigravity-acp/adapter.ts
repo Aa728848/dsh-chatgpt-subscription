@@ -44,7 +44,7 @@ import type {
   AntigravityAcpRecoverySource,
   AntigravityAcpUsageDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
-import { AcpClient, AcpError, type AcpClientHandlers } from './acp-client.ts'
+import { AcpClient, AcpError, supportsAcpSystemPromptAppend, type AcpClientHandlers } from './acp-client.ts'
 import {
   BRIDGE_SERVER_NAME,
   McpBridge,
@@ -672,7 +672,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         client = this.spawn(launch, queue, activity, binding)
       }
       const descriptor = await bridge.start()
-      const sessionId = await this.openSession(client, options, [descriptor], settings)
+      const sessionId = await this.openSession(client, options, bridge, descriptor, settings)
       binding.acpSessionId = sessionId
       await this.applyModelAndEffort(client, sessionId, options.model, effort)
       const prompt = buildPrompt(options, images, 0)
@@ -813,6 +813,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
       }, signal))
       client.noteAgentCapabilities?.(init)
+      bridge.configureSystemPrompt(supportsAcpSystemPromptAppend(init), entry.gateway === true)
       const supported = method === 'resume' ? client.supportsSessionResume : client.supportsSessionLoad
       if (supported !== true) {
         throw new Error(`The Antigravity ACP server does not advertise session ${method}.`)
@@ -1194,7 +1195,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private async openSession(
     client: AcpClient,
     options: GenerateOptions,
-    mcpServers: BridgeDescriptor[],
+    bridge: McpBridge,
+    descriptor: BridgeDescriptor,
     settings: AntigravityAcpSettings,
   ): Promise<string> {
     const init = asRecord(await client.request('initialize', {
@@ -1203,13 +1205,15 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
     }, options.signal))
     client.noteAgentCapabilities?.(init)
+    const sessionMeta = bridge.configureSystemPrompt(supportsAcpSystemPromptAppend(init))
+    const sessionRequest = { cwd: this.cwd(), mcpServers: [descriptor], ...(sessionMeta ?? {}) }
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
         .filter((id) => id !== '')
       : []
     const create = async (): Promise<string> => {
-      const result = asRecord(await client.request('session/new', { cwd: this.cwd(), mcpServers }, options.signal))
+      const result = asRecord(await client.request('session/new', sessionRequest, options.signal))
       const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : undefined
       if (sessionId === undefined) throw new LlmError('Antigravity ACP did not return a session id.', 'INVALID_RESPONSE')
       return sessionId
@@ -1597,6 +1601,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         fingerprint: turn.fingerprint,
         tools: turn.tools,
         model: turn.model,
+        ...(turn.bridge.usesGateway ? { gateway: true } : {}),
         ...(turn.effort === undefined ? {} : { effort: turn.effort }),
       })
       return true

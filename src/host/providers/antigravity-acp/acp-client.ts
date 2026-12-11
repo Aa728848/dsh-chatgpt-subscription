@@ -109,6 +109,15 @@ function isCapabilityObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** The extension is available only for an explicit true or capability object, never a parent marker. */
+export function supportsAcpSystemPromptAppend(value: unknown): boolean {
+  const root = asRecord(value)
+  const agent = asRecord(root?.agentCapabilities) ?? asRecord(root?.agent_capabilities)
+  const antigravity = asRecord(asRecord(agent?._meta)?.antigravity)
+  const append = asRecord(antigravity?.systemPrompt)?.append
+  return append === true || isCapabilityObject(append)
+}
+
 /** PyInstaller onefile needs time to unpack and to remove its own `_MEI` directory after stdin EOF. */
 export const ACP_DISPOSE_EOF_GRACE_MS = 60_000
 

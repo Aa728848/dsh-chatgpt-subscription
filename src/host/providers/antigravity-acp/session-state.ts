@@ -37,6 +37,8 @@ export interface AcpSessionRef {
   tools: string
   /** Model selected at the last completed turn. */
   model: string
+  /** True when this session received its catalogue through systemPrompt.append and dsh_call. */
+  gateway?: boolean
   /** Thinking level selected at the last completed turn. */
   effort?: string
   /** Unix milliseconds of the last successful turn. */
@@ -293,6 +295,7 @@ function parseRef(value: unknown, now: number, unverified = false): AcpSessionRe
     fingerprint: record.fingerprint,
     tools: record.tools,
     model: record.model,
+    ...(typeof record.gateway === 'boolean' ? { gateway: record.gateway } : {}),
     ...(typeof record.effort === 'string' && record.effort !== '' ? { effort: record.effort } : {}),
     updatedAt: record.updatedAt,
     ...(unverified || record.unverified === true ? { unverified: true } : {}),

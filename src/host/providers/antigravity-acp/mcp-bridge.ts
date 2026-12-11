@@ -71,6 +71,19 @@ export const BRIDGE_MAX_PENDING = 64
 /** MCP server name advertised to the agent; the reference implementation's own clients key on it. */
 export const BRIDGE_SERVER_NAME = 'dsh-bridge'
 
+/** The only MCP tool advertised when agy accepts the out-of-budget system-prompt catalogue. */
+export const GATEWAY_TOOL_NAME = 'dsh_call'
+
+const GATEWAY_SCHEMA = {
+  type: 'object',
+  properties: {
+    tool: { type: 'string', description: 'Exact DSH tool name from the session catalogue.' },
+    arguments: { type: 'object', description: 'Arguments matching that tool\'s schema.' },
+  },
+  required: ['tool', 'arguments'],
+  additionalProperties: false,
+}
+
 /**
  * One bridge, valid for exactly one ACP session and one tool catalogue.
  *
@@ -83,6 +96,7 @@ export class McpBridge {
   private descriptor: BridgeDescriptor | undefined
   private readonly token = randomBytes(32).toString('base64url')
   private readonly exposed: ExposedTool[]
+  private gateway = false
   private readonly parked = new Map<string, ParkedToolCall>()
   private readonly waiters = new Set<() => void>()
   private closed = false
@@ -114,6 +128,35 @@ export class McpBridge {
       headers: [{ name: 'Authorization', value: `Bearer ${this.token}` }],
     }
     return this.descriptor
+  }
+
+  get usesGateway(): boolean {
+    return this.gateway
+  }
+
+  /** Select the mode before session creation; restored sessions pass their stored mode. */
+  configureSystemPrompt(supported: boolean, restoredGateway?: boolean): Record<string, unknown> | undefined {
+    const gateway = restoredGateway ?? (supported && this.exposed.length > 0)
+    if (gateway && (!supported || this.exposed.length === 0)) {
+      throw new Error('The restored ACP gateway session requires systemPrompt.append support and its original tools.')
+    }
+    this.gateway = gateway
+    if (!gateway) return undefined
+    return {
+      _meta: { antigravity: { systemPrompt: { append: this.cataloguePrompt() } } },
+    }
+  }
+
+  private cataloguePrompt(): string {
+    const catalogue = this.exposed.map((tool) => [
+      `Tool: ${tool.name}`,
+      `Description: ${tool.definition.description ?? ''}`,
+      `Parameters:\n${JSON.stringify(tool.definition.parameters ?? {}, null, 2)}`,
+    ].join('\n')).join('\n\n')
+    return [
+      `Use the ${GATEWAY_TOOL_NAME} MCP tool for every DSH action. Pass the exact original tool name in "tool" and an object in "arguments". The following entries are the complete DSH catalogue; do not truncate or infer missing schemas.`,
+      catalogue,
+    ].join('\n\n')
   }
 
   /** Calls parked since the last read, in arrival order. */
@@ -262,7 +305,11 @@ export class McpBridge {
         }
       case 'tools/list':
         return {
-          tools: this.exposed.map((tool) => ({
+          tools: this.gateway ? [{
+            name: GATEWAY_TOOL_NAME,
+            description: 'Call any DSH tool from the complete session catalogue by its original name.',
+            inputSchema: GATEWAY_SCHEMA,
+          }] : this.exposed.map((tool) => ({
             name: tool.exposedName,
             description: tool.exposedName === tool.name
               ? tool.definition.description
@@ -282,7 +329,31 @@ export class McpBridge {
       ? params as Record<string, unknown>
       : {}
     const exposedName = typeof record.name === 'string' ? record.name : ''
-    const tool = this.exposed.find((entry) => entry.exposedName === exposedName)
+    let tool: ExposedTool | undefined
+    let args: unknown
+    if (this.gateway) {
+      const request = typeof record.arguments === 'object' && record.arguments !== null && !Array.isArray(record.arguments)
+        ? record.arguments as Record<string, unknown>
+        : {}
+      const originalName = typeof request.tool === 'string' ? request.tool : ''
+      tool = exposedName === GATEWAY_TOOL_NAME
+        ? this.exposed.find((entry) => entry.name === originalName)
+        : undefined
+      if (tool === undefined || typeof request.arguments !== 'object' || request.arguments === null || Array.isArray(request.arguments)) {
+        const suggestion = suggestToolNames(originalName, this.exposed)
+        const text = exposedName !== GATEWAY_TOOL_NAME
+          ? `Unknown exposed tool: ${exposedName}. Use ${GATEWAY_TOOL_NAME}.`
+          : tool === undefined
+            ? `Unknown DSH tool: ${originalName}.${suggestion}`
+            : `Invalid arguments for DSH tool ${originalName}: expected an object.`
+        respond(response, 200, jsonRpcResult(id, { content: [{ type: 'text', text }], isError: true }))
+        return
+      }
+      args = request.arguments
+    } else {
+      tool = this.exposed.find((entry) => entry.exposedName === exposedName)
+      args = record.arguments
+    }
     if (tool === undefined) {
       respond(response, 200, jsonRpcResult(id, {
         content: [{ type: 'text', text: `Unknown tool: ${exposedName}` }],
@@ -298,7 +369,6 @@ export class McpBridge {
       return
     }
     const callId = `acp-${randomBytes(8).toString('hex')}`
-    const args = record.arguments
     const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
     this.parked.set(callId, { callId, name: tool.name, argumentsText })
     for (const wake of [...this.waiters]) wake()
@@ -397,6 +467,31 @@ function exposeTools(tools: readonly ToolSchema[]): ExposedTool[] {
     exposed.push({ name: definition.name, exposedName, definition })
   }
   return exposed
+}
+
+function suggestToolNames(input: string, tools: readonly ExposedTool[]): string {
+  if (input === '') return ''
+  const candidates = tools.map((tool) => ({ name: tool.name, distance: editDistance(input.slice(0, 128), tool.name.slice(0, 128)) }))
+    .filter((entry) => entry.distance <= Math.max(2, Math.floor(input.length / 3)))
+    .sort((left, right) => left.distance - right.distance || left.name.localeCompare(right.name))
+    .slice(0, 3)
+  return candidates.length === 0 ? '' : ` Similar names: ${candidates.map((entry) => entry.name).join(', ')}.`
+}
+
+function editDistance(left: string, right: string): number {
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= left.length; i += 1) {
+    const current = [i]
+    for (let j = 1; j <= right.length; j += 1) {
+      current[j] = Math.min(
+        current[j - 1]! + 1,
+        previous[j]! + 1,
+        previous[j - 1]! + (left[i - 1] === right[j - 1] ? 0 : 1),
+      )
+    }
+    previous = current
+  }
+  return previous[right.length]!
 }
 
 function jsonRpcResult(id: unknown, result: unknown): Record<string, unknown> {

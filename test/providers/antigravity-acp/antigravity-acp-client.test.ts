@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, writeFileSync, rmdirSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AcpClient, AcpError, readAcpSessionCapabilities } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
+import { AcpClient, AcpError, readAcpSessionCapabilities, supportsAcpSystemPromptAppend } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
 
 const READ_LINE_SERVER = `
 let buffer = ''
@@ -192,5 +192,22 @@ describe('readAcpSessionCapabilities', () => {
         session_capabilities: { resume: {}, close: {} },
       },
     })).toEqual({ resume: true, close: true, load: true })
+  })
+})
+
+describe('supportsAcpSystemPromptAppend', () => {
+  it('accepts only the explicit append capability', () => {
+    expect(supportsAcpSystemPromptAppend({
+      agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
+    })).toBe(true)
+    expect(supportsAcpSystemPromptAppend({
+      agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: {} } } } },
+    })).toBe(true)
+    for (const append of [undefined, false, null, 'yes', 1]) {
+      expect(supportsAcpSystemPromptAppend({
+        agentCapabilities: { _meta: { antigravity: { systemPrompt: { append } } } },
+      })).toBe(false)
+    }
+    expect(supportsAcpSystemPromptAppend({ agentCapabilities: { _meta: { antigravity: {} } } })).toBe(false)
   })
 })
