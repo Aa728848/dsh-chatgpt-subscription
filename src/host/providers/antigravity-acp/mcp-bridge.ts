@@ -86,6 +86,37 @@ export const BRIDGE_SERVER_NAME = 'dsh-bridge'
 export const BRIDGE_MAX_EXPOSED_NAME = 64 - `mcp_${BRIDGE_SERVER_NAME}_00000000_`.length
 
 /**
+ * How the bridge presents the harness's tools.
+ *
+ * `native` declares every DSH tool as its own MCP tool. `gateway` declares one tool,
+ * {@link BRIDGE_GATEWAY_TOOL}, and describes every DSH tool in the session's system prompt instead
+ * (see {@link McpBridge.manual}). The official agent fits skills, workflows, subagents and MCP tools
+ * into one customization budget (`customization-token-budget`, 20,000 tokens, most of it taken by
+ * its own built-ins) and silently drops the largest MCP tools that do not fit - with a typical DSH
+ * preset, `bash`, `edit`, `subagent`, `workflow` and a dozen more. One small gateway tool always fits,
+ * and a system prompt is not part of that budget.
+ */
+export type BridgeToolMode = 'native' | 'gateway'
+
+/** The one tool a gateway bridge declares. */
+export const BRIDGE_GATEWAY_TOOL = 'dsh_call'
+
+const GATEWAY_TOOL_DESCRIPTION = [
+  'Call one DSH tool. Every DSH tool is reached through this tool:',
+  'pass the exact tool name and that tool\'s arguments.',
+  'The tools, with their descriptions and argument schemas, are listed in the system prompt under "DSH tools".',
+].join(' ')
+
+const GATEWAY_TOOL_SCHEMA = {
+  type: 'object',
+  properties: {
+    tool: { type: 'string', description: 'Exact name of the DSH tool, as listed under "DSH tools" in the system prompt.' },
+    arguments: { type: 'object', description: 'The arguments for that tool, following its argument schema.' },
+  },
+  required: ['tool', 'arguments'],
+}
+
+/**
  * One bridge, valid for exactly one ACP session and one tool catalogue.
  *
  * A bridge is not reusable across sessions: the catalogue is captured here, and
@@ -100,10 +131,52 @@ export class McpBridge {
   private readonly parked = new Map<string, ParkedToolCall>()
   private readonly waiters = new Set<() => void>()
   private closed = false
+  private toolMode: BridgeToolMode
 
-
-  constructor(tools: readonly ToolSchema[]) {
+  constructor(tools: readonly ToolSchema[], mode: BridgeToolMode = 'native') {
     this.exposed = exposeTools(tools)
+    this.toolMode = mode
+  }
+
+  /** How this bridge presents the tools; see {@link BridgeToolMode}. */
+  get mode(): BridgeToolMode {
+    return this.toolMode
+  }
+
+  /** How many DSH tools this bridge carries. */
+  get toolCount(): number {
+    return this.exposed.length
+  }
+
+  /**
+   * Present the tools through the gateway. Only meaningful before the session that uses this bridge
+   * is created: the agent lists the tools once, when the session opens.
+   */
+  useGateway(): void {
+    this.toolMode = 'gateway'
+  }
+
+  /**
+   * The system-prompt text a gateway bridge relies on: how to call {@link BRIDGE_GATEWAY_TOOL}, then
+   * every DSH tool's name, full description and argument schema, unabridged.
+   */
+  manual(): string {
+    const sections = this.exposed.map((tool) => [
+      `## ${tool.name}`,
+      tool.definition.description ?? '',
+      `Arguments (JSON Schema): ${JSON.stringify(tool.definition.parameters ?? { type: 'object', properties: {} })}`,
+    ].filter((line) => line !== '').join('\n'))
+    return [
+      '# DSH tools',
+      [
+        'You are working inside DSH, a coding harness. Its tools are not declared to you one by one:',
+        `every one of them is reached through the single tool \`${BRIDGE_GATEWAY_TOOL}\` of the ${BRIDGE_SERVER_NAME} MCP server.`,
+        `Call it as ${BRIDGE_GATEWAY_TOOL}({"tool": "<tool name>", "arguments": {...}}), with the exact tool name and that tool's arguments.`,
+        'DSH runs the tool under its own permissions and returns its result as the result of the call.',
+        'Each section below defines one tool you can call this way.',
+      ].join(' '),
+      ...sections,
+    ].join('\n\n')
   }
 
   /** Bind the loopback listener and return the descriptor an ACP session accepts. */
@@ -289,6 +362,9 @@ export class McpBridge {
           serverInfo: { name: BRIDGE_SERVER_NAME, version: '1.0.0' },
         }
       case 'tools/list':
+        if (this.toolMode === 'gateway') {
+          return { tools: [{ name: BRIDGE_GATEWAY_TOOL, description: GATEWAY_TOOL_DESCRIPTION, inputSchema: GATEWAY_TOOL_SCHEMA }] }
+        }
         return {
           tools: this.exposed.map((tool) => ({
             name: tool.exposedName,
@@ -308,14 +384,17 @@ export class McpBridge {
       ? params as Record<string, unknown>
       : {}
     const exposedName = typeof record.name === 'string' ? record.name : ''
-    const tool = this.exposed.find((entry) => entry.exposedName === exposedName)
-    if (tool === undefined) {
+    const resolved = this.toolMode === 'gateway'
+      ? this.resolveGatewayCall(exposedName, record.arguments)
+      : this.resolveNativeCall(exposedName, record.arguments)
+    if ('refusal' in resolved) {
       respond(response, 200, jsonRpcResult(id, {
-        content: [{ type: 'text', text: `Unknown tool: ${exposedName}` }],
+        content: [{ type: 'text', text: resolved.refusal }],
         isError: true,
       }))
       return
     }
+    const { tool, argumentsText } = resolved
     if (this.parked.size >= BRIDGE_MAX_PENDING) {
       respond(response, 200, jsonRpcResult(id, {
         content: [{ type: 'text', text: 'Too many pending tool calls; wait for the running ones to finish.' }],
@@ -324,8 +403,6 @@ export class McpBridge {
       return
     }
     const callId = `acp-${randomBytes(8).toString('hex')}`
-    const args = record.arguments
-    const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
     this.parked.set(callId, { callId, name: tool.name, argumentsText })
     for (const wake of [...this.waiters]) wake()
     this.waiters.clear()
@@ -353,6 +430,47 @@ export class McpBridge {
     })
   }
 
+  /** A call to one declared tool: the tool is the one with that exposed name. */
+  private resolveNativeCall(exposedName: string, args: unknown): ResolvedCall {
+    const tool = this.exposed.find((entry) => entry.exposedName === exposedName)
+    if (tool === undefined) return { refusal: `Unknown tool: ${exposedName}` }
+    return { tool, argumentsText: typeof args === 'string' ? args : JSON.stringify(args ?? {}) }
+  }
+
+  /**
+   * A call through the gateway: `{"tool": name, "arguments": {...}}`. The name is the DSH tool's own;
+   * an exposed name is accepted too. Mistakes are answered at once, so the agent can correct the call
+   * without a round trip through the harness.
+   */
+  private resolveGatewayCall(exposedName: string, args: unknown): ResolvedCall {
+    if (exposedName !== BRIDGE_GATEWAY_TOOL) {
+      return { refusal: `Unknown tool: ${exposedName}. Call DSH tools through ${BRIDGE_GATEWAY_TOOL}.` }
+    }
+    const call = parseJsonObject(args)
+    const name = typeof call?.tool === 'string' ? call.tool.trim() : ''
+    if (name === '') {
+      return { refusal: `${BRIDGE_GATEWAY_TOOL} needs "tool": the exact name of a DSH tool listed under "DSH tools" in the system prompt.` }
+    }
+    const tool = this.exposed.find((entry) => entry.name === name)
+      ?? this.exposed.find((entry) => entry.exposedName === name)
+    if (tool === undefined) {
+      const near = this.exposed
+        .map((entry) => entry.name)
+        .filter((candidate) => candidate.toLowerCase().includes(name.toLowerCase()) || name.toLowerCase().includes(candidate.toLowerCase()))
+        .slice(0, 8)
+      return {
+        refusal: `Unknown DSH tool "${name}". Use a tool name listed under "DSH tools" in the system prompt.`
+          + (near.length > 0 ? ` Close matches: ${near.join(', ')}.` : ''),
+      }
+    }
+    const raw = call?.arguments
+    const toolArgs = raw === undefined || raw === null ? {} : parseJsonObject(raw)
+    if (toolArgs === undefined) {
+      return { refusal: `${BRIDGE_GATEWAY_TOOL} needs "arguments" to be an object holding the arguments for ${tool.name}.` }
+    }
+    return { tool, argumentsText: JSON.stringify(toolArgs) }
+  }
+
   private authorized(request: IncomingMessage): boolean {
     const host = request.headers.host
     if (typeof host !== 'string' || !isLoopbackAuthority(host)) return false
@@ -368,6 +486,24 @@ interface ExposedTool {
   name: string
   exposedName: string
   definition: ToolSchema
+}
+
+/** One tool call the bridge accepted, or the reason it refused it. */
+type ResolvedCall = { tool: ExposedTool; argumentsText: string } | { refusal: string }
+
+/** An object, given as one or as JSON text; anything else is undefined. */
+function parseJsonObject(value: unknown): Record<string, unknown> | undefined {
+  let parsed = value
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value) as unknown
+    } catch {
+      return undefined
+    }
+  }
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown>
+    : undefined
 }
 
 /**

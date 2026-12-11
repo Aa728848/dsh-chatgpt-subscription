@@ -745,8 +745,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       } else {
         client = this.spawn(launch, queue, activity, binding)
       }
-      const descriptor = await bridge.start()
-      const sessionId = await this.openSession(client, options, [descriptor], settings)
+      const sessionId = await this.openSession(client, options, bridge, settings)
       binding.acpSessionId = sessionId
       await this.applyModelAndEffort(client, sessionId, options.model, effort)
       const prompt = buildPrompt(options, images, 0)
@@ -857,7 +856,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     activity: { pulse(): void },
   ): Promise<RecoveredTurn | undefined> {
     const queue = new UpdateQueue()
-    const bridge = new McpBridge(options.tools ?? [])
+    // The session's system prompt already says how its tools are called, so the new bridge has to
+    // present them the same way.
+    const bridge = new McpBridge(options.tools ?? [], entry.toolMode ?? 'native')
     const binding: SessionBinding = {}
     let client: AcpClient | undefined
     let handedOff = false
@@ -1328,10 +1329,18 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     return this.options.cwd?.() ?? process.cwd()
   }
 
+  /**
+   * Initialize the agent and open one session for this turn's bridge.
+   *
+   * Where the agent can append to a session's system prompt, the bridge works as a gateway: it declares
+   * one tool and the session's system prompt carries every DSH tool, unabridged (see `BridgeToolMode`).
+   * Declaring each tool separately ran into the agent's customization budget, which silently drops the
+   * largest tools - `bash`, `edit`, `subagent` among them.
+   */
   private async openSession(
     client: AcpClient,
     options: GenerateOptions,
-    mcpServers: BridgeDescriptor[],
+    bridge: McpBridge,
     settings: AntigravityAcpSettings,
   ): Promise<string> {
     const init = asRecord(await client.request('initialize', {
@@ -1340,13 +1349,19 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
     }, options.signal))
     client.noteAgentCapabilities?.(init)
+    if (client.supportsSystemPromptAppend === true && bridge.toolCount > 0) bridge.useGateway()
+    const descriptor = await bridge.start()
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
         .filter((id) => id !== '')
       : []
+    const params: Record<string, unknown> = { cwd: this.cwd(), mcpServers: [descriptor] }
+    if (bridge.mode === 'gateway') {
+      params._meta = { antigravity: { systemPrompt: { append: bridge.manual() } } }
+    }
     const create = async (): Promise<string> => {
-      const result = asRecord(await client.request('session/new', { cwd: this.cwd(), mcpServers }, options.signal))
+      const result = asRecord(await client.request('session/new', params, options.signal))
       const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : undefined
       if (sessionId === undefined) throw new LlmError('Antigravity ACP did not return a session id.', 'INVALID_RESPONSE')
       return sessionId
@@ -1783,6 +1798,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         model: turn.model,
         ...(turn.effort === undefined ? {} : { effort: turn.effort }),
         ...(turn.interrupted === undefined ? {} : { interrupted: turn.interrupted }),
+        ...(turn.bridge.mode === 'gateway' ? { toolMode: 'gateway' as const } : {}),
       })
       return true
     } catch {

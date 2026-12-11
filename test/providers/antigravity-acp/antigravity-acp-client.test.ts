@@ -166,14 +166,14 @@ describe('readAcpSessionCapabilities', () => {
         loadSession: true,
         sessionCapabilities: { resume: {}, close: {}, load: {} },
       },
-    })).toEqual({ resume: true, close: true, load: true })
+    })).toEqual({ resume: true, close: true, load: true, systemPromptAppend: false })
   })
 
   it('treats missing, null, false and scalar capabilities as unsupported', () => {
-    expect(readAcpSessionCapabilities({})).toEqual({ resume: false, close: false, load: false })
+    expect(readAcpSessionCapabilities({})).toEqual({ resume: false, close: false, load: false, systemPromptAppend: false })
     expect(readAcpSessionCapabilities({
       agentCapabilities: { loadSession: false, sessionCapabilities: { resume: null, close: false } },
-    })).toEqual({ resume: false, close: false, load: false })
+    })).toEqual({ resume: false, close: false, load: false, systemPromptAppend: false })
   })
 
   it('accepts the nested load extension only when the v1 bit is not explicitly false', () => {
@@ -185,12 +185,25 @@ describe('readAcpSessionCapabilities', () => {
     }).load).toBe(false)
   })
 
+  it('reads the system-prompt append extension the official server advertises', () => {
+    // The initialize answer of agy 1.5.21, trimmed to the part that matters.
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { loadSession: true, _meta: { antigravity: { tier: true, systemPrompt: { append: true } } } },
+    }).systemPromptAppend).toBe(true)
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { _meta: { antigravity: { systemPrompt: {} } } },
+    }).systemPromptAppend).toBe(false)
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: 'yes' } } } },
+    }).systemPromptAppend).toBe(false)
+  })
+
   it('reads the snake-case envelope published by the live server', () => {
     expect(readAcpSessionCapabilities({
       agent_capabilities: {
         load_session: true,
         session_capabilities: { resume: {}, close: {} },
       },
-    })).toEqual({ resume: true, close: true, load: true })
+    })).toEqual({ resume: true, close: true, load: true, systemPromptAppend: false })
   })
 })

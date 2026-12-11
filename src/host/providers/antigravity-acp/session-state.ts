@@ -58,6 +58,12 @@ export interface AcpSessionRef {
    */
   interrupted?: AcpInterruption
   /**
+   * `gateway` when the session reaches DSH's tools through one gateway tool described in its system
+   * prompt (see `BridgeToolMode`); absent for a session whose tools were declared one by one. A resumed
+   * session keeps its system prompt, so its new bridge has to present the tools the same way.
+   */
+  toolMode?: 'gateway'
+  /**
    * True for a pointer migrated from schema v1, which had no in-flight marker.
    * The pointer remains readable, but the adapter must rebuild once before it
    * can be trusted because an older crash may have left unseen work behind.
@@ -312,6 +318,7 @@ function parseRef(value: unknown, now: number, unverified = false): AcpSessionRe
     ...(typeof record.effort === 'string' && record.effort !== '' ? { effort: record.effort } : {}),
     updatedAt: record.updatedAt,
     ...(record.interrupted === 'timeout' || record.interrupted === 'stopped' ? { interrupted: record.interrupted } : {}),
+    ...(record.toolMode === 'gateway' ? { toolMode: 'gateway' as const } : {}),
     ...(unverified || record.unverified === true ? { unverified: true } : {}),
   }
 }

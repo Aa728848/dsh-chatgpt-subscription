@@ -82,6 +82,12 @@ export interface AcpSessionCapabilities {
   close: boolean
   resume: boolean
   load: boolean
+  /**
+   * The official server's extension for appending text to a session's system prompt:
+   * `agentCapabilities._meta.antigravity.systemPrompt.append`, honoured on `session/new` as
+   * `_meta.antigravity.systemPrompt.append`.
+   */
+  systemPromptAppend: boolean
 }
 
 /**
@@ -98,10 +104,12 @@ export function readAcpSessionCapabilities(value: unknown): AcpSessionCapabiliti
   const session = asRecord(agent?.sessionCapabilities) ?? asRecord(agent?.session_capabilities)
   const topLevelLoad = agent?.loadSession ?? agent?.load_session
   const nestedLoad = isCapabilityObject(session?.load)
+  const antigravity = asRecord(asRecord(agent?._meta)?.antigravity)
   return {
     close: isCapabilityObject(session?.close),
     resume: isCapabilityObject(session?.resume),
     load: topLevelLoad === true || (topLevelLoad !== false && nestedLoad),
+    systemPromptAppend: asRecord(antigravity?.systemPrompt)?.append === true,
   }
 }
 
@@ -148,6 +156,7 @@ export class AcpClient {
   private sessionResume = false
   /** Whether the last initialize result advertised `session/load`. */
   private sessionLoad = false
+  private systemPromptAppend = false
   private readonly disposeEofGraceMs: number
   private readonly disposeGraceMs: number
   private readonly temp: AcpProcessTemp
@@ -219,6 +228,7 @@ export class AcpClient {
     this.sessionClose = capabilities.close
     this.sessionResume = capabilities.resume
     this.sessionLoad = capabilities.load
+    this.systemPromptAppend = capabilities.systemPromptAppend
   }
 
   /** Whether this connection may be asked to close a session explicitly. */
@@ -234,6 +244,11 @@ export class AcpClient {
   /** Whether this connection may restore a session and replay its history to the client. */
   get supportsSessionLoad(): boolean {
     return this.sessionLoad
+  }
+
+  /** Whether `session/new` may append text to the session's system prompt; see {@link AcpSessionCapabilities}. */
+  get supportsSystemPromptAppend(): boolean {
+    return this.systemPromptAppend
   }
 
   /**

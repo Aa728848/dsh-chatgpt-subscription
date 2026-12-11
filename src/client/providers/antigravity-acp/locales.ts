@@ -111,9 +111,9 @@ export const zh = {
   scopeSummary: '包含系统提示拼接、会话复用条件、子代理工具集、额度与代理五项说明。',
   scopeHintSummary: '查看能力边界说明',
   scopeHint: '由官方 ACP 协议与 CLI 决定的行为边界：',
-  scopePrompt: '标准 ACP 没有独立的 system 提示槽位：本线路把 DSH 的系统提示作为提示首段发送，不修改官方 Agent 自身的系统提示。',
+  scopePrompt: '标准 ACP 没有独立的 system 提示槽位：本线路把 DSH 的系统提示作为提示首段发送。官方 Agent 支持追加系统提示时，只往里追加 DSH 工具的完整说明，不改动它原有的内容。',
   scopeHistory: '正常结束后会话随进程一起停放；进程重启后若存在持久化会话指针，先恢复原会话，失败再加载并校验历史，然后只发送新增内容。历史前缀、工具目录或工作目录不匹配时重建并重放带锚点的历史；本线路自己中断、且官方已确认取消的一轮，会在原会话里接着做；上一轮结果未知时不会自动复用旧会话。',
-  scopeTools: '作为主模型时工具由 DSH 执行并把关；作为子代理时子进程使用官方 Agent 自己的工具集。',
+  scopeTools: '作为主模型时工具由 DSH 执行并把关：官方 Agent 支持时，全部 DSH 工具经由一个入口工具 dsh_call 提供，不会因为它的工具预算被静默丢弃；作为子代理时子进程使用官方 Agent 自己的工具集。',
   scopeQuota: '官方服务端不公布剩余额度，因此本卡片不显示任何百分比或余额。',
   scopeNetwork: '本线路的网络请求由官方 CLI（agy）自己管理，插件无法为它单独指定代理；这里的代理设置也不会作用于它。',
 
@@ -241,9 +241,9 @@ export const en = {
   scopeSummary: 'Notes on system prompt handling, session reuse, subagent tools, quota, and proxy behavior.',
   scopeHintSummary: 'Show capability notes',
   scopeHint: 'Behavior defined by the official ACP protocol and CLI:',
-  scopePrompt: "Standard ACP has no separate system-prompt slot: the DSH system prompt travels as the head of the prompt, and the official agent's own system prompt is left unchanged.",
+  scopePrompt: "Standard ACP has no separate system-prompt slot: the DSH system prompt travels as the head of the prompt. Where the official agent supports it, the full description of DSH's tools is appended to its system prompt; nothing already there is changed.",
   scopeHistory: 'After a normal finish the session parks with its process. After a host restart the line restores the original session, then loads and verifies its history before sending only new content. A changed history prefix, tool catalogue or working directory rebuilds with an anchored replay; a turn this line interrupted, once the agent confirms the cancellation, carries on in the same session; an unknown previous result never reuses the old session automatically.',
-  scopeTools: "As a main model its tool calls are executed and gated by DSH; as a subagent the child runs the official agent's own tools.",
+  scopeTools: "As a main model its tool calls are executed and gated by DSH. Where the official agent supports it, every DSH tool is reached through one gateway tool, dsh_call, so none is silently dropped by the agent's tool budget; as a subagent the child runs the official agent's own tools.",
   scopeQuota: 'The official server publishes no remaining quota, so this card shows no percentage and no balance.',
   scopeNetwork: 'This line\'s network requests are managed by the official CLI (agy) itself; the plugin cannot give it a separate proxy, and the proxy settings elsewhere do not apply to it.',
 
