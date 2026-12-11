@@ -74,7 +74,7 @@ export const zh = {
   nativeToolsCancel: '拒绝该次调用并继续（推荐）',
   nativeToolsHint: '默认只拒绝这次自带工具调用，Agent 可以改走 DSH 工具并继续；开启“允许并记录”会让该调用绕过 DSH 权限。',
   streamIdleTimeout: '流空闲超时',
-  streamIdleTimeoutHint: '模型写长工具调用或执行长命令时，Agent 不会发送任何内容。静默超过这个时长，本线路会取消这一轮，再让模型在同一会话里接着做：上下文保留，但被打断的那段输出要重新生成。常写长文档或跑长任务时调大。',
+  streamIdleTimeoutHint: '模型写长工具调用或执行长命令时，Agent 不会发送任何内容。静默超过这个时长，DSH 会显示一次重试，但 Agent 不会被打断：重试时会接上它这一步的全部输出。一步之内的重试都用完了，才会停下 Agent，上下文仍然保留。这个值决定 Agent 真卡住时多久能发现。',
   streamIdleTimeoutMinutes: '{minutes} 分钟',
   streamIdleTimeoutDefault: '（默认）',
 
@@ -204,7 +204,7 @@ export const en = {
   nativeToolsCancel: 'Deny the call and continue (recommended)',
   nativeToolsHint: 'By default only the native call is denied, so the agent can switch to a DSH tool and continue. Allow-and-record lets that call bypass DSH permissions.',
   streamIdleTimeout: 'Stream idle timeout',
-  streamIdleTimeoutHint: 'The agent sends nothing while the model writes a long tool call or runs a long command. After this much silence the line cancels the turn and has the model carry on in the same session: the context is kept, but the output that was cut off has to be generated again. Raise it for long documents or long-running tasks.',
+  streamIdleTimeoutHint: 'The agent sends nothing while the model writes a long tool call or runs a long command. After this much silence DSH shows a retry, but the agent is not interrupted: the retry picks up everything the step has produced. Only when a step has used up its retries is the agent stopped, and its context is kept. This value decides how soon an agent that is really stuck gets noticed.',
   streamIdleTimeoutMinutes: '{minutes} min',
   streamIdleTimeoutDefault: ' (default)',
 

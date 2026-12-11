@@ -123,6 +123,13 @@ export const ACP_STREAM_IDLE_TIMEOUT_MS = STREAM_IDLE_TIMEOUT_MS
  */
 export const ACP_CANCEL_CONFIRM_TIMEOUT_MS = 10_000
 
+/**
+ * How long a turn the idle watchdog gave up on keeps working without a generation attached. The
+ * harness retries a timed-out request after a few seconds; a turn nobody re-attaches to within this
+ * window - the retries ran out, or the conversation moved on - is interrupted with its context kept.
+ */
+export const DETACHED_TURN_GRACE_MS = 60_000
+
 /** How many finished processes stay warm for the next turn. */
 export const DEFAULT_IDLE_PROCESS_LIMIT = 2
 
@@ -195,6 +202,8 @@ export interface AntigravityAcpAdapterOptions {
   dormantSessionTimeoutMs?: number
   /** How long a cancelled prompt may take to confirm; see {@link ACP_CANCEL_CONFIRM_TIMEOUT_MS}. */
   cancelConfirmTimeoutMs?: number
+  /** How long a timed-out turn waits for a retry to re-attach; see {@link DETACHED_TURN_GRACE_MS}. */
+  detachedTurnGraceMs?: number
   /** Durable pointers for resuming across process restarts; omitted disables it. */
   sessionState?: AcpSessionStateStore
   /** Durable cooldown after an upstream refusal; omitted disables it. */
@@ -225,6 +234,13 @@ interface LiveTurn {
   prompting?: Promise<void>
   /** The interruption in progress, so a second request to interrupt joins it instead of racing it. */
   interruption?: Promise<void>
+  /** What the current step has streamed so far; see {@link StepStream}. Cleared when the step ends. */
+  step?: StepStream
+  /**
+   * Set while the turn keeps working with no generation attached: the idle watchdog gave up on it and
+   * the harness's retry has not re-attached yet. The timer interrupts it when the grace period ends.
+   */
+  detached?: { timer: ReturnType<typeof setTimeout> }
   /**
    * Set when this client cut the turn short and the agent confirmed the cancellation. The parked
    * session then continues with a note about the interruption, see {@link interruptionNotice}.
@@ -310,6 +326,37 @@ interface DormantTurn {
  */
 interface SessionBinding {
   acpSessionId?: string
+}
+
+/**
+ * What one step of a turn has streamed - everything between the generation that starts it and its
+ * `finish` chunk. It is kept on the turn so a generation that re-attaches to a detached turn can replay
+ * the step and continue it with the same block indices and accumulated text.
+ */
+interface StepStream {
+  /** Every chunk the step produced, in order. */
+  chunks: StreamChunk[]
+  textIndex: number | undefined
+  text: string
+  reasoningIndex: number | undefined
+  reasoning: string
+  nextIndex: number
+  yieldedUsage: boolean
+  /** True once the step's closing chunks, through `finish`, are recorded. */
+  complete: boolean
+}
+
+function newStepStream(): StepStream {
+  return {
+    chunks: [],
+    textIndex: undefined,
+    text: '',
+    reasoningIndex: undefined,
+    reasoning: '',
+    nextIndex: 0,
+    yieldedUsage: false,
+    complete: false,
+  }
 }
 
 /** The parts of a turn that outlive it, for handing the process back. */
@@ -464,10 +511,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
   /**
    * The answer stream under its watchdogs. The idle budget is the user's setting: the agent sends
-   * nothing while the model writes a long tool call or runs a long command, and a budget shorter than
-   * that silence cancels the agent's turn. The conversation survives the cancellation (see
-   * `interruptTurn`), but whatever the model was in the middle of writing is lost and has to be
-   * produced again. The first-output budget never undercuts it.
+   * nothing while the model writes a long tool call or runs a long command, so a budget shorter than
+   * that silence ends this generation with `TIMEOUT`. The agent's turn is not cancelled for it - it is
+   * detached and keeps working, and the harness's retry re-attaches to it (see `pump`). The budget
+   * therefore decides how soon a stuck agent is noticed, not whether work is lost. The first-output
+   * budget never undercuts it.
    */
   private async *watchedStream(options: HarnessGenerateOptions): AsyncIterable<StreamChunk> {
     const configured = await this.options.settings.read().then(
@@ -504,6 +552,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       if (this.live.get(turn.dshSessionId) === turn) this.live.delete(turn.dshSessionId)
       // A pump that is still running exits through `closeTurn`; marking the turn
       // closed here keeps that second path from releasing the same process again.
+      this.clearDetached(turn)
       turn.closed = true
       this.activeTurns = Math.max(0, this.activeTurns - 1)
       turn.queue.close()
@@ -578,7 +627,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       // forces a rebuild. The wait is bounded by the confirmation budget.
       await this.interrupting.get(dshSessionId)
       const live = this.live.get(dshSessionId)
-      if (live !== undefined && live.model === options.model && live.effort === effort
+      // The retry of a step the idle watchdog gave up on: the agent never stopped working on it.
+      if (live?.detached !== undefined && this.reattachable(live, options, effort)) {
+        return this.reattachTurn(live, options, signal, activity)
+      }
+      if (live !== undefined && live.detached === undefined
+        && live.model === options.model && live.effort === effort
         && canContinue(options.messages, live.covered, live.fingerprint)
         // A person's message can only reach a running prompt on a tool result it is waiting for;
         // without one, the turn is interrupted below and the message goes out as the next prompt.
@@ -587,7 +641,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       }
       // A live turn this generation does not continue is interrupted rather than dropped: once the
       // agent confirms, its session is parked and the checks below decide whether it can be reused.
-      if (live !== undefined) await this.interruptTurn(live, 'stopped')
+      if (live !== undefined) await this.interruptTurn(live, live.detached !== undefined ? 'timeout' : 'stopped')
       // A new main turn supersedes the previous recovery result. The replacement is
       // recorded only after its recovered stream actually produces output.
       this.lastRecovery = undefined
@@ -942,6 +996,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /**
    * Drain one turn's updates, yielding harness chunks as they arrive.
    *
+   * What the current step has streamed lives on the turn, not in this generator: when the idle
+   * watchdog gives up on a silent agent the turn is detached rather than cancelled, and the harness's
+   * retry re-attaches to it. That generation replays the step from its first chunk - the harness
+   * discarded the abandoned attempt's partial answer and expects the retry's to be whole - and then
+   * goes on with whatever the agent produced in the meantime.
+   *
    * `signal` is the stream's own signal, which the idle watchdog also aborts; `callerSignal` is the
    * caller's alone. Telling them apart is how an abandoned turn learns why it was abandoned.
    */
@@ -951,28 +1011,46 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     activity: { pulse(): void },
     callerSignal?: AbortSignal,
   ): AsyncGenerator<StreamChunk> {
-    let textIndex: number | undefined
-    let text = ''
-    let reasoningIndex: number | undefined
-    let reasoning = ''
-    let nextIndex = 0
+    const step = turn.step ?? (turn.step = newStepStream())
     let finished = false
-    let yieldedUsage = false
     /** Set when the turn itself failed - a dead process, an error answer - rather than being abandoned. */
     let failure: unknown
 
-    const closeBlocks = function* (): Generator<StreamChunk> {
-      if (textIndex !== undefined) {
-        yield { type: 'block-end', index: textIndex, block: { type: 'text', text } }
-        textIndex = undefined
+    const emit = (chunk: StreamChunk): StreamChunk => {
+      step.chunks.push(chunk)
+      return chunk
+    }
+    const closeBlocks = (): StreamChunk[] => {
+      const closing: StreamChunk[] = []
+      if (step.textIndex !== undefined) {
+        closing.push({ type: 'block-end', index: step.textIndex, block: { type: 'text', text: step.text } })
+        step.textIndex = undefined
       }
-      if (reasoningIndex !== undefined) {
-        yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoning } }
-        reasoningIndex = undefined
+      if (step.reasoningIndex !== undefined) {
+        closing.push({ type: 'block-end', index: step.reasoningIndex, block: { type: 'reasoning', text: step.reasoning } })
+        step.reasoningIndex = undefined
       }
+      return closing
+    }
+    /**
+     * Record a step's closing chunks before yielding any of them. A generation abandoned halfway
+     * through them leaves a complete step behind, which the next one replays to the end.
+     */
+    const conclude = (closing: StreamChunk[]): StreamChunk[] => {
+      step.chunks.push(...closing)
+      step.complete = true
+      return closing
     }
 
     try {
+      for (const chunk of step.chunks.slice()) {
+        if (signal.aborted) throw abortError()
+        yield chunk
+      }
+      if (step.complete) {
+        finished = true
+        return
+      }
       for (;;) {
         if (signal.aborted) throw abortError()
         const update = turn.queue.take()
@@ -1003,26 +1081,26 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             const chunk = readChunkText(update)
             if (chunk !== '') {
               if (type === 'agent_message_chunk') {
-                if (reasoningIndex !== undefined) {
-                  yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoning } }
-                  reasoningIndex = undefined
-                  reasoning = ''
+                if (step.reasoningIndex !== undefined) {
+                  yield emit({ type: 'block-end', index: step.reasoningIndex, block: { type: 'reasoning', text: step.reasoning } })
+                  step.reasoningIndex = undefined
+                  step.reasoning = ''
                 }
-                if (textIndex === undefined) {
-                  textIndex = nextIndex
-                  nextIndex += 1
-                  yield { type: 'block-start', index: textIndex, blockType: 'text' }
+                if (step.textIndex === undefined) {
+                  step.textIndex = step.nextIndex
+                  step.nextIndex += 1
+                  yield emit({ type: 'block-start', index: step.textIndex, blockType: 'text' })
                 }
-                text += chunk
-                yield { type: 'text-delta', index: textIndex, text: chunk }
+                step.text += chunk
+                yield emit({ type: 'text-delta', index: step.textIndex, text: chunk })
               } else {
-                if (reasoningIndex === undefined) {
-                  reasoningIndex = nextIndex
-                  nextIndex += 1
-                  yield { type: 'block-start', index: reasoningIndex, blockType: 'reasoning' }
+                if (step.reasoningIndex === undefined) {
+                  step.reasoningIndex = step.nextIndex
+                  step.nextIndex += 1
+                  yield emit({ type: 'block-start', index: step.reasoningIndex, blockType: 'reasoning' })
                 }
-                reasoning += chunk
-                yield { type: 'reasoning-delta', index: reasoningIndex, text: chunk }
+                step.reasoning += chunk
+                yield emit({ type: 'reasoning-delta', index: step.reasoningIndex, text: chunk })
               }
             }
             continue
@@ -1041,13 +1119,13 @@ export class AntigravityAcpAdapter extends LlmAdapter {
                 const note = turn.nativeToolPolicy === 'cancel'
                   ? nativeToolDeniedNote(native, readNativeToolArguments(update))
                   : nativeToolNote(native, readNativeToolArguments(update))
-                if (textIndex === undefined) {
-                  textIndex = nextIndex
-                  nextIndex += 1
-                  yield { type: 'block-start', index: textIndex, blockType: 'text' }
+                if (step.textIndex === undefined) {
+                  step.textIndex = step.nextIndex
+                  step.nextIndex += 1
+                  yield emit({ type: 'block-start', index: step.textIndex, blockType: 'text' })
                 }
-                text += note
-                yield { type: 'text-delta', index: textIndex, text: note }
+                step.text += note
+                yield emit({ type: 'text-delta', index: step.textIndex, text: note })
               }
             }
           }
@@ -1056,18 +1134,21 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
         const parked = turn.bridge.takeParked()
         if (parked.length > 0) {
+          const closing: StreamChunk[] = []
           for (const call of parked) {
             turn.surfaced.add(call.callId)
             const id = toToolCallId(call.callId)
-            const index = nextIndex
-            nextIndex += 1
-            yield { type: 'block-start', index, blockType: 'tool-call' }
-            yield { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.argumentsText }
-            yield { type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: call.argumentsText } }
+            const index = step.nextIndex
+            step.nextIndex += 1
+            closing.push(
+              { type: 'block-start', index, blockType: 'tool-call' },
+              { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.argumentsText },
+              { type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: call.argumentsText } },
+            )
           }
+          closing.push(...closeBlocks(), { type: 'finish', reason: { kind: 'tool-calls' } })
           turn.awaitingHarness = true
-          yield* closeBlocks()
-          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+          for (const chunk of conclude(closing)) yield chunk
           finished = true
           break
         }
@@ -1075,19 +1156,20 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         const settled = turn.settled
         if (settled !== undefined) {
           if (settled.error !== undefined) throw asLlmError(settled.error)
-          if (settled.usage !== undefined && !yieldedUsage) {
-            yieldedUsage = true
-            yield { type: 'usage', usage: settled.usage }
-          }
-          yield* closeBlocks()
           const reason = settleReason(settled.stopReason)
           if (reason.kind === 'error') throw new LlmError(reason.failure.message, reason.failure.code as never)
-          yield {
+          const closing: StreamChunk[] = []
+          if (settled.usage !== undefined && !step.yieldedUsage) {
+            step.yieldedUsage = true
+            closing.push({ type: 'usage', usage: settled.usage })
+          }
+          closing.push(...closeBlocks(), {
             type: 'finish',
             reason: reason.kind === 'aborted'
               ? { kind: 'aborted', failure: reason.failure }
               : { kind: reason.kind },
-          }
+          })
+          for (const chunk of conclude(closing)) yield chunk
           finished = true
           break
         }
@@ -1102,12 +1184,20 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       if (!isAbortError(error)) failure = error
       throw error
     } finally {
+      if (finished) turn.step = undefined
       if (!finished && failure === undefined) {
-        // Abandoned while the agent was still working: the idle watchdog gave up, or the caller
-        // stopped the generation. The prompt is cancelled before anything else races it, and once
-        // the agent confirms, the session is parked so the next generation continues it instead of
-        // rebuilding the conversation in a new one.
-        await this.interruptTurn(turn, callerSignal?.aborted !== true && abortedByIdleTimeout(signal) ? 'timeout' : 'stopped')
+        const timedOut = callerSignal?.aborted !== true && abortedByIdleTimeout(signal)
+        if (timedOut && this.canDetach(turn)) {
+          // The agent went quiet for longer than the idle budget. Silence is what a model writing one
+          // long tool call looks like, so the agent keeps working: the turn is detached, and the
+          // harness's retry re-attaches to it instead of throwing that work away.
+          this.detachTurn(turn)
+        } else {
+          // Stopped by the caller, or a timeout on a turn that cannot be kept for a retry. The prompt is
+          // cancelled before anything else races it; once the agent confirms, the session is parked
+          // so the next generation continues it instead of rebuilding the conversation.
+          await this.interruptTurn(turn, timedOut ? 'timeout' : 'stopped')
+        }
       } else if (!finished) {
         // The turn itself failed - a dead process or an error answer. Its outcome is unknown, so it
         // is closed and the uncertain marker makes the next turn rebuild from DSH history.
@@ -1121,6 +1211,62 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         await this.finishTurn(turn, true)
       }
     }
+  }
+
+  /** Whether a turn the idle watchdog gave up on can wait, still working, for the harness's retry. */
+  private canDetach(turn: LiveTurn): boolean {
+    return !turn.closed
+      && turn.parkable
+      && turn.client.alive
+      && turn.settled?.error === undefined
+      && this.live.get(turn.dshSessionId) === turn
+  }
+
+  /**
+   * Leave a silent turn running for the harness's retry. If no generation re-attaches within the grace
+   * period - the harness ran out of retries, or nobody asked again - the turn is interrupted, which still
+   * keeps its conversation for the next message.
+   */
+  private detachTurn(turn: LiveTurn): void {
+    this.clearDetached(turn)
+    const timer = setTimeout(() => {
+      if (turn.detached?.timer !== timer) return
+      turn.detached = undefined
+      void this.interruptTurn(turn, 'timeout').catch(() => undefined)
+    }, this.options.detachedTurnGraceMs ?? DETACHED_TURN_GRACE_MS)
+    timer.unref?.()
+    turn.detached = { timer }
+  }
+
+  private clearDetached(turn: LiveTurn): void {
+    if (turn.detached === undefined) return
+    clearTimeout(turn.detached.timer)
+    turn.detached = undefined
+  }
+
+  /**
+   * Whether this generation is the retry of the step a detached turn is still working on: same model
+   * and thinking level, the same history, and nothing a person wrote since - a new message needs a new
+   * prompt, which the interruption path provides.
+   */
+  private reattachable(turn: LiveTurn, options: GenerateOptions, effort: string | undefined): boolean {
+    return turn.model === options.model
+      && turn.effort === effort
+      && canContinueInterrupted(options.messages, turn.covered, turn.fingerprint)
+      && !options.messages.slice(turn.covered).some(isHumanMessage)
+  }
+
+  /** Pick a detached turn back up: replay its step so far, then stream on. */
+  private reattachTurn(
+    turn: LiveTurn,
+    options: GenerateOptions,
+    signal: AbortSignal,
+    activity: { pulse(): void },
+  ): AsyncGenerator<StreamChunk> {
+    this.clearDetached(turn)
+    // The handlers still pulse the abandoned generation's watchdog; point them at this one.
+    this.attachHandlers(turn.client, turn.queue, activity, { acpSessionId: turn.acpSessionId })
+    return this.pump(turn, signal, activity, options.signal)
   }
 
   /**
@@ -1389,8 +1535,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Cut short a turn the agent is still working on - after an idle timeout, a stop, or a generation
-   * that does not continue it - without losing its conversation.
+   * Cut short a turn the agent is still working on - a stop, a timed-out turn no retry re-attached to,
+   * or a generation that does not continue it - without losing its conversation.
    *
    * ACP defines this exchange: after `session/cancel` the agent stops, flushes its updates and answers
    * the original `session/prompt` with `stopReason: "cancelled"`, and the session stays usable for the
@@ -1402,6 +1548,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    */
   private async interruptTurn(turn: LiveTurn, reason: AcpInterruption): Promise<void> {
     if (turn.closed) return
+    this.clearDetached(turn)
     if (turn.interruption !== undefined) {
       await turn.interruption
       return
@@ -1458,6 +1605,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    */
   private async finishTurn(turn: LiveTurn, parkAllowed: boolean): Promise<void> {
     if (turn.closed) return
+    this.clearDetached(turn)
     turn.closed = true
     const owned = this.live.get(turn.dshSessionId) === turn
     if (owned) this.live.delete(turn.dshSessionId)

@@ -1,7 +1,7 @@
 /**
  * The stream idle budget is the line's setting, not a constant. The agent sends nothing while the
- * model writes a long tool call or runs a long command; a budget shorter than that silence cancels
- * the agent's turn and throws away what the model was writing (the conversation itself survives, see
+ * model writes a long tool call or runs a long command; a budget shorter than that silence ends the
+ * generation with a timeout (the agent's turn keeps working for the retry, see
  * antigravity-acp-interrupt.test.ts). These tests drive a fake ACP server that answers, then goes
  * quiet, and check that the watchdog uses the stored budget.
  *

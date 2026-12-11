@@ -1,10 +1,13 @@
 // A scripted ACP server for interruption tests. It keeps its sessions in a state file so a second
 // process can resume them, logs every frame it receives, and acts on the prompt text:
-//   HANG-<tag> - the first time a tag is seen: say one chunk, then stay silent until `session/cancel`,
-//                which it confirms with `stopReason: "cancelled"` (DEAF: never confirm). A replay
-//                that quotes the same tag later is answered normally.
-//   TOOL       - call the first bridge tool and echo what the bridge answered
-//   other      - answer "ok"
+//   HANG-<tag>           - say one chunk, then stay silent until `session/cancel`, which it confirms
+//                          with `stopReason: "cancelled"` (DEAF: never confirm)
+//   SLOW-<tag>-<ms>      - say "BEFORE ", stay silent for <ms>, then say "AFTER" and finish
+//   SLOWTOOL-<tag>-<ms>  - say "BEFORE ", stay silent for <ms>, then call the first bridge tool and
+//                          echo what the bridge answered
+//   TOOL                 - call the first bridge tool and echo what the bridge answered
+//   other                - answer "ok"
+// Every tagged behaviour runs once per tag: a replay that quotes the same tag later is answered "ok".
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 const statePath = process.argv[2]
@@ -109,6 +112,25 @@ process.stdin.on('data', (chunk) => {
         save()
         hanging.set(sessionId, { id: request.id, deaf: text.includes('DEAF') })
         update(sessionId, 'agent_message_chunk', 'working')
+        continue
+      }
+      const slow = /(SLOWTOOL|SLOW)-\w+?-(\d+)/.exec(text)
+      if (slow !== null && !state.hung.includes(slow[0])) {
+        state.hung.push(slow[0])
+        save()
+        const id = request.id
+        update(sessionId, 'agent_message_chunk', 'BEFORE ')
+        setTimeout(() => {
+          if (slow[1] === 'SLOW') {
+            update(sessionId, 'agent_message_chunk', 'AFTER')
+            reply(id, { stopReason: 'end_turn' })
+            return
+          }
+          void callBridge(sessionId).then((shown) => {
+            update(sessionId, 'agent_message_chunk', `GOT=${shown}`)
+            reply(id, { stopReason: 'end_turn' })
+          })
+        }, Number(slow[2]))
         continue
       }
       if (text.includes('TOOL')) {

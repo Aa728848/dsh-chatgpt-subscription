@@ -1,10 +1,12 @@
 /**
- * Interrupted turns keep their conversation. When this line cuts an ACP turn short - its idle
- * watchdog gives up on a silent agent, or the caller stops the generation - it cancels the prompt and
- * waits for the agent to confirm with `stopReason: "cancelled"`, as ACP specifies. A confirmed session
- * is parked and the next generation continues it with a note about the interruption; only a session
- * whose cancellation was never confirmed fails closed and is rebuilt from DSH history. A message a
- * person writes while the agent works reaches the agent on the tool result it is waiting for.
+ * Interrupted turns keep their conversation. When the idle watchdog gives up on a silent agent, the
+ * turn is not cancelled: it keeps working, and the harness's retry re-attaches to it and replays the
+ * step from its first chunk. When this line does cut a turn short - the caller stops it, the retry never
+ * comes, or the conversation moves on - it cancels the prompt and waits for the agent to confirm with
+ * `stopReason: "cancelled"`, as ACP specifies. A confirmed session is parked and the next generation
+ * continues it with a note about the interruption; only a session whose cancellation was never
+ * confirmed fails closed and is rebuilt from DSH history. A message a person writes while the agent
+ * works reaches the agent on the tool result it is waiting for.
  *
  * The idle budgets stored here are below the line's 30-second floor on purpose: the store writes what
  * it is given (only the parser and the settings route enforce the bounds), which keeps these tests fast.
@@ -154,9 +156,9 @@ const injected = (text: string, kind: string): Message => ({ role: 'user', conte
 const READ_FILE = { name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: {} } }
 
 describe('an interrupted ACP turn keeps its conversation', () => {
-  it('continues the same session after the idle watchdog gives up', async () => {
+  it('interrupts a timed-out turn nobody re-attaches to, then continues its session', async () => {
     const where = space()
-    const { adapter, settings, state } = lineFor(where)
+    const { adapter, settings, state } = lineFor(where, { detachedTurnGraceMs: 50 })
     try {
       await settings.update({ streamIdleTimeoutMs: 200 })
       expect((await generate(adapter, 'dsh-timeout', [user('first')])).text).toBe('ok')
@@ -165,7 +167,7 @@ describe('an interrupted ACP turn keeps its conversation', () => {
       await expect(generate(adapter, 'dsh-timeout', interrupted)).rejects.toThrow(/idle timeout after 200ms/)
       await waitFor(() => count(where, 'session/cancel') === 1)
 
-      // The harness retries the same request. It continues the session the agent already holds.
+      // The same request again, after the grace period: it continues the session the agent holds.
       expect((await generate(adapter, 'dsh-timeout', interrupted)).text).toBe('ok')
       expect(count(where, 'session/new')).toBe(1)
       const last = prompts(where).at(-1)!
@@ -213,7 +215,7 @@ describe('an interrupted ACP turn keeps its conversation', () => {
 
   it('fails closed and rebuilds when the agent never confirms the cancellation', async () => {
     const where = space()
-    const { adapter, settings } = lineFor(where, { cancelConfirmTimeoutMs: 300 })
+    const { adapter, settings } = lineFor(where, { cancelConfirmTimeoutMs: 300, detachedTurnGraceMs: 50 })
     try {
       await settings.update({ streamIdleTimeoutMs: 200 })
       expect((await generate(adapter, 'dsh-deaf', [user('first')])).text).toBe('ok')
@@ -236,12 +238,19 @@ describe('an interrupted ACP turn keeps its conversation', () => {
     const where = space()
     const interrupted = [user('first'), assistant('ok'), user('HANG-restart write the long document')]
     try {
-      const first = lineFor(where)
+      const first = lineFor(where, { detachedTurnGraceMs: 50 })
       try {
         await first.settings.update({ streamIdleTimeoutMs: 200 })
         expect((await generate(first.adapter, 'dsh-restart', [user('first')])).text).toBe('ok')
         await expect(generate(first.adapter, 'dsh-restart', interrupted)).rejects.toThrow(/idle timeout/)
-        await waitFor(async () => (await first.state.read('dsh-restart'))?.interrupted === 'timeout')
+        // Parking writes the interrupted pointer first and clears the uncertain marker second; a
+        // restart between the two fails closed. Wait until both are on disk, read by a fresh store
+        // the way the next host process would.
+        await waitFor(async () => {
+          const disk = new AntigravityAcpSessionStateStore(where.pointers)
+          return (await disk.read('dsh-restart'))?.interrupted === 'timeout'
+            && (await disk.readPending('dsh-restart')) === undefined
+        })
         expect(await first.state.read('dsh-restart')).toMatchObject({ acpSessionId: 's1', covered: 3, interrupted: 'timeout' })
       } finally {
         await first.adapter.dispose()
@@ -262,6 +271,111 @@ describe('an interrupted ACP turn keeps its conversation', () => {
         await second.adapter.dispose()
       }
     } finally {
+      where.dispose()
+    }
+  })
+})
+
+/** Retry a generation the way the harness does after an idle timeout, at most `attempts` times. */
+async function withRetries(attempts: number, run: () => Promise<Generated>): Promise<{ result: Generated; timeouts: number }> {
+  let timeouts = 0
+  for (;;) {
+    try {
+      return { result: await run(), timeouts }
+    } catch (error) {
+      if (!/idle timeout/.test(String(error)) || timeouts + 1 >= attempts) throw error
+      timeouts += 1
+    }
+  }
+}
+
+describe('a timed-out turn keeps working for the retry', () => {
+  it('re-attaches the retry and replays the step from its first chunk', async () => {
+    const where = space()
+    const { adapter, settings, state } = lineFor(where)
+    try {
+      await settings.update({ streamIdleTimeoutMs: 400 })
+      const messages = [user('SLOW-reattach-700 write the long document')]
+      const { result, timeouts } = await withRetries(3, () => generate(adapter, 'dsh-reattach', messages))
+      expect(timeouts).toBeGreaterThan(0)
+      // The retry's answer is whole: what came before the silence, then what came after it.
+      expect(result.text).toBe('BEFORE AFTER')
+      // The agent was never cancelled and never asked again.
+      expect(count(where, 'session/cancel')).toBe(0)
+      expect(count(where, 'session/prompt')).toBe(1)
+      // The finished turn is parked like any other, with no interruption on record.
+      await waitFor(async () => (await state.read('dsh-reattach')) !== undefined)
+      expect((await state.read('dsh-reattach'))?.interrupted).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('picks up a turn that finished while nobody was attached', async () => {
+    const where = space()
+    const { adapter, settings } = lineFor(where)
+    try {
+      await settings.update({ streamIdleTimeoutMs: 200 })
+      const messages = [user('SLOW-finished-400 write the long document')]
+      await expect(generate(adapter, 'dsh-finished', messages)).rejects.toThrow(/idle timeout/)
+      // The agent finishes while detached; the retry arrives afterwards.
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect((await generate(adapter, 'dsh-finished', messages)).text).toBe('BEFORE AFTER')
+      expect(count(where, 'session/cancel')).toBe(0)
+      expect(count(where, 'session/prompt')).toBe(1)
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('hands over a tool call the agent made after the silence', async () => {
+    const where = space()
+    const { adapter, settings } = lineFor(where)
+    try {
+      await settings.update({ streamIdleTimeoutMs: 400 })
+      const request = user('SLOWTOOL-tool-700 read the file')
+      const { result } = await withRetries(3, () => generate(adapter, 'dsh-slow-tool', [request], { tools: [READ_FILE] }))
+      expect(result.text).toBe('BEFORE ')
+      expect(result.callIds).toHaveLength(1)
+      const callId = result.callIds[0]!
+
+      const answered = await generate(adapter, 'dsh-slow-tool', [
+        request,
+        { role: 'assistant', content: [{ type: 'text', text: 'BEFORE ' }, { type: 'tool-call', id: callId, name: 'read_file', arguments: '{}' }] } as never,
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'file body' }] }] } as never,
+      ], { tools: [READ_FILE] })
+      expect(answered.text).toBe('GOT=file body')
+      expect(count(where, 'session/cancel')).toBe(0)
+      expect(count(where, 'session/prompt')).toBe(1)
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('interrupts a detached turn when a new message arrives instead of a retry', async () => {
+    const where = space()
+    const { adapter, settings } = lineFor(where)
+    try {
+      await settings.update({ streamIdleTimeoutMs: 200 })
+      const interrupted = [user('HANG-moved-on write the long document')]
+      await expect(generate(adapter, 'dsh-moved-on', interrupted)).rejects.toThrow(/idle timeout/)
+      expect(count(where, 'session/cancel')).toBe(0)
+
+      const output = await generate(adapter, 'dsh-moved-on', [...interrupted, user('skip it, answer this instead')])
+      expect(output.text).toBe('ok')
+      expect(count(where, 'session/cancel')).toBe(1)
+      expect(count(where, 'session/new')).toBe(1)
+      const last = prompts(where).at(-1)!
+      expect(last.sessionId).toBe('s1')
+      expect(last.text).toContain('no output from you for too long')
+      expect(last.text).toContain('continues with the message below')
+      expect(last.text).toContain('skip it, answer this instead')
+      expect(last.text).not.toContain('HANG-moved-on')
+    } finally {
+      await adapter.dispose()
       where.dispose()
     }
   })
