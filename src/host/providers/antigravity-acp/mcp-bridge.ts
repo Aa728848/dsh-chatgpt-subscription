@@ -72,6 +72,20 @@ export const BRIDGE_MAX_PENDING = 64
 export const BRIDGE_SERVER_NAME = 'dsh-bridge'
 
 /**
+ * Longest name the bridge exposes for one tool.
+ *
+ * The agent does not use an MCP tool's name as it is. It builds `mcp_<server>_<tool>` - and, in a
+ * process that already registered a different server under the same name, `mcp_<server>_<8 hex>_<tool>`.
+ * Every session gets a new bridge at a new address, so every session after the first on a reused
+ * process gets the longer form. The agent then silently drops each tool whose built name fails
+ * `^[a-zA-Z0-9_-]{1,64}$` (`encountered invalid tool ... violates` in its log, nothing on the
+ * protocol), so a tool name that is legal on its own can vanish, and mostly on a reused process.
+ * The budget is what the longer prefix leaves of 64; scripts/probes/probe-antigravity-acp-tool-names
+ * checks it against the installed agent.
+ */
+export const BRIDGE_MAX_EXPOSED_NAME = 64 - `mcp_${BRIDGE_SERVER_NAME}_00000000_`.length
+
+/**
  * One bridge, valid for exactly one ACP session and one tool catalogue.
  *
  * A bridge is not reusable across sessions: the catalogue is captured here, and
@@ -278,7 +292,7 @@ export class McpBridge {
         return {
           tools: this.exposed.map((tool) => ({
             name: tool.exposedName,
-            description: tool.definition.description,
+            description: exposedDescription(tool),
             inputSchema: tool.definition.parameters,
           })),
         }
@@ -357,29 +371,79 @@ interface ExposedTool {
 }
 
 /**
- * Map this request's tool schemas onto MCP-legal names. MCP tool names are restricted to a small
- * character set and 64 bytes. A DSH tool name that already fits keeps its own name - the harness's
- * tool names are what a user sees in a permission prompt, so renaming one that did not need it would
- * only make the record harder to read.
+ * Map this request's tool schemas onto names the agent accepts. A DSH tool name that already fits keeps
+ * its own name - the harness's tool names are what a user sees in a permission prompt, so renaming one
+ * that did not need it would only make the record harder to read. Anything else gets the most readable
+ * name that fits, see {@link exposedNameFor}; the description then carries the DSH name, because the
+ * harness's instructions refer to tools by that name.
  */
 function exposeTools(tools: readonly ToolSchema[]): ExposedTool[] {
+  const admitted = tools.slice(0, BRIDGE_MAX_TOOLS).filter((definition) =>
+    Buffer.byteLength(JSON.stringify(definition.parameters ?? {}), 'utf8') <= BRIDGE_MAX_TOOL_BYTES)
   const seen = new Set<string>()
-  const exposed: ExposedTool[] = []
-  for (const definition of tools.slice(0, BRIDGE_MAX_TOOLS)) {
-    const encoded = JSON.stringify(definition.parameters ?? {})
-    if (Buffer.byteLength(encoded, 'utf8') > BRIDGE_MAX_TOOL_BYTES) continue
-    let exposedName = /^[A-Za-z0-9_-]{1,64}$/.test(definition.name)
-      ? definition.name
-      : `dsh_${createHash('sha256').update(definition.name).digest('hex').slice(0, 16)}`
-    let collision = 0
-    while (seen.has(exposedName)) {
-      collision += 1
-      exposedName = `${exposedName.slice(0, 56)}_${collision}`
+  const names: Array<string | undefined> = admitted.map(() => undefined)
+  // Names that need no change are claimed first, so a shortened name can never take one from its owner.
+  admitted.forEach((definition, index) => {
+    const name = definition.name
+    if (name === '' || name.length > BRIDGE_MAX_EXPOSED_NAME || legalToolName(name) !== name || seen.has(name)) return
+    seen.add(name)
+    names[index] = name
+  })
+  admitted.forEach((definition, index) => {
+    if (names[index] !== undefined) return
+    const preferred = exposedNameFor(definition.name)
+    let exposedName = preferred
+    // A collision - two names that shorten alike, or a shortened name that is another tool's own -
+    // is settled with a digest of the DSH name, which is unique where the readable part is not.
+    for (let attempt = 0; seen.has(exposedName); attempt += 1) {
+      exposedName = withDigest(preferred, attempt === 0 ? definition.name : `${definition.name}#${attempt}`)
     }
     seen.add(exposedName)
-    exposed.push({ name: definition.name, exposedName, definition })
+    names[index] = exposedName
+  })
+  return admitted.map((definition, index) => ({ name: definition.name, exposedName: names[index]!, definition }))
+}
+
+/** The characters an agent-side tool name may contain; everything else becomes `_`. */
+function legalToolName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_-]/g, '_')
+}
+
+/**
+ * The name one DSH tool is exposed under: within {@link BRIDGE_MAX_EXPOSED_NAME}, legal, and as
+ * readable as the budget allows.
+ *
+ * 1. The DSH name with illegal characters replaced, when it fits.
+ * 2. For an MCP tool the harness forwards - `mcp__<server key>__<tool>`, where the key usually repeats
+ *    the plugin name (`plugin_drawio_drawio`) - the key's last part and the tool: `drawio__create_diagram`.
+ * 3. Otherwise the end of the name, which says what the tool does, plus a short digest of the full name.
+ */
+function exposedNameFor(name: string): string {
+  const legal = legalToolName(name)
+  if (legal !== '' && legal.length <= BRIDGE_MAX_EXPOSED_NAME) return legal
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(legal)
+  if (mcp !== null) {
+    const server = mcp[1]!.split('_').filter((part) => part !== '').at(-1)
+    const short = server === undefined ? mcp[2]! : `${server}__${mcp[2]!}`
+    if (short.length <= BRIDGE_MAX_EXPOSED_NAME) return short
   }
-  return exposed
+  return withDigest(legal, name)
+}
+
+/** `base`, shortened from the front to fit with `_<6 hex of seed>` behind it. */
+function withDigest(base: string, seed: string): string {
+  const digest = createHash('sha256').update(seed).digest('hex').slice(0, 6)
+  const room = BRIDGE_MAX_EXPOSED_NAME - digest.length - 1
+  const kept = (base.length > room ? base.slice(base.length - room) : base).replace(/^[_-]+/, '')
+  return `${kept === '' ? 'dsh' : kept}_${digest}`
+}
+
+/** A renamed tool's description says which DSH tool it is. */
+function exposedDescription(tool: ExposedTool): string {
+  const description = tool.definition.description ?? ''
+  if (tool.exposedName === tool.name) return description
+  const note = `(DSH tool name: ${tool.name})`
+  return description === '' ? note : `${description}\n\n${note}`
 }
 
 function jsonRpcResult(id: unknown, result: unknown): Record<string, unknown> {

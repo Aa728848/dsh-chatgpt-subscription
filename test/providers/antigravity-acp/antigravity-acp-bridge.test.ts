@@ -37,16 +37,66 @@ interface RpcInit {
 }
 
 describe('McpBridge', () => {
-  it('advertises the request\'s tools, renaming only what MCP cannot carry', async () => {
+  it('advertises the request\'s tools, renaming only what the agent cannot carry', async () => {
     const bridge = new McpBridge(TOOLS)
     const descriptor = await bridge.start()
     try {
       const token = descriptor.headers[0]!.value
       const listed = await rpc(descriptor.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
-      const tools = (listed.json as { result: { tools: { name: string }[] } }).result.tools
+      const tools = (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
       expect(tools[0]!.name).toBe('read_file')
-      // A name MCP cannot carry is replaced by a stable hash rather than dropped.
-      expect(tools[1]!.name).toMatch(/^dsh_[0-9a-f]{16}$/)
+      expect(tools[0]!.description).toBe('Read a file')
+      // Illegal characters are replaced rather than the whole name hashed away, and the description
+      // says which DSH tool it is.
+      expect(tools[1]!.name).toBe('weird_name_with_spaces')
+      expect(tools[1]!.description).toBe('Needs renaming\n\n(DSH tool name: weird name with spaces)')
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('keeps every exposed name short enough for the agent\'s longest tool prefix', async () => {
+    // The agent names a tool `mcp_dsh-bridge_<8 hex>_<tool>` on a reused process and drops any name
+    // that ends up longer than 64 characters. These are the DSH tools it silently dropped.
+    const names = [
+      'mcp__plugin_drawio_drawio__create_diagram',
+      'mcp__plugin_drawio_drawio__create_semantic_diagram',
+      'mcp__plugin_drawio_drawio__get_drawio_reference',
+      'mcp__plugin_drawio_drawio__search_shapes',
+      'a_tool_whose_name_is_far_too_long_to_fit_into_the_budget_at_all',
+      'a_tool_whose_name_is_far_too_long_to_fit_into_the_budget_at_all_too',
+      'drawio__create_diagram',
+    ]
+    const bridge = new McpBridge(names.map((name) => ({ name, description: `does ${name}`, parameters: { type: 'object', properties: {} } })))
+    const descriptor = await bridge.start()
+    try {
+      const listed = await rpc(descriptor.url, descriptor.headers[0]!.value, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      const tools = (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
+      expect(tools).toHaveLength(names.length)
+      for (const tool of tools) {
+        expect(`mcp_dsh-bridge_c4cb3eeb_${tool.name}`).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
+      }
+      expect(new Set(tools.map((tool) => tool.name)).size).toBe(names.length)
+      // Forwarded MCP tools keep their server and tool names.
+      expect(tools[1]!.name).toBe('drawio__create_semantic_diagram')
+      expect(tools[1]!.description).toContain('(DSH tool name: mcp__plugin_drawio_drawio__create_semantic_diagram)')
+      // A name that already fits is left alone.
+      expect(tools[3]!.name).toBe('mcp__plugin_drawio_drawio__search_shapes')
+      // A real tool that already owns the shortened name keeps it; the forwarded one takes a digest.
+      expect(tools[6]!.name).toBe('drawio__create_diagram')
+      expect(tools[0]!.name).toMatch(/^.+_[0-9a-f]{6}$/)
+      // The shortened name still routes the call to the DSH tool.
+      const call = rpc(descriptor.url, descriptor.headers[0]!.value, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tools[1]!.name, arguments: {} },
+      })
+      let parked: Array<{ name: string; callId: string }> = []
+      for (let tries = 0; tries < 100 && parked.length === 0; tries += 1) {
+        parked = bridge.takeParked()
+        if (parked.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(parked[0]!.name).toBe('mcp__plugin_drawio_drawio__create_semantic_diagram')
+      bridge.settle(parked[0]!.callId, { text: 'done', isError: false })
+      await call
     } finally {
       await bridge.close()
     }
