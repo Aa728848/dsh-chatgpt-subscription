@@ -149,6 +149,8 @@ export interface AntigravityAcpStatusDto {
   permissionPolicy: AntigravityAcpPermissionPolicy
   /** What happens when the agent bypasses the bridge and uses its own tool. */
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
+  /** Milliseconds a DSH stream may stay idle before its retry reattaches to the native turn. */
+  streamIdleTimeoutMs: number
   /** False until at least one live catalog read has succeeded. */
   catalogSynced: boolean
   usage?: AntigravityAcpUsageDto
@@ -188,6 +190,7 @@ export interface AntigravityAcpSettingsUpdateDto {
   defaultReasoningEffort?: string | null
   permissionPolicy?: AntigravityAcpPermissionPolicy
   nativeToolPolicy?: AntigravityAcpNativeToolPolicy
+  streamIdleTimeoutMs?: number
   /** Absolute path to an `agy` executable; `null` returns to auto-resolution. */
   binaryPath?: string | null
 }

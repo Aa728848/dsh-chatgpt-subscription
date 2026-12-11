@@ -4,6 +4,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { timeoutOf } from '@deepseek-ai/dsh-timeout'
 import {
   LlmAdapter,
   LlmError,
@@ -23,6 +24,7 @@ import {
   normalizeGenerateOptions,
   type ContentBlock,
   type GenerateOptions,
+  type Message,
   type ToolResultBlock,
 } from '../../common/llm-compat.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog } from '../../common/idle-watchdog.ts'
@@ -103,6 +105,14 @@ export const ACP_FIRST_OUTPUT_TIMEOUT_MS = 240_000
 /** Idle budget between protocol messages once the agent has started answering. */
 export const ACP_STREAM_IDLE_TIMEOUT_MS = STREAM_IDLE_TIMEOUT_MS
 
+/** How long a timed-out native prompt waits for a DSH retry before it is cancelled. */
+export const DEFAULT_DETACHED_TURN_TIMEOUT_MS = 60_000
+
+/** Cancellation is complete only when the original prompt acknowledges its terminal result. */
+export const DEFAULT_CANCEL_CONFIRMATION_TIMEOUT_MS = 10_000
+
+const INTERRUPTED_TURN_INSTRUCTION = 'The previous ACP turn was interrupted. Its partial work may be incomplete; continue from this conversation and answer the new input below.'
+
 /** How many finished processes stay warm for the next turn. */
 export const DEFAULT_IDLE_PROCESS_LIMIT = 2
 
@@ -173,11 +183,25 @@ export interface AntigravityAcpAdapterOptions {
   dormantSessionLimit?: number
   /** How long one parked session may sit unused. */
   dormantSessionTimeoutMs?: number
+  /** Test seam for the detached-turn reattachment window. */
+  detachedTurnTimeoutMs?: number
+  /** Test seam for waiting on the cancelled prompt's terminal response. */
+  cancelConfirmationTimeoutMs?: number
   /** Durable pointers for resuming across process restarts; omitted disables it. */
   sessionState?: AcpSessionStateStore
   /** Durable cooldown after an upstream refusal; omitted disables it. */
   cooldown?: AcpUpstreamCooldownStore
   now?(): number
+}
+
+interface PumpReplay {
+  chunks: StreamChunk[]
+  textIndex: number | undefined
+  text: string
+  reasoningIndex: number | undefined
+  reasoning: string
+  nextIndex: number
+  yieldedUsage: boolean
 }
 
 /** One in-flight ACP prompt, kept alive across the tool round trip. */
@@ -199,6 +223,15 @@ interface LiveTurn {
   queue: UpdateQueue
   /** Settlement of the `session/prompt` request. */
   settled: { stopReason?: string; usage?: TokenUsage; error?: Error } | undefined
+  /** Original prompt request, whose terminal response confirms cancellation. */
+  promptDone: Promise<void> | undefined
+  /** Set while only the DSH consumer detached; the native prompt is still running. */
+  detached: boolean
+  detachTimer: ReturnType<typeof setTimeout> | undefined
+  /** Ordered output and open block positions needed by a reattached consumer. */
+  replay: PumpReplay | undefined
+  /** Shared by concurrent close paths so cancellation is awaited only once. */
+  closing: Promise<void> | undefined
   /** Bridge calls already surfaced to the harness, by call id. */
   surfaced: Set<string>
   /** Native tool calls already reported to the user, by call id. */
@@ -265,6 +298,8 @@ interface DormantTurn {
   sessionsUsed: number
   /** Cumulative output counters to carry into the next generation. */
   usageCursor: AcpUsageCursor | null
+  /** Whether the next increment needs an interruption boundary. */
+  interrupted: boolean
   /** Idle timer that recycles the process. */
   timer: ReturnType<typeof setTimeout> | undefined
 }
@@ -420,14 +455,17 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   stream(options: HarnessGenerateOptions): AsyncIterable<StreamChunk> {
-    return wrapStreamWithWatchdog(
-      (watchdogSignal, activity) => this.runAsIterable(options, watchdogSignal, activity),
-      options.signal,
-      ACP_STREAM_IDLE_TIMEOUT_MS,
-      STREAM_IDLE_TIMEOUT_CODE,
-      PROVIDER_NAME,
-      ACP_FIRST_OUTPUT_TIMEOUT_MS,
-    )
+    return (async function* (this: AntigravityAcpAdapter) {
+      const settings = await this.options.settings.read()
+      yield* wrapStreamWithWatchdog(
+        (watchdogSignal, activity) => this.runAsIterable(options, watchdogSignal, activity),
+        options.signal,
+        settings.streamIdleTimeoutMs,
+        STREAM_IDLE_TIMEOUT_CODE,
+        PROVIDER_NAME,
+        ACP_FIRST_OUTPUT_TIMEOUT_MS,
+      )
+    }).call(this)
   }
 
   /**
@@ -450,6 +488,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       // A pump that is still running exits through `closeTurn`; marking the turn
       // closed here keeps that second path from releasing the same process again.
       turn.closed = true
+      if (turn.detachTimer !== undefined) clearTimeout(turn.detachTimer)
+      turn.detachTimer = undefined
+      turn.detached = false
       this.activeTurns = Math.max(0, this.activeTurns - 1)
       turn.queue.close()
       this.cancelTurn(turn)
@@ -519,8 +560,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const auxiliary = options.purpose !== undefined
     if (!auxiliary) {
       const live = this.live.get(dshSessionId)
+      const exactDetachedRetry = live?.detached === true && live.covered === options.messages.length
+        && fingerprintMessages(options.messages, 0, live.covered) === live.fingerprint
       if (live !== undefined && live.model === options.model && live.effort === effort
-        && canContinue(options.messages, live.covered, live.fingerprint)) {
+        && (exactDetachedRetry || canContinue(options.messages, live.covered, live.fingerprint))) {
+        if (live.detached && exactDetachedRetry) return this.reattachTurn(live, signal, activity)
         return this.continueTurn(live, options, images, signal, activity)
       }
       if (live !== undefined) await this.closeTurn(live)
@@ -651,6 +695,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         effort,
         queue,
         settled: undefined,
+        promptDone: undefined,
+        detached: false,
+        detachTimer: undefined,
+        replay: undefined,
+        closing: undefined,
         surfaced: new Set(),
         notedNative: new Set(),
         nativeToolPolicy: settings.nativeToolPolicy,
@@ -810,6 +859,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         effort,
         queue,
         settled: undefined,
+        promptDone: undefined,
+        detached: false,
+        detachTimer: undefined,
+        replay: undefined,
+        closing: undefined,
         surfaced: new Set(),
         notedNative: new Set(),
         nativeToolPolicy: settings.nativeToolPolicy,
@@ -842,14 +896,23 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
   /**
    * Continue the live turn after the harness executed its tools. */
-  private continueTurn(
+  private async continueTurn(
     turn: LiveTurn,
     options: GenerateOptions,
     images: ResolvedRequestImages,
     signal: AbortSignal,
     activity: { pulse(): void },
-  ): AsyncGenerator<StreamChunk> {
-    const results = collectToolResults(options.messages.slice(turn.covered), images)
+  ): Promise<AsyncGenerator<StreamChunk>> {
+    const added = options.messages.slice(turn.covered)
+    const results = collectToolResults(added, images)
+    const lastResult = [...results.entries()].reverse().find(([callId]) => turn.surfaced.has(callId))
+    const imageBudget = lastResult === undefined ? ACP_MAX_INLINE_IMAGE_BYTES : ACP_MAX_INLINE_IMAGE_BYTES
+      - (lastResult[1].images ?? []).reduce((sum, image) => sum + Math.ceil(image.data.length * 0.75), 0)
+    const userUpdate = collectUserUpdates(added, images, Math.max(0, imageBudget))
+    if (userUpdate !== undefined && lastResult !== undefined) {
+      lastResult[1].text = `${lastResult[1].text}${lastResult[1].text === '' ? '' : '\n\n'}${userUpdate.text}`
+      lastResult[1].images = [...(lastResult[1].images ?? []), ...userUpdate.images]
+    }
     for (const callId of [...turn.surfaced]) {
       const outcome = results.get(callId)
       turn.bridge.settle(callId, outcome === undefined
@@ -857,9 +920,29 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         : outcome)
       turn.surfaced.delete(callId)
     }
+    if (userUpdate !== undefined && lastResult === undefined) {
+      // A running ACP prompt cannot accept a separate user message. Confirm the old
+      // prompt's cancellation, then let the normal parked/cold path send this increment.
+      await this.closeTurn(turn)
+      return this.run(options as unknown as HarnessGenerateOptions, signal, activity)
+    }
     turn.awaitingHarness = false
     turn.covered = options.messages.length
     turn.fingerprint = fingerprintMessages(options.messages, 0, options.messages.length)
+    if (turn.detached) return this.reattachTurn(turn, signal, activity)
+    return this.pump(turn, signal, activity)
+  }
+
+  /** Reconnect a retry to the same native prompt and replay what the failed consumer already saw. */
+  private reattachTurn(
+    turn: LiveTurn,
+    signal: AbortSignal,
+    activity: { pulse(): void },
+  ): AsyncGenerator<StreamChunk> {
+    if (turn.detachTimer !== undefined) clearTimeout(turn.detachTimer)
+    turn.detachTimer = undefined
+    turn.detached = false
+    this.attachHandlers(turn.client, turn.queue, activity, { acpSessionId: turn.acpSessionId })
     return this.pump(turn, signal, activity)
   }
 
@@ -869,26 +952,37 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     signal: AbortSignal,
     activity: { pulse(): void },
   ): AsyncGenerator<StreamChunk> {
-    let textIndex: number | undefined
-    let text = ''
-    let reasoningIndex: number | undefined
-    let reasoning = ''
-    let nextIndex = 0
+    const replay = turn.replay
+    turn.replay = undefined
+    let textIndex = replay?.textIndex
+    let text = replay?.text ?? ''
+    let reasoningIndex = replay?.reasoningIndex
+    let reasoning = replay?.reasoning ?? ''
+    let nextIndex = replay?.nextIndex ?? 0
     let finished = false
-    let yieldedUsage = false
+    let yieldedUsage = replay?.yieldedUsage ?? false
+    const chunks = replay?.chunks ?? []
+
+    const emit = function* (chunk: StreamChunk): Generator<StreamChunk> {
+      chunks.push(chunk)
+      yield chunk
+    }
 
     const closeBlocks = function* (): Generator<StreamChunk> {
       if (textIndex !== undefined) {
-        yield { type: 'block-end', index: textIndex, block: { type: 'text', text } }
+        yield* emit({ type: 'block-end', index: textIndex, block: { type: 'text', text } })
         textIndex = undefined
       }
       if (reasoningIndex !== undefined) {
-        yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoning } }
+        yield* emit({ type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoning } })
         reasoningIndex = undefined
       }
     }
 
     try {
+      if (replay !== undefined) {
+        for (const chunk of replay.chunks) yield chunk
+      }
       for (;;) {
         if (signal.aborted) throw abortError()
         const update = turn.queue.take()
@@ -920,25 +1014,25 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             if (chunk !== '') {
               if (type === 'agent_message_chunk') {
                 if (reasoningIndex !== undefined) {
-                  yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoning } }
+                  yield* emit({ type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoning } })
                   reasoningIndex = undefined
                   reasoning = ''
                 }
                 if (textIndex === undefined) {
                   textIndex = nextIndex
                   nextIndex += 1
-                  yield { type: 'block-start', index: textIndex, blockType: 'text' }
+                  yield* emit({ type: 'block-start', index: textIndex, blockType: 'text' })
                 }
                 text += chunk
-                yield { type: 'text-delta', index: textIndex, text: chunk }
+                yield* emit({ type: 'text-delta', index: textIndex, text: chunk })
               } else {
                 if (reasoningIndex === undefined) {
                   reasoningIndex = nextIndex
                   nextIndex += 1
-                  yield { type: 'block-start', index: reasoningIndex, blockType: 'reasoning' }
+                  yield* emit({ type: 'block-start', index: reasoningIndex, blockType: 'reasoning' })
                 }
                 reasoning += chunk
-                yield { type: 'reasoning-delta', index: reasoningIndex, text: chunk }
+                yield* emit({ type: 'reasoning-delta', index: reasoningIndex, text: chunk })
               }
             }
             continue
@@ -960,10 +1054,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
                 if (textIndex === undefined) {
                   textIndex = nextIndex
                   nextIndex += 1
-                  yield { type: 'block-start', index: textIndex, blockType: 'text' }
+                  yield* emit({ type: 'block-start', index: textIndex, blockType: 'text' })
                 }
                 text += note
-                yield { type: 'text-delta', index: textIndex, text: note }
+                yield* emit({ type: 'text-delta', index: textIndex, text: note })
               }
             }
           }
@@ -977,13 +1071,13 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             const id = toToolCallId(call.callId)
             const index = nextIndex
             nextIndex += 1
-            yield { type: 'block-start', index, blockType: 'tool-call' }
-            yield { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.argumentsText }
-            yield { type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: call.argumentsText } }
+            yield* emit({ type: 'block-start', index, blockType: 'tool-call' })
+            yield* emit({ type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.argumentsText })
+            yield* emit({ type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: call.argumentsText } })
           }
           turn.awaitingHarness = true
           yield* closeBlocks()
-          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+          yield* emit({ type: 'finish', reason: { kind: 'tool-calls' } })
           finished = true
           break
         }
@@ -993,17 +1087,17 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           if (settled.error !== undefined) throw asLlmError(settled.error)
           if (settled.usage !== undefined && !yieldedUsage) {
             yieldedUsage = true
-            yield { type: 'usage', usage: settled.usage }
+            yield* emit({ type: 'usage', usage: settled.usage })
           }
           yield* closeBlocks()
           const reason = settleReason(settled.stopReason)
           if (reason.kind === 'error') throw new LlmError(reason.failure.message, reason.failure.code as never)
-          yield {
+          yield* emit({
             type: 'finish',
             reason: reason.kind === 'aborted'
               ? { kind: 'aborted', failure: reason.failure }
               : { kind: reason.kind },
-          }
+          })
           finished = true
           break
         }
@@ -1015,11 +1109,17 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         ])
       }
     } finally {
-      if (!finished) {
-        // The caller abandons the turn mid-stream - a cancel, a failed stream, a dead
-        // process. The prompt may still be running inside the agent, so it is
-        // cancelled before the process is handed back: an abandoned prompt is what
-        // the next turn would otherwise race.
+      if (!finished && timeoutOf(signal, STREAM_IDLE_TIMEOUT_CODE) !== undefined && turn.client.alive
+        && turn.settled?.error === undefined) {
+        // A silent long generation is not a dead local process. Keep the native prompt
+        // alive briefly so DSH's retry can consume the same output instead of restarting.
+        turn.detached = true
+        turn.replay = { chunks, textIndex, text, reasoningIndex, reasoning, nextIndex, yieldedUsage }
+        turn.detachTimer = setTimeout(() => {
+          void this.closeTurn(turn)
+        }, this.options.detachedTurnTimeoutMs ?? DEFAULT_DETACHED_TURN_TIMEOUT_MS)
+        turn.detachTimer.unref?.()
+      } else if (!finished) {
         await this.closeTurn(turn)
       } else if (!turn.awaitingHarness) {
         // A turn that ended without a tool round is complete. Its ACP session is
@@ -1165,9 +1265,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /**
    * Journal one prompt before it reaches ACP, then start it.
    *
-   * The marker contains metadata only. Its purpose is ordering: once the prompt is
-   * on the wire, every crash, cancellation and lost response leaves the old server
-   * session in an unknown state until a later turn rebuilds from DSH history.
+   * The marker contains metadata only. A crash, lost response or unconfirmed
+   * cancellation leaves the old session unsafe; a terminal prompt response lets
+   * `confirmClose` settle the marker and keep the session.
    */
   private async startPrompt(turn: LiveTurn, blocks: AcpPromptBlock[]): Promise<void> {
     const state = this.options.sessionState
@@ -1184,7 +1284,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       })
       turn.journaled = true
     }
-    void this.sendPrompt(turn, blocks)
+    turn.promptDone = this.sendPrompt(turn, blocks)
   }
 
   /** Clear one turn's uncertain marker without ever touching a newer turn's marker. */
@@ -1283,16 +1383,35 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
   }
 
-  /**
-   * Abandon one live turn. The turn cannot be resumed, so its prompt is cancelled and its process is
-   * handed back to the pool. Reusing the process keeps the agent's start-up wait off the next
-   * message.
-   */
-  private async closeTurn(turn: LiveTurn): Promise<void> {
-    if (turn.closed) return
+  /** Cancel one live prompt, parking its session only after ACP confirms a terminal result. */
+  private closeTurn(turn: LiveTurn): Promise<void> {
+    if (turn.closed) return Promise.resolve()
+    turn.closing ??= this.confirmClose(turn)
+    return turn.closing
+  }
+
+  private async confirmClose(turn: LiveTurn): Promise<void> {
+    if (turn.detachTimer !== undefined) clearTimeout(turn.detachTimer)
+    turn.detachTimer = undefined
+    turn.detached = false
+    turn.replay = undefined
     turn.queue.close()
     this.cancelTurn(turn)
-    await this.finishTurn(turn, false)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      if (turn.promptDone !== undefined && turn.settled === undefined && turn.client.alive) {
+        await Promise.race([
+          turn.promptDone,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, this.options.cancelConfirmationTimeoutMs ?? DEFAULT_CANCEL_CONFIRMATION_TIMEOUT_MS)
+          }),
+        ])
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    const confirmed = turn.client.alive && turn.settled !== undefined && turn.settled.error === undefined
+    await this.finishTurn(turn, confirmed)
   }
 
   /**
@@ -1314,9 +1433,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /**
    * Ask the agent to stop the prompt this turn left running.
    *
-   * `session/cancel` is an ACP notification, not a request, so it is written
-   * without waiting for an answer: a prompt that already settled ignores it, and a
-   * client that waited would hang on a server that never replies.
+   * `session/cancel` is a notification; the matching prompt response, awaited by
+   * `confirmClose`, is what proves the native turn actually terminated.
    */
   private cancelTurn(turn: LiveTurn): void {
     if (!turn.client.alive) return
@@ -1365,6 +1483,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       }
       this.attachHandlers(entry.client, queue, activity, { acpSessionId: entry.acpSessionId })
       const prompt = buildPrompt(options, images, restoredPromptStart(options.messages, entry.covered))
+      if (entry.interrupted) prompt.blocks.unshift({ type: 'text', text: INTERRUPTED_TURN_INSTRUCTION })
       const turn: LiveTurn = {
         dshSessionId: entry.dshSessionId,
         client: entry.client,
@@ -1378,6 +1497,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         effort,
         queue,
         settled: undefined,
+        promptDone: undefined,
+        detached: false,
+        detachTimer: undefined,
+        replay: undefined,
+        closing: undefined,
         surfaced: new Set(),
         notedNative: new Set(),
         nativeToolPolicy: settings.nativeToolPolicy,
@@ -1435,6 +1559,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       effort: turn.effort,
       sessionsUsed: turn.sessionsUsed,
       usageCursor: turn.usageCursor,
+      interrupted: turn.settled?.stopReason === 'cancelled',
       timer: undefined,
     }
     const timer = setTimeout(() => {
@@ -1655,6 +1780,56 @@ function collectToolResults(
     }
   }
   return results
+}
+
+interface UserUpdate {
+  text: string
+  images: ToolCallImage[]
+}
+
+/** Collect only newly appended human input; DSH's injected reminders stay out of the native turn. */
+function collectUserUpdates(
+  messages: readonly Message[],
+  images: ResolvedRequestImages,
+  initialImageBudget: number,
+): UserUpdate | undefined {
+  const parts: string[] = []
+  const carried: ToolCallImage[] = []
+  let found = false
+  let omittedImages = 0
+  let imageBudget = initialImageBudget
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    const kind = message.source?.kind
+    if (kind !== undefined && kind !== 'user') continue
+    found = true
+    for (const block of message.content) {
+      if (block.type === 'text' && block.text.trim() !== '') parts.push(block.text)
+      if (block.type === 'file') {
+        const name = (block.attachment as { name?: string }).name ?? 'attachment'
+        parts.push(`[file attached: ${name}]`)
+      }
+      if (block.type !== 'image') continue
+      const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
+      const bytes = inline === undefined ? 0 : Math.ceil(inline.data.length * 0.75)
+      if (inline === undefined || bytes > imageBudget) {
+        omittedImages += 1
+        continue
+      }
+      imageBudget -= bytes
+      carried.push({ mediaType: inline.mediaType, data: inline.data })
+    }
+  }
+  if (!found) return undefined
+  const note = omittedImages === 0 ? '' : `[${omittedImages} user image${omittedImages === 1 ? '' : 's'} omitted by the inline budget]`
+  return {
+    text: [
+      'This is a user message sent while you were working, not a tool result.',
+      ...parts,
+      ...(note === '' ? [] : [note]),
+    ].join('\n\n'),
+    images: carried,
+  }
 }
 
 /**

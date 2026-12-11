@@ -56,6 +56,14 @@ describe('parseAntigravityAcpSettings', () => {
     expect(parseAntigravityAcpSettings(null)).toEqual(defaultAntigravityAcpSettings())
     expect(parseAntigravityAcpSettings([])).toEqual(defaultAntigravityAcpSettings())
   })
+
+  it('accepts only positive safe integers for the idle timeout', () => {
+    expect(defaultAntigravityAcpSettings().streamIdleTimeoutMs).toBe(120_000)
+    expect(parseAntigravityAcpSettings({ streamIdleTimeoutMs: 900_000 }).streamIdleTimeoutMs).toBe(900_000)
+    for (const value of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER, '120000']) {
+      expect(parseAntigravityAcpSettings({ streamIdleTimeoutMs: value }).streamIdleTimeoutMs).toBe(120_000)
+    }
+  })
 })
 
 describe('AntigravityAcpSettingsStore', () => {

@@ -15,6 +15,7 @@ export { formatTokens }
 const API = new AntigravityAcpApi()
 const LOGIN_POLL_INTERVAL_MS = 2_500
 const MAX_LOGIN_POLLS = 72
+const MAX_IDLE_TIMEOUT_MS = 2_147_483_647
 
 function isSafeHttpsUrl(value: string | undefined): value is string {
   if (typeof value !== 'string' || value === '') return false
@@ -564,6 +565,29 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
           ]}
           onChange={(value) => { void run('effort', () => API.update({ defaultReasoningEffort: value === '' ? null : value })) }}
         />
+        <div className="dsha-pref-row">
+          <span className="dsha-label">{t.streamIdleTimeoutMs}</span>
+          <input
+            key={status?.streamIdleTimeoutMs ?? 120_000}
+            className="dsha-input"
+            style={{ marginLeft: 'auto', width: 150, textAlign: 'right' }}
+            type="number"
+            min={1}
+            max={MAX_IDLE_TIMEOUT_MS}
+            step={1000}
+            defaultValue={status?.streamIdleTimeoutMs ?? 120_000}
+            disabled={busy !== null}
+            title={t.streamIdleTimeoutHint}
+            onBlur={(event) => {
+              const value = Number(event.currentTarget.value)
+              if (!Number.isSafeInteger(value) || value <= 0 || value > MAX_IDLE_TIMEOUT_MS || value === status?.streamIdleTimeoutMs) return
+              void run('idle-timeout', () => API.update({ streamIdleTimeoutMs: value }))
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur()
+            }}
+          />
+        </div>
         <PrefSelectRow
           label={t.permissionPolicy}
           hint={t.permissionPolicyHint}

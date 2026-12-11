@@ -37,19 +37,83 @@ interface RpcInit {
 }
 
 describe('McpBridge', () => {
-  it('advertises the request\'s tools, renaming only what MCP cannot carry', async () => {
+  it('advertises readable aliases for names that agy cannot carry', async () => {
     const bridge = new McpBridge(TOOLS)
     const descriptor = await bridge.start()
     try {
       const token = descriptor.headers[0]!.value
       const listed = await rpc(descriptor.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
-      const tools = (listed.json as { result: { tools: { name: string }[] } }).result.tools
+      const tools = (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
       expect(tools[0]!.name).toBe('read_file')
-      // A name MCP cannot carry is replaced by a stable hash rather than dropped.
-      expect(tools[1]!.name).toMatch(/^dsh_[0-9a-f]{16}$/)
+      expect(tools[1]!.name).toBe('weird_name_with_spaces')
+      expect(tools[1]!.description).toContain('DSH tool name: weird name with spaces')
     } finally {
       await bridge.close()
     }
+  })
+
+  it('keeps aliased tools legal after agy prefixes them and routes calls to the DSH name', async () => {
+    const semantic = 'mcp__plugin_drawio_drawio__create_semantic_diagram'
+    const tools: ToolSchema[] = [
+      'create_diagram',
+      'create_semantic_diagram',
+      'get_drawio_reference',
+      'search_shapes',
+    ].map((name) => ({
+      name: `mcp__plugin_drawio_drawio__${name}`,
+      description: `Draw.io ${name}`,
+      parameters: { type: 'object', properties: {} },
+    }))
+    const bridge = new McpBridge(tools)
+    const descriptor = await bridge.start()
+    try {
+      const token = descriptor.headers[0]!.value
+      const listed = await rpc(descriptor.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      const advertised = (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
+      expect(advertised).toHaveLength(4)
+      for (const tool of advertised) {
+        expect(tool.name.length).toBeLessThanOrEqual(40)
+        expect(`mcp_dsh-bridge_0088205d_${tool.name}`).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
+      }
+      const alias = advertised.find((tool) => tool.description.endsWith(`DSH tool name: ${semantic}`))!.name
+      expect(alias).toBe('drawio__create_semantic_diagram')
+      const call = rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: alias, arguments: {} },
+      })
+      await bridge.waitForWork()
+      const parked = bridge.takeParked()
+      expect(parked[0]!.name).toBe(semantic)
+      bridge.settle(parked[0]!.callId, { text: 'ok', isError: false })
+      await call
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('reserves legal names and resolves aliases independently of registration order', async () => {
+    const names = [
+      'drawio__create_semantic_diagram',
+      'mcp__plugin_drawio_drawio__create_semantic_diagram',
+      'mcp__plugin_drawio_drawio__create semantic diagram',
+    ]
+    const list = async (orderedNames: string[]) => {
+      const bridge = new McpBridge(orderedNames.map((name) => ({ name, description: name, parameters: { type: 'object' } })))
+      const descriptor = await bridge.start()
+      try {
+        const listed = await rpc(descriptor.url, descriptor.headers[0]!.value, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+        return (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
+      } finally {
+        await bridge.close()
+      }
+    }
+    const forward = await list(names)
+    const reverse = await list([...names].reverse())
+    expect(forward[0]!.name).toBe(names[0])
+    const mapping = (tools: { name: string; description: string }[]) => Object.fromEntries(
+      tools.map((tool) => [tool.description.replace(/^[\s\S]*DSH tool name: /, ''), tool.name]),
+    )
+    expect(mapping(forward)).toEqual(mapping(reverse))
+    expect(new Set(forward.map((tool) => tool.name)).size).toBe(3)
   })
 
   it('refuses a request without the bearer token', async () => {

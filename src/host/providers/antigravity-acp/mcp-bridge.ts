@@ -264,7 +264,9 @@ export class McpBridge {
         return {
           tools: this.exposed.map((tool) => ({
             name: tool.exposedName,
-            description: tool.definition.description,
+            description: tool.exposedName === tool.name
+              ? tool.definition.description
+              : `${tool.definition.description ?? ''}${tool.definition.description ? '\n\n' : ''}DSH tool name: ${tool.name}`,
             inputSchema: tool.definition.parameters,
           })),
         }
@@ -342,25 +344,54 @@ interface ExposedTool {
   definition: ToolSchema
 }
 
-/**
- * Map this request's tool schemas onto MCP-legal names. MCP tool names are restricted to a small
- * character set and 64 bytes. A DSH tool name that already fits keeps its own name - the harness's
- * tool names are what a user sees in a permission prompt, so renaming one that did not need it would
- * only make the record harder to read.
- */
+const EXPOSED_NAME_MAX = 40
+const EXPOSED_NAME_PATTERN = /^[A-Za-z0-9_-]{1,40}$/
+
+function nameDigest(name: string): string {
+  return createHash('sha256').update(name).digest('hex').slice(0, 6)
+}
+
+function shortenedName(name: string): string {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name)
+  let candidate = name
+  if (mcp) {
+    const server = mcp[1]!.replace(/^plugin_/, '')
+    const repeated = /^(.+)_\1$/.exec(server)
+    candidate = `${repeated?.[1] ?? server}__${mcp[2]}`
+  }
+  candidate = candidate.replace(/[^A-Za-z0-9_-]/g, '_') || 'dsh'
+  return candidate.length <= EXPOSED_NAME_MAX
+    ? candidate
+    : `${candidate.slice(-(EXPOSED_NAME_MAX - 7))}_${nameDigest(name)}`
+}
+
+/** Keep names legal after agy adds its longest `mcp_dsh-bridge_<8 hex>_` prefix. */
 function exposeTools(tools: readonly ToolSchema[]): ExposedTool[] {
+  const eligible = tools.slice(0, BRIDGE_MAX_TOOLS).filter((definition) =>
+    Buffer.byteLength(JSON.stringify(definition.parameters ?? {}), 'utf8') <= BRIDGE_MAX_TOOL_BYTES)
+  const reserved = new Set(eligible.filter((tool) => EXPOSED_NAME_PATTERN.test(tool.name)).map((tool) => tool.name))
+  const candidates = new Map(eligible.map((tool) => [tool, shortenedName(tool.name)]))
+  const candidateCounts = new Map<string, number>()
+  for (const definition of eligible) {
+    if (EXPOSED_NAME_PATTERN.test(definition.name)) continue
+    const candidate = candidates.get(definition)!
+    candidateCounts.set(candidate, (candidateCounts.get(candidate) ?? 0) + 1)
+  }
   const seen = new Set<string>()
   const exposed: ExposedTool[] = []
-  for (const definition of tools.slice(0, BRIDGE_MAX_TOOLS)) {
-    const encoded = JSON.stringify(definition.parameters ?? {})
-    if (Buffer.byteLength(encoded, 'utf8') > BRIDGE_MAX_TOOL_BYTES) continue
-    let exposedName = /^[A-Za-z0-9_-]{1,64}$/.test(definition.name)
+  for (const definition of eligible) {
+    const candidate = candidates.get(definition)!
+    const keepOriginal = EXPOSED_NAME_PATTERN.test(definition.name)
+    let exposedName = keepOriginal
       ? definition.name
-      : `dsh_${createHash('sha256').update(definition.name).digest('hex').slice(0, 16)}`
+      : (candidateCounts.get(candidate)! > 1 || reserved.has(candidate))
+        ? `${candidate.slice(-(EXPOSED_NAME_MAX - 7))}_${nameDigest(definition.name)}`
+        : candidate
     let collision = 0
-    while (seen.has(exposedName)) {
+    while (seen.has(exposedName) || (!keepOriginal && reserved.has(exposedName))) {
       collision += 1
-      exposedName = `${exposedName.slice(0, 56)}_${collision}`
+      const suffix = `_${collision}`
+      exposedName = `${exposedName.slice(0, EXPOSED_NAME_MAX - suffix.length)}${suffix}`
     }
     seen.add(exposedName)
     exposed.push({ name: definition.name, exposedName, definition })

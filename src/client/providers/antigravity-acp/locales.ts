@@ -64,6 +64,8 @@ export const zh = {
   effortLabels: '可选思考档位：{levels}',
 
   defaultReasoningEffortHint: '新会话的默认档位；模型不支持的档位会被丢弃。',
+  streamIdleTimeoutMs: '流空闲超时（ms）',
+  streamIdleTimeoutHint: '超时后 DSH 会重试并接回仍在运行的 Agent；不会因此取消任务。',
   defaultEffortAuto: '不指定（用官方默认）',
   permissionPolicy: '工具权限',
   permissionPolicyReject: '拒绝',
@@ -190,6 +192,8 @@ export const en = {
 
   defaultReasoningEffort: 'Default thinking level',
   defaultReasoningEffortHint: 'Default level for new sessions; unsupported levels are dropped.',
+  streamIdleTimeoutMs: 'Stream idle timeout (ms)',
+  streamIdleTimeoutHint: 'On timeout, DSH retries and reattaches to the agent that is still running instead of cancelling the task.',
   defaultEffortAuto: 'Do not specify (official default)',
   permissionPolicy: 'Tool permissions',
   permissionPolicyReject: 'Reject',

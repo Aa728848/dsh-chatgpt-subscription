@@ -213,6 +213,13 @@ describe('readSettingsUpdate', () => {
     expect(readSettingsUpdate({ nativeToolPolicy: 'cancel' })).toEqual({ nativeToolPolicy: 'cancel' })
     expect(readSettingsUpdate({ nativeToolPolicy: 'sometimes' })).toBeUndefined()
   })
+
+  it('validates the idle timeout without partially applying an invalid patch', () => {
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: 900_000 })).toEqual({ streamIdleTimeoutMs: 900_000 })
+    expect(readSettingsUpdate({ enabled: true, streamIdleTimeoutMs: 0 })).toBeUndefined()
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: Number.NaN })).toBeUndefined()
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: Number.MAX_SAFE_INTEGER })).toBeUndefined()
+  })
 })
 
 describe('visibleModels', () => {

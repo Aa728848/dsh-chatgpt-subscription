@@ -7,6 +7,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { ANTIGRAVITY_ACP_ROUTE_PREFIX } from '../../../shared/antigravity-acp-contracts.ts'
@@ -127,6 +128,7 @@ export async function readStatus(
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
+    streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     // A snapshot written moments ago is current data, not a stale placeholder.
     // "synced" describes whether the numbers may be trusted, and a fresh file is
     // exactly as trustworthy as the live read that wrote it.
@@ -155,6 +157,7 @@ function disabledStatus(settings: AntigravityAcpSettings): AntigravityAcpStatusD
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
+    streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     catalogSynced: false,
   }
 }
@@ -410,6 +413,11 @@ export function readSettingsUpdate(body: Record<string, unknown>): AntigravityAc
     if (policy !== 'allow' && policy !== 'cancel') return undefined
     update.nativeToolPolicy = policy
   }
+  if (body.streamIdleTimeoutMs !== undefined) {
+    if (typeof body.streamIdleTimeoutMs !== 'number' || !Number.isSafeInteger(body.streamIdleTimeoutMs)
+      || body.streamIdleTimeoutMs <= 0 || body.streamIdleTimeoutMs > MAX_TIMER_DELAY_MS) return undefined
+    update.streamIdleTimeoutMs = body.streamIdleTimeoutMs
+  }
   if (body.binaryPath !== undefined) {
     if (body.binaryPath === null) {
       update.binaryPath = null
@@ -440,6 +448,7 @@ function sameSettings(left: AntigravityAcpSettings, right: AntigravityAcpSetting
     && left.defaultReasoningEffort === right.defaultReasoningEffort
     && left.permissionPolicy === right.permissionPolicy
     && left.nativeToolPolicy === right.nativeToolPolicy
+    && left.streamIdleTimeoutMs === right.streamIdleTimeoutMs
     && left.binaryPath === right.binaryPath
     && JSON.stringify(left.enabledModelIds) === JSON.stringify(right.enabledModelIds)
 }
@@ -453,4 +462,3 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
 function sendMethodNotAllowed(response: ServerResponse): void {
   sendJson(response, 405, { ok: false, error: 'Method not allowed.' })
 }
-

@@ -69,6 +69,8 @@ export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   enhanced: 'Дополнительно',
   defaultReasoningEffort: 'Уровень размышления по умолчанию',
   defaultReasoningEffortHint: 'Уровень по умолчанию для новых сессий; неподдерживаемые отбрасываются.',
+  streamIdleTimeoutMs: 'Таймаут простоя потока (мс)',
+  streamIdleTimeoutHint: 'После таймаута DSH повторяет запрос и подключается к работающему агенту, не отменяя задачу.',
   defaultEffortAuto: 'Не указывать (по умолчанию у официального клиента)',
   permissionPolicy: 'Разрешения инструментов',
   permissionPolicyReject: 'Отклонять',

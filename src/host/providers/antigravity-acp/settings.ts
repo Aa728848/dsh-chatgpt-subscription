@@ -11,6 +11,8 @@ import type {
   AntigravityAcpNativeToolPolicy,
   AntigravityAcpPermissionPolicy,
 } from '../../../shared/antigravity-acp-contracts.ts'
+import { STREAM_IDLE_TIMEOUT_MS } from '../../common/idle-watchdog.ts'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 
 /** Schema version of the settings document this module writes. */
 export const SETTINGS_VERSION = 1
@@ -33,6 +35,8 @@ export interface AntigravityAcpSettings {
    * and keeps the turn alive, so the agent can switch to a DSH bridge tool.
    */
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
+  /** Idle deadline for one DSH consumer; a timeout leaves the native prompt running for retry. */
+  streamIdleTimeoutMs: number
   /** Absolute executable path, or `null` for automatic resolution. */
   binaryPath: string | null
   /** Unix milliseconds of the last completed turn, if any. */
@@ -60,6 +64,7 @@ export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
     // outside DSH's permission presets. A user who accepts that trade-off can
     // opt in explicitly; permission is never granted by default.
     nativeToolPolicy: 'cancel',
+    streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
     binaryPath: null,
   }
 }
@@ -96,6 +101,11 @@ export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSetti
     // A corrupt or absent value falls back to the strict mode: native tools run
     // outside DSH's permission model, so permission must be explicit, not assumed.
     nativeToolPolicy: record.nativeToolPolicy === 'allow' ? 'allow' : 'cancel',
+    streamIdleTimeoutMs: typeof record.streamIdleTimeoutMs === 'number'
+      && Number.isSafeInteger(record.streamIdleTimeoutMs) && record.streamIdleTimeoutMs > 0
+      && record.streamIdleTimeoutMs <= MAX_TIMER_DELAY_MS
+      ? record.streamIdleTimeoutMs
+      : defaults.streamIdleTimeoutMs,
     binaryPath: typeof record.binaryPath === 'string' && record.binaryPath !== '' ? record.binaryPath : null,
     ...(typeof record.lastTurnAt === 'number' && Number.isFinite(record.lastTurnAt)
       ? { lastTurnAt: record.lastTurnAt }
@@ -162,6 +172,7 @@ export class AntigravityAcpSettingsStore {
       ...(patch.defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort: patch.defaultReasoningEffort }),
       ...(patch.permissionPolicy === undefined ? {} : { permissionPolicy: patch.permissionPolicy }),
       ...(patch.nativeToolPolicy === undefined ? {} : { nativeToolPolicy: patch.nativeToolPolicy }),
+      ...(patch.streamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs: patch.streamIdleTimeoutMs }),
       ...(patch.binaryPath === undefined ? {} : { binaryPath: patch.binaryPath }),
       ...(patch.lastTurnAt === undefined ? {} : { lastTurnAt: patch.lastTurnAt }),
     }
