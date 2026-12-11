@@ -127,6 +127,7 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
 const UNKNOWN_CONTEXT_WINDOW = 32_000
 
 export interface AdvisorHostConfig {
+  advisorFeatureEnabled?: unknown
   advisorEnabled?: unknown
   advisorProvider?: unknown
   advisorModel?: unknown
@@ -492,6 +493,8 @@ export class AdvisorService {
 }
 
 export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePath?: string): () => void {
+  // 注册期总开关：关闭时不创建任何顾问状态、工具、路由或监听器，也不删除既有会话偏好。
+  if (value<boolean>(config.advisorFeatureEnabled, true) === false) return () => undefined
   const store = new AdvisorSelectionStore((): AdvisorDefaults => ({
     enabled: value(config.advisorEnabled, false), selection: routeOf(config),
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 540000),

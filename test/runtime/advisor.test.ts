@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { AdvisorService, createAdvisorVisibility, describeAdvisorResult, installAdvisor } from '../../src/host/runtime/advisor/index.ts'
+import { Config as PluginConfig } from '../../src/index.ts'
 import { isToolNameVisible, isToolVisible } from '../../src/host/runtime/advisor/tool-visibility.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
 import { firstAvailableAdvisorRoute } from '../../src/host/runtime/advisor/catalog-route.ts'
@@ -21,7 +22,7 @@ import {
   ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_FOCUS_DIRECTIVES, ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
   advisorFocusDirective, advisorFocusOf, estimateAdvisorTokens,
 } from '../../src/host/runtime/advisor/prompt.ts'
-import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../src/shared/advisor-contracts.ts'
+import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET, ADVISOR_STATE_PATH } from '../../src/shared/advisor-contracts.ts'
 import { translate } from '../../src/host/common/i18n/index.ts'
 
 const files: string[] = []
@@ -214,6 +215,81 @@ describe('advisor tool visibility', () => {
     if (native !== undefined) await ctx.plugin(native as never, {} as never)
     return { ctx, scope: await requiredModule('@deepseek-ai/dsh-scope') as unknown as ScopeModule }
   }
+
+  it('defaults the built-in advisor feature on and parses the registration-time switch', () => {
+    expect(PluginConfig({}).advisorFeatureEnabled?.get()).toBe(true)
+    expect(PluginConfig({ advisorFeatureEnabled: true }).advisorFeatureEnabled?.get()).toBe(true)
+    expect(PluginConfig({ advisorFeatureEnabled: false }).advisorFeatureEnabled?.get()).toBe(false)
+  })
+
+  it('does not initialize a disabled advisor or interfere with another provider of the tool', async () => {
+    const { ctx } = await mountTools()
+    const registerRoute = vi.fn(() => () => undefined)
+    ctx.provide('webServer', { register: registerRoute } as never)
+    const guard = vi.spyOn(ctx.tools, 'guard')
+    let reads = 0
+    const dispose = installAdvisor(ctx, {
+      advisorFeatureEnabled: { get: () => { reads += 1; return false } },
+      advisorEnabled: true,
+    })
+    expect(reads).toBe(1)
+    expect(ctx.tools.get('consult_advisor')).toBeUndefined()
+    expect(registerRoute).not.toHaveBeenCalled()
+    expect(guard).not.toHaveBeenCalled()
+
+    ctx.tools.register(defineTool({
+      name: 'consult_advisor',
+      description: 'Advisor supplied by another plugin.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('other plugin'),
+    }))
+    expect(ctx.tools.get('consult_advisor')).toBeDefined()
+    dispose()
+    expect(ctx.tools.get('consult_advisor')).toBeDefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('releases registrations on reload and restores the built-in advisor when re-enabled', async () => {
+    const { ctx } = await mountTools()
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes = new Map<string, object>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('webServer', {
+      register(route: { path: string }) {
+        routes.set(route.path, route)
+        return () => { routes.delete(route.path) }
+      },
+    } as never)
+
+    const enabled = installAdvisor(ctx, { advisorFeatureEnabled: true }, file)
+    expect(ctx.tools.get('consult_advisor')).toBeDefined()
+    expect(routes.has(ADVISOR_STATE_PATH)).toBe(true)
+    enabled()
+    expect(ctx.tools.get('consult_advisor')).toBeUndefined()
+    expect(routes.has(ADVISOR_STATE_PATH)).toBe(false)
+
+    const disabled = installAdvisor(ctx, { advisorFeatureEnabled: false }, file)
+    const foreign = ctx.tools.register(defineTool({
+      name: 'consult_advisor',
+      description: 'Advisor supplied by another plugin.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('other plugin'),
+    }))
+    expect(ctx.tools.get('consult_advisor')).toBeDefined()
+    disabled()
+    foreign()
+
+    const reopened = installAdvisor(ctx, { advisorFeatureEnabled: true }, file)
+    expect(ctx.tools.get('consult_advisor')).toBeDefined()
+    expect(routes.has(ADVISOR_STATE_PATH)).toBe(true)
+    reopened()
+    expect(ctx.tools.get('consult_advisor')).toBeUndefined()
+    expect(routes.has(ADVISOR_STATE_PATH)).toBe(false)
+    await ctx.fiber.dispose()
+  })
 
   it('returns the read snapshot without writing the shared cache until the caller commits it', async () => {
     let resolve!: (value: unknown) => void

@@ -64,6 +64,8 @@ export interface ProgressUpdatesSettingsValues {
   minimaxM4ReasoningSeed?: boolean
   /** Registration-time switch for the five media tools; reload or restart applies a change. */
   mediaTools?: boolean
+  /** Missing key reads as on; disabling the built-in advisor applies after reload. */
+  advisorFeatureEnabled?: boolean
   advisorEnabled?: boolean
   advisorSessionTokenBudget?: number
   advisorMaxTokens?: number
@@ -113,6 +115,7 @@ export type ProgressUpdatesField =
   | 'compactAfterTurnAbortOnSystemInput'
   | 'reasoningSeedTargets'
   | 'mediaTools'
+  | 'advisorFeatureEnabled'
   | 'teamPolicyCacheGuard'
   | 'scaffoldingMode'
   | 'runtimeMeter'

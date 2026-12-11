@@ -40,6 +40,21 @@ function directory(): { subscribe: (cb: () => void) => () => void; getSnapshot: 
 }
 
 describe('Advisor composer entry', () => {
+  it('renders neither advisor seat when the feature state endpoint is unavailable', async () => {
+    const api: AdvisorApi = {
+      read: vi.fn(async () => { throw new Error('HTTP 404') }),
+      write: vi.fn(async () => state()),
+    }
+    await act(async () => {
+      root.render(<>
+        <AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+      </>)
+    })
+    expect(api.read).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('.dshadv-trigger, .dshadv-effort-trigger')).toBeNull()
+  })
+
   it('opens its own popover and toggles the current conversation', async () => {
     const current = state()
     const write = vi.fn(async (_session: string, patch: { enabled?: boolean }) => ({ ...current, ...patch }))

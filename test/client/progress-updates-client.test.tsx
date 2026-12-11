@@ -386,8 +386,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => { configure.click() })
 
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(6)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(7)
     expect(container.textContent).toContain(zh.settingsAdvisorDetailHint)
+    expect(container.querySelector('[data-dsh-part="settings-advisor-feature-switch"]')!.getAttribute('aria-checked')).toBe('true')
     expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')!.getAttribute('aria-checked')).toBe('false')
     expect(container.querySelector('[data-dsh-part="settings-advisor-budget"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-advisor-output"]')).not.toBeNull()
@@ -808,6 +809,11 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!.click()
     })
+    const featureToggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-feature-switch"]')!
+    expect(featureToggle.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { featureToggle.click() })
+    expect(form.writes).toContainEqual(['advisorFeatureEnabled', false])
+    expect(featureToggle.getAttribute('aria-checked')).toBe('false')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     await act(async () => { toggle.click() })

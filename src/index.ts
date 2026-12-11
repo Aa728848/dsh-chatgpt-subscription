@@ -512,6 +512,7 @@ export interface Config {
   progressUpdatesNudgeThreshold?: Volatile<number>
   /** 输出语言：auto 跟随对话（默认）、zh、en、ru。 */
   progressUpdatesLanguage?: Volatile<ProgressUpdateLanguage>
+  advisorFeatureEnabled?: Volatile<boolean>
   advisorEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
   advisorModel?: Volatile<string>
@@ -668,6 +669,7 @@ export interface ConfigInput {
   progressUpdates?: boolean
   progressUpdatesNudgeThreshold?: number
   progressUpdatesLanguage?: ProgressUpdateLanguage
+  advisorFeatureEnabled?: boolean
   advisorEnabled?: boolean
   advisorProvider?: string
   advisorModel?: string
@@ -736,6 +738,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('连续工具调用达到该轮数仍未汇报进展时发出提醒。'),
   progressUpdatesLanguage: z.union([z.const('auto'), z.const('zh'), z.const('en'), z.const('ru')]).default('auto').volatile()
     .description('进展更新的输出语言：auto 跟随对话语言。'),
+  advisorFeatureEnabled: z.boolean().default(true).volatile()
+    .description('启用本插件的内置顾问；关闭后重载插件或重启生效。'),
   advisorEnabled: z.boolean().default(false).volatile()
     .description('新对话默认开启顾问；开启后会把对话和工具结果发给所选顾问模型。'),
   advisorProvider: z.string().default('').volatile()
@@ -914,7 +918,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 计划模式管线在 preset 行上，开关声明在这里；递交读取函数而非值，每次读 volatile 引用。
   attachPlanModePipelineSettings(() => resolvePlanModePipelineEnabled(pluginConfig))
 
-  // Advisor 工具保持稳定 schema；会话开关只在执行时读取，切换不重建主前缀。
+  // 功能总开关在安装时读取一次；会话默认开关仍按 volatile 配置动态继承。
   ctx.effect(() => installAdvisor(ctx, pluginConfig), 'dsh-chatgpt-subscription: advisor')
 
   const store = createPlatformTokenStore()

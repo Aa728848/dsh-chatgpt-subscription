@@ -486,6 +486,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'reasoningSeed'
     | 'mediaTools'
     | 'teamPolicyCacheGuard'
+    | 'advisorFeature'
     | 'advisor'
     | 'advisorBudget'
     | 'advisorOutput'
@@ -576,6 +577,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   // Missing key = on, matching the host default.
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // Advisor fields fall back to the host schema defaults, so the UI matches runtime.
+  const advisorFeatureEnabled = value.advisorFeatureEnabled !== false
   const advisorEnabled = value.advisorEnabled === true
   const advisorBudget = typeof value.advisorSessionTokenBudget === 'number'
     ? value.advisorSessionTokenBudget : ADVISOR_LIMITS.budget.fallback
@@ -1456,10 +1458,32 @@ if (detailView === 'advisor') {
 
         <div className="dsh-progress-cards">
           <CardRow
+            part="settings-row-advisor-feature"
+            brand="#3f7d8c"
+            mark={<AdvisorMark />}
+            name={translate('settingsAdvisorFeatureName')}
+            note={unavailable
+              ?? (failure?.row === 'advisorFeature' ? failure.text : translate('settingsAdvisorFeatureNote'))}
+            danger={failure?.row === 'advisorFeature' || unavailable !== undefined}
+            enabled={advisorFeatureEnabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={advisorFeatureEnabled}
+              aria-label={translate('settingsAdvisorFeatureName')}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-advisor-feature-switch"
+              disabled={!writable}
+              onClick={() => { write('advisorFeature', 'advisorFeatureEnabled', !advisorFeatureEnabled) }}
+            />
+          </CardRow>
+
+          <CardRow
             part="settings-row-advisor-enabled"
             brand="#3f7d8c"
             mark={<AdvisorMark />}
-            name={translate('settingsAdvisorEnabledName')}
+            name={translate('settingsAdvisorDefaultName')}
             note={unavailable
               ?? (failure?.row === 'advisor' ? failure.text : translate('settingsAdvisorEnabledNote'))}
             danger={failure?.row === 'advisor' || unavailable !== undefined}
@@ -1469,7 +1493,7 @@ if (detailView === 'advisor') {
               type="button"
               role="switch"
               aria-checked={advisorEnabled}
-              aria-label={translate('settingsAdvisorEnabledName')}
+              aria-label={translate('settingsAdvisorDefaultName')}
               className="dsh-progress-switch"
               data-dsh-part="settings-advisor-switch"
               disabled={!writable}
@@ -1927,9 +1951,9 @@ if (detailView === 'advisor') {
           mark={<AdvisorMark />}
           name={translate('settingsAdvisorEnabledName')}
           note={unavailable
-            ?? (advisorFailure ?? translate('settingsAdvisorEnabledNote'))}
+            ?? (advisorFailure ?? translate(advisorFeatureEnabled ? 'settingsAdvisorEnabledNote' : 'settingsAdvisorFeatureNote'))}
           danger={advisorFailure !== undefined || unavailable !== undefined}
-          enabled={advisorEnabled}
+          enabled={advisorFeatureEnabled && advisorEnabled}
         >
           <button
             type="button"
