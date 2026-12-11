@@ -23,6 +23,15 @@ export const SESSION_STATE_TTL_MS = 7 * 24 * 60 * 60 * 1_000
 /** Bound on stored conversations; the oldest pointer is evicted first. */
 export const SESSION_STATE_MAX_ENTRIES = 64
 
+/**
+ * Why this client cut a turn short before the agent finished it.
+ *
+ * `timeout` is the line's own idle watchdog giving up on a silent agent; `stopped` is every other
+ * abandonment, such as the caller cancelling the generation. Either way the agent confirmed the
+ * cancellation, so the conversation is in a known state and the next prompt can continue it.
+ */
+export type AcpInterruption = 'timeout' | 'stopped'
+
 /** One ACP conversation pointer and the proof needed to reuse it. */
 export interface AcpSessionRef {
   /** Server-issued ACP session id. */
@@ -41,6 +50,13 @@ export interface AcpSessionRef {
   effort?: string
   /** Unix milliseconds of the last successful turn. */
   updatedAt: number
+  /**
+   * Set when the session's last turn was interrupted by this client and the agent confirmed the
+   * cancellation. `covered` then counts every message the agent received, including the tool results
+   * of the interrupted turn, and the next generation may re-send exactly that history: it continues
+   * the session with a note about the interruption instead of with new messages.
+   */
+  interrupted?: AcpInterruption
   /**
    * True for a pointer migrated from schema v1, which had no in-flight marker.
    * The pointer remains readable, but the adapter must rebuild once before it
@@ -295,6 +311,7 @@ function parseRef(value: unknown, now: number, unverified = false): AcpSessionRe
     model: record.model,
     ...(typeof record.effort === 'string' && record.effort !== '' ? { effort: record.effort } : {}),
     updatedAt: record.updatedAt,
+    ...(record.interrupted === 'timeout' || record.interrupted === 'stopped' ? { interrupted: record.interrupted } : {}),
     ...(unverified || record.unverified === true ? { unverified: true } : {}),
   }
 }

@@ -17,6 +17,7 @@ import {
 } from '../../common/llm-compat.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { imageBlockToInline, unavailableImageText } from '../../common/request-images.ts'
+import type { AcpInterruption } from './session-state.ts'
 
 /** One ACP prompt content block. */
 export type AcpPromptBlock =
@@ -287,6 +288,60 @@ export function canContinue(
 ): boolean {
   if (covered <= 0 || covered >= messages.length) return false
   return fingerprintMessages(messages, 0, covered) === fingerprint
+}
+
+/**
+ * Whether `messages` still begins with everything an interrupted ACP session has seen.
+ *
+ * Unlike {@link canContinue}, nothing new is required. The retry of an interrupted generation
+ * re-sends exactly the history the cancelled turn was answering, and the session continues from
+ * where that turn stopped rather than from a new message.
+ */
+export function canContinueInterrupted(
+  messages: readonly Message[],
+  covered: number,
+  fingerprint: string,
+): boolean {
+  if (covered <= 0 || covered > messages.length) return false
+  return fingerprintMessages(messages, 0, covered) === fingerprint
+}
+
+/**
+ * Whether one message is something a person wrote in this conversation: a user message that is
+ * neither a tool result nor context the harness or a plugin injected. A message with no source is
+ * counted as human, like everywhere else in this module.
+ */
+export function isHumanMessage(message: Message): boolean {
+  if (message.role !== 'user') return false
+  if (message.content.some((block) => block.type === 'tool-result')) return false
+  const kind = message.source?.kind
+  return kind === undefined || kind === 'user'
+}
+
+/**
+ * The note that opens the prompt continuing an interrupted session.
+ *
+ * ACP has no request that resumes a cancelled turn, so the continuation is a new prompt on the same
+ * session. Without this note the agent receives either an empty prompt or the next message with no
+ * sign that its previous turn was cut off, and has to guess whether its unfinished work counts.
+ */
+export function interruptionNotice(reason: AcpInterruption, followedByHumanMessage: boolean): string {
+  const lines = [
+    '[interrupted turn]',
+    reason === 'timeout'
+      ? 'Your previous turn in this conversation was cancelled before it finished, because the client received no output from you for too long.'
+      : 'Your previous turn in this conversation was stopped before it finished.',
+    'Everything before that point, including every tool result you received, is still part of this conversation.',
+  ]
+  if (followedByHumanMessage) {
+    lines.push('The conversation continues with the message below.')
+  } else {
+    lines.push('Continue the task from where you stopped, without repeating steps that already completed.')
+    if (reason === 'timeout') {
+      lines.push('If you were composing one very large tool call, such as writing a long document in a single call, split the work into several smaller calls.')
+    }
+  }
+  return lines.join(' ')
 }
 
 /**

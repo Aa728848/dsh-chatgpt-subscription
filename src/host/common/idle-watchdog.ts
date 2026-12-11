@@ -16,6 +16,15 @@ export const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT'
 export const STREAM_IDLE_TIMEOUT_MS = DEFAULT_STREAM_IDLE_TIMEOUT_MS
 
 /**
+ * Whether this signal was aborted by a stream idle watchdog rather than by its caller. The watchdog
+ * aborts with a reason carrying its code, and that reason survives the `AbortSignal.any` fusion the
+ * stream source receives.
+ */
+export function abortedByIdleTimeout(signal: AbortSignal, code: string = STREAM_IDLE_TIMEOUT_CODE): boolean {
+  return signal.aborted && timeoutOf(signal, code) !== undefined
+}
+
+/**
  * Activity means transport bytes, not parser output: filtering, buffering and
  * truncation change what is shown, not whether the connection is alive.
  */

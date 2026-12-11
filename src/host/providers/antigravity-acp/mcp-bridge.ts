@@ -170,6 +170,20 @@ export class McpBridge {
     })
   }
 
+  /**
+   * Refuse every call the agent is still waiting on and forget the parked ones, keeping the listener
+   * open. Used when this client interrupted the turn that made the calls: the agent stopped waiting
+   * for them with that turn, while the session - and the tool list that points at this bridge - lives
+   * on for the next prompt.
+   */
+  refuseOutstanding(text: string): void {
+    this.parked.clear()
+    for (const [callId, pending] of [...this.pendingResponses]) {
+      this.pendingResponses.delete(callId)
+      pending({ text, isError: true })
+    }
+  }
+
   /** Close the listener and refuse every outstanding call. */
   async close(): Promise<void> {
     this.closed = true

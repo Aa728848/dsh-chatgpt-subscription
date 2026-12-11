@@ -25,7 +25,12 @@ import {
   type GenerateOptions,
   type ToolResultBlock,
 } from '../../common/llm-compat.ts'
-import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog } from '../../common/idle-watchdog.ts'
+import {
+  STREAM_IDLE_TIMEOUT_CODE,
+  STREAM_IDLE_TIMEOUT_MS,
+  abortedByIdleTimeout,
+  wrapStreamWithWatchdog,
+} from '../../common/idle-watchdog.ts'
 import {
   NO_RESOLVED_IMAGES,
   imageBlockToInline,
@@ -60,14 +65,18 @@ import {
   ACP_MAX_INLINE_IMAGE_BYTES,
   buildPrompt,
   canContinue,
+  canContinueInterrupted,
   fingerprintMessages,
   fingerprintTools,
+  interruptionNotice,
+  isHumanMessage,
   recoveryTextSequence,
   restoredPromptStart,
+  type AcpPrompt,
   type AcpPromptBlock,
 } from './history.ts'
 import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
-import type { AcpPendingTurnRef, AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
+import type { AcpInterruption, AcpPendingTurnRef, AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
 import type { AcpUpstreamCooldownStore } from './cooldown.ts'
 import {
   AUTH_REQUIRED_MESSAGE,
@@ -105,6 +114,14 @@ export const ACP_FIRST_OUTPUT_TIMEOUT_MS = 240_000
  * `streamIdleTimeoutMs` setting replaces it; this value applies only when the settings cannot be read.
  */
 export const ACP_STREAM_IDLE_TIMEOUT_MS = STREAM_IDLE_TIMEOUT_MS
+
+/**
+ * How long a cancelled prompt may take to confirm. After `session/cancel` the agent stops, flushes its
+ * updates and answers the original `session/prompt` with `stopReason: "cancelled"`; only that answer
+ * proves the conversation is in a known state again. Past this budget the turn fails closed and the
+ * next one rebuilds from DSH history.
+ */
+export const ACP_CANCEL_CONFIRM_TIMEOUT_MS = 10_000
 
 /** How many finished processes stay warm for the next turn. */
 export const DEFAULT_IDLE_PROCESS_LIMIT = 2
@@ -176,6 +193,8 @@ export interface AntigravityAcpAdapterOptions {
   dormantSessionLimit?: number
   /** How long one parked session may sit unused. */
   dormantSessionTimeoutMs?: number
+  /** How long a cancelled prompt may take to confirm; see {@link ACP_CANCEL_CONFIRM_TIMEOUT_MS}. */
+  cancelConfirmTimeoutMs?: number
   /** Durable pointers for resuming across process restarts; omitted disables it. */
   sessionState?: AcpSessionStateStore
   /** Durable cooldown after an upstream refusal; omitted disables it. */
@@ -202,6 +221,15 @@ interface LiveTurn {
   queue: UpdateQueue
   /** Settlement of the `session/prompt` request. */
   settled: { stopReason?: string; usage?: TokenUsage; error?: Error } | undefined
+  /** Resolves once `session/prompt` has answered, whatever the answer; set when the prompt is sent. */
+  prompting?: Promise<void>
+  /** The interruption in progress, so a second request to interrupt joins it instead of racing it. */
+  interruption?: Promise<void>
+  /**
+   * Set when this client cut the turn short and the agent confirmed the cancellation. The parked
+   * session then continues with a note about the interruption, see {@link interruptionNotice}.
+   */
+  interrupted?: AcpInterruption
   /** Bridge calls already surfaced to the harness, by call id. */
   surfaced: Set<string>
   /** Native tool calls already reported to the user, by call id. */
@@ -268,6 +296,8 @@ interface DormantTurn {
   sessionsUsed: number
   /** Cumulative output counters to carry into the next generation. */
   usageCursor: AcpUsageCursor | null
+  /** Set when the turn that parked this session was interrupted; see {@link LiveTurn.interrupted}. */
+  interrupted?: AcpInterruption
   /** Idle timer that recycles the process. */
   timer: ReturnType<typeof setTimeout> | undefined
 }
@@ -344,6 +374,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private readonly live = new Map<string, LiveTurn>()
   /** Finished sessions, keyed by DSH session, waiting for the next user message. */
   private readonly dormant = new Map<string, DormantTurn>()
+  /**
+   * Interruptions still waiting for the agent to confirm its cancellation, keyed by DSH session. The
+   * next generation of that session waits for the outcome, which decides whether it continues the
+   * parked conversation or rebuilds one.
+   */
+  private readonly interrupting = new Map<string, Promise<void>>()
   private readonly idle: Array<{ client: AcpClient; timer: ReturnType<typeof setTimeout>; sessions: number }> = []
   private activeTurns = 0
   private lastUsage: AntigravityAcpUsageDto | undefined
@@ -429,8 +465,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /**
    * The answer stream under its watchdogs. The idle budget is the user's setting: the agent sends
    * nothing while the model writes a long tool call or runs a long command, and a budget shorter than
-   * that silence cancels the agent's turn, after which the retry rebuilds the conversation in a new
-   * session and the model loses the context it had built. The first-output budget never undercuts it.
+   * that silence cancels the agent's turn. The conversation survives the cancellation (see
+   * `interruptTurn`), but whatever the model was in the middle of writing is lost and has to be
+   * produced again. The first-output budget never undercuts it.
    */
   private async *watchedStream(options: HarnessGenerateOptions): AsyncIterable<StreamChunk> {
     const configured = await this.options.settings.read().then(
@@ -536,12 +573,18 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // the live one: this decision therefore comes *first*.
     const auxiliary = options.purpose !== undefined
     if (!auxiliary) {
+      // A turn this client just interrupted is still waiting for the agent to confirm. Its outcome
+      // decides what this generation finds below: a parked session to continue, or a marker that
+      // forces a rebuild. The wait is bounded by the confirmation budget.
+      await this.interrupting.get(dshSessionId)
       const live = this.live.get(dshSessionId)
       if (live !== undefined && live.model === options.model && live.effort === effort
         && canContinue(options.messages, live.covered, live.fingerprint)) {
         return this.continueTurn(live, options, images, signal, activity)
       }
-      if (live !== undefined) await this.closeTurn(live)
+      // A live turn this generation does not continue is interrupted rather than dropped: once the
+      // agent confirms, its session is parked and the checks below decide whether it can be reused.
+      if (live !== undefined) await this.interruptTurn(live, 'stopped')
       // A new main turn supersedes the previous recovery result. The replacement is
       // recorded only after its recovered stream actually produces output.
       this.lastRecovery = undefined
@@ -685,7 +728,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       // would hide the turn the user is actually reading from `run()`, and that
       // turn would then be neither parked nor released when it ended.
       if (parkable) this.live.set(dshSessionId, turn)
-      return this.pump(turn, signal, activity)
+      return this.pump(turn, signal, activity, options.signal)
     } catch (error) {
       this.activeTurns = Math.max(0, this.activeTurns - 1)
       await bridge.close().catch(() => undefined)
@@ -699,7 +742,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     if (entry.unverified === true) return false
     if (entry.cwd !== this.cwd()) return false
     if (entry.tools !== fingerprintTools(options.tools)) return false
-    return canContinue(options.messages, entry.covered, entry.fingerprint)
+    return entry.interrupted === undefined
+      ? canContinue(options.messages, entry.covered, entry.fingerprint)
+      : canContinueInterrupted(options.messages, entry.covered, entry.fingerprint)
   }
 
   /**
@@ -811,7 +856,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       binding.acpSessionId = sessionId
       this.attachHandlers(client, queue, activity, binding)
       await this.applyModelAndEffort(client, sessionId, options.model, effort)
-      const prompt = buildPrompt(options, images, restoredPromptStart(options.messages, entry.covered))
+      const prompt = continuationPrompt(options, images, entry.covered, entry.interrupted)
       if ((options.tools ?? []).length > 0) {
         prompt.blocks.unshift({ type: 'text', text: BRIDGE_ONLY_INSTRUCTION })
       }
@@ -843,7 +888,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       this.live.set(dshSessionId, turn)
       handedOff = true
       return {
-        stream: this.pump(turn, signal, activity),
+        stream: this.pump(turn, signal, activity, options.signal),
         source: method,
       }
     } catch {
@@ -878,14 +923,20 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     turn.awaitingHarness = false
     turn.covered = options.messages.length
     turn.fingerprint = fingerprintMessages(options.messages, 0, options.messages.length)
-    return this.pump(turn, signal, activity)
+    return this.pump(turn, signal, activity, options.signal)
   }
 
-  /** Drain one turn's updates, yielding harness chunks as they arrive. */
+  /**
+   * Drain one turn's updates, yielding harness chunks as they arrive.
+   *
+   * `signal` is the stream's own signal, which the idle watchdog also aborts; `callerSignal` is the
+   * caller's alone. Telling them apart is how an abandoned turn learns why it was abandoned.
+   */
   private async *pump(
     turn: LiveTurn,
     signal: AbortSignal,
     activity: { pulse(): void },
+    callerSignal?: AbortSignal,
   ): AsyncGenerator<StreamChunk> {
     let textIndex: number | undefined
     let text = ''
@@ -894,6 +945,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     let nextIndex = 0
     let finished = false
     let yieldedUsage = false
+    /** Set when the turn itself failed - a dead process, an error answer - rather than being abandoned. */
+    let failure: unknown
 
     const closeBlocks = function* (): Generator<StreamChunk> {
       if (textIndex !== undefined) {
@@ -1032,12 +1085,19 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           delay(200),
         ])
       }
+    } catch (error) {
+      if (!isAbortError(error)) failure = error
+      throw error
     } finally {
-      if (!finished) {
-        // The caller abandons the turn mid-stream - a cancel, a failed stream, a dead
-        // process. The prompt may still be running inside the agent, so it is
-        // cancelled before the process is handed back: an abandoned prompt is what
-        // the next turn would otherwise race.
+      if (!finished && failure === undefined) {
+        // Abandoned while the agent was still working: the idle watchdog gave up, or the caller
+        // stopped the generation. The prompt is cancelled before anything else races it, and once
+        // the agent confirms, the session is parked so the next generation continues it instead of
+        // rebuilding the conversation in a new one.
+        await this.interruptTurn(turn, callerSignal?.aborted !== true && abortedByIdleTimeout(signal) ? 'timeout' : 'stopped')
+      } else if (!finished) {
+        // The turn itself failed - a dead process or an error answer. Its outcome is unknown, so it
+        // is closed and the uncertain marker makes the next turn rebuild from DSH history.
         await this.closeTurn(turn)
       } else if (!turn.awaitingHarness) {
         // A turn that ended without a tool round is complete. Its ACP session is
@@ -1202,7 +1262,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       })
       turn.journaled = true
     }
-    void this.sendPrompt(turn, blocks)
+    // `sendPrompt` records every outcome on the turn and never rejects; keeping its promise lets an
+    // interruption wait for the agent's answer to the cancellation.
+    turn.prompting = this.sendPrompt(turn, blocks)
   }
 
   /** Clear one turn's uncertain marker without ever touching a newer turn's marker. */
@@ -1314,6 +1376,69 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
+   * Cut short a turn the agent is still working on - after an idle timeout, a stop, or a generation
+   * that does not continue it - without losing its conversation.
+   *
+   * ACP defines this exchange: after `session/cancel` the agent stops, flushes its updates and answers
+   * the original `session/prompt` with `stopReason: "cancelled"`, and the session stays usable for the
+   * next prompt. Closing the turn without waiting for that answer left the session's state unknown,
+   * so the next generation rebuilt the whole conversation in a new session, where a long history only
+   * survives as a bounded transcript. Once the answer arrives the state is known: the session is parked
+   * like a finished one and continues with a note about the interruption. Without it - a dead process,
+   * an error answer, a server that never confirms - the turn closes as before and fails closed.
+   */
+  private async interruptTurn(turn: LiveTurn, reason: AcpInterruption): Promise<void> {
+    if (turn.closed) return
+    if (turn.interruption !== undefined) {
+      await turn.interruption
+      return
+    }
+    // Only the user's conversation is worth keeping: an auxiliary turn is released as before, and a
+    // turn that no longer owns the session's live entry, or whose process is gone, has nothing to park.
+    if (!turn.parkable || !turn.client.alive || this.live.get(turn.dshSessionId) !== turn) {
+      await this.closeTurn(turn)
+      return
+    }
+    const work = (async (): Promise<void> => {
+      this.cancelTurn(turn)
+      const confirmed = await this.awaitPromptAnswer(turn)
+      // Whatever the agent had asked the bridge for, it stopped waiting for with the turn.
+      turn.bridge.refuseOutstanding('The client interrupted this turn before the call was answered.')
+      turn.surfaced.clear()
+      turn.awaitingHarness = false
+      if (!confirmed || turn.closed || !turn.client.alive) {
+        await this.closeTurn(turn)
+        return
+      }
+      turn.interrupted = reason
+      await this.finishTurn(turn, true)
+    })()
+    turn.interruption = work
+    this.interrupting.set(turn.dshSessionId, work)
+    try {
+      await work
+    } finally {
+      if (this.interrupting.get(turn.dshSessionId) === work) this.interrupting.delete(turn.dshSessionId)
+    }
+  }
+
+  /**
+   * Wait, within the confirmation budget, for `session/prompt` to answer. True when it answered with
+   * a stop reason - `cancelled`, or a turn that happened to finish first - and false when it failed or
+   * never answered, which leaves the session's state unknown.
+   */
+  private async awaitPromptAnswer(turn: LiveTurn): Promise<boolean> {
+    if (turn.settled === undefined && turn.prompting !== undefined) {
+      await Promise.race([
+        turn.prompting,
+        delay(this.options.cancelConfirmTimeoutMs ?? ACP_CANCEL_CONFIRM_TIMEOUT_MS),
+      ])
+    }
+    const settled = turn.settled
+    return settled !== undefined && settled.error === undefined
+  }
+
+  /**
    * Account for one turn exactly once, then park or release its process. `closed` makes
    * cancellation and pump completion safe to race: the first ending wins, and auxiliary
    * turns are released because their transcript must not replace the user's parked session.
@@ -1350,7 +1475,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private usableDormant(entry: DormantTurn, options: GenerateOptions): boolean {
     if (!entry.client.alive) return false
     if (entry.tools !== fingerprintTools(options.tools)) return false
-    return canContinue(options.messages, entry.covered, entry.fingerprint)
+    // An interrupted session may be asked for exactly what it was cut off answering: that is the
+    // retry of the interrupted generation, and it continues where the cancelled turn stopped.
+    return entry.interrupted === undefined
+      ? canContinue(options.messages, entry.covered, entry.fingerprint)
+      : canContinueInterrupted(options.messages, entry.covered, entry.fingerprint)
   }
 
   /**
@@ -1382,7 +1511,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         await this.applyModelAndEffort(entry.client, entry.acpSessionId, options.model, effort)
       }
       this.attachHandlers(entry.client, queue, activity, { acpSessionId: entry.acpSessionId })
-      const prompt = buildPrompt(options, images, restoredPromptStart(options.messages, entry.covered))
+      const prompt = continuationPrompt(options, images, entry.covered, entry.interrupted)
       const turn: LiveTurn = {
         dshSessionId: entry.dshSessionId,
         client: entry.client,
@@ -1410,7 +1539,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       await this.startPrompt(turn, prompt.blocks)
       this.live.set(turn.dshSessionId, turn)
       handedOff = true
-      return this.pump(turn, signal, activity)
+      return this.pump(turn, signal, activity, options.signal)
     } catch {
       queue.close()
       await this.release({ client: entry.client, bridge: entry.bridge, sessionsUsed: entry.sessionsUsed })
@@ -1453,6 +1582,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       effort: turn.effort,
       sessionsUsed: turn.sessionsUsed,
       usageCursor: turn.usageCursor,
+      ...(turn.interrupted === undefined ? {} : { interrupted: turn.interrupted }),
       timer: undefined,
     }
     const timer = setTimeout(() => {
@@ -1491,6 +1621,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         tools: turn.tools,
         model: turn.model,
         ...(turn.effort === undefined ? {} : { effort: turn.effort }),
+        ...(turn.interrupted === undefined ? {} : { interrupted: turn.interrupted }),
       })
       return true
     } catch {
@@ -1953,6 +2084,31 @@ function abortError(): Error {
   const error = new Error('Antigravity ACP turn was cancelled')
   error.name = 'AbortError'
   return error
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+/**
+ * The prompt that continues a session the agent already holds: only what DSH appended since the agent
+ * last heard from it, opened by a note when this client interrupted the session's last turn. After an
+ * interruption the appended part may be empty - the retry of the interrupted generation - and the note
+ * is then the whole prompt.
+ */
+function continuationPrompt(
+  options: GenerateOptions,
+  images: ResolvedRequestImages,
+  covered: number,
+  interrupted: AcpInterruption | undefined,
+): AcpPrompt {
+  const start = restoredPromptStart(options.messages, covered)
+  const prompt = buildPrompt(options, images, start)
+  if (interrupted !== undefined) {
+    const followedByHumanMessage = options.messages.slice(start).some(isHumanMessage)
+    prompt.blocks.unshift({ type: 'text', text: interruptionNotice(interrupted, followedByHumanMessage) })
+  }
+  return prompt
 }
 
 function delay(ms: number): Promise<void> {

@@ -1,0 +1,333 @@
+/**
+ * Interrupted turns keep their conversation. When this line cuts an ACP turn short - its idle
+ * watchdog gives up on a silent agent, or the caller stops the generation - it cancels the prompt and
+ * waits for the agent to confirm with `stopReason: "cancelled"`, as ACP specifies. A confirmed session
+ * is parked and the next generation continues it with a note about the interruption; only a session
+ * whose cancellation was never confirmed fails closed and is rebuilt from DSH history.
+ *
+ * The idle budgets stored here are below the line's 30-second floor on purpose: the store writes what
+ * it is given (only the parser and the settings route enforce the bounds), which keeps these tests fast.
+ */
+import { describe, expect, it } from 'vitest'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import {
+  AntigravityAcpAdapter,
+  type AntigravityAcpAdapterOptions,
+} from '../../../src/host/providers/antigravity-acp/adapter.ts'
+import {
+  canContinueInterrupted,
+  fingerprintMessages,
+  interruptionNotice,
+  isHumanMessage,
+} from '../../../src/host/providers/antigravity-acp/history.ts'
+import { McpBridge } from '../../../src/host/providers/antigravity-acp/mcp-bridge.ts'
+import { AntigravityAcpSessionStateStore } from '../../../src/host/providers/antigravity-acp/session-state.ts'
+import { AntigravityAcpSettingsStore } from '../../../src/host/providers/antigravity-acp/settings.ts'
+import type { Message } from '../../../src/host/common/llm-compat.ts'
+
+const SERVER = join(process.cwd(), 'test/providers/antigravity-acp/fixtures/interrupt-server.mjs')
+const MODEL = 'gemini-4-carbon'
+
+interface Space {
+  dir: string
+  serverState: string
+  log: string
+  pointers: string
+  dispose(): void
+}
+
+function space(): Space {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-interrupt-test-'))
+  return {
+    dir,
+    serverState: join(dir, 'server-state.json'),
+    log: join(dir, 'requests.ndjson'),
+    pointers: join(dir, 'pointers.json'),
+    dispose: () => {
+      // The workspace owns files only. Remove each named entry, never a tree.
+      for (const entry of readdirSync(dir)) unlinkSync(join(dir, entry))
+      rmdirSync(dir)
+    },
+  }
+}
+
+interface Line {
+  adapter: AntigravityAcpAdapter
+  settings: AntigravityAcpSettingsStore
+  state: AntigravityAcpSessionStateStore
+}
+
+function lineFor(where: Space, overrides: Partial<AntigravityAcpAdapterOptions> = {}): Line {
+  const settings = new AntigravityAcpSettingsStore(join(where.dir, 'settings.json'))
+  const state = new AntigravityAcpSessionStateStore(where.pointers)
+  const adapter = new AntigravityAcpAdapter({
+    settings,
+    sessionState: state,
+    resolveLaunch: async () => ({ command: process.execPath, args: [SERVER, where.serverState, where.log] }),
+    loadCatalog: async () => ({ models: [{ id: MODEL, name: 'Gemini 4 Carbon', efforts: [] }], synced: true }),
+    ...overrides,
+  })
+  return { adapter, settings, state }
+}
+
+interface Request {
+  method: string
+  params: Record<string, unknown>
+}
+
+function requests(where: Space): Request[] {
+  if (!existsSync(where.log)) return []
+  return readFileSync(where.log, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as Request)
+}
+
+function count(where: Space, method: string): number {
+  return requests(where).filter((request) => request.method === method).length
+}
+
+/** Every prompt the agent received: its session and its text. */
+function prompts(where: Space): Array<{ sessionId: string; text: string }> {
+  return requests(where)
+    .filter((request) => request.method === 'session/prompt')
+    .map((request) => ({
+      sessionId: String(request.params.sessionId),
+      text: (request.params.prompt as Array<{ text?: string }>).map((block) => block.text ?? '').join('\n'),
+    }))
+}
+
+async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error('condition not reached in time')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+interface Generated {
+  text: string
+  callIds: string[]
+}
+
+async function generate(
+  adapter: AntigravityAcpAdapter,
+  sessionId: string,
+  messages: readonly Message[],
+  extra: Record<string, unknown> = {},
+): Promise<Generated> {
+  const generated: Generated = { text: '', callIds: [] }
+  for await (const chunk of adapter.stream({ provider: 'antigravity-acp', model: MODEL, sessionId, messages, ...extra } as never)) {
+    const record = chunk as StreamChunk
+    if (record.type === 'text-delta') generated.text += record.text
+    if (record.type === 'tool-call-delta') generated.callIds.push(String(record.id))
+  }
+  return generated
+}
+
+/** Start a generation and stop it as soon as the agent has said something. */
+async function stopAfterFirstWord(adapter: AntigravityAcpAdapter, sessionId: string, messages: readonly Message[]): Promise<void> {
+  const controller = new AbortController()
+  const run = (async () => {
+    for await (const chunk of adapter.stream({
+      provider: 'antigravity-acp',
+      model: MODEL,
+      sessionId,
+      messages,
+      signal: controller.signal,
+    } as never)) {
+      if ((chunk as StreamChunk).type === 'text-delta') controller.abort()
+    }
+  })()
+  await expect(run).rejects.toThrow()
+}
+
+const user = (text: string): Message => ({ role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+const assistant = (text: string): Message => ({ role: 'assistant', content: [{ type: 'text', text }] })
+const injected = (text: string, kind: string): Message => ({ role: 'user', content: [{ type: 'text', text }], source: { kind } })
+
+const READ_FILE = { name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: {} } }
+
+describe('an interrupted ACP turn keeps its conversation', () => {
+  it('continues the same session after the idle watchdog gives up', async () => {
+    const where = space()
+    const { adapter, settings, state } = lineFor(where)
+    try {
+      await settings.update({ streamIdleTimeoutMs: 200 })
+      expect((await generate(adapter, 'dsh-timeout', [user('first')])).text).toBe('ok')
+
+      const interrupted = [user('first'), assistant('ok'), user('HANG-timeout write the long document')]
+      await expect(generate(adapter, 'dsh-timeout', interrupted)).rejects.toThrow(/idle timeout after 200ms/)
+      await waitFor(() => count(where, 'session/cancel') === 1)
+
+      // The harness retries the same request. It continues the session the agent already holds.
+      expect((await generate(adapter, 'dsh-timeout', interrupted)).text).toBe('ok')
+      expect(count(where, 'session/new')).toBe(1)
+      const last = prompts(where).at(-1)!
+      expect(last.sessionId).toBe('s1')
+      expect(last.text).toContain('[interrupted turn]')
+      expect(last.text).toContain('no output from you for too long')
+      expect(last.text).toContain('split the work into several smaller calls')
+      // Nothing of the conversation is replayed: the agent has it.
+      expect(last.text).not.toContain('first')
+      expect(last.text).not.toContain('HANG-timeout')
+      expect(adapter.recovery()).toMatchObject({ source: 'parked', outcome: 'restored' })
+      await expect(state.readPending('dsh-timeout')).resolves.toBeUndefined()
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('continues the same session with the next message after the caller stops a turn', async () => {
+    const where = space()
+    const { adapter } = lineFor(where)
+    try {
+      expect((await generate(adapter, 'dsh-stop', [user('first')])).text).toBe('ok')
+      const stopped = [user('first'), assistant('ok'), user('HANG-stop investigate everything')]
+      await stopAfterFirstWord(adapter, 'dsh-stop', stopped)
+      await waitFor(() => count(where, 'session/cancel') === 1)
+
+      // DSH keeps the partial answer of the stopped turn, then the person's next message.
+      const output = await generate(adapter, 'dsh-stop', [...stopped, assistant('working'), user('second request')])
+      expect(output.text).toBe('ok')
+      expect(count(where, 'session/new')).toBe(1)
+      const last = prompts(where).at(-1)!
+      expect(last.sessionId).toBe('s1')
+      expect(last.text).toContain('was stopped before it finished')
+      expect(last.text).toContain('continues with the message below')
+      expect(last.text).toContain('second request')
+      expect(last.text).not.toContain('first')
+      // The partial answer came from the agent itself; it is not echoed back to it.
+      expect(last.text).not.toContain('working')
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('fails closed and rebuilds when the agent never confirms the cancellation', async () => {
+    const where = space()
+    const { adapter, settings } = lineFor(where, { cancelConfirmTimeoutMs: 300 })
+    try {
+      await settings.update({ streamIdleTimeoutMs: 200 })
+      expect((await generate(adapter, 'dsh-deaf', [user('first')])).text).toBe('ok')
+      const interrupted = [user('first'), assistant('ok'), user('HANG-deaf DEAF write the long document')]
+      await expect(generate(adapter, 'dsh-deaf', interrupted)).rejects.toThrow(/idle timeout/)
+      await waitFor(() => count(where, 'session/cancel') >= 1)
+
+      expect((await generate(adapter, 'dsh-deaf', interrupted)).text).toBe('ok')
+      expect(count(where, 'session/new')).toBe(2)
+      expect(prompts(where).at(-1)!.sessionId).toBe('s2')
+      expect(prompts(where).at(-1)!.text).not.toContain('[interrupted turn]')
+      expect(adapter.recovery()).toMatchObject({ source: 'replay', outcome: 'interrupted' })
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('continues an interrupted session after the host restarts', async () => {
+    const where = space()
+    const interrupted = [user('first'), assistant('ok'), user('HANG-restart write the long document')]
+    try {
+      const first = lineFor(where)
+      try {
+        await first.settings.update({ streamIdleTimeoutMs: 200 })
+        expect((await generate(first.adapter, 'dsh-restart', [user('first')])).text).toBe('ok')
+        await expect(generate(first.adapter, 'dsh-restart', interrupted)).rejects.toThrow(/idle timeout/)
+        await waitFor(async () => (await first.state.read('dsh-restart'))?.interrupted === 'timeout')
+        expect(await first.state.read('dsh-restart')).toMatchObject({ acpSessionId: 's1', covered: 3, interrupted: 'timeout' })
+      } finally {
+        await first.adapter.dispose()
+      }
+
+      const second = lineFor(where)
+      try {
+        expect((await generate(second.adapter, 'dsh-restart', interrupted)).text).toBe('ok')
+        expect(count(where, 'session/new')).toBe(1)
+        expect(count(where, 'session/resume')).toBe(1)
+        const last = prompts(where).at(-1)!
+        expect(last.sessionId).toBe('s1')
+        expect(last.text).toContain('[interrupted turn]')
+        expect(second.adapter.recovery()).toMatchObject({ source: 'resume', outcome: 'restored' })
+        // The completed continuation replaces the interrupted pointer.
+        await waitFor(async () => (await second.state.read('dsh-restart'))?.interrupted === undefined)
+      } finally {
+        await second.adapter.dispose()
+      }
+    } finally {
+      where.dispose()
+    }
+  })
+})
+
+describe('interruption helpers', () => {
+  it('lets an interrupted session be asked for exactly what it already saw', () => {
+    const messages = [user('first'), assistant('ok'), user('second')]
+    const fingerprint = fingerprintMessages(messages, 0, 3)
+    expect(canContinueInterrupted(messages, 3, fingerprint)).toBe(true)
+    expect(canContinueInterrupted([...messages, user('third')], 3, fingerprint)).toBe(true)
+    expect(canContinueInterrupted([user('first'), assistant('ok'), user('edited')], 3, fingerprint)).toBe(false)
+    expect(canContinueInterrupted(messages.slice(0, 2), 3, fingerprint)).toBe(false)
+  })
+
+  it('counts only what a person wrote as a human message', () => {
+    expect(isHumanMessage(user('hello'))).toBe(true)
+    expect(isHumanMessage({ role: 'user', content: [{ type: 'text', text: 'legacy' }] })).toBe(true)
+    expect(isHumanMessage(injected('Time sampled', 'time-context'))).toBe(false)
+    expect(isHumanMessage(injected('summary', 'compact-checkpoint'))).toBe(false)
+    expect(isHumanMessage({
+      role: 'user',
+      content: [{ type: 'tool-result', toolCallId: 'c1', content: [] }],
+      source: { kind: 'tool' },
+    })).toBe(false)
+    expect(isHumanMessage(assistant('answer'))).toBe(false)
+  })
+
+  it('words the note for the cause and for what follows it', () => {
+    expect(interruptionNotice('timeout', false)).toContain('split the work')
+    expect(interruptionNotice('timeout', true)).not.toContain('split the work')
+    expect(interruptionNotice('stopped', false)).toContain('Continue the task from where you stopped')
+    expect(interruptionNotice('stopped', true)).toContain('continues with the message below')
+  })
+
+  it('refuses the calls an interrupted turn left waiting and keeps the bridge open', async () => {
+    const bridge = new McpBridge([READ_FILE])
+    try {
+      const descriptor = await bridge.start()
+      const headers = { 'content-type': 'application/json', authorization: descriptor.headers[0]!.value }
+      const listed = await fetch(descriptor.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      }).then((response) => response.json()) as { result: { tools: Array<{ name: string }> } }
+      const name = listed.result.tools[0]!.name
+      const call = fetch(descriptor.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } }),
+      }).then((response) => response.json()) as Promise<{ result: { isError?: boolean; content: Array<{ text?: string }> } }>
+      await waitFor(() => bridge.pendingCount === 1)
+
+      bridge.refuseOutstanding('interrupted by the client')
+      const answered = await call
+      expect(answered.result.isError).toBe(true)
+      expect(answered.result.content[0]?.text).toBe('interrupted by the client')
+      expect(bridge.pendingCount).toBe(0)
+
+      // The listener still answers: the session's tool list keeps pointing at it.
+      const again = await fetch(descriptor.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+      })
+      expect(again.status).toBe(200)
+    } finally {
+      await bridge.close()
+    }
+  })
+})
