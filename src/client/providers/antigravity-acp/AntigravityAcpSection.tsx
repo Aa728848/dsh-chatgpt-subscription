@@ -16,6 +16,26 @@ const API = new AntigravityAcpApi()
 const LOGIN_POLL_INTERVAL_MS = 2_500
 const MAX_LOGIN_POLLS = 72
 
+/** The shared stream idle budget a fresh install starts from, mirrored from the host default. */
+const DEFAULT_IDLE_TIMEOUT_MS = 120_000
+/** Idle budgets the card offers, in milliseconds. */
+const IDLE_TIMEOUT_PRESETS_MS: readonly number[] = [DEFAULT_IDLE_TIMEOUT_MS, 300_000, 600_000, 900_000, 1_800_000]
+
+/**
+ * The idle-budget choices, labelled in minutes. A stored value outside the presets (edited by hand)
+ * is listed too, so the select always shows the budget actually in force.
+ */
+function idleTimeoutOptions(current: number, t: typeof zh): Array<{ value: string; label: string }> {
+  const values = IDLE_TIMEOUT_PRESETS_MS.includes(current)
+    ? IDLE_TIMEOUT_PRESETS_MS
+    : [...IDLE_TIMEOUT_PRESETS_MS, current].sort((a, b) => a - b)
+  return values.map((ms) => {
+    const minutes = ms / 60_000
+    const label = t.streamIdleTimeoutMinutes.replace('{minutes}', Number.isInteger(minutes) ? String(minutes) : minutes.toFixed(1))
+    return { value: String(ms), label: ms === DEFAULT_IDLE_TIMEOUT_MS ? `${label}${t.streamIdleTimeoutDefault}` : label }
+  })
+}
+
 function isSafeHttpsUrl(value: string | undefined): value is string {
   if (typeof value !== 'string' || value === '') return false
   try {
@@ -585,6 +605,14 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
             { value: 'allow', label: t.nativeToolsAllow },
           ]}
           onChange={(value) => { void run('nativeTools', () => API.update({ nativeToolPolicy: value === 'cancel' ? 'cancel' : 'allow' })) }}
+        />
+        <PrefSelectRow
+          label={t.streamIdleTimeout}
+          hint={t.streamIdleTimeoutHint}
+          value={String(status?.streamIdleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS)}
+          disabled={busy !== null}
+          options={idleTimeoutOptions(status?.streamIdleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS, t)}
+          onChange={(value) => { void run('idleTimeout', () => API.update({ streamIdleTimeoutMs: Number(value) })) }}
         />
       </div>
 

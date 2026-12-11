@@ -149,6 +149,8 @@ export interface AntigravityAcpStatusDto {
   permissionPolicy: AntigravityAcpPermissionPolicy
   /** What happens when the agent bypasses the bridge and uses its own tool. */
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
+  /** Milliseconds a running turn may stay silent before the line cancels it and retries. */
+  streamIdleTimeoutMs: number
   /** False until at least one live catalog read has succeeded. */
   catalogSynced: boolean
   usage?: AntigravityAcpUsageDto
@@ -190,6 +192,8 @@ export interface AntigravityAcpSettingsUpdateDto {
   nativeToolPolicy?: AntigravityAcpNativeToolPolicy
   /** Absolute path to an `agy` executable; `null` returns to auto-resolution. */
   binaryPath?: string | null
+  /** Stream idle budget in milliseconds, between 30 seconds and one hour. */
+  streamIdleTimeoutMs?: number
 }
 
 /** One reasoning level a model accepts, in the order the server publishes them. */

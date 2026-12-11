@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import {
   AntigravityAcpSettingsStore,
   defaultAntigravityAcpSettings,
+  MAX_STREAM_IDLE_TIMEOUT_MS,
+  MIN_STREAM_IDLE_TIMEOUT_MS,
   parseAntigravityAcpSettings,
   SETTINGS_VERSION,
 } from '../../../src/host/providers/antigravity-acp/settings.ts'
@@ -90,6 +92,29 @@ describe('AntigravityAcpSettingsStore', () => {
       writeFileSync(file, 'not json', 'utf8')
       const store = new AntigravityAcpSettingsStore(file)
       await expect(store.read()).resolves.toEqual(defaultAntigravityAcpSettings())
+    } finally {
+      dispose()
+    }
+  })
+})
+
+describe('stream idle budget', () => {
+  it('defaults to the shared budget and keeps only in-range integers', () => {
+    expect(defaultAntigravityAcpSettings().streamIdleTimeoutMs).toBe(120_000)
+    expect(parseAntigravityAcpSettings({ streamIdleTimeoutMs: 900_000 }).streamIdleTimeoutMs).toBe(900_000)
+    expect(parseAntigravityAcpSettings({ streamIdleTimeoutMs: MIN_STREAM_IDLE_TIMEOUT_MS }).streamIdleTimeoutMs).toBe(MIN_STREAM_IDLE_TIMEOUT_MS)
+    expect(parseAntigravityAcpSettings({ streamIdleTimeoutMs: MAX_STREAM_IDLE_TIMEOUT_MS }).streamIdleTimeoutMs).toBe(MAX_STREAM_IDLE_TIMEOUT_MS)
+    // Out of range, fractional or the wrong type: the default, never a clamp.
+    for (const corrupt of [MIN_STREAM_IDLE_TIMEOUT_MS - 1, MAX_STREAM_IDLE_TIMEOUT_MS + 1, 600_000.5, '600000', null]) {
+      expect(parseAntigravityAcpSettings({ streamIdleTimeoutMs: corrupt }).streamIdleTimeoutMs).toBe(120_000)
+    }
+  })
+
+  it('survives a write and a fresh read', async () => {
+    const { store, file, dispose } = storeInTemp()
+    try {
+      await store.update({ streamIdleTimeoutMs: 600_000 })
+      await expect(new AntigravityAcpSettingsStore(file).read()).resolves.toMatchObject({ streamIdleTimeoutMs: 600_000 })
     } finally {
       dispose()
     }

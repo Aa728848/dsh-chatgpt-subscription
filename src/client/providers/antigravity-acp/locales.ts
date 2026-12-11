@@ -73,6 +73,10 @@ export const zh = {
   nativeToolsAllow: '允许并记录（需手动开启）',
   nativeToolsCancel: '拒绝该次调用并继续（推荐）',
   nativeToolsHint: '默认只拒绝这次自带工具调用，Agent 可以改走 DSH 工具并继续；开启“允许并记录”会让该调用绕过 DSH 权限。',
+  streamIdleTimeout: '流空闲超时',
+  streamIdleTimeoutHint: '模型写长工具调用或执行长命令时，Agent 不会发送任何内容。静默超过这个时长，本线路会取消这一轮，并在新会话里按 DSH 历史重建对话，模型会丢失在 Agent 里积累的上下文。常写长文档或跑长任务时调大。',
+  streamIdleTimeoutMinutes: '{minutes} 分钟',
+  streamIdleTimeoutDefault: '（默认）',
 
   recoverySection: '最近一次会话恢复',
   recoveryOutcomeLabel: '结果',
@@ -199,6 +203,10 @@ export const en = {
   nativeToolsAllow: 'Allow and record (opt-in)',
   nativeToolsCancel: 'Deny the call and continue (recommended)',
   nativeToolsHint: 'By default only the native call is denied, so the agent can switch to a DSH tool and continue. Allow-and-record lets that call bypass DSH permissions.',
+  streamIdleTimeout: 'Stream idle timeout',
+  streamIdleTimeoutHint: 'The agent sends nothing while the model writes a long tool call or runs a long command. After this much silence the line cancels the turn and rebuilds the conversation in a new session from DSH history, and the model loses the context it built inside the agent. Raise it for long documents or long-running tasks.',
+  streamIdleTimeoutMinutes: '{minutes} min',
+  streamIdleTimeoutDefault: ' (default)',
 
   recoverySection: 'Latest conversation recovery',
   recoveryOutcomeLabel: 'Result',

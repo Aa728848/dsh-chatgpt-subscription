@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from '../../common/idle-watchdog.ts'
 import type {
   AntigravityAcpNativeToolPolicy,
   AntigravityAcpPermissionPolicy,
@@ -14,6 +15,22 @@ import type {
 
 /** Schema version of the settings document this module writes. */
 export const SETTINGS_VERSION = 1
+
+/**
+ * Bounds of the stream idle budget. Below half a minute a model that thinks before it writes is cut off
+ * on most turns; an hour is far past any silence a live agent produces, and values near `setTimeout`'s
+ * 2^31 ms ceiling would wrap to an immediate timeout.
+ */
+export const MIN_STREAM_IDLE_TIMEOUT_MS = 30_000
+export const MAX_STREAM_IDLE_TIMEOUT_MS = 3_600_000
+
+/** Whether `value` is a usable stream idle budget in milliseconds. */
+export function isStreamIdleTimeoutMs(value: unknown): value is number {
+  return typeof value === 'number'
+    && Number.isInteger(value)
+    && value >= MIN_STREAM_IDLE_TIMEOUT_MS
+    && value <= MAX_STREAM_IDLE_TIMEOUT_MS
+}
 
 /** Everything this line stores about itself. */
 export interface AntigravityAcpSettings {
@@ -35,6 +52,13 @@ export interface AntigravityAcpSettings {
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
   /** Absolute executable path, or `null` for automatic resolution. */
   binaryPath: string | null
+  /**
+   * How long a running turn may stay silent before the line gives up on it, in milliseconds. The agent
+   * sends nothing while the model writes a long tool call or runs a long command. Giving up cancels the
+   * agent's turn, and the retry rebuilds the conversation in a new session from DSH history, so the
+   * model loses the context it had built inside the agent.
+   */
+  streamIdleTimeoutMs: number
   /** Unix milliseconds of the last completed turn, if any. */
   lastTurnAt?: number
 }
@@ -61,6 +85,7 @@ export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
     // opt in explicitly; permission is never granted by default.
     nativeToolPolicy: 'cancel',
     binaryPath: null,
+    streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   }
 }
 
@@ -97,6 +122,11 @@ export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSetti
     // outside DSH's permission model, so permission must be explicit, not assumed.
     nativeToolPolicy: record.nativeToolPolicy === 'allow' ? 'allow' : 'cancel',
     binaryPath: typeof record.binaryPath === 'string' && record.binaryPath !== '' ? record.binaryPath : null,
+    // Out of range or not an integer falls back to the default rather than being clamped: a clamp
+    // would quietly turn a typo into a budget the user never chose.
+    streamIdleTimeoutMs: isStreamIdleTimeoutMs(record.streamIdleTimeoutMs)
+      ? record.streamIdleTimeoutMs
+      : defaults.streamIdleTimeoutMs,
     ...(typeof record.lastTurnAt === 'number' && Number.isFinite(record.lastTurnAt)
       ? { lastTurnAt: record.lastTurnAt }
       : {}),
@@ -163,6 +193,7 @@ export class AntigravityAcpSettingsStore {
       ...(patch.permissionPolicy === undefined ? {} : { permissionPolicy: patch.permissionPolicy }),
       ...(patch.nativeToolPolicy === undefined ? {} : { nativeToolPolicy: patch.nativeToolPolicy }),
       ...(patch.binaryPath === undefined ? {} : { binaryPath: patch.binaryPath }),
+      ...(patch.streamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs: patch.streamIdleTimeoutMs }),
       ...(patch.lastTurnAt === undefined ? {} : { lastTurnAt: patch.lastTurnAt }),
     }
     await this.write(next)

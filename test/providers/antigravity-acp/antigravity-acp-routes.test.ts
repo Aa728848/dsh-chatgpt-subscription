@@ -213,6 +213,14 @@ describe('readSettingsUpdate', () => {
     expect(readSettingsUpdate({ nativeToolPolicy: 'cancel' })).toEqual({ nativeToolPolicy: 'cancel' })
     expect(readSettingsUpdate({ nativeToolPolicy: 'sometimes' })).toBeUndefined()
   })
+
+  it('accepts a stream idle budget only inside its bounds', () => {
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: 900_000 })).toEqual({ streamIdleTimeoutMs: 900_000 })
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: 5 })).toBeUndefined()
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: 7_200_000 })).toBeUndefined()
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: 600_000.5 })).toBeUndefined()
+    expect(readSettingsUpdate({ streamIdleTimeoutMs: '900000' })).toBeUndefined()
+  })
 })
 
 describe('visibleModels', () => {

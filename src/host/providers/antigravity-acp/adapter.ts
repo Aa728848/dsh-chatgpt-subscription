@@ -100,7 +100,10 @@ const RETRY_POLICY = resolveRetryPolicy({
  */
 export const ACP_FIRST_OUTPUT_TIMEOUT_MS = 240_000
 
-/** Idle budget between protocol messages once the agent has started answering. */
+/**
+ * Default idle budget between protocol messages once the agent has started answering. The line's
+ * `streamIdleTimeoutMs` setting replaces it; this value applies only when the settings cannot be read.
+ */
 export const ACP_STREAM_IDLE_TIMEOUT_MS = STREAM_IDLE_TIMEOUT_MS
 
 /** How many finished processes stay warm for the next turn. */
@@ -420,13 +423,28 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   stream(options: HarnessGenerateOptions): AsyncIterable<StreamChunk> {
-    return wrapStreamWithWatchdog(
+    return this.watchedStream(options)
+  }
+
+  /**
+   * The answer stream under its watchdogs. The idle budget is the user's setting: the agent sends
+   * nothing while the model writes a long tool call or runs a long command, and a budget shorter than
+   * that silence cancels the agent's turn, after which the retry rebuilds the conversation in a new
+   * session and the model loses the context it had built. The first-output budget never undercuts it.
+   */
+  private async *watchedStream(options: HarnessGenerateOptions): AsyncIterable<StreamChunk> {
+    const configured = await this.options.settings.read().then(
+      (settings) => settings.streamIdleTimeoutMs,
+      () => undefined,
+    )
+    const idleMs = configured ?? ACP_STREAM_IDLE_TIMEOUT_MS
+    yield* wrapStreamWithWatchdog(
       (watchdogSignal, activity) => this.runAsIterable(options, watchdogSignal, activity),
       options.signal,
-      ACP_STREAM_IDLE_TIMEOUT_MS,
+      idleMs,
       STREAM_IDLE_TIMEOUT_CODE,
       PROVIDER_NAME,
-      ACP_FIRST_OUTPUT_TIMEOUT_MS,
+      Math.max(ACP_FIRST_OUTPUT_TIMEOUT_MS, idleMs),
     )
   }
 

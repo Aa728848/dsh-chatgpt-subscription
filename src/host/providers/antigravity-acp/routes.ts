@@ -21,7 +21,7 @@ import type {
 } from '../../../shared/antigravity-acp-contracts.ts'
 import type { AcpCatalog } from './catalog.ts'
 import type { AcpLoginSessionSnapshot, LoginCodeSubmitResult, LoginStartResult } from './login.ts'
-import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
+import { isStreamIdleTimeoutMs, type AntigravityAcpSettings, type AntigravityAcpSettingsStore } from './settings.ts'
 import type { ResolvedAcpBinary } from './binary.ts'
 import type { AntigravityAcpUsageDto } from '../../../shared/antigravity-acp-contracts.ts'
 import { missingBinaryMessage } from './types.ts'
@@ -127,6 +127,7 @@ export async function readStatus(
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
+    streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     // A snapshot written moments ago is current data, not a stale placeholder.
     // "synced" describes whether the numbers may be trusted, and a fresh file is
     // exactly as trustworthy as the live read that wrote it.
@@ -155,6 +156,7 @@ function disabledStatus(settings: AntigravityAcpSettings): AntigravityAcpStatusD
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
+    streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     catalogSynced: false,
   }
 }
@@ -418,6 +420,10 @@ export function readSettingsUpdate(body: Record<string, unknown>): AntigravityAc
     } else {
       return undefined
     }
+  }
+  if (body.streamIdleTimeoutMs !== undefined) {
+    if (!isStreamIdleTimeoutMs(body.streamIdleTimeoutMs)) return undefined
+    update.streamIdleTimeoutMs = body.streamIdleTimeoutMs
   }
   return update
 }
