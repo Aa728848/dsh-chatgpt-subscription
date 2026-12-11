@@ -579,7 +579,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       await this.interrupting.get(dshSessionId)
       const live = this.live.get(dshSessionId)
       if (live !== undefined && live.model === options.model && live.effort === effort
-        && canContinue(options.messages, live.covered, live.fingerprint)) {
+        && canContinue(options.messages, live.covered, live.fingerprint)
+        // A person's message can only reach a running prompt on a tool result it is waiting for;
+        // without one, the turn is interrupted below and the message goes out as the next prompt.
+        && (live.surfaced.size > 0 || !options.messages.slice(live.covered).some(isHumanMessage))) {
         return this.continueTurn(live, options, images, signal, activity)
       }
       // A live turn this generation does not continue is interrupted rather than dropped: once the
@@ -904,7 +907,15 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Continue the live turn after the harness executed its tools. */
+   * Continue the live turn after the harness executed its tools.
+   *
+   * The harness may also have appended what a person wrote while the agent was working: DSH splices a
+   * message sent during a turn in after the tool results of the step it arrived in. A running ACP
+   * prompt cannot take a new user message, so the message rides on the last tool result the agent is
+   * waiting for, marked as the user's words. Dropping it - which is what happened before - left the
+   * agent working on as if nothing had been said. Context the harness injects on its own (reminders,
+   * time snapshots) is still not forwarded mid-turn.
+   */
   private continueTurn(
     turn: LiveTurn,
     options: GenerateOptions,
@@ -912,14 +923,16 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     signal: AbortSignal,
     activity: { pulse(): void },
   ): AsyncGenerator<StreamChunk> {
-    const results = collectToolResults(options.messages.slice(turn.covered), images)
-    for (const callId of [...turn.surfaced]) {
+    const appended = options.messages.slice(turn.covered)
+    const results = collectToolResults(appended, images)
+    const said = collectHumanMessages(appended, images)
+    const callIds = [...turn.surfaced]
+    callIds.forEach((callId, index) => {
       const outcome = results.get(callId)
-      turn.bridge.settle(callId, outcome === undefined
-        ? { text: 'The harness did not return a result for this tool call.', isError: true }
-        : outcome)
+        ?? { text: 'The harness did not return a result for this tool call.', isError: true }
+      turn.bridge.settle(callId, index === callIds.length - 1 ? withHumanMessages(outcome, said) : outcome)
       turn.surfaced.delete(callId)
-    }
+    })
     turn.awaitingHarness = false
     turn.covered = options.messages.length
     turn.fingerprint = fingerprintMessages(options.messages, 0, options.messages.length)
@@ -1804,6 +1817,84 @@ function collectToolResults(
     }
   }
   return results
+}
+
+/**
+ * The line that introduces a person's message carried on a tool result. It says plainly that the
+ * words are the user's and not the tool's, so the agent neither ignores them as output nor mistakes
+ * tool output for an instruction.
+ */
+export const HUMAN_MESSAGE_DURING_TURN_NOTE = [
+  '[message from the user]',
+  'The user sent the following while you were working. It is not part of the tool result above.',
+  'Read it and take it into account before you continue.',
+].join(' ')
+
+/** What a person wrote in the newly appended messages: their text, and the images they attached. */
+interface HumanMessages {
+  texts: string[]
+  images: ToolCallImage[]
+  /** Images that could not be carried, so the note can say something was left out. */
+  omittedImages: number
+}
+
+/**
+ * The messages a person wrote among the newly appended ones, in order. Tool results and context the
+ * harness injected are left out; see {@link isHumanMessage}. Images share the inline budget a single
+ * tool result has, because both end up in the same answer to the agent.
+ */
+function collectHumanMessages(
+  messages: readonly GenerateOptions['messages'][number][],
+  images: ResolvedRequestImages,
+): HumanMessages {
+  const said: HumanMessages = { texts: [], images: [], omittedImages: 0 }
+  for (const message of messages) {
+    if (!isHumanMessage(message)) continue
+    const text = message.content
+      .map((block) => (block.type === 'text' ? block.text : ''))
+      .filter((part) => part.trim() !== '')
+      .join('\n')
+    if (text !== '') said.texts.push(text)
+    for (const block of message.content) {
+      if (block.type !== 'image') continue
+      const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
+      if (inline === undefined) {
+        said.omittedImages += 1
+        continue
+      }
+      said.images.push({ mediaType: inline.mediaType, data: inline.data })
+    }
+  }
+  return said
+}
+
+/**
+ * One tool outcome with a person's messages appended after the tool's own text. Their images join
+ * the outcome's images while the inline budget lasts; the rest are counted in the note instead of
+ * being dropped without a word.
+ */
+function withHumanMessages(outcome: ToolCallOutcome, said: HumanMessages): ToolCallOutcome {
+  if (said.texts.length === 0 && said.images.length === 0 && said.omittedImages === 0) return outcome
+  const carried: ToolCallImage[] = [...(outcome.images ?? [])]
+  let budget = ACP_MAX_INLINE_IMAGE_BYTES - carried.reduce((sum, image) => sum + Math.ceil(image.data.length * 0.75), 0)
+  let omitted = said.omittedImages
+  for (const image of said.images) {
+    const bytes = Math.ceil(image.data.length * 0.75)
+    if (bytes > budget) {
+      omitted += 1
+      continue
+    }
+    budget -= bytes
+    carried.push(image)
+  }
+  const lines = [HUMAN_MESSAGE_DURING_TURN_NOTE, ...said.texts]
+  if (omitted > 0) lines.push(`[${omitted} attached image(s) could not be forwarded]`)
+  const note = lines.join('\n')
+  return {
+    ...outcome,
+    text: outcome.text === '' ? note : `${outcome.text}\n\n${note}`,
+    ...(carried.length === 0 ? {} : { images: carried }),
+  }
 }
 
 /**

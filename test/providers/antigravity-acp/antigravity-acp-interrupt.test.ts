@@ -3,7 +3,8 @@
  * watchdog gives up on a silent agent, or the caller stops the generation - it cancels the prompt and
  * waits for the agent to confirm with `stopReason: "cancelled"`, as ACP specifies. A confirmed session
  * is parked and the next generation continues it with a note about the interruption; only a session
- * whose cancellation was never confirmed fails closed and is rebuilt from DSH history.
+ * whose cancellation was never confirmed fails closed and is rebuilt from DSH history. A message a
+ * person writes while the agent works reaches the agent on the tool result it is waiting for.
  *
  * The idle budgets stored here are below the line's 30-second floor on purpose: the store writes what
  * it is given (only the parser and the settings route enforce the bounds), which keeps these tests fast.
@@ -15,6 +16,7 @@ import { join } from 'node:path'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import {
   AntigravityAcpAdapter,
+  HUMAN_MESSAGE_DURING_TURN_NOTE,
   type AntigravityAcpAdapterOptions,
 } from '../../../src/host/providers/antigravity-acp/adapter.ts'
 import {
@@ -260,6 +262,58 @@ describe('an interrupted ACP turn keeps its conversation', () => {
         await second.adapter.dispose()
       }
     } finally {
+      where.dispose()
+    }
+  })
+})
+
+describe('a message written while the agent works', () => {
+  it('reaches the agent on the tool result it is waiting for', async () => {
+    const where = space()
+    const { adapter } = lineFor(where)
+    try {
+      const request = user('TOOL read the file')
+      const first = await generate(adapter, 'dsh-steer', [request], { tools: [READ_FILE] })
+      expect(first.callIds).toHaveLength(1)
+      const callId = first.callIds[0]!
+
+      const second = await generate(adapter, 'dsh-steer', [
+        request,
+        { role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'read_file', arguments: '{}' }] } as never,
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'file body' }] }] } as never,
+        user('please also check the tests'),
+        injected('Time sampled while preparing turn 1', 'time-context'),
+      ], { tools: [READ_FILE] })
+
+      expect(second.text).toContain('GOT=file body')
+      expect(second.text).toContain(HUMAN_MESSAGE_DURING_TURN_NOTE)
+      expect(second.text).toContain('please also check the tests')
+      // Context the harness injects on its own is still not forwarded mid-turn.
+      expect(second.text).not.toContain('Time sampled')
+      // Still one prompt: the message rode on the running turn instead of starting another.
+      expect(count(where, 'session/prompt')).toBe(1)
+    } finally {
+      await adapter.dispose()
+      where.dispose()
+    }
+  })
+
+  it('leaves a tool result untouched when nobody wrote anything', async () => {
+    const where = space()
+    const { adapter } = lineFor(where)
+    try {
+      const request = user('TOOL read the file')
+      const first = await generate(adapter, 'dsh-quiet', [request], { tools: [READ_FILE] })
+      const callId = first.callIds[0]!
+      const second = await generate(adapter, 'dsh-quiet', [
+        request,
+        { role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'read_file', arguments: '{}' }] } as never,
+        { role: 'tool', content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'file body' }] }] } as never,
+        injected('<system-reminder>progress nudge</system-reminder>', 'progress-updates-nudge'),
+      ], { tools: [READ_FILE] })
+      expect(second.text).toBe('GOT=file body')
+    } finally {
+      await adapter.dispose()
       where.dispose()
     }
   })
