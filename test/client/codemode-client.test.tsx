@@ -303,20 +303,22 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     const argsRaw = JSON.stringify({ code: 'return 1', description: '加载两个技能' })
     act(() => {
       root.render(createElement('div', { 'data-chat-call-id': 'call-group' },
-        createElement(CodeRunToolView, {
-          callId: 'call-group',
-          toolName: 'code_run',
-          phase: 'result',
-          block: {
+        createElement('div', { 'data-slot': 'tool.call.toolview' },
+          createElement(CodeRunToolView, {
             callId: 'call-group',
-            kind: 'tool-result',
-            isError: false,
-            call: { name: 'code_run', argsRaw },
-            content: [{ type: 'text', text: 'done' }],
-            subCalls: [{ name: 'skill' }, { name: 'skill' }],
-          },
-          useSubCalls: () => ['skill', 'skill'],
-        }),
+            toolName: 'code_run',
+            phase: 'result',
+            block: {
+              callId: 'call-group',
+              kind: 'tool-result',
+              isError: false,
+              call: { name: 'code_run', argsRaw },
+              content: [{ type: 'text', text: 'done' }],
+              subCalls: [{ name: 'skill' }, { name: 'skill' }],
+            },
+            useSubCalls: () => ['skill', 'skill'],
+          }),
+        ),
         createElement('div', null,
           createElement('div', { 'data-subcalls': '' }, 'nested calls')),
       ))
