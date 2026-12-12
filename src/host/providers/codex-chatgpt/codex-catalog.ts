@@ -38,6 +38,8 @@ export interface CodexCatalogEntry {
   autoCompactTokenLimit?: number | null
   /** Opaque model-configuration compatibility key for compaction items. */
   compHash?: string | null
+  /** The level the listing says Ultra resolves to; absent when it stated none. */
+  multiAgentReasoningEffort?: string
 }
 
 interface CatalogCache {
@@ -238,6 +240,7 @@ function parseListingEntry(value: unknown): CodexCatalogEntry[] {
     : typeof record.useResponsesLite === 'boolean' ? record.useResponsesLite : undefined
   const autoCompactTokenLimit = asNumber(record.auto_compact_token_limit) ?? asNumber(record.autoCompactTokenLimit)
   const compHash = asString(record.comp_hash) ?? asString(record.compHash)
+  const multiAgentEffort = asString(record.multi_agent_reasoning_effort)
   const fallback = CODEX_MODEL_CATALOG.find((entry) => entry.id === id)
   return [{
     id,
@@ -256,6 +259,7 @@ function parseListingEntry(value: unknown): CodexCatalogEntry[] {
     ...(useResponsesLite !== undefined ? { useResponsesLite } : {}),
     autoCompactTokenLimit: autoCompactTokenLimit !== undefined && autoCompactTokenLimit > 0 ? autoCompactTokenLimit : null,
     compHash: compHash ?? null,
+    ...(multiAgentEffort !== undefined ? { multiAgentReasoningEffort: multiAgentEffort } : {}),
   }]
 }
 

@@ -38,9 +38,10 @@ describe('CodexChatGptAdapter', () => {
         defaultMaxTokens: 32_768,
         reasoning: { defaultEffort },
       })
-      expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual([
-        'none', 'low', 'medium', 'high', 'xhigh', 'max',
-      ])
+      // The official catalog lists Ultra for 5.6 Sol and Terra, not for Luna.
+      expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(model === 'gpt-5.6-luna'
+        ? ['none', 'low', 'medium', 'high', 'xhigh', 'max']
+        : ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
     }
 
     const expectedStandardEfforts = ['none', 'low', 'medium', 'high', 'xhigh']
@@ -134,8 +135,10 @@ describe('CodexChatGptAdapter', () => {
         reasoning: { defaultEffort },
       })
       expect(prepared.model.reasoning?.efforts.map(effort => effort.id)).toEqual(model === 'gpt-6.3-astra'
-        ? ['low', 'medium', 'high', 'xhigh', 'max', 'persistent']
-        : ['low', 'medium', 'high', 'xhigh', 'max'])
+        ? ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+        : model === 'gpt-6-luna'
+          ? ['low', 'medium', 'high', 'xhigh', 'max']
+          : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
       preferences.contextWindowOverrides[model] = 872_000
       expect((await adapter.resolveModel(PROVIDER_ID, model)).context?.contextWindow).toBe(872_000)
       // The prepared call keeps the generation it was bound to.

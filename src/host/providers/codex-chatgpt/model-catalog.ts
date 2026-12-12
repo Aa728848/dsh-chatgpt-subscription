@@ -3,7 +3,7 @@ import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { CODEX_CHATGPT_PROVIDER_ID } from '../../../compat.ts'
-import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
+import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, codexModelSupportsUltra, withUltraReasoningEffort, ULTRA_REASONING_EFFORT, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT, reasoningEffortLabel, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 import type { CodexCatalogEntry } from './codex-catalog.ts'
 import type { SubscriptionPreferenceStore } from './preferences.ts'
@@ -58,9 +58,10 @@ export function resolveCodexModel(
   // The listing's levels are filtered through the shared vocabulary: an effort
   // this line cannot express is not an effort the picker should offer.
   const listedEfforts = liveEntry?.reasoningEfforts?.filter(isCodexReasoningEffort)
+  // The shipped table adds Ultra only where the official catalog lists it.
   const baseEfforts = listedEfforts !== undefined && listedEfforts.length > 0
     ? listedEfforts
-    : reasoningEffortsForModel(model)
+    : codexModelSupportsUltra(model) ? withUltraReasoningEffort(reasoningEffortsForModel(model)) : reasoningEffortsForModel(model)
   // A live listing describes the levels the account may use but does not know
   // about the app-level Persistent mode, so the line adds that final mode here.
   const efforts = withPersistentReasoningEffort(model, baseEfforts)
@@ -87,7 +88,7 @@ export function resolveCodexModel(
     // treated as an addition to the prompt.
     ...(codexToolUpdateMode() === undefined ? {} : { toolUpdate: codexToolUpdateMode() }),
     reasoning: {
-      efforts: orderReasoningEfforts(efforts, [...GPT_56_REASONING_EFFORTS, PERSISTENT_REASONING_EFFORT]).map((effort) => ({
+      efforts: orderReasoningEfforts(efforts, [...GPT_56_REASONING_EFFORTS, ULTRA_REASONING_EFFORT, PERSISTENT_REASONING_EFFORT]).map((effort) => ({
         id: ReasoningEffortId(effort),
         name: reasoningEffortLabel(effort),
       })),

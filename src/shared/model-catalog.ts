@@ -51,6 +51,13 @@ export interface CodexModelCatalogEntry {
    * sending the Lite body to a non-Lite model fails.
    */
   useResponsesLite?: boolean
+  /**
+   * The official catalog lists the Codex `ultra` level for this model: maximum
+   * reasoning with proactive delegation to sub-agents. Absent means not listed.
+   */
+  supportsUltra?: boolean
+  /** The level `ultra` sends on the wire; absent falls back to `max`. */
+  multiAgentReasoningEffort?: 'xhigh' | 'max'
 }
 
 export const CODEX_MODEL_CATALOG = [
@@ -68,6 +75,8 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
+    multiAgentReasoningEffort: 'xhigh',
   },
   {
     id: 'gpt-5.6-sol',
@@ -81,6 +90,7 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
   },
   {
     id: 'gpt-6-astra',
@@ -94,6 +104,8 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
+    multiAgentReasoningEffort: 'xhigh',
   },
   {
     id: 'gpt-6.1-sol',
@@ -107,6 +119,8 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
+    multiAgentReasoningEffort: 'xhigh',
   },
   {
     id: 'gpt-6.1-terra',
@@ -120,6 +134,8 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
+    multiAgentReasoningEffort: 'xhigh',
   },
   {
     id: 'gpt-6-sol',
@@ -133,6 +149,7 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
   },
   {
     id: 'gpt-6-luna',
@@ -159,6 +176,7 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
   },
   {
     id: 'gpt-5.6-luna',
@@ -227,6 +245,8 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
+    multiAgentReasoningEffort: 'xhigh',
   },
   {
     id: 'gpt-6.2-sol',
@@ -240,6 +260,8 @@ export const CODEX_MODEL_CATALOG = [
     supportsOutputVerbosity: true,
     defaultOutputVerbosity: 'low',
     useResponsesLite: true,
+    supportsUltra: true,
+    multiAgentReasoningEffort: 'xhigh',
   },
 ] as const satisfies readonly CodexModelCatalogEntry[]
 
@@ -264,7 +286,12 @@ export const DEFAULT_CODEX_MODEL = CODEX_MODEL_CATALOG[0]
 export const STANDARD_REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'] as const
 export const GPT_56_REASONING_EFFORTS = [...STANDARD_REASONING_EFFORTS, 'max'] as const
 export const GPT_6_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-export type CodexReasoningEffort = typeof GPT_56_REASONING_EFFORTS[number] | typeof PERSISTENT_REASONING_EFFORT
+/** Codex's Ultra level: a mode the official client resolves to a real effort plus a delegation hint. */
+export const ULTRA_REASONING_EFFORT = 'ultra' as const
+export type CodexReasoningEffort =
+  | typeof GPT_56_REASONING_EFFORTS[number]
+  | typeof PERSISTENT_REASONING_EFFORT
+  | typeof ULTRA_REASONING_EFFORT
 
 export function reasoningEffortsForModel(model: string): readonly CodexReasoningEffort[] {
   const profile = resolveCodexCatalogEntry(model).reasoningProfile
@@ -278,7 +305,34 @@ export function reasoningEffortsForModel(model: string): readonly CodexReasoning
 
 export function isCodexReasoningEffort(value: unknown): value is CodexReasoningEffort {
   return value === PERSISTENT_REASONING_EFFORT
+    || value === ULTRA_REASONING_EFFORT
     || (typeof value === 'string' && GPT_56_REASONING_EFFORTS.some((effort) => effort === value))
+}
+
+/** Whether the shipped table lists Ultra for this exact id; an unknown id never inherits it. */
+export function codexModelSupportsUltra(model: string): boolean {
+  const entry: CodexModelCatalogEntry | undefined = CODEX_MODEL_CATALOG.find((candidate) => candidate.id === model)
+  return entry?.supportsUltra === true
+}
+
+/**
+ * The effort Ultra sends, as the official client resolves it: the model's
+ * multi-agent level when it is an ordinary level the model accepts, otherwise
+ * `max` when accepted, otherwise the strongest other level.
+ */
+export function codexUltraWireEffort(model: string, levels: readonly string[], stated?: string | null): string {
+  const ordinary = levels.filter((level) => level !== ULTRA_REASONING_EFFORT && level !== PERSISTENT_REASONING_EFFORT)
+  const preferred = stated ?? (CODEX_MODEL_CATALOG.find((candidate) => candidate.id === model) as CodexModelCatalogEntry | undefined)?.multiAgentReasoningEffort
+  if (preferred !== undefined && preferred !== null && ordinary.includes(preferred)) return preferred
+  if (ordinary.includes('max')) return 'max'
+  return ordinary.at(-1) ?? 'medium'
+}
+
+/** Ultra sits after the ordinary ladder and before Persistent, as in the official picker. */
+export function withUltraReasoningEffort(efforts: readonly string[]): readonly string[] {
+  if (efforts.includes(ULTRA_REASONING_EFFORT)) return efforts
+  const at = efforts.indexOf(PERSISTENT_REASONING_EFFORT)
+  return at < 0 ? [...efforts, ULTRA_REASONING_EFFORT] : [...efforts.slice(0, at), ULTRA_REASONING_EFFORT, ...efforts.slice(at)]
 }
 
 export function modelSupportsReasoningEffort(model: string, effort: unknown): effort is CodexReasoningEffort {

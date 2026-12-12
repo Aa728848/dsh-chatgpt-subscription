@@ -16,8 +16,9 @@ import {
   type AudioWireState,
 } from '../../common/audio-request.ts'
 import { createHash } from 'node:crypto'
-import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
+import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
+import { isUltraReasoningRequest, ULTRA_MODE_INSTRUCTIONS } from '../../../shared/ultra-mode.ts'
 import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../shared/contracts.ts'
 import {
   checkpointFromMetadata,
@@ -211,6 +212,7 @@ export async function buildResponsesPayload(
     commandToolInstruction(options.tools),
     runCodeInstruction(options.tools),
     persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,
+    isUltraReasoningRequest(options) ? ULTRA_MODE_INSTRUCTIONS : undefined,
   ].filter((value): value is string => Boolean(value))
 
   const input: Array<Record<string, unknown>> = []
@@ -543,7 +545,10 @@ function reasoningBlock(
   if (options.reasoningEffort === PERSISTENT_REASONING_EFFORT || options.reasoningEffort === undefined) {
     return useResponsesLite ? context : undefined
   }
-  const effort = codexWireReasoningEffort(options.model, options.reasoningEffort)
+  // Ultra is a mode: the wire carries the effort the official client resolves it to.
+  const effort = options.reasoningEffort === ULTRA_REASONING_EFFORT
+    ? codexUltraWireEffort(options.model, reasoningEffortsForModel(options.model))
+    : codexWireReasoningEffort(options.model, options.reasoningEffort)
   return summary !== undefined && codexModelSupportsReasoningSummary(options.model)
     ? { effort, summary, ...context }
     : { effort, ...context }

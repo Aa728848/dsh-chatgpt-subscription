@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[Codex] 新增「ultra」思考档**：与官方 Codex 一致，GPT-6.3 Astra 等模型在最高档之后多出「ultra」，模型会更主动地把可以并行的工作分给子智能体。
 - **[Codex] GPT-6.3 Astra 的「持续」档按官方方式请求**：选「持续」时，请求里的思考强度改为官方 Codex 发送的值，不再省略。
 - **[Codex] 订阅的模型列表里能看到 GPT-6.3 Astra 了**：插件现在按官方 Codex 0.177.3 访问订阅后端；之前版本号太旧，后端的模型列表不返回 GPT-6.3 Astra，选择器里会缺这个模型。GPT-6.1 Sol 的默认窗口同步为官方的 500K。
 - **[Codex / ChatGPT API] GPT-6.3 Astra 能听录音了**：在输入框附上 wav、mp3、m4a、webm 或 ogg 文件，GPT-6.3 Astra 会直接听到内容，发送方式与官方 Codex 客户端相同。单个文件最大约 37.5 MB；切换到不支持音频的模型时，模型会被告知录音已省略。

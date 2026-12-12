@@ -141,6 +141,7 @@
 - **可选 Dots 工具**：设置页的「增强功能」中开启「启用 Dots 工具」后，注册 `chatgpt_dots_list`、`chatgpt_dots_messages`、`chatgpt_dots_send`、`chatgpt_dots_wait` 四个工具；它们复用本线路账号池，访问 `/backend-api/tbo` 与 `/backend-api/messaging/rooms/*`，可列 Dot、发任务、读消息并轮询等待回复。默认关闭，且账号必须已开通 Dots；`/backend-api/tbo` 返回 404/403 时会明确提示当前账号没有该权限。
 - **随包兜底模型表**：
   - GPT-6 家族：`gpt-6.3-astra`（默认窗口 272K）、`gpt-6.2-astra`（默认窗口 272K）、`gpt-6.2-sol`（默认窗口 500K）、`gpt-6.1-sol`、`gpt-6.1-terra`（默认窗口 500K）、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`（默认窗口 272K，最高可覆盖至 **872K**；档位 `low`/`medium`/`high`/`xhigh`/`max`，历史 `none`/`minimal` 自动折算为 `low`）；
+  - 官方目录列出 `ultra` 的模型（GPT-6.3 / 6.2 Astra、6.2 / 6.1 / 6 Sol、6.1 Terra、6 Astra、5.6 Sol / Terra）在 `max` 之后提供「ultra」：按官方客户端的解析发送模型的多智能体档位（目录未写时用 `max`，GPT-6.3 Astra 为 `xhigh`），并在该回合附上官方的主动分派说明，鼓励模型把可并行的工作交给子智能体；辅助请求只沿用档位，不带说明；
   - `gpt-6.3-astra` 在普通档位末尾额外提供「持续」：选择后按官方 Codex 的 persistent 说明段继续工作，请求按官方客户端的做法发送思考强度 `disabled`（官方 Codex 把「持续」档在线上映射为这个值）；该模式与普通思考档位互斥，并可能显著增加 token 消耗；
   - GPT-5.6 及更早家族：`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5`、`gpt-5.4`、`gpt-5.4-mini`、`gpt-5.3-codex-spark`（最高可覆盖至 **1M**）；
   - 实际可选模型以账号实时 `/backend-api/codex/models` 返回清单为准，本地持久化目录快照加速冷启动。
