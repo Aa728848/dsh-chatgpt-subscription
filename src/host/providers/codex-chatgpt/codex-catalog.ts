@@ -25,7 +25,7 @@ export interface CodexCatalogEntry {
   name: string
   /** Window the listing stated, or null when it stated none. */
   contextWindow: number | null
-  inputModalities: readonly ('text' | 'image')[]
+  inputModalities: readonly ('text' | 'image' | 'audio')[]
   /** Reasoning levels the listing says the model accepts; absent when it stated none. */
   reasoningEfforts?: readonly string[]
   defaultReasoningEffort?: string | null
@@ -259,12 +259,12 @@ function parseListingEntry(value: unknown): CodexCatalogEntry[] {
   }]
 }
 
-function parseModalities(value: unknown): ('text' | 'image')[] | null {
+function parseModalities(value: unknown): ('text' | 'image' | 'audio')[] | null {
   if (!Array.isArray(value)) return null
-  const out: ('text' | 'image')[] = []
+  const out: ('text' | 'image' | 'audio')[] = []
   for (const item of value) {
     const name = asString(item)
-    if (name === 'text' || name === 'image') out.push(name)
+    if (name === 'text' || name === 'image' || name === 'audio') out.push(name)
   }
   return out.length > 0 ? out : null
 }

@@ -8,7 +8,9 @@ import {
 } from '../../common/llm-compat.ts'
 import { gptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
 import { createHash } from 'node:crypto'
-import { codexDefaultOutputVerbosity, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
+import { audioBlockLabel, isAudioMediaType } from '../../common/audio.ts'
+import { audioMediaTypeForFileName, readNativeAudioFile } from '../../common/native-audio.ts'
+import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../shared/contracts.ts'
 import {
@@ -66,6 +68,11 @@ export interface LocalRawImageOptions {
   baseUrl?: string
   fetchFn?: FetchLike
 }
+
+/** Audio is inline on this wire, so the only attachment reader it needs is the file stream. */
+export type CodexAttachments = Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>
+
+export const MAX_CODEX_AUDIO_FILE_BYTES = 36 * 1024 * 1024
 
 interface LocalRawImageStats {
   attempted: number
@@ -171,7 +178,7 @@ function normalizeReplayCallIds(
 
 export async function buildResponsesPayload(
   options: GenerateOptions,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
+  attachments: CodexAttachments,
   localRawImages: LocalRawImageOptions = {},
   outputVerbosity: CodexOutputVerbosity | null = null,
   fastMode: boolean = false,
@@ -184,6 +191,7 @@ export async function buildResponsesPayload(
   const useResponsesLite = wire.useResponsesLite ?? codexModelUsesResponsesLite(options.model)
   const persistent = isPersistentReasoningRequest(options)
   const supportsImages = supportsImageInput(options)
+  const supportsAudio = options.provider === 'codex-chatgpt' && codexModelSupportsAudioInput(options.model)
   const resolveLocalRawImages = supportsImages
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
@@ -231,7 +239,7 @@ export async function buildResponsesPayload(
         }
       }
       if (!replayItems.some((item) => item.type === 'message')) {
-        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages)
+        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, supportsAudio)
         if (content.length > 0) input.push({ role: message.role, content })
       }
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -279,12 +287,13 @@ export async function buildResponsesPayload(
           localRawImages,
           localImageStats,
           resolveLocalRawImages,
+          supportsAudio,
         )
         if (content.length > 0) input.push({ role: 'developer', content })
       }
       continue
     }
-    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages)
+    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, supportsAudio)
     if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -654,11 +663,12 @@ function leadingSystemPrompt(messages: readonly Message[], leadingEnd: number): 
 
 async function mapContent(
   message: Message,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
+  attachments: CodexAttachments,
   signal: AbortSignal | undefined,
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
   resolveLocalRawImages: boolean,
+  supportsAudio: boolean,
 ): Promise<Array<Record<string, unknown>>> {
   const result: Array<Record<string, unknown>> = []
   for (const block of message.content) {
@@ -671,9 +681,46 @@ async function mapContent(
     } else if (block.type === 'image') {
       if (message.role !== 'user') continue
       result.push({ type: 'input_image', image_url: await imageDataUrl(block.attachment, attachments, signal) })
+    } else if (block.type === 'audio') {
+      if (message.role !== 'user') continue
+      result.push(await mapAudioPart(block, attachments, signal, supportsAudio))
     }
   }
   return result
+}
+
+async function mapAudioPart(
+  block: { readonly attachment: { readonly attachmentId: string; readonly mediaType: string; readonly bytes: number; readonly name?: string; readonly origin?: 'dsh-file' } },
+  attachments: CodexAttachments,
+  signal: AbortSignal | undefined,
+  accepted: boolean,
+): Promise<Record<string, unknown>> {
+  const label = audioBlockLabel(block)
+  if (!accepted) {
+    return { type: 'input_text', text: '[audio omitted: the selected model does not declare native audio input' + (label === undefined ? '' : ': ' + label) + ']' }
+  }
+  const declared = block.attachment.mediaType.trim().toLowerCase()
+  const mediaType = isAudioMediaType(declared)
+    ? declared
+    : block.attachment.name === undefined ? undefined : audioMediaTypeForFileName(block.attachment.name)
+  if (mediaType === undefined) {
+    return { type: 'input_text', text: '[audio unavailable: unsupported audio format' + (label === undefined ? '' : ': ' + label) + ']' }
+  }
+  const readFileStream = attachments.readFileStream?.bind(attachments)
+  if (block.attachment.origin !== 'dsh-file' || readFileStream === undefined) {
+    return { type: 'input_text', text: '[audio unavailable: audio attachment is not readable' + (label === undefined ? '' : ': ' + label) + ']' }
+  }
+  try {
+    const read = await readNativeAudioFile(
+      { readFileStream },
+      { ...block.attachment, mediaType },
+      MAX_CODEX_AUDIO_FILE_BYTES,
+      signal,
+    )
+    return { type: 'input_audio', audio_url: 'data:' + mediaType + ';base64,' + Buffer.from(read.data).toString('base64') }
+  } catch {
+    return { type: 'input_text', text: '[audio unavailable: attachment could not be read or exceeds the inline limit' + (label === undefined ? '' : ': ' + label) + ']' }
+  }
 }
 
 async function mapUserText(

@@ -7,7 +7,7 @@ describe('CodexChatGptAdapter', () => {
     const adapter = new CodexChatGptAdapter({ stream: () => { throw new Error('unused') } } as never)
     expect(adapter.providerInfo(PROVIDER_ID)).toEqual({ id: 'codex-chatgpt', name: 'Codex（ChatGPT 订阅）' })
     expect(await adapter.listModels()).toMatchObject([
-      { id: 'gpt-6.3-astra', name: '6.3 Astra', inputModalities: ['text', 'image'] },
+      { id: 'gpt-6.3-astra', name: '6.3 Astra', inputModalities: ['text', 'image', 'audio'] },
       { id: 'gpt-5.6-sol', name: '5.6 Sol', inputModalities: ['text', 'image'] },
       { id: 'gpt-6-astra', name: '6 Astra', inputModalities: ['text', 'image'] },
       { id: 'gpt-6.1-sol', name: '6.1 Sol', inputModalities: ['text', 'image'] },
@@ -121,12 +121,13 @@ describe('CodexChatGptAdapter', () => {
       ['gpt-6.2-sol', '6.2 Sol', 500_000, 'low'],
     ] as const) {
       expect(await adapter.listModels()).toContainEqual({
-        provider: PROVIDER_ID, id: model, name, inputModalities: ['text', 'image'],
+        provider: PROVIDER_ID, id: model, name,
+        inputModalities: model === 'gpt-6.3-astra' ? ['text', 'image', 'audio'] : ['text', 'image'],
       })
       const prepared = await adapter.prepareCall(PROVIDER_ID, model)
       expect(prepared.model).toMatchObject({
         id: model,
-        inputModalities: ['text', 'image'],
+        inputModalities: model === 'gpt-6.3-astra' ? ['text', 'image', 'audio'] : ['text', 'image'],
         context: { contextWindow },
         defaultMaxTokens: 128_000,
         reasoning: { defaultEffort },

@@ -1,7 +1,7 @@
 import type { CodexOutputVerbosity } from './contracts.ts'
 import { PERSISTENT_REASONING_EFFORT, withPersistentReasoningEffort } from './persistent-mode.ts'
 
-export type CodexModelModality = 'text' | 'image'
+export type CodexModelModality = 'text' | 'image' | 'audio'
 
 export const GPT_56_MAX_CONTEXT_WINDOW = 1_000_000
 // Codex subscription limits from the model catalog; the public API advertises 1.05M for these families.
@@ -58,7 +58,7 @@ export const CODEX_MODEL_CATALOG = [
     id: 'gpt-6.3-astra',
     name: '6.3 Astra',
     contextWindow: 272_000,
-    inputModalities: ['text', 'image'],
+    inputModalities: ['text', 'image', 'audio'],
     defaultReasoningEffort: 'low',
     reasoningProfile: 'gpt-6',
     supportsReasoningSummary: true,
@@ -304,6 +304,10 @@ export function resolveCodexCatalogEntry(model: string): CodexModelCatalogEntry 
 
 export function codexModelSupportsImageInput(model: string): boolean {
   return resolveCodexCatalogEntry(model).inputModalities.includes('image')
+}
+
+export function codexModelSupportsAudioInput(model: string): boolean {
+  return resolveCodexCatalogEntry(model).inputModalities.includes('audio')
 }
 
 export function codexModelSupportsReasoningSummary(model: string): boolean {

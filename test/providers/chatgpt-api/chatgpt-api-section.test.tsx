@@ -16,7 +16,8 @@ function model(id: string, enabled = true): ChatGptApiModelDto {
     id, name: id, hint: 'Responses · text+image', enabled,
     contextWindow: 500_000, defaultContextWindow: 500_000, maxOutputTokens: 128_000,
     reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
-    supportsImages: true, supportsReasoningSummary: true, supportsVerbosity: true, supportsServerCompaction: true,
+    supportsImages: true, supportsAudio: false, supportsVideo: false,
+    supportsReasoningSummary: true, supportsVerbosity: true, supportsServerCompaction: true,
   }
 }
 function status(): ChatGptApiStatusDto {

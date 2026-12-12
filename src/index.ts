@@ -64,6 +64,7 @@ import { catalogTotal } from './host/common/catalog-snapshot.ts'
 import { createDiagnosticFetch } from './host/common/request-diagnostics.ts'
 import { registerPreferenceStore } from './host/providers/codex-chatgpt/preferences.ts'
 import { ResponsesClient } from './host/providers/codex-chatgpt/responses-client.ts'
+import { MAX_CODEX_AUDIO_FILE_BYTES } from './host/providers/codex-chatgpt/responses-mapper.ts'
 import { registerHubOverviewRoutes, type HubSummarySource } from './host/infra/hub/hub-overview.ts'
 import { registerUpdateRoutes } from './host/infra/hub/update-check.ts'
 import { registerRoutes } from './host/providers/codex-chatgpt/routes.ts'
@@ -191,6 +192,7 @@ import { MAX_VIDEO_FILE_BYTES, readVideoBytes } from './host/providers/kimi-code
 import type { VideoAttachmentRef } from './host/providers/kimi-code/modalities.ts'
 import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
+import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
 import {
   FileCredentialStore as KimiCodeCredentialStore,
   FileModelSettingsStore as KimiCodeModelSettingsStore,
@@ -492,6 +494,7 @@ import { ChatGptApiCatalogManager } from './host/providers/chatgpt-api/catalog-m
 import { ChatGptApiCacheStats } from './host/providers/chatgpt-api/cache-stats.ts'
 import { chatGptApiModelOptions } from './host/providers/chatgpt-api/model-catalog.ts'
 import { PROVIDER_ID as CHATGPT_API_PROVIDER_ID, PROVIDER_NAME as CHATGPT_API_PROVIDER_NAME } from './host/providers/chatgpt-api/types.ts'
+import { MAX_GPT_AUDIO_FILE_BYTES, MAX_GPT_VIDEO_FILE_BYTES } from './host/providers/chatgpt-api/request-media.ts'
 
 interface Volatile<T> {
   get(): T
@@ -865,6 +868,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   installNativeVideoAdmission(ctx, {
     [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
     [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
+    [CHATGPT_API_PROVIDER_ID]: MAX_GPT_VIDEO_FILE_BYTES,
+  }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
+  // GPT-6.3 Astra takes audio inline in the Responses request; it never needs the
+  // plugin's media store, only the bytes DSH already holds.
+  installNativeAudioAdmission(ctx, {
+    [PROVIDER_ID]: MAX_CODEX_AUDIO_FILE_BYTES,
+    [CHATGPT_API_PROVIDER_ID]: MAX_GPT_AUDIO_FILE_BYTES,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
   // 号池存储位置：设置卡文档优先，其次 profile poolStorage；getter 让运行中的设置变更生效。

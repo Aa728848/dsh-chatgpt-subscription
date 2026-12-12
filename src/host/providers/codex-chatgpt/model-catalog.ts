@@ -42,7 +42,7 @@ export function listCodexModels(
 }
 
 /** The shipped table as picker rows. */
-function shippedModels(): { id: string; name: string; inputModalities: readonly ('text' | 'image')[] }[] {
+function shippedModels(): { id: string; name: string; inputModalities: readonly ('text' | 'image' | 'audio')[] }[] {
   return CODEX_MODEL_CATALOG.map(entry => ({ id: entry.id, name: entry.name, inputModalities: entry.inputModalities }))
 }
 

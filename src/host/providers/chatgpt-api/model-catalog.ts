@@ -21,6 +21,8 @@ export interface ChatGptApiModelEntry {
   maxOutputTokens: number
   reasoningEfforts: readonly ChatGptApiReasoningEffort[]
   supportsImages: boolean
+  supportsAudio: boolean
+  supportsVideo: boolean
   supportsReasoningSummary: boolean
   supportsVerbosity: boolean
   supportsServerCompaction: boolean
@@ -31,8 +33,9 @@ const FALLBACK_MAX_OUTPUT_TOKENS = 16_384
 /** Public API advertises 1.05M for the GPT-6 / GPT-5.6 families; Codex subscription rows carry smaller plan windows. */
 const PUBLIC_API_GPT_CONTEXT_WINDOW = 1_050_000
 
-function hintFor(entry: { supportsImages: boolean; supportsVerbosity: boolean }): string {
-  return 'Responses · ' + (entry.supportsImages ? 'text+image' : 'text') + (entry.supportsVerbosity ? ' · verbosity' : '')
+function hintFor(entry: { supportsImages: boolean; supportsAudio?: boolean; supportsVideo?: boolean; supportsVerbosity: boolean }): string {
+  const inputs = ['text', ...(entry.supportsImages ? ['image'] : []), ...(entry.supportsAudio ? ['audio'] : []), ...(entry.supportsVideo ? ['video'] : [])]
+  return 'Responses · ' + inputs.join('+') + (entry.supportsVerbosity ? ' · verbosity' : '')
 }
 
 /** Shipped catalog used before, or instead of, a live /v1/models listing. */
@@ -40,13 +43,20 @@ export function chatGptApiFallbackEntries(): ChatGptApiModelEntry[] {
   return CODEX_MODEL_CATALOG.map(entry => ({
     id: entry.id,
     name: entry.name,
-    hint: hintFor({ supportsImages: (entry.inputModalities as readonly string[]).includes('image'), supportsVerbosity: 'supportsOutputVerbosity' in entry && entry.supportsOutputVerbosity === true }),
+    hint: hintFor({
+      supportsImages: (entry.inputModalities as readonly string[]).includes('image'),
+      supportsAudio: entry.id === 'gpt-6.3-astra',
+      supportsVideo: entry.id === 'gpt-6.3-astra',
+      supportsVerbosity: 'supportsOutputVerbosity' in entry && entry.supportsOutputVerbosity === true,
+    }),
     contextWindow: entry.reasoningProfile === 'gpt-6' || entry.reasoningProfile === 'gpt-5.6'
       ? PUBLIC_API_GPT_CONTEXT_WINDOW
       : entry.contextWindow,
     maxOutputTokens: 'maxTokens' in entry && entry.maxTokens !== undefined ? entry.maxTokens : (entry.reasoningProfile === 'gpt-6' ? GPT_6_MAX_TOKENS : CODEX_DEFAULT_MAX_TOKENS),
     reasoningEfforts: reasoningEffortsForModel(entry.id).filter(isChatGptApiReasoningEffort),
     supportsImages: (entry.inputModalities as readonly string[]).includes('image'),
+    supportsAudio: entry.id === 'gpt-6.3-astra',
+    supportsVideo: entry.id === 'gpt-6.3-astra',
     supportsReasoningSummary: entry.supportsReasoningSummary,
     supportsVerbosity: 'supportsOutputVerbosity' in entry && entry.supportsOutputVerbosity === true,
     supportsServerCompaction: true,
@@ -67,6 +77,8 @@ function defaultLiveEntry(id: string, name?: string): ChatGptApiModelEntry {
     maxOutputTokens: FALLBACK_MAX_OUTPUT_TOKENS,
     reasoningEfforts: [...CHATGPT_API_REASONING_EFFORTS],
     supportsImages: family,
+    supportsAudio: false,
+    supportsVideo: false,
     supportsReasoningSummary: family,
     supportsVerbosity: family,
     supportsServerCompaction: true,
@@ -105,6 +117,8 @@ export function persistedChatGptApiModelRecord(entry: ChatGptApiModelEntry): Rec
     maxOutputTokens: entry.maxOutputTokens,
     reasoningEfforts: [...entry.reasoningEfforts],
     supportsImages: entry.supportsImages,
+    supportsAudio: entry.supportsAudio,
+    supportsVideo: entry.supportsVideo,
     supportsReasoningSummary: entry.supportsReasoningSummary,
     supportsVerbosity: entry.supportsVerbosity,
     supportsServerCompaction: entry.supportsServerCompaction,
@@ -121,6 +135,7 @@ export function parsePersistedChatGptApiModelEntries(value: unknown): ChatGptApi
       : []
     const contextWindow = typeof raw.contextWindow === 'number' && Number.isSafeInteger(raw.contextWindow) && raw.contextWindow > 0
       ? raw.contextWindow : FALLBACK_CONTEXT_WINDOW
+    const known = knownEntry(raw.id.trim())
     entries.push({
       id: raw.id.trim(),
       name: typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name.trim() : raw.id.trim(),
@@ -130,6 +145,10 @@ export function parsePersistedChatGptApiModelEntries(value: unknown): ChatGptApi
         ? raw.maxOutputTokens : FALLBACK_MAX_OUTPUT_TOKENS,
       reasoningEfforts: efforts.length > 0 ? efforts : [...CHATGPT_API_REASONING_EFFORTS],
       supportsImages: raw.supportsImages === true,
+      // A snapshot written before native media support must not permanently hide
+      // capabilities the shipped table already knows for a known model.
+      supportsAudio: raw.supportsAudio === true || known?.supportsAudio === true,
+      supportsVideo: raw.supportsVideo === true || known?.supportsVideo === true,
       supportsReasoningSummary: raw.supportsReasoningSummary !== false,
       supportsVerbosity: raw.supportsVerbosity === true,
       supportsServerCompaction: raw.supportsServerCompaction !== false,
@@ -175,6 +194,8 @@ export function chatGptApiModelOptions(
       maxOutputTokens: entry.maxOutputTokens,
       reasoningEfforts: [...entry.reasoningEfforts],
       supportsImages: entry.supportsImages,
+      supportsAudio: entry.supportsAudio,
+      supportsVideo: entry.supportsVideo,
       supportsReasoningSummary: entry.supportsReasoningSummary,
       supportsVerbosity: entry.supportsVerbosity,
       supportsServerCompaction: entry.supportsServerCompaction,

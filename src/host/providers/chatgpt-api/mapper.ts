@@ -9,10 +9,13 @@ import {
   unavailableImageText,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
+import { audioBlockLabel } from '../../common/audio.ts'
+import { videoBlockLabel } from '../../common/video.ts'
 import type { ChatGptApiReasoningEffort } from '../../../shared/chatgpt-api-contracts.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_DEADLINE, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { ChatGptApiModelEntry } from './model-catalog.ts'
 import type { ChatGptApiSettings } from './token-store.ts'
+import { NO_RESOLVED_MEDIA, type ResolvedRequestMedia } from './request-media.ts'
 
 type WireItem = Record<string, unknown>
 
@@ -49,13 +52,71 @@ function imageParts(message: Message, images: ResolvedRequestImages, accepted: b
   return parts
 }
 
-function messageContent(message: Message, images: ResolvedRequestImages, accepted: boolean): WireItem[] {
+function audioParts(message: Message, media: ResolvedRequestMedia, accepted: boolean): WireItem[] {
+  const parts: WireItem[] = []
+  for (const block of message.content) {
+    if (block.type !== 'audio') continue
+    const label = audioBlockLabel(block as unknown as Record<string, unknown>)
+    const attachmentId = block.attachment.attachmentId
+    if (!accepted) {
+      parts.push({ type: 'input_text', text: '[audio omitted: the selected model does not declare native audio input' + (label === undefined ? '' : ': ' + label) + ']' })
+      continue
+    }
+    if (message.role !== 'user') {
+      parts.push({ type: 'input_text', text: '[audio attachment omitted: only user messages can carry native audio]' })
+      continue
+    }
+    const resolved = media.audio.get(attachmentId)
+    if (resolved?.kind === 'inline') parts.push({ type: 'input_audio', audio_url: resolved.dataUrl })
+    else parts.push({ type: 'input_text', text: '[audio unavailable' + (resolved?.reason === undefined ? '' : ': ' + resolved.reason) + ']' })
+  }
+  return parts
+}
+
+function videoParts(message: Message, media: ResolvedRequestMedia, accepted: boolean): WireItem[] {
+  const parts: WireItem[] = []
+  for (const block of message.content) {
+    if (block.type !== 'video') continue
+    const label = videoBlockLabel(block as unknown as Record<string, unknown>)
+    if (!accepted) {
+      parts.push({ type: 'input_text', text: '[video omitted: the selected model does not declare native video understanding' + (label === undefined ? '' : ': ' + label) + ']' })
+      continue
+    }
+    if (message.role !== 'user') {
+      parts.push({ type: 'input_text', text: '[video attachment omitted: only user messages can carry a native video reference]' })
+      continue
+    }
+    const resolved = media.video.get(block.attachment.attachmentId)
+    if (resolved?.kind === 'file') parts.push({ type: 'input_video_reference', execution: 'server', file_id: resolved.fileId })
+    else parts.push({ type: 'input_text', text: '[video unavailable' + (resolved?.reason === undefined ? '' : ': ' + resolved.reason) + ']' })
+  }
+  return parts
+}
+
+function messageContent(
+  message: Message,
+  images: ResolvedRequestImages,
+  entry: ChatGptApiModelEntry,
+  media: ResolvedRequestMedia,
+): WireItem[] {
   const parts: WireItem[] = []
   // Never leak hidden assistant reasoning blocks into visible `output_text` when replay items are absent.
   const text = textOf(message.content, message.role !== 'assistant')
   if (text !== '') parts.push({ type: message.role === 'assistant' ? 'output_text' : 'input_text', text })
-  parts.push(...imageParts(message, images, accepted))
+  parts.push(...imageParts(message, images, entry.supportsImages))
+  parts.push(...audioParts(message, media, entry.supportsAudio))
+  parts.push(...videoParts(message, media, entry.supportsVideo))
   return parts
+}
+
+function hasVideoReference(options: GenerateOptions, media: ResolvedRequestMedia, accepted: boolean): boolean {
+  if (!accepted || media.video.size === 0) return false
+  for (const message of options.messages) {
+    for (const block of message.content) {
+      if (block.type === 'video' && media.video.get(block.attachment.attachmentId)?.kind === 'file') return true
+    }
+  }
+  return false
 }
 
 function replayItems(message: Message, targetModel?: string): WireItem[] | null {
@@ -158,6 +219,7 @@ export function buildChatGptApiRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages,
   context: ChatGptApiRequestContext,
+  media: ResolvedRequestMedia = NO_RESOLVED_MEDIA,
 ): Record<string, unknown> {
   const { entry, settings } = context
   const leadingEnd = leadingSystemEndIndex(options.messages)
@@ -195,7 +257,7 @@ export function buildChatGptApiRequest(
       const hasText = replay.some(item => item.type === 'message' && Array.isArray(item.content)
         && item.content.some(part => isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' && part.text.trim() !== ''))
       if (!hasText) {
-        const content = messageContent(message, images, entry.supportsImages)
+        const content = messageContent(message, images, entry, media)
         if (content.length > 0) replay.push({ role: 'assistant', content })
       }
       input.push(...replay)
@@ -206,7 +268,7 @@ export function buildChatGptApiRequest(
       }
       continue
     }
-    const content = messageContent(message, images, entry.supportsImages)
+    const content = messageContent(message, images, entry, media)
     if (message.role === 'assistant') {
       for (const call of toolCallsOf(message)) {
         if (knownCalls.has(String(call.call_id))) continue
@@ -224,6 +286,9 @@ export function buildChatGptApiRequest(
     parameters: stripMetaSchema(tool.parameters),
     strict: false,
   }))
+  // The hosted video reader is a tool, not a content type: the model asks it for
+  // frames/audio and the server executes those reads before answering.
+  if (hasVideoReference(options, media, entry.supportsVideo)) tools.push({ type: 'video_read', execution: 'server' })
   // Persistent reasoning measures time with the hosted clock; it is not a DSH
   // tool, so the API executes it and returns clock_call/clock_call_output items.
   if (persistent) tools.push({ type: 'clock' })

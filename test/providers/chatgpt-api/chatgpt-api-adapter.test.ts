@@ -65,6 +65,13 @@ afterEach(async () => {
 })
 
 describe('ChatGPT API adapter', () => {
+  it('publishes native audio and video for GPT-6.3 Astra only', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: vi.fn() as unknown as typeof fetch })
+    expect((await adapter.resolveModel('chatgpt-api', 'gpt-6.3-astra')).inputModalities).toEqual(['text', 'image', 'audio', 'video'])
+    expect((await adapter.resolveModel('chatgpt-api', 'gpt-6.2-sol')).inputModalities).toEqual(['text', 'image'])
+  })
+
   it('posts to the versioned Responses endpoint with bearer auth and compaction control', async () => {
     await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
     const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sse('hello'))

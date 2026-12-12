@@ -41,6 +41,8 @@ export interface ChatGptApiModelDto {
   maxOutputTokens: number
   reasoningEfforts: readonly ChatGptApiReasoningEffort[]
   supportsImages: boolean
+  supportsAudio: boolean
+  supportsVideo: boolean
   supportsReasoningSummary: boolean
   supportsVerbosity: boolean
   supportsServerCompaction: boolean

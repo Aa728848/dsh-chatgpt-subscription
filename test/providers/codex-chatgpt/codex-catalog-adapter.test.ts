@@ -24,6 +24,18 @@ describe('CodexChatGptAdapter live catalog', () => {
     expect(resolved.inputModalities).toEqual(['text'])
   })
 
+  it('preserves the audio modality the live listing declares', async () => {
+    const adapter = new CodexChatGptAdapter(client, undefined, async () => [{
+      id: 'gpt-6.3-astra',
+      name: 'GPT-6.3-Astra',
+      contextWindow: 272_000,
+      inputModalities: ['text', 'image', 'audio'],
+    }])
+
+    const resolved = await adapter.resolveModel(PROVIDER_ID, 'gpt-6.3-astra')
+    expect(resolved.inputModalities).toEqual(['text', 'image', 'audio'])
+  })
+
   it('takes the reasoning levels the listing states', async () => {
     const adapter = new CodexChatGptAdapter(client, undefined, async () => [
       {
