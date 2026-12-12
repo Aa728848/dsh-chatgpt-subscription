@@ -75,4 +75,3 @@ routing headers. Each account owns its API key and Base URL; requests go to
   shipped table; unknown ids use conservative defaults (128K context, 16K output) and the
   user can override the context window in the card.
 - The exact billing behavior of server-side compaction is not asserted by this line.
-- GPT-6.3 Astra native audio and video follow the published Responses/Files API shapes and have offline mapper/upload tests. No live API key was available to exercise a real inline audio request, Files upload, or hosted `video_read`; real duration/byte enforcement and billing remain unverified.

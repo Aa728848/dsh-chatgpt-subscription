@@ -7,11 +7,21 @@ import {
   type Message,
 } from '../../common/llm-compat.ts'
 import { gptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
+import {
+  audioInputParts,
+  createAudioWireState,
+  NO_RESOLVED_AUDIO,
+  requestHasAudio,
+  resolveRequestAudio,
+  toolResultAudioParts,
+  type AudioWireState,
+} from '../../common/audio-request.ts'
+import { createVideoLabelState, videoLabelText, type VideoLabelState } from '../../common/video-label.ts'
+import { VIDEO_READ_TOOL_NAME, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { createHash } from 'node:crypto'
-import { audioBlockLabel, isAudioMediaType } from '../../common/audio.ts'
-import { audioMediaTypeForFileName, readNativeAudioFile } from '../../common/native-audio.ts'
-import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
+import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsVideoRead, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
+import { isUltraReasoningRequest, ULTRA_MODE_INSTRUCTIONS } from '../../../shared/ultra-mode.ts'
 import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../shared/contracts.ts'
 import {
   checkpointFromMetadata,
@@ -68,11 +78,6 @@ export interface LocalRawImageOptions {
   baseUrl?: string
   fetchFn?: FetchLike
 }
-
-/** Audio is inline on this wire, so the only attachment reader it needs is the file stream. */
-export type CodexAttachments = Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>
-
-export const MAX_CODEX_AUDIO_FILE_BYTES = 36 * 1024 * 1024
 
 interface LocalRawImageStats {
   attempted: number
@@ -178,7 +183,7 @@ function normalizeReplayCallIds(
 
 export async function buildResponsesPayload(
   options: GenerateOptions,
-  attachments: CodexAttachments,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>,
   localRawImages: LocalRawImageOptions = {},
   outputVerbosity: CodexOutputVerbosity | null = null,
   fastMode: boolean = false,
@@ -191,8 +196,17 @@ export async function buildResponsesPayload(
   const useResponsesLite = wire.useResponsesLite ?? codexModelUsesResponsesLite(options.model)
   const persistent = isPersistentReasoningRequest(options)
   const supportsImages = supportsImageInput(options)
-  const supportsAudio = options.provider === 'codex-chatgpt' && codexModelSupportsAudioInput(options.model)
   const resolveLocalRawImages = supportsImages
+  // Recordings are read once per request; a model without audio input gets a
+  // stated omission instead, so a model switch never silently drops a clip.
+  const supportsAudio = supportsAudioInput(options)
+  const audio = createAudioWireState(
+    supportsAudio,
+    supportsAudio && requestHasAudio(options)
+      ? await resolveRequestAudio(options, attachments, options.signal)
+      : NO_RESOLVED_AUDIO,
+  )
+  const media: MediaWireState = { audio, video: createVideoLabelState(supportsVideoRead(options)) }
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
   const instructionParts = [
@@ -202,6 +216,7 @@ export async function buildResponsesPayload(
     commandToolInstruction(options.tools),
     runCodeInstruction(options.tools),
     persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,
+    isUltraReasoningRequest(options) ? ULTRA_MODE_INSTRUCTIONS : undefined,
   ].filter((value): value is string => Boolean(value))
 
   const input: Array<Record<string, unknown>> = []
@@ -239,7 +254,7 @@ export async function buildResponsesPayload(
         }
       }
       if (!replayItems.some((item) => item.type === 'message')) {
-        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, supportsAudio)
+        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, media)
         if (content.length > 0) input.push({ role: message.role, content })
       }
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -272,6 +287,9 @@ export async function buildResponsesPayload(
           pendingToolImages.push(...await toolResultImageParts(imageRefs, attachments, options.signal))
         }
       }
+      // A function_call_output carries text only, so a tool's audio (a video read's
+      // soundtrack) rides the same user item as its images.
+      pendingToolImages.push(...toolResultAudioParts(toolResult.content, audio))
       continue
     }
     if (message.role === 'developer') {
@@ -287,13 +305,13 @@ export async function buildResponsesPayload(
           localRawImages,
           localImageStats,
           resolveLocalRawImages,
-          supportsAudio,
+          media,
         )
         if (content.length > 0) input.push({ role: 'developer', content })
       }
       continue
     }
-    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, supportsAudio)
+    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, media)
     if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -512,6 +530,9 @@ function developerMessageItem(
  * reasoning context, because Lite replays the conversation itself rather than sending the
  * reasoning of the current turn only. The standard shape omits the field, which is how the
  * backend is told to use the current turn. */
+/** What the official client sends for Persistent: its local `persistent` level resolves to `disabled`. */
+const PERSISTENT_WIRE_EFFORT = 'disabled'
+
 function reasoningBlock(
   options: GenerateOptions,
   reasoningSummary: CodexReasoningSummary | null,
@@ -519,14 +540,22 @@ function reasoningBlock(
   persistent: boolean,
 ): Record<string, unknown> | undefined {
   const context = useResponsesLite ? { context: 'all_turns' } : {}
-  // Persistent mode is not a wire reasoning level: the Codex app carries it as a
-  // developer section and the subscription endpoint has no valid `persistent`
-  // effort. Keep the Lite context, drop the effort, and let the instructions speak.
-  if (persistent || options.reasoningEffort === PERSISTENT_REASONING_EFFORT || options.reasoningEffort === undefined) {
+  const summary = reasoningSummary === null || reasoningSummary === 'none' ? undefined : reasoningSummary
+  // The official client sends Persistent as the effort the Responses API names
+  // `disabled`; the developer section carries the behaviour. An auxiliary call
+  // that only inherited the pseudo level sends no effort at all.
+  if (persistent) {
+    return summary !== undefined && codexModelSupportsReasoningSummary(options.model)
+      ? { effort: PERSISTENT_WIRE_EFFORT, summary, ...context }
+      : { effort: PERSISTENT_WIRE_EFFORT, ...context }
+  }
+  if (options.reasoningEffort === PERSISTENT_REASONING_EFFORT || options.reasoningEffort === undefined) {
     return useResponsesLite ? context : undefined
   }
-  const effort = codexWireReasoningEffort(options.model, options.reasoningEffort)
-  const summary = reasoningSummary === null || reasoningSummary === 'none' ? undefined : reasoningSummary
+  // Ultra is a mode: the wire carries the effort the official client resolves it to.
+  const effort = options.reasoningEffort === ULTRA_REASONING_EFFORT
+    ? codexUltraWireEffort(options.model, reasoningEffortsForModel(options.model))
+    : codexWireReasoningEffort(options.model, options.reasoningEffort)
   return summary !== undefined && codexModelSupportsReasoningSummary(options.model)
     ? { effort, summary, ...context }
     : { effort, ...context }
@@ -585,6 +614,23 @@ function localRawImageInstruction(stats: LocalRawImageStats): string | undefined
 
 function supportsImageInput(options: GenerateOptions): boolean {
   return options.provider === 'codex-chatgpt' && codexModelSupportsImageInput(options.model)
+}
+
+function supportsAudioInput(options: GenerateOptions): boolean {
+  return options.provider === 'codex-chatgpt' && codexModelSupportsAudioInput(options.model)
+}
+
+/** The subscription has no hosted video tool; a video is offered only when the local reader is declared. */
+function supportsVideoRead(options: GenerateOptions): boolean {
+  return options.provider === 'codex-chatgpt'
+    && codexModelSupportsVideoRead(options.model)
+    && videoReadAvailable()
+    && (options.tools ?? []).some((tool) => tool.name === VIDEO_READ_TOOL_NAME)
+}
+
+interface MediaWireState {
+  readonly audio: AudioWireState
+  readonly video: VideoLabelState
 }
 
 function commandToolInstruction(tools: GenerateOptions['tools']): string | undefined {
@@ -663,12 +709,12 @@ function leadingSystemPrompt(messages: readonly Message[], leadingEnd: number): 
 
 async function mapContent(
   message: Message,
-  attachments: CodexAttachments,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
   signal: AbortSignal | undefined,
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
   resolveLocalRawImages: boolean,
-  supportsAudio: boolean,
+  media: MediaWireState,
 ): Promise<Array<Record<string, unknown>>> {
   const result: Array<Record<string, unknown>> = []
   for (const block of message.content) {
@@ -683,44 +729,13 @@ async function mapContent(
       result.push({ type: 'input_image', image_url: await imageDataUrl(block.attachment, attachments, signal) })
     } else if (block.type === 'audio') {
       if (message.role !== 'user') continue
-      result.push(await mapAudioPart(block, attachments, signal, supportsAudio))
+      result.push(...audioInputParts(block as unknown as Record<string, unknown>, media.audio))
+    } else if (block.type === 'video') {
+      if (message.role !== 'user') continue
+      result.push({ type: 'input_text', text: videoLabelText(block as unknown as Record<string, unknown>, media.video) })
     }
   }
   return result
-}
-
-async function mapAudioPart(
-  block: { readonly attachment: { readonly attachmentId: string; readonly mediaType: string; readonly bytes: number; readonly name?: string; readonly origin?: 'dsh-file' } },
-  attachments: CodexAttachments,
-  signal: AbortSignal | undefined,
-  accepted: boolean,
-): Promise<Record<string, unknown>> {
-  const label = audioBlockLabel(block)
-  if (!accepted) {
-    return { type: 'input_text', text: '[audio omitted: the selected model does not declare native audio input' + (label === undefined ? '' : ': ' + label) + ']' }
-  }
-  const declared = block.attachment.mediaType.trim().toLowerCase()
-  const mediaType = isAudioMediaType(declared)
-    ? declared
-    : block.attachment.name === undefined ? undefined : audioMediaTypeForFileName(block.attachment.name)
-  if (mediaType === undefined) {
-    return { type: 'input_text', text: '[audio unavailable: unsupported audio format' + (label === undefined ? '' : ': ' + label) + ']' }
-  }
-  const readFileStream = attachments.readFileStream?.bind(attachments)
-  if (block.attachment.origin !== 'dsh-file' || readFileStream === undefined) {
-    return { type: 'input_text', text: '[audio unavailable: audio attachment is not readable' + (label === undefined ? '' : ': ' + label) + ']' }
-  }
-  try {
-    const read = await readNativeAudioFile(
-      { readFileStream },
-      { ...block.attachment, mediaType },
-      MAX_CODEX_AUDIO_FILE_BYTES,
-      signal,
-    )
-    return { type: 'input_audio', audio_url: 'data:' + mediaType + ';base64,' + Buffer.from(read.data).toString('base64') }
-  } catch {
-    return { type: 'input_text', text: '[audio unavailable: attachment could not be read or exceeds the inline limit' + (label === undefined ? '' : ': ' + label) + ']' }
-  }
 }
 
 async function mapUserText(

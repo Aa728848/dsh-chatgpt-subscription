@@ -8,7 +8,7 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as CommonGenerateOptions } from '../../common/llm-compat.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
@@ -35,7 +35,9 @@ import { ChatGptApiCatalogManager } from './catalog-manager.ts'
 import type { ChatGptApiSettings, ChatGptApiSettingsStore } from './token-store.ts'
 import { buildChatGptApiHeaders, classifyChatGptApiResponse } from './client.ts'
 import { buildChatGptApiRequest } from './mapper.ts'
-import { resolveRequestMedia, type AttachmentMediaReader } from './request-media.ts'
+import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { codexModelSupportsAudioInput, codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
+import { videoReadAvailable } from '../../common/video-read-tool.ts'
 import { ChatGptApiCacheStats } from './cache-stats.ts'
 import { ChatGptApiAffinityStore } from './affinity-store.ts'
 import {
@@ -59,7 +61,7 @@ export function resetChatGptApiServerCompactionLatch(): void { serverCompactionR
 
 export interface ChatGptApiAdapterOptions {
   fetchFn?: typeof fetch
-  attachments?: AttachmentImageReader & AttachmentMediaReader
+  attachments?: AttachmentImageReader & Partial<Pick<AttachmentStore, 'readFileStream'>>
   cacheStats?: ChatGptApiCacheStats
   affinityStore?: ChatGptApiAffinityStore
   cacheAffinity?: () => boolean
@@ -170,12 +172,19 @@ export class ChatGptApiAdapter extends LlmAdapter {
   }
 
   private modelInfo(provider: string, entry: ChatGptApiModelEntry, settings: ChatGptApiSettings): LlmResolvedModelInfo {
-    return buildResolvedRegionalModelInfo({
+    const info = buildResolvedRegionalModelInfo({
       provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
-      supportsAudio: entry.supportsAudio, supportsVideo: entry.supportsVideo,
       contextWindowOverride: settings.contextWindowOverrides[entry.id], defaultContextWindow: entry.contextWindow,
       efforts: entry.reasoningEfforts, configuredEffort: settings.defaultReasoningEffort, toolUpdate: null,
     })
+    // Audio is stated per model in the shipped table; a live id it never heard of gets none.
+    // Video rides the API's client-executed video_read, answered by local ffmpeg.
+    const modalities = [
+      ...(info.inputModalities ?? ['text']),
+      ...(codexModelSupportsAudioInput(entry.id) ? ['audio' as const] : []),
+      ...(videoReadAvailable() && codexModelSupportsVideoRead(entry.id) ? ['video' as const] : []),
+    ]
+    return modalities.length === (info.inputModalities ?? ['text']).length ? info : { ...info, inputModalities: modalities }
   }
 
   private async *streamWithEntry(options: GenerateOptions, entry: ChatGptApiModelEntry): AsyncIterable<StreamChunk> {
@@ -199,6 +208,9 @@ export class ChatGptApiAdapter extends LlmAdapter {
     const images = this.options.attachments === undefined
       ? NO_RESOLVED_IMAGES
       : await resolveRequestImages(commonOptions, this.options.attachments, signal)
+    const audio = codexModelSupportsAudioInput(entry.id) && requestHasAudio(commonOptions)
+      ? await resolveRequestAudio(commonOptions, this.options.attachments, signal)
+      : NO_RESOLVED_AUDIO
     const sessionId = typeof (options as { sessionId?: unknown }).sessionId === 'string'
       ? (options as { sessionId: string }).sessionId : undefined
     const cacheKey = sessionCacheKey(sessionId)
@@ -215,7 +227,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
       tried.add(account.id)
       let emitted = false
       try {
-        const response = await this.openWithCompactionFallback(commonOptions, images, entry, settings, credentials, cacheKey, signal, account)
+        const response = await this.openWithCompactionFallback(commonOptions, images, audio, entry, settings, credentials, cacheKey, signal, account)
         if (useAffinity && sessionId !== undefined) this.affinity.set(sessionId, account.id)
         for await (const chunk of parseResponsesStream(response, signal, new Set(), activity)) {
           if (chunk.type === 'usage') this.cacheStats.record(chunk.usage)
@@ -249,6 +261,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
   private async openWithCompactionFallback(
     options: CommonGenerateOptions,
     images: Parameters<typeof buildChatGptApiRequest>[1],
+    audio: ResolvedRequestAudios,
     entry: ChatGptApiModelEntry,
     settings: ChatGptApiSettings,
     credentials: ChatGptApiPoolAccount['credentials'],
@@ -256,20 +269,11 @@ export class ChatGptApiAdapter extends LlmAdapter {
     signal: AbortSignal,
     _account: ChatGptApiPoolAccount,
   ): Promise<Response> {
-    // Resolve once per account attempt: a compaction retry must reuse the same
-    // uploaded video id instead of uploading the same bytes again.
-    const media = await resolveRequestMedia(
-      options,
-      this.options.attachments,
-      { audio: entry.supportsAudio, video: entry.supportsVideo },
-      credentials,
-      this.fetchFn,
-      signal,
-    )
     const send = async (serverCompaction: boolean): Promise<StreamFailure> => {
       const body = buildChatGptApiRequest(options, images, {
-        entry, settings: { ...settings, serverCompaction }, ...(cacheKey === undefined ? {} : { promptCacheKey: cacheKey }),
-      }, media)
+        entry, settings: { ...settings, serverCompaction }, ...(cacheKey === undefined ? {} : { promptCacheKey: cacheKey }), audio,
+        videoRead: videoReadAvailable() && codexModelSupportsVideoRead(entry.id),
+      })
       const response = await this.fetchFn(credentials.baseUrl.replace(/\/+$/, '') + CHATGPT_API_RESPONSES_PATH, {
         method: 'POST',
         headers: buildChatGptApiHeaders(credentials.apiKey, true),

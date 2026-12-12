@@ -9,13 +9,15 @@ import {
   unavailableImageText,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
-import { audioBlockLabel } from '../../common/audio.ts'
-import { videoBlockLabel } from '../../common/video.ts'
 import type { ChatGptApiReasoningEffort } from '../../../shared/chatgpt-api-contracts.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_DEADLINE, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { ChatGptApiModelEntry } from './model-catalog.ts'
+import { audioInputParts, createAudioWireState, resolvedAudioUrl, type AudioWireState, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { rememberVideo } from '../../common/video-ids.ts'
+import { nativeVideoRefOf } from '../../common/video-label.ts'
+import { parseVideoReadSummary, VIDEO_READ_TOOL_NAME } from '../../common/video-read-tool.ts'
+import { codexModelSupportsAudioInput } from '../../../shared/model-catalog.ts'
 import type { ChatGptApiSettings } from './token-store.ts'
-import { NO_RESOLVED_MEDIA, type ResolvedRequestMedia } from './request-media.ts'
 
 type WireItem = Record<string, unknown>
 
@@ -23,6 +25,18 @@ export interface ChatGptApiRequestContext {
   entry: ChatGptApiModelEntry
   settings: ChatGptApiSettings
   promptCacheKey?: string
+  /** Recordings read for this request; absent means none were read. */
+  audio?: ResolvedRequestAudios
+  /** Whether this model may use the API's client-executed video_read, answered locally. */
+  videoRead?: boolean
+}
+
+type VideoCallType = 'video_metadata_call' | 'video_read_call'
+
+interface MediaState {
+  readonly audio: AudioWireState
+  /** True when the request offers the video_read tool, so a video becomes a reference. */
+  readonly video: boolean
 }
 
 function cleanText(text: string): string {
@@ -52,71 +66,68 @@ function imageParts(message: Message, images: ResolvedRequestImages, accepted: b
   return parts
 }
 
-function audioParts(message: Message, media: ResolvedRequestMedia, accepted: boolean): WireItem[] {
+function mediaParts(message: Message, media: MediaState): WireItem[] {
+  if (message.role !== 'user') return []
   const parts: WireItem[] = []
   for (const block of message.content) {
-    if (block.type !== 'audio') continue
-    const label = audioBlockLabel(block as unknown as Record<string, unknown>)
-    const attachmentId = block.attachment.attachmentId
-    if (!accepted) {
-      parts.push({ type: 'input_text', text: '[audio omitted: the selected model does not declare native audio input' + (label === undefined ? '' : ': ' + label) + ']' })
-      continue
+    if (block.type === 'audio') parts.push(...audioInputParts(block as unknown as Record<string, unknown>, media.audio))
+    if (block.type === 'video') {
+      const ref = nativeVideoRefOf(block as unknown as Record<string, unknown>)
+      parts.push(media.video && ref !== undefined
+        ? { type: 'input_video_reference', execution: 'client', video_id: rememberVideo(ref) }
+        : { type: 'input_text', text: '[video omitted: ' + (ref?.name ?? 'video') + ' - the selected model cannot inspect video on this route]' })
     }
-    if (message.role !== 'user') {
-      parts.push({ type: 'input_text', text: '[audio attachment omitted: only user messages can carry native audio]' })
-      continue
-    }
-    const resolved = media.audio.get(attachmentId)
-    if (resolved?.kind === 'inline') parts.push({ type: 'input_audio', audio_url: resolved.dataUrl })
-    else parts.push({ type: 'input_text', text: '[audio unavailable' + (resolved?.reason === undefined ? '' : ': ' + resolved.reason) + ']' })
   }
   return parts
 }
 
-function videoParts(message: Message, media: ResolvedRequestMedia, accepted: boolean): WireItem[] {
-  const parts: WireItem[] = []
-  for (const block of message.content) {
-    if (block.type !== 'video') continue
-    const label = videoBlockLabel(block as unknown as Record<string, unknown>)
-    if (!accepted) {
-      parts.push({ type: 'input_text', text: '[video omitted: the selected model does not declare native video understanding' + (label === undefined ? '' : ': ' + label) + ']' })
-      continue
-    }
-    if (message.role !== 'user') {
-      parts.push({ type: 'input_text', text: '[video attachment omitted: only user messages can carry a native video reference]' })
-      continue
-    }
-    const resolved = media.video.get(block.attachment.attachmentId)
-    if (resolved?.kind === 'file') parts.push({ type: 'input_video_reference', execution: 'server', file_id: resolved.fileId })
-    else parts.push({ type: 'input_text', text: '[video unavailable' + (resolved?.reason === undefined ? '' : ': ' + resolved.reason) + ']' })
-  }
-  return parts
-}
-
-function messageContent(
-  message: Message,
-  images: ResolvedRequestImages,
-  entry: ChatGptApiModelEntry,
-  media: ResolvedRequestMedia,
-): WireItem[] {
+function messageContent(message: Message, images: ResolvedRequestImages, accepted: boolean, media: MediaState): WireItem[] {
   const parts: WireItem[] = []
   // Never leak hidden assistant reasoning blocks into visible `output_text` when replay items are absent.
   const text = textOf(message.content, message.role !== 'assistant')
   if (text !== '') parts.push({ type: message.role === 'assistant' ? 'output_text' : 'input_text', text })
-  parts.push(...imageParts(message, images, entry.supportsImages))
-  parts.push(...audioParts(message, media, entry.supportsAudio))
-  parts.push(...videoParts(message, media, entry.supportsVideo))
+  parts.push(...imageParts(message, images, accepted))
+  parts.push(...mediaParts(message, media))
   return parts
 }
 
-function hasVideoReference(options: GenerateOptions, media: ResolvedRequestMedia, accepted: boolean): boolean {
-  if (!accepted || media.video.size === 0) return false
-  for (const message of options.messages) {
-    for (const block of message.content) {
-      if (block.type === 'video' && media.video.get(block.attachment.attachmentId)?.kind === 'file') return true
-    }
+/**
+ * Answer one client video call from the plugin video_read result. A failed or
+ * empty read becomes a short explanation, as the API asks for unavailable media.
+ */
+function videoCallOutput(
+  type: VideoCallType,
+  callId: string,
+  result: { readonly content: readonly ContentBlock[]; readonly isError?: boolean },
+  images: ResolvedRequestImages,
+  audio: AudioWireState,
+): WireItem {
+  const base: WireItem = type === 'video_metadata_call'
+    ? { type: 'video_metadata_call_output', execution: 'client', call_id: callId }
+    : { type: 'video_read_call_output', call_id: callId, execution: 'client', status: 'completed' }
+  const text = textOf(result.content)
+  const explain = (fallback: string): WireItem => ({ ...base, output: (text.trim() || fallback).slice(0, 2000) })
+  if (result.isError === true) return explain('The video could not be read.')
+  const first = result.content.find(block => block.type === 'text')
+  const summary = first?.type === 'text' ? parseVideoReadSummary(first.text) : undefined
+  if (type === 'video_metadata_call') {
+    return summary?.metadata !== undefined ? { ...base, output: summary.metadata } : explain('The video metadata could not be read.')
   }
-  return false
+  const timestamps = summary?.frame_timestamps ?? []
+  const frames: WireItem[] = []
+  let index = 0
+  for (const block of result.content) {
+    if (block.type !== 'image') continue
+    const timestamp = timestamps[index++]
+    const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
+    if (timestamp === undefined || inline === undefined) continue
+    frames.push({ timestamp_seconds: timestamp, image_url: 'data:' + inline.mediaType + ';base64,' + inline.data })
+  }
+  const audioBlock = result.content.find(block => (block as { type: string }).type === 'audio')
+  const audioUrl = audioBlock === undefined ? undefined : resolvedAudioUrl(audioBlock as unknown as Record<string, unknown>, audio)
+  const clip = audioUrl !== undefined && summary?.audio != null ? { start_seconds: summary.audio.start_seconds, audio_url: audioUrl } : undefined
+  if (frames.length === 0 && clip === undefined) return explain(summary?.note ?? 'Nothing could be read for that range.')
+  return { ...base, output: { frames, ...(clip !== undefined ? { audio: clip } : {}) } }
 }
 
 function replayItems(message: Message, targetModel?: string): WireItem[] | null {
@@ -219,7 +230,6 @@ export function buildChatGptApiRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages,
   context: ChatGptApiRequestContext,
-  media: ResolvedRequestMedia = NO_RESOLVED_MEDIA,
 ): Record<string, unknown> {
   const { entry, settings } = context
   const leadingEnd = leadingSystemEndIndex(options.messages)
@@ -231,6 +241,13 @@ export function buildChatGptApiRequest(
   ].filter((value): value is string => Boolean(value && value.trim() !== ''))
   const instructions = appendGptEngineeringGuidance(instructionParts.join('\n\n'), options.tools)
   const latestCompaction = latestChatGptApiCompactionIndex(options.messages, options.model)
+  const audio = createAudioWireState(codexModelSupportsAudioInput(entry.id), context.audio)
+  // Results must go back with the same tools, so once the conversation carries a
+  // video every request offers video_read.
+  const offersVideo = context.videoRead === true && options.messages.some(message => message.role === 'user'
+    && message.content.some(block => block.type === 'video'))
+  const media: MediaState = { audio, video: offersVideo }
+  const videoCalls = new Map<string, VideoCallType>()
   const input: WireItem[] = []
   const knownCalls = new Set<string>()
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
@@ -244,6 +261,11 @@ export function buildChatGptApiRequest(
     const toolResult = message.content.find(block => block.type === 'tool-result')
     if (toolResult?.type === 'tool-result') {
       const callId = String(toolResult.toolCallId)
+      const videoCall = videoCalls.get(callId)
+      if (videoCall !== undefined) {
+        input.push(videoCallOutput(videoCall, callId, toolResult, images, audio))
+        continue
+      }
       const output = textOf(toolResult.content)
       if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
@@ -253,11 +275,14 @@ export function buildChatGptApiRequest(
     if (message.role === 'assistant' && replay !== null) {
       for (const item of replay) {
         if (item.type === 'function_call' && typeof item.call_id === 'string') knownCalls.add(item.call_id)
+        if ((item.type === 'video_metadata_call' || item.type === 'video_read_call') && typeof item.call_id === 'string') {
+          videoCalls.set(item.call_id, item.type)
+        }
       }
       const hasText = replay.some(item => item.type === 'message' && Array.isArray(item.content)
         && item.content.some(part => isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' && part.text.trim() !== ''))
       if (!hasText) {
-        const content = messageContent(message, images, entry, media)
+        const content = messageContent(message, images, entry.supportsImages, media)
         if (content.length > 0) replay.push({ role: 'assistant', content })
       }
       input.push(...replay)
@@ -268,7 +293,7 @@ export function buildChatGptApiRequest(
       }
       continue
     }
-    const content = messageContent(message, images, entry, media)
+    const content = messageContent(message, images, entry.supportsImages, media)
     if (message.role === 'assistant') {
       for (const call of toolCallsOf(message)) {
         if (knownCalls.has(String(call.call_id))) continue
@@ -279,16 +304,16 @@ export function buildChatGptApiRequest(
     if (content.length > 0) input.push({ role: message.role, content })
   }
 
-  const tools: Array<Record<string, unknown>> = (options.tools ?? []).map(tool => ({
+  // The plugin's video_read answers the API's own video calls here; it is never
+  // a function the model calls on this line.
+  const tools: Array<Record<string, unknown>> = (options.tools ?? []).filter(tool => tool.name !== VIDEO_READ_TOOL_NAME).map(tool => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
     parameters: stripMetaSchema(tool.parameters),
     strict: false,
   }))
-  // The hosted video reader is a tool, not a content type: the model asks it for
-  // frames/audio and the server executes those reads before answering.
-  if (hasVideoReference(options, media, entry.supportsVideo)) tools.push({ type: 'video_read', execution: 'server' })
+  if (offersVideo) tools.push({ type: 'video_read', execution: 'client' })
   // Persistent reasoning measures time with the hosted clock; it is not a DSH
   // tool, so the API executes it and returns clock_call/clock_call_output items.
   if (persistent) tools.push({ type: 'clock' })

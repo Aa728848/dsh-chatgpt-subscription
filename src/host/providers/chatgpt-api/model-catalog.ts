@@ -53,7 +53,7 @@ export function chatGptApiFallbackEntries(): ChatGptApiModelEntry[] {
       ? PUBLIC_API_GPT_CONTEXT_WINDOW
       : entry.contextWindow,
     maxOutputTokens: 'maxTokens' in entry && entry.maxTokens !== undefined ? entry.maxTokens : (entry.reasoningProfile === 'gpt-6' ? GPT_6_MAX_TOKENS : CODEX_DEFAULT_MAX_TOKENS),
-    reasoningEfforts: reasoningEffortsForModel(entry.id).filter(isChatGptApiReasoningEffort),
+    reasoningEfforts: (reasoningEffortsForModel(entry.id) as readonly string[]).filter(isChatGptApiReasoningEffort),
     supportsImages: (entry.inputModalities as readonly string[]).includes('image'),
     supportsAudio: entry.id === 'gpt-6.3-astra',
     supportsVideo: entry.id === 'gpt-6.3-astra',

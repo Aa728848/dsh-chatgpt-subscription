@@ -67,19 +67,13 @@ export type RotationOutcome =
 /** Project a catalog model row to the DSH `LlmModelInfo` shape. */
 export function toRegionalModelInfo(
   provider: string,
-  model: { id: string; name: string; supportsImages: boolean; supportsAudio?: boolean; supportsVideo?: boolean },
+  model: { id: string; name: string; supportsImages: boolean },
 ): LlmModelInfo {
-  const inputModalities = [
-    'text',
-    ...(model.supportsImages ? ['image'] : []),
-    ...(model.supportsAudio ? ['audio'] : []),
-    ...(model.supportsVideo ? ['video'] : []),
-  ] as NonNullable<LlmModelInfo['inputModalities']>
   return {
     provider,
     id: model.id,
     name: model.name,
-    inputModalities,
+    inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
   }
 }
 
@@ -92,8 +86,6 @@ export function buildResolvedRegionalModelInfo(params: {
   model: string
   name: string
   supportsImages: boolean
-  supportsAudio?: boolean
-  supportsVideo?: boolean
   contextWindowOverride: unknown
   defaultContextWindow: number
   declaredMaxOutputTokens?: number
@@ -113,17 +105,11 @@ export function buildResolvedRegionalModelInfo(params: {
     ? ReasoningEffortId(params.configuredEffort)
     : undefined
   const toolUpdate = params.toolUpdate === undefined ? 'in-history' : params.toolUpdate
-  const inputModalities = [
-    'text',
-    ...(params.supportsImages ? ['image'] : []),
-    ...(params.supportsAudio ? ['audio'] : []),
-    ...(params.supportsVideo ? ['video'] : []),
-  ] as NonNullable<LlmResolvedModelInfo['inputModalities']>
   return {
     provider: params.provider,
     id: params.model,
     name: params.name,
-    inputModalities,
+    inputModalities: params.supportsImages ? ['text', 'image'] : ['text'],
     ...(toolUpdate === null ? {} : { toolUpdate }),
     context: { contextWindow: effectiveWindow },
     ...(params.declaredMaxOutputTokens === undefined

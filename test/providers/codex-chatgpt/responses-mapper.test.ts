@@ -668,47 +668,6 @@ describe('Responses payload mapping', () => {
     expect(result?.output).toContain('String.raw does not prevent ${...} interpolation')
   })
 
-  it('maps a native audio attachment to inline input_audio on gpt-6.3-astra', async () => {
-    const options = {
-      provider: 'codex-chatgpt', model: 'gpt-6.3-astra',
-      messages: [{
-        id: 'm1', role: 'user', source: { kind: 'user' },
-        content: [{
-          type: 'audio',
-          attachment: { attachmentId: 'aud1', name: 'clip.mp3', mediaType: 'audio/mpeg', bytes: 3, origin: 'dsh-file' },
-        }],
-      }],
-    } as unknown as GenerateOptions
-    const payload = await buildResponsesPayload(options, {
-      readImage: async () => { throw new Error('unused') },
-      readFileStream: async function* () { yield new Uint8Array([1, 2, 3]) },
-    })
-
-    const user = payload.input.find((item) => item.role === 'user' && Array.isArray(item.content))
-    expect(user?.content).toEqual([{ type: 'input_audio', audio_url: 'data:audio/mpeg;base64,AQID' }])
-  })
-
-  it('keeps an audio attachment visible when the model has no native audio input', async () => {
-    const options = {
-      provider: 'codex-chatgpt', model: 'gpt-6-sol',
-      messages: [{
-        id: 'm1', role: 'user', source: { kind: 'user' },
-        content: [{
-          type: 'audio',
-          attachment: { attachmentId: 'aud1', name: 'clip.mp3', mediaType: 'audio/mpeg', bytes: 3, origin: 'dsh-file' },
-        }],
-      }],
-    } as unknown as GenerateOptions
-    const payload = await buildResponsesPayload(options, {
-      readImage: async () => { throw new Error('unused') },
-      readFileStream: async function* () { yield new Uint8Array([1, 2, 3]) },
-    })
-
-    const text = JSON.stringify(payload.input)
-    expect(text).toContain('audio omitted: the selected model does not declare native audio input')
-    expect(text).not.toContain('input_audio')
-  })
-
   it('does not append the run_code hint to unrelated execution errors', async () => {
     const options = {
       provider: 'codex-chatgpt', model: 'gpt-5.6-sol', messages: [

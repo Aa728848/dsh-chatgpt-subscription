@@ -23,7 +23,7 @@ describe('CodexChatGptAdapter', () => {
       { id: 'gpt-6.2-astra', name: '6.2 Astra', inputModalities: ['text', 'image'] },
       { id: 'gpt-6.2-sol', name: '6.2 Sol', inputModalities: ['text', 'image'] },
     ])
-    // The windows and the default reasoning levels are the official 0.166.0
+    // The windows and the default reasoning levels are the official 0.177.3
     // catalog's, not this line's guesses: 5.6 Sol starts at `low` while its
     // Terra and Luna siblings start at `medium`.
     for (const [model, defaultEffort] of [
@@ -38,9 +38,10 @@ describe('CodexChatGptAdapter', () => {
         defaultMaxTokens: 32_768,
         reasoning: { defaultEffort },
       })
-      expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual([
-        'none', 'low', 'medium', 'high', 'xhigh', 'max',
-      ])
+      // The official catalog lists Ultra for 5.6 Sol and Terra, not for Luna.
+      expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(model === 'gpt-5.6-luna'
+        ? ['none', 'low', 'medium', 'high', 'xhigh', 'max']
+        : ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
     }
 
     const expectedStandardEfforts = ['none', 'low', 'medium', 'high', 'xhigh']
@@ -120,21 +121,24 @@ describe('CodexChatGptAdapter', () => {
       ['gpt-6.2-astra', '6.2 Astra', 272_000, 'low'],
       ['gpt-6.2-sol', '6.2 Sol', 500_000, 'low'],
     ] as const) {
+      // Only GPT-6.3 Astra hears audio, as in the official client's catalog.
+      const inputModalities = model === 'gpt-6.3-astra' ? ['text', 'image', 'audio'] : ['text', 'image']
       expect(await adapter.listModels()).toContainEqual({
-        provider: PROVIDER_ID, id: model, name,
-        inputModalities: model === 'gpt-6.3-astra' ? ['text', 'image', 'audio'] : ['text', 'image'],
+        provider: PROVIDER_ID, id: model, name, inputModalities,
       })
       const prepared = await adapter.prepareCall(PROVIDER_ID, model)
       expect(prepared.model).toMatchObject({
         id: model,
-        inputModalities: model === 'gpt-6.3-astra' ? ['text', 'image', 'audio'] : ['text', 'image'],
+        inputModalities,
         context: { contextWindow },
         defaultMaxTokens: 128_000,
         reasoning: { defaultEffort },
       })
       expect(prepared.model.reasoning?.efforts.map(effort => effort.id)).toEqual(model === 'gpt-6.3-astra'
-        ? ['low', 'medium', 'high', 'xhigh', 'max', 'persistent']
-        : ['low', 'medium', 'high', 'xhigh', 'max'])
+        ? ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+        : model === 'gpt-6-luna'
+          ? ['low', 'medium', 'high', 'xhigh', 'max']
+          : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
       preferences.contextWindowOverrides[model] = 872_000
       expect((await adapter.resolveModel(PROVIDER_ID, model)).context?.contextWindow).toBe(872_000)
       // The prepared call keeps the generation it was bound to.

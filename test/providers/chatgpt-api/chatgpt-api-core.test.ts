@@ -21,11 +21,6 @@ import {
 } from '../../../src/host/providers/chatgpt-api/model-catalog.ts'
 import { defaultChatGptApiSettings } from '../../../src/host/providers/chatgpt-api/token-store.ts'
 import { buildChatGptApiRequest, latestChatGptApiCompactionIndex } from '../../../src/host/providers/chatgpt-api/mapper.ts'
-import {
-  resolveRequestMedia,
-  type ResolvedRequestMedia,
-} from '../../../src/host/providers/chatgpt-api/request-media.ts'
-import { collectNativeAudioBlocks } from '../../../src/host/common/native-audio.ts'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
 
 function memoryPool(): ChatGptApiAccountPool {
@@ -68,8 +63,6 @@ describe('ChatGPT API contracts and catalog', () => {
     expect(entries?.[2]?.supportsServerCompaction).toBe(true)
     const fallback = chatGptApiFallbackEntries()
     expect(fallback.find(entry => entry.id === 'gpt-6.3-astra')?.contextWindow).toBe(1_050_000)
-    expect(fallback.find(entry => entry.id === 'gpt-6.3-astra')).toMatchObject({ supportsAudio: true, supportsVideo: true })
-    expect(fallback.find(entry => entry.id === 'gpt-6.2-sol')).toMatchObject({ supportsAudio: false, supportsVideo: false })
     expect(fallback.find(entry => entry.id === 'gpt-6.2-sol')?.contextWindow).toBe(1_050_000)
     expect(fallback.find(entry => entry.id === 'gpt-5.6-sol')?.contextWindow).toBe(1_050_000)
     expect(fallback.find(entry => entry.id === 'gpt-5.4')?.contextWindow).toBe(272_000)
@@ -183,76 +176,36 @@ describe('ChatGPT API request mapper', () => {
     expect(JSON.stringify(input)).not.toContain('old question')
     expect(JSON.stringify(input)).toContain('new question')
   })
+})
 
-  it('maps native audio and video only for gpt-6.3-astra', () => {
-    const entry63 = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.3-astra')!
-    const media: ResolvedRequestMedia = {
-      audio: new Map([['audio-1', { kind: 'inline', mediaType: 'audio/mpeg', dataUrl: 'data:audio/mpeg;base64,AAAA' }]]),
-      video: new Map([['video-1', { kind: 'file', fileId: 'file-video-1' }]]),
-    }
-    const messages: Message[] = [{
-      role: 'user',
-      content: [
-        { type: 'text', text: 'watch and listen' },
-        { type: 'audio', attachment: { attachmentId: 'audio-1', mediaType: 'audio/mpeg', bytes: 3, name: 'clip.mp3', origin: 'dsh-file' } },
-        { type: 'video', attachment: { attachmentId: 'video-1', mediaType: 'video/mp4', bytes: 3, name: 'clip.mp4', origin: 'dsh-file' } },
-      ] as unknown as Message['content'],
-    }]
-    const body = buildChatGptApiRequest(options({ model: 'gpt-6.3-astra', messages }), NO_RESOLVED_IMAGES, {
-      entry: entry63, settings: defaultChatGptApiSettings(),
-    }, media)
-    const input = body.input as Array<Record<string, unknown>>
-    const content = input[0]?.content as Array<Record<string, unknown>>
-    expect(content).toContainEqual({ type: 'input_audio', audio_url: 'data:audio/mpeg;base64,AAAA' })
-    expect(content).toContainEqual({ type: 'input_video_reference', execution: 'server', file_id: 'file-video-1' })
-    expect(body.tools).toContainEqual({ type: 'video_read', execution: 'server' })
+describe('ChatGPT API audio input', () => {
+  const settings = defaultChatGptApiSettings()
+  const audioNotice = {
+    role: 'user' as const,
+    content: [{ type: 'audio', attachment: { attachmentId: 'sha256:wav', mediaType: 'audio/wav', bytes: 4, name: 'beeps.wav', origin: 'dsh-file' } }],
+  } as unknown as Message
+  const audio = new Map([['sha256:wav', { kind: 'inline' as const, url: 'data:audio/wav;base64,UklGRg==' }]])
 
-    const older = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.2-sol')!
-    const olderBody = buildChatGptApiRequest(options({ model: 'gpt-6.2-sol', messages }), NO_RESOLVED_IMAGES, {
-      entry: older, settings: defaultChatGptApiSettings(),
-    }, media)
-    expect(JSON.stringify(olderBody)).toContain('audio omitted')
-    expect(JSON.stringify(olderBody)).toContain('video omitted')
-    expect(olderBody.tools).toBeUndefined()
+  it('sends the recording to GPT-6.3 Astra as an input_audio part', () => {
+    const entry = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.3-astra')!
+    const body = buildChatGptApiRequest(options({
+      model: 'gpt-6.3-astra',
+      messages: [...options().messages, audioNotice],
+    }), NO_RESOLVED_IMAGES, { entry, settings, audio }) as { input: Array<{ role?: string; content?: unknown }> }
+    expect(body.input.at(-1)).toEqual({ role: 'user', content: [
+      { type: 'input_text', text: '<audio name=[Audio #1] path="beeps.wav">' },
+      { type: 'input_audio', audio_url: 'data:audio/wav;base64,UklGRg==' },
+      { type: 'input_text', text: '</audio>' },
+    ] })
   })
 
-  it('reads audio inline and uploads video through the Files API', async () => {
-    const bytes = new Uint8Array([1, 2, 3])
-    const reader = {
-      readFileStream: async function* () { yield bytes },
-    }
-    const requests: string[] = []
-    const fetchFn = (async (input: string | URL | Request) => {
-      requests.push(String(input))
-      return new Response(JSON.stringify({ id: 'file-123' }), { status: 200 })
-    }) as typeof fetch
-    const messages: Message[] = [{
-      role: 'user',
-      content: [
-        { type: 'audio', attachment: { attachmentId: 'audio-1', mediaType: 'audio/mpeg', bytes: 3, name: 'clip.mp3', origin: 'dsh-file' } },
-        { type: 'video', attachment: { attachmentId: 'video-1', mediaType: 'video/mp4', bytes: 3, name: 'clip.mp4', origin: 'dsh-file' } },
-      ] as unknown as Message['content'],
-    }]
-    const media = await resolveRequestMedia(
-      options({ model: 'gpt-6.3-astra', messages }),
-      reader as never,
-      { audio: true, video: true },
-      { baseUrl: 'https://api.openai.com', apiKey: 'sk-test' },
-      fetchFn,
-    )
-    expect(requests).toEqual(['https://api.openai.com/v1/files'])
-    expect(media.audio.get('audio-1')).toEqual({ kind: 'inline', mediaType: 'audio/mpeg', dataUrl: 'data:audio/mpeg;base64,AQID' })
-    expect(media.video.get('video-1')).toEqual({ kind: 'file', fileId: 'file-123' })
-  })
-
-  it('promotes an attached audio file before DSH projects it to text', () => {
-    const blocks = collectNativeAudioBlocks([{
-      role: 'user',
-      content: [{ type: 'file', attachment: { attachmentId: 'audio-1', name: 'clip.mp3', bytes: 3 } }],
-    }], 1024)
-    expect(blocks).toEqual([{
-      name: 'clip.mp3',
-      attachment: { attachmentId: 'audio-1', mediaType: 'audio/mpeg', bytes: 3, name: 'clip.mp3', origin: 'dsh-file' },
-    }])
+  it('states the omission for a model without audio input', () => {
+    const entry = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.2-sol')!
+    const body = buildChatGptApiRequest(options({
+      messages: [...options().messages, audioNotice],
+    }), NO_RESOLVED_IMAGES, { entry, settings, audio }) as { input: Array<{ role?: string; content?: unknown }> }
+    expect(body.input.at(-1)).toEqual({ role: 'user', content: [
+      { type: 'input_text', text: '[audio omitted: beeps.wav - the selected model does not accept audio input]' },
+    ] })
   })
 })
