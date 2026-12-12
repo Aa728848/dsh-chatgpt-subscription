@@ -521,6 +521,9 @@ function developerMessageItem(
  * reasoning context, because Lite replays the conversation itself rather than sending the
  * reasoning of the current turn only. The standard shape omits the field, which is how the
  * backend is told to use the current turn. */
+/** What the official client sends for Persistent: its local `persistent` level resolves to `disabled`. */
+const PERSISTENT_WIRE_EFFORT = 'disabled'
+
 function reasoningBlock(
   options: GenerateOptions,
   reasoningSummary: CodexReasoningSummary | null,
@@ -528,14 +531,19 @@ function reasoningBlock(
   persistent: boolean,
 ): Record<string, unknown> | undefined {
   const context = useResponsesLite ? { context: 'all_turns' } : {}
-  // Persistent mode is not a wire reasoning level: the Codex app carries it as a
-  // developer section and the subscription endpoint has no valid `persistent`
-  // effort. Keep the Lite context, drop the effort, and let the instructions speak.
-  if (persistent || options.reasoningEffort === PERSISTENT_REASONING_EFFORT || options.reasoningEffort === undefined) {
+  const summary = reasoningSummary === null || reasoningSummary === 'none' ? undefined : reasoningSummary
+  // The official client sends Persistent as the effort the Responses API names
+  // `disabled`; the developer section carries the behaviour. An auxiliary call
+  // that only inherited the pseudo level sends no effort at all.
+  if (persistent) {
+    return summary !== undefined && codexModelSupportsReasoningSummary(options.model)
+      ? { effort: PERSISTENT_WIRE_EFFORT, summary, ...context }
+      : { effort: PERSISTENT_WIRE_EFFORT, ...context }
+  }
+  if (options.reasoningEffort === PERSISTENT_REASONING_EFFORT || options.reasoningEffort === undefined) {
     return useResponsesLite ? context : undefined
   }
   const effort = codexWireReasoningEffort(options.model, options.reasoningEffort)
-  const summary = reasoningSummary === null || reasoningSummary === 'none' ? undefined : reasoningSummary
   return summary !== undefined && codexModelSupportsReasoningSummary(options.model)
     ? { effort, summary, ...context }
     : { effort, ...context }

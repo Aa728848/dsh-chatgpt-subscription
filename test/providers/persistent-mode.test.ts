@@ -48,12 +48,12 @@ describe('Persistent mode model surface', () => {
 })
 
 describe('Codex Persistent mode', () => {
-  it('injects the persistent developer section and omits the pseudo effort', async () => {
+  it('injects the persistent developer section and sends the official disabled effort', async () => {
     const payload = await buildResponsesPayload(options({ system: 'Base instructions.', reasoningEffort: PERSISTENT_REASONING_EFFORT }), {} as never)
     expect(developerText(payload)).toContain('Base instructions.')
     expect(developerText(payload)).toContain('<persistent_mode>')
-    // Lite still carries its all-turns context, but no reasoning effort.
-    expect(payload.reasoning).toEqual({ context: 'all_turns' })
+    // The official client resolves its local `persistent` level to the wire effort `disabled`.
+    expect(payload.reasoning).toEqual({ effort: 'disabled', context: 'all_turns' })
   })
 
   it('keeps an ordinary effort unchanged', async () => {
