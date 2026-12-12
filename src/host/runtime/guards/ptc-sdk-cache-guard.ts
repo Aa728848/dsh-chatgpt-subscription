@@ -1,5 +1,6 @@
 // 按会话冻结 tools:sdk 正文与工具表；兼容多代事件与注入形态，失败不能让主流程失败。
 
+import { withoutForeignModelTools } from '../../common/model-scoped-tools.ts'
 import { isDeepSeekV41FlashScope } from '../deepseek-v41-flash/match.ts'
 import { isOpenModelPrefixCacheProtected } from '../open-models/profiles.ts'
 import {
@@ -164,11 +165,12 @@ export function installPtcSdkCacheGuard(
         const defs = original as DefinitionsMethod
         return function (this: unknown, scope?: unknown, toolSet?: unknown): readonly unknown[] {
           const receiver = this ?? tools
-          if (toolSet !== undefined && isProtected(scope)) {
-            // 受保护线路或模型忽略步骤级过滤，保持工具表逐步恒定。
-            return defs.call(receiver, scope, undefined)
-          }
-          return defs.call(receiver, scope, toolSet)
+          // 受保护线路或模型忽略步骤级过滤，保持工具表逐步恒定；只服务特定模型的工具
+          // 仍按模型剔除，这在同一模型内恒定，不会重建缓存前缀。
+          const entries = toolSet !== undefined && isProtected(scope)
+            ? defs.call(receiver, scope, undefined)
+            : defs.call(receiver, scope, toolSet)
+          return withoutForeignModelTools(entries, scope)
         }
       },
     )
