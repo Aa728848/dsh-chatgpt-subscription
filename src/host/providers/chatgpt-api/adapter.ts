@@ -36,7 +36,8 @@ import type { ChatGptApiSettings, ChatGptApiSettingsStore } from './token-store.
 import { buildChatGptApiHeaders, classifyChatGptApiResponse } from './client.ts'
 import { buildChatGptApiRequest } from './mapper.ts'
 import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
-import { codexModelSupportsAudioInput } from '../../../shared/model-catalog.ts'
+import { codexModelSupportsAudioInput, codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
+import { videoReadAvailable } from '../../common/video-read-tool.ts'
 import { ChatGptApiCacheStats } from './cache-stats.ts'
 import { ChatGptApiAffinityStore } from './affinity-store.ts'
 import {
@@ -177,9 +178,13 @@ export class ChatGptApiAdapter extends LlmAdapter {
       efforts: entry.reasoningEfforts, configuredEffort: settings.defaultReasoningEffort, toolUpdate: null,
     })
     // Audio is stated per model in the shipped table; a live id it never heard of gets none.
-    return codexModelSupportsAudioInput(entry.id)
-      ? { ...info, inputModalities: [...(info.inputModalities ?? ['text']), 'audio'] }
-      : info
+    // Video rides the API's client-executed video_read, answered by local ffmpeg.
+    const modalities = [
+      ...(info.inputModalities ?? ['text']),
+      ...(codexModelSupportsAudioInput(entry.id) ? ['audio' as const] : []),
+      ...(videoReadAvailable() && codexModelSupportsVideoRead(entry.id) ? ['video' as const] : []),
+    ]
+    return modalities.length === (info.inputModalities ?? ['text']).length ? info : { ...info, inputModalities: modalities }
   }
 
   private async *streamWithEntry(options: GenerateOptions, entry: ChatGptApiModelEntry): AsyncIterable<StreamChunk> {
@@ -267,6 +272,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
     const send = async (serverCompaction: boolean): Promise<StreamFailure> => {
       const body = buildChatGptApiRequest(options, images, {
         entry, settings: { ...settings, serverCompaction }, ...(cacheKey === undefined ? {} : { promptCacheKey: cacheKey }), audio,
+        videoRead: videoReadAvailable() && codexModelSupportsVideoRead(entry.id),
       })
       const response = await this.fetchFn(credentials.baseUrl.replace(/\/+$/, '') + CHATGPT_API_RESPONSES_PATH, {
         method: 'POST',

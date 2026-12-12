@@ -13,10 +13,13 @@ import {
   NO_RESOLVED_AUDIO,
   requestHasAudio,
   resolveRequestAudio,
+  toolResultAudioParts,
   type AudioWireState,
 } from '../../common/audio-request.ts'
+import { createVideoLabelState, videoLabelText, type VideoLabelState } from '../../common/video-label.ts'
+import { VIDEO_READ_TOOL_NAME, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { createHash } from 'node:crypto'
-import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
+import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsVideoRead, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import { isUltraReasoningRequest, ULTRA_MODE_INSTRUCTIONS } from '../../../shared/ultra-mode.ts'
 import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../shared/contracts.ts'
@@ -203,6 +206,7 @@ export async function buildResponsesPayload(
       ? await resolveRequestAudio(options, attachments, options.signal)
       : NO_RESOLVED_AUDIO,
   )
+  const media: MediaWireState = { audio, video: createVideoLabelState(supportsVideoRead(options)) }
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
   const instructionParts = [
@@ -250,7 +254,7 @@ export async function buildResponsesPayload(
         }
       }
       if (!replayItems.some((item) => item.type === 'message')) {
-        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, audio)
+        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, media)
         if (content.length > 0) input.push({ role: message.role, content })
       }
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -283,6 +287,9 @@ export async function buildResponsesPayload(
           pendingToolImages.push(...await toolResultImageParts(imageRefs, attachments, options.signal))
         }
       }
+      // A function_call_output carries text only, so a tool's audio (a video read's
+      // soundtrack) rides the same user item as its images.
+      pendingToolImages.push(...toolResultAudioParts(toolResult.content, audio))
       continue
     }
     if (message.role === 'developer') {
@@ -298,13 +305,13 @@ export async function buildResponsesPayload(
           localRawImages,
           localImageStats,
           resolveLocalRawImages,
-          audio,
+          media,
         )
         if (content.length > 0) input.push({ role: 'developer', content })
       }
       continue
     }
-    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, audio)
+    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, media)
     if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -613,6 +620,19 @@ function supportsAudioInput(options: GenerateOptions): boolean {
   return options.provider === 'codex-chatgpt' && codexModelSupportsAudioInput(options.model)
 }
 
+/** The subscription has no hosted video tool; a video is offered only when the local reader is declared. */
+function supportsVideoRead(options: GenerateOptions): boolean {
+  return options.provider === 'codex-chatgpt'
+    && codexModelSupportsVideoRead(options.model)
+    && videoReadAvailable()
+    && (options.tools ?? []).some((tool) => tool.name === VIDEO_READ_TOOL_NAME)
+}
+
+interface MediaWireState {
+  readonly audio: AudioWireState
+  readonly video: VideoLabelState
+}
+
 function commandToolInstruction(tools: GenerateOptions['tools']): string | undefined {
   const names = tools
     ?.filter((tool) => isCommandTool(tool.name))
@@ -694,7 +714,7 @@ async function mapContent(
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
   resolveLocalRawImages: boolean,
-  audio: AudioWireState,
+  media: MediaWireState,
 ): Promise<Array<Record<string, unknown>>> {
   const result: Array<Record<string, unknown>> = []
   for (const block of message.content) {
@@ -709,7 +729,10 @@ async function mapContent(
       result.push({ type: 'input_image', image_url: await imageDataUrl(block.attachment, attachments, signal) })
     } else if (block.type === 'audio') {
       if (message.role !== 'user') continue
-      result.push(...audioInputParts(block as unknown as Record<string, unknown>, audio))
+      result.push(...audioInputParts(block as unknown as Record<string, unknown>, media.audio))
+    } else if (block.type === 'video') {
+      if (message.role !== 'user') continue
+      result.push({ type: 'input_text', text: videoLabelText(block as unknown as Record<string, unknown>, media.video) })
     }
   }
   return result

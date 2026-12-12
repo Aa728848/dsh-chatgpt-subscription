@@ -137,6 +137,7 @@
   - **不发送 `max_output_tokens`**（订阅端点在多款模型上对显式 `max_output_tokens` 返回 400）；模型最大输出（GPT-6 系列 128K，其余 32,768）仅在本地作为 DSH 上下文压缩的输出预留（`defaultMaxTokens`）；
   - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；
   - **音频输入（GPT-6.3 Astra）**：在输入框附上 `.wav` / `.mp3` / `.m4a` / `.webm` / `.ogg` 录音，会在 `agent/pre-step` 放宽为插件 `audio` 块，按官方 Codex 客户端的形状发送：`<audio name=[Audio #N] path="文件名">`、内联 `input_audio`、`</audio>`。只有目录声明 `audio` 的模型会收到录音，目前只有 `gpt-6.3-astra`（与官方客户端随附目录一致）；换成其他模型后，历史里的录音改为可见的省略说明。单段录音的数据 URL 上限 50 MiB（原始文件约 37.5 MB），超出的文件不附上，并告知模型；上游另限每个请求解码后的音频合计 64 MiB，超出时返回 `audio_too_large`；
+  - **视频理解（GPT-6.3 Astra）**：订阅后端不接受官方的 `video_read` 工具（实测 400），所以本机装有 ffmpeg / ffprobe（或设置 `DSH_FFMPEG` / `DSH_FFPROBE`）时，插件为 GPT-6.3 Astra 声明视频输入并提供 `video_read` 工具：输入框附上的视频只以带 id 的标签出现，模型先取元数据，再按时间段读取抽帧（JPEG，默认长边 768 px）和音轨（24 kHz 单声道 WAV），行为对应官方 client 模式的 `video_read`。单次最多 64 帧、300 秒音频，超出时返回原因让模型缩小范围；视频本身不离开本机；
   - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。
 - **可选 Dots 工具**：设置页的「增强功能」中开启「启用 Dots 工具」后，注册 `chatgpt_dots_list`、`chatgpt_dots_messages`、`chatgpt_dots_send`、`chatgpt_dots_wait` 四个工具；它们复用本线路账号池，访问 `/backend-api/tbo` 与 `/backend-api/messaging/rooms/*`，可列 Dot、发任务、读消息并轮询等待回复。默认关闭，且账号必须已开通 Dots；`/backend-api/tbo` 返回 404/403 时会明确提示当前账号没有该权限。
 - **随包兜底模型表**：
@@ -585,6 +586,7 @@
 - **模型目录**：当前账号的 `GET /v1/models` 决定可用模型；已知 id 继承随包能力表，未知 id 用保守默认值（128K 上下文、16K 输出），用户可在设置页覆盖上下文窗口。快照按 Key+端点指纹隔离，冷启动先读本地快照，网络刷新在后台进行；随包兜底表不被用户白名单过滤，显式空选仍表示全部关闭。
 - **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.3 / 6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
 - **音频输入**：GPT-6.3 Astra 可收到输入框附上的 `.wav` / `.mp3` / `.m4a` / `.webm` / `.ogg` 录音，以 `input_audio` 内联发送，形状和限制与 Codex 线路相同；其他模型收到可见的省略说明。
+- **视频理解**：本机装有 ffmpeg 时，对话里的视频以 `input_video_reference`（`execution: client`）引用，请求声明官方 `video_read` 工具；模型发出的 `video_metadata_call` / `video_read_call` 由插件的 `video_read` 在本机读取并以对应的 `*_output` 项回传，原始调用项连同 `compression` 原样回放。该路径只有离线测试，没有真实 API Key 验证。
 - **持续模式**：GPT-6.3 Astra 的「持续」档会发送 `reasoning.experimental.persistent.deadline=24h`、`background: true` 与托管 `clock` 工具，同时省略 `reasoning.effort` 和 `max_output_tokens`；这是 beta 能力，可能明显增加 token 与费用，且后台模式会临时存储请求数据。
 - **缓存对齐**：GPT-6.2+ 的可复用指令放在输入首条 `developer` 消息，避免顶层 `instructions` 按未缓存输入计费；GPT-5.6+ 使用 `prompt_cache_options.ttl`（30 分钟 / 12 小时），文档列出的旧模型可显式使用 `prompt_cache_retention: '24h'`；旧模型才发送 `prompt_cache_key`。同一 DSH 会话优先复用上次账号，映射持久化到本机 `storages/chatgpt-api-affinity.json`（只保存会话哈希与账号 id），只有该账号冷却或鉴权失败才换号。设置页可切换保留策略，并用 Responses `usage` 显示缓存读取、写入、可计量请求与读取命中率；没有缓存明细的请求显示为未计量，不伪造 0%。
 - **服务端压缩**：默认开启。请求带 `context_management: [{ type: 'compaction', compact_threshold: 窗口的 90% }]`，响应中的加密 `compaction` 项随输出项保存并在下一轮历史最前回放；只回放本线路 provider 标记的项。端点以 400 明确拒绝该字段时，同一次调用内去掉字段重试并把拒绝结果记忆到进程结束。

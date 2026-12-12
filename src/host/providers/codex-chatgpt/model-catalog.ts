@@ -1,9 +1,10 @@
 import { outputReservation } from '../../common/output-reservation.ts'
 import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import type { LlmModelInfo, LlmResolvedModelInfo, ModelModality } from '@deepseek-ai/dsh-llm'
+import { videoReadAvailable } from '../../common/video-read-tool.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from '../../../compat.ts'
-import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, codexModelSupportsUltra, withUltraReasoningEffort, ULTRA_REASONING_EFFORT, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
+import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, codexModelSupportsUltra, codexModelSupportsVideoRead, withUltraReasoningEffort, ULTRA_REASONING_EFFORT, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT, reasoningEffortLabel, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 import type { CodexCatalogEntry } from './codex-catalog.ts'
 import type { SubscriptionPreferenceStore } from './preferences.ts'
@@ -37,8 +38,20 @@ export function listCodexModels(
     provider: PROVIDER_ID,
     id: entry.id,
     name: entry.name,
-    inputModalities: [...entry.inputModalities],
+    inputModalities: withVideoRead(entry.id, entry.inputModalities),
   }))
+}
+
+/**
+ * Video is not a wire modality here: the subscription backend has no video tool,
+ * so the plugin's `video_read` reads it locally. Offer it only where OpenAI
+ * documents video understanding and ffmpeg is present.
+ */
+export function withVideoRead(model: string, modalities: readonly string[]): ModelModality[] {
+  const declared = [...modalities] as ModelModality[]
+  return videoReadAvailable() && codexModelSupportsVideoRead(model) && !declared.includes('video')
+    ? [...declared, 'video']
+    : declared
 }
 
 /** The shipped table as picker rows. */
@@ -77,7 +90,7 @@ export function resolveCodexModel(
     // A live entry carries the backend's own display name, which is authoritative
     // for a model this shipped table has never heard of.
     name: liveEntry?.name ?? (entry.id === model ? entry.name : model),
-    inputModalities: [...(liveEntry?.inputModalities ?? codexShippedInputModalities(model))],
+    inputModalities: withVideoRead(model, liveEntry?.inputModalities ?? codexShippedInputModalities(model)),
     context: { contextWindow: configuredContextWindow ?? liveEntry?.contextWindow ?? entry.contextWindow },
     // DSH charges this much of the window to the completion when it plans compaction; the
     // request builder never transmits it.

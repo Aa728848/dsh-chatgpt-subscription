@@ -193,6 +193,12 @@ import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
 import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
+import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
+import { locateFfmpeg } from './host/common/video-read.ts'
+import { codexModelSupportsVideoRead } from './shared/model-catalog.ts'
+
+/** The largest composer video GPT-6.3 Astra may read locally through video_read. */
+const MAX_LOCAL_VIDEO_READ_BYTES = 4 * 1024 * 1024 * 1024
 import {
   FileCredentialStore as KimiCodeCredentialStore,
   FileModelSettingsStore as KimiCodeModelSettingsStore,
@@ -867,7 +873,26 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   installNativeVideoAdmission(ctx, {
     [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
     [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
+    // GPT-6.3 Astra reads video through the local video_read tool, so the file
+    // never travels; the bound only keeps ffmpeg on sensible inputs.
+    [CODEX_CHATGPT_PROVIDER_ID]: MAX_LOCAL_VIDEO_READ_BYTES,
+    [CHATGPT_API_PROVIDER_ID]: MAX_LOCAL_VIDEO_READ_BYTES,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
+  // video_read is offered only to models OpenAI documents for video, and only once ffmpeg is found.
+  void locateFfmpeg().then((tools) => {
+    if (tools === undefined) return
+    setVideoReadAvailable(true)
+    // Harnesses with step-time activation (0.2.2) show the tool only to those
+    // models; one without it ignores the option and offers the tool everywhere.
+    const register = ctx.tools.register.bind(ctx.tools) as unknown as (
+      tool: ReturnType<typeof createVideoReadTool>,
+      options: { when: (context: { modelSelection: { provider: string; model: string } }) => boolean },
+    ) => () => void
+    ctx.effect(() => register(createVideoReadTool(ctx.attachments), {
+      when: ({ modelSelection }) => (modelSelection.provider === CODEX_CHATGPT_PROVIDER_ID || modelSelection.provider === CHATGPT_API_PROVIDER_ID)
+        && codexModelSupportsVideoRead(modelSelection.model),
+    }), 'dsh-chatgpt-subscription: video_read tool')
+  }).catch(() => undefined)
   // 原生音频同样在 agent/pre-step 放宽为 audio 块，只给声明了音频输入的 Responses 线路。
   installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID],
     (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))

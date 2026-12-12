@@ -12,6 +12,7 @@ import {
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 import { CODEX_RESPONSES_URL } from '../../../compat.ts'
+import { VIDEO_READ_TOOL_NAME } from '../../common/video-read-tool.ts'
 import { codexModelUsesResponsesLite, resolveCodexCatalogEntry, resolveCodexFallbackModel, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { chatGPTConcurrency, type CodexAccountPool } from './codex-account-pool.ts'
@@ -718,6 +719,22 @@ export async function* parseResponsesStream(
     if (type === 'response.output_item.added' || type === 'response.output_item.done') {
       const item = record(event.item)
       if (item !== null && type === 'response.output_item.done') replayOutput.push(structuredClone(item))
+      if (item !== null && isClientVideoCall(item)) {
+        // The API asks this client to read the video: the harness runs the
+        // plugin's video_read tool, and the raw call stays in the replay.
+        if (type === 'response.output_item.done') {
+          const tool = toolFor(event, item)
+          tool.id = acceptIdentity(tool.id, item.call_id)
+          tool.name = VIDEO_READ_TOOL_NAME
+          tool.arguments = JSON.stringify(videoCallArguments(item))
+          if (!tool.started) {
+            tool.started = true
+            yield { type: 'block-start', index: tool.index, blockType: 'tool-call' }
+            yield { type: 'tool-call-delta', index: tool.index, id: toToolCallId(tool.id), name: tool.name, argumentsDelta: tool.arguments }
+          }
+        }
+        return
+      }
       if (string(item?.type) !== 'function_call') {
         if (type === 'response.output_item.done') yield* adoptText(messageItemText(item))
         return
@@ -871,11 +888,11 @@ export async function* parseResponsesStream(
     // every incomplete reason, including a steered turn that finishes as a
     // plain stop: the turn was cut short, so its tool calls are unanswered.
     tools.clear()
-    replayOutput = replayOutput.filter((item) => item.type !== 'function_call')
+    replayOutput = replayOutput.filter((item) => item.type !== 'function_call' && !isClientVideoCall(item))
   }
   let validToolCount = 0
   const replayedToolCallIds = new Set(replayOutput.flatMap((item) => (
-    item.type === 'function_call' && typeof item.call_id === 'string' ? [item.call_id] : []
+    (item.type === 'function_call' || isClientVideoCall(item)) && typeof item.call_id === 'string' ? [item.call_id] : []
   )))
   for (const tool of tools.values()) {
     if (!tool.started) continue
@@ -912,6 +929,30 @@ export async function* parseResponsesStream(
           : { nativeCompaction: codexCompactionReplayMetadata(nativeCompaction) }),
       },
     },
+  }
+}
+
+/** A `video_metadata_call` / `video_read_call` the API left for this client to answer. */
+export function isClientVideoCall(item: Record<string, unknown>): boolean {
+  return (item.type === 'video_metadata_call' || item.type === 'video_read_call') && item.execution === 'client'
+}
+
+/** The plugin video_read arguments that answer one API video call. */
+export function videoCallArguments(item: Record<string, unknown>): Record<string, unknown> {
+  const video = typeof item.video_id === 'string' ? item.video_id : ''
+  if (item.type === 'video_metadata_call') return { video, metadata_only: true }
+  const frames = record(item.frames)
+  const size = record(frames?.size)
+  const crop = record(frames?.crop)
+  return {
+    video,
+    ...(typeof item.start_seconds === 'number' ? { start_seconds: item.start_seconds } : {}),
+    ...(typeof item.end_seconds === 'number' ? { end_seconds: item.end_seconds } : {}),
+    ...(Array.isArray(item.modalities) ? { modalities: item.modalities } : {}),
+    ...(typeof frames?.fps === 'number' ? { fps: frames.fps } : {}),
+    ...(typeof size?.width === 'number' ? { width: size.width } : {}),
+    ...(typeof size?.height === 'number' ? { height: size.height } : {}),
+    ...(crop !== null ? { crop } : {}),
   }
 }
 

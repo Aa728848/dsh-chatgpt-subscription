@@ -23,10 +23,27 @@ function audioRefOf(block: Record<string, unknown>): AudioAttachmentRef | undefi
   return attachment as unknown as AudioAttachmentRef
 }
 
-/** Audio rides user messages only; any other role never reaches the wire. */
+/**
+ * Audio rides user messages and tool results (a video read's soundtrack); in
+ * any other place it never reaches the wire.
+ */
+function audioBlocksOf(options: GenerateOptions): Record<string, unknown>[] {
+  const blocks: Record<string, unknown>[] = []
+  for (const message of options.messages) {
+    if (!Array.isArray(message.content)) continue
+    for (const block of message.content) {
+      if (!isRecord(block)) continue
+      if (block.type === 'audio' && message.role === 'user') blocks.push(block)
+      if (block.type === 'tool-result' && Array.isArray(block.content)) {
+        for (const inner of block.content) if (isRecord(inner) && inner.type === 'audio') blocks.push(inner)
+      }
+    }
+  }
+  return blocks
+}
+
 export function requestHasAudio(options: GenerateOptions): boolean {
-  return options.messages.some((message) => message.role === 'user' && Array.isArray(message.content)
-    && message.content.some((block) => isRecord(block) && block.type === 'audio'))
+  return audioBlocksOf(options).length > 0
 }
 
 /**
@@ -39,13 +56,9 @@ export async function resolveRequestAudio(
   signal?: AbortSignal,
 ): Promise<ResolvedRequestAudios> {
   const refs = new Map<string, AudioAttachmentRef>()
-  for (const message of options.messages) {
-    if (message.role !== 'user' || !Array.isArray(message.content)) continue
-    for (const block of message.content) {
-      if (!isRecord(block) || block.type !== 'audio') continue
-      const ref = audioRefOf(block)
-      if (ref !== undefined) refs.set(ref.attachmentId, ref)
-    }
+  for (const block of audioBlocksOf(options)) {
+    const ref = audioRefOf(block)
+    if (ref !== undefined) refs.set(ref.attachmentId, ref)
   }
   if (refs.size === 0) return NO_RESOLVED_AUDIO
   const reader = files?.readFileStream
@@ -84,6 +97,35 @@ export function createAudioWireState(accepted: boolean, resolved: ResolvedReques
 
 function quoted(name: string): string {
   return name.replace(/["\r\n]/g, "'")
+}
+
+/** The resolved data URL for one block, or undefined when it cannot be sent. */
+export function resolvedAudioUrl(block: Record<string, unknown>, state: AudioWireState): string | undefined {
+  if (!state.accepted) return undefined
+  const ref = audioRefOf(block)
+  const resolved = ref === undefined ? undefined : state.resolved.get(ref.attachmentId)
+  return resolved?.kind === 'inline' ? resolved.url : undefined
+}
+
+/**
+ * Wire parts for a tool result's audio, which the official client frames with the
+ * plain `<audio>` tags it uses for non-file audio.
+ */
+export function toolResultAudioParts(content: readonly unknown[], state: AudioWireState): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = []
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== 'audio') continue
+    const url = resolvedAudioUrl(block, state)
+    if (url === undefined) {
+      const name = audioBlockLabel(block as { attachment?: { name?: string; attachmentId?: string } })
+      parts.push({ type: 'input_text', text: state.accepted
+        ? '[audio unavailable: ' + name + ' could not be read]'
+        : '[audio omitted: ' + name + ' - the selected model does not accept audio input]' })
+      continue
+    }
+    parts.push({ type: 'input_text', text: '<audio>' }, { type: 'input_audio', audio_url: url }, { type: 'input_text', text: '</audio>' })
+  }
+  return parts
 }
 
 /** Wire parts for one `audio` block of a user message. */

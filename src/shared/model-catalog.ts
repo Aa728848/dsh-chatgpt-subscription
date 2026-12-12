@@ -58,6 +58,8 @@ export interface CodexModelCatalogEntry {
   supportsUltra?: boolean
   /** The level `ultra` sends on the wire; absent falls back to `max`. */
   multiAgentReasoningEffort?: 'xhigh' | 'max'
+  /** OpenAI documents video understanding (`video_read`) for this model. */
+  supportsVideoRead?: boolean
 }
 
 export const CODEX_MODEL_CATALOG = [
@@ -77,6 +79,7 @@ export const CODEX_MODEL_CATALOG = [
     useResponsesLite: true,
     supportsUltra: true,
     multiAgentReasoningEffort: 'xhigh',
+    supportsVideoRead: true,
   },
   {
     id: 'gpt-5.6-sol',
@@ -375,6 +378,12 @@ export function codexShippedInputModalities(model: string): readonly CodexModelM
 
 export function codexModelSupportsAudioInput(model: string): boolean {
   return codexShippedInputModalities(model).includes('audio')
+}
+
+/** Video understanding is documented per model; an unknown id never inherits it. */
+export function codexModelSupportsVideoRead(model: string): boolean {
+  const entry: CodexModelCatalogEntry | undefined = CODEX_MODEL_CATALOG.find((candidate) => candidate.id === model)
+  return entry?.supportsVideoRead === true
 }
 
 export function codexModelSupportsReasoningSummary(model: string): boolean {
