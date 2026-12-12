@@ -193,8 +193,8 @@ import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
 import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
-import { createVideoReadTool, setVideoReadAvailable, VIDEO_READ_TOOL_NAME } from './host/common/video-read-tool.ts'
-import { scopeToolToModels } from './host/common/model-scoped-tools.ts'
+import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
+import { loadAgentToolRegistry, offerToModels } from './host/common/model-scoped-tool.ts'
 import { locateFfmpeg } from './host/common/video-read.ts'
 import { codexModelSupportsVideoRead } from './shared/model-catalog.ts'
 
@@ -880,30 +880,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     [CHATGPT_API_PROVIDER_ID]: MAX_LOCAL_VIDEO_READ_BYTES,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   // video_read is offered only to models OpenAI documents for video, and only once ffmpeg is found.
-  void locateFfmpeg().then((tools) => {
+  void Promise.all([locateFfmpeg(), loadAgentToolRegistry()]).then(([tools, AgentToolRegistry]) => {
     if (tools === undefined) return
     setVideoReadAvailable(true)
-    // Harnesses with step-time activation (0.2.2) also refuse the call from other
-    // models; one without it ignores the option.
-    const register = ctx.tools.register.bind(ctx.tools) as unknown as (
-      tool: ReturnType<typeof createVideoReadTool>,
-      options: { when: (context: { modelSelection: { provider: string; model: string } }) => boolean },
-    ) => () => void
     const servesVideo = (selection: { provider?: string; model?: string }): boolean =>
       (selection.provider === CODEX_CHATGPT_PROVIDER_ID || selection.provider === CHATGPT_API_PROVIDER_ID)
       && codexModelSupportsVideoRead(selection.model ?? '')
-    ctx.effect(() => {
-      const unregister = register(createVideoReadTool(ctx.attachments), {
-        when: ({ modelSelection }) => servesVideo(modelSelection),
-      })
-      // The cache guard ignores step admission on most lines, and 0.3 hosts have none:
-      // this keeps the declaration away from every other model either way.
-      const unscope = scopeToolToModels(VIDEO_READ_TOOL_NAME, servesVideo)
-      return () => {
-        unscope()
-        unregister()
-      }
-    }, 'dsh-chatgpt-subscription: video_read tool')
+    offerToModels(ctx, createVideoReadTool(ctx.attachments), servesVideo, AgentToolRegistry, 'dsh-chatgpt-subscription: video_read tool')
   }).catch(() => undefined)
   // 原生音频同样在 agent/pre-step 放宽为 audio 块，只给声明了音频输入的 Responses 线路。
   installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID],
