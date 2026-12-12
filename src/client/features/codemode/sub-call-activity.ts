@@ -19,6 +19,7 @@ export type CodeRunSubCallActivity =
   | 'plugins'
   | 'workflows'
   | 'discover'
+  | 'messages'
 
 const TOOL_ACTIVITY_MAP: Readonly<Record<string, CodeRunSubCallActivity>> = {
   read: 'read',
@@ -28,6 +29,7 @@ const TOOL_ACTIVITY_MAP: Readonly<Record<string, CodeRunSubCallActivity>> = {
   document_inspect: 'read',
   grep: 'search',
   glob: 'search',
+  lsp: 'search',
   edit: 'edit',
   write: 'edit',
   apply_patch: 'edit',
@@ -36,8 +38,19 @@ const TOOL_ACTIVITY_MAP: Readonly<Record<string, CodeRunSubCallActivity>> = {
   document_write: 'edit',
   bash: 'commands',
   pwsh: 'commands',
+  exec_command: 'commands',
+  write_stdin: 'commands',
+  run_code: 'commands',
+  cua_run_code: 'commands',
+  cua: 'commands',
   web_fetch: 'web',
   web_search: 'web',
+  stagehand_act: 'web',
+  stagehand_extract: 'web',
+  stagehand_navigate: 'web',
+  stagehand_observe: 'web',
+  stagehand_screenshot: 'web',
+  stagehand_tabs: 'web',
   subagent: 'agents',
   subagent_fork: 'agents',
   list_agents: 'agents',
@@ -85,6 +98,19 @@ const TOOL_ACTIVITY_MAP: Readonly<Record<string, CodeRunSubCallActivity>> = {
   code_tools_search: 'discover',
   code_tools_describe: 'discover',
   code_debug: 'discover',
+  plugin_manager: 'plugins',
+  plugin_market: 'plugins',
+  cordis_define: 'plugins',
+  cordis_run: 'plugins',
+  cordis_stop: 'plugins',
+  cordis_undefine: 'plugins',
+  cordis_inspect: 'plugins',
+  cordis_inspect_list: 'plugins',
+  cordis_inspect_query: 'plugins',
+  cordis_inspect_self: 'plugins',
+  cordis_package_inspect: 'plugins',
+  cordis_runtime_inspect: 'plugins',
+  workflow: 'workflows',
   codex_images: 'media',
   kimi_understand_video: 'media',
   grok_generate_image: 'media',
@@ -119,6 +145,7 @@ export const ACTIVITY_LOCALE_KEY: Readonly<Record<CodeRunSubCallActivity, Locale
   plugins: 'codeRunActivityPlugins',
   workflows: 'codeRunActivityWorkflows',
   discover: 'codeRunActivityDiscover',
+  messages: 'codeRunActivityMessages',
 }
 
 export function classifySubCallActivity(toolName: string): CodeRunSubCallActivity | undefined {
@@ -126,9 +153,13 @@ export function classifySubCallActivity(toolName: string): CodeRunSubCallActivit
   if (direct !== undefined) return direct
   if (toolName.startsWith('subagent_')) return 'agents'
   if (toolName.startsWith('plugin_')) return 'plugins'
+  if (toolName.startsWith('cordis_')) return 'plugins'
   if (toolName.startsWith('schedule_') || toolName.startsWith('job_')) return 'tasks'
   if (toolName.startsWith('document_')) return 'read'
   if (toolName.startsWith('terminal_')) return 'commands'
+  if (toolName.startsWith('session_') || toolName.startsWith('list_session')) return 'read'
+  if (toolName.startsWith('im_')) return 'messages'
+  if (toolName.startsWith('stagehand_')) return 'web'
   return undefined
 }
 

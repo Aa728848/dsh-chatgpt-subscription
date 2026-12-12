@@ -13,6 +13,7 @@ import { installSessionIslandActivities } from '../../src/client/features/sessio
 import { zh as hubZh } from '../../src/client/providers/codex-chatgpt/locales.ts'
 import { SHIKI_TOKEN_COLORS, tokenizeCodeLines } from '../../src/client/features/codemode/highlight.ts'
 import { CODE_RUN_TOOL_NAME } from '../../src/client/features/codemode/tool-name.ts'
+import { installCodemodeStyles } from '../../src/client/features/codemode/styles.ts'
 import { TRANSPORT_TOOL_NAME } from '../../src/host/runtime/codemode/transport.ts'
 
 declare global {
@@ -91,7 +92,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     expect(pyLines[1]?.some((t) => t.text === 'async' && t.kind === 'keyword')).toBe(true)
   })
 
-  it('CodeRunToolView：折叠行展示「代码 · description」，展开后展示高亮纯源码与独立输出区，不再暴露原始输入 JSON', () => {
+  it('CodeRunToolView：折叠行展示「工具调用 · description」，展开后展示高亮纯源码与独立输出区，不再暴露原始输入 JSON', () => {
     const code = 'const res = await tools.read({ file_path: "package.json" })\nreturn res'
     const argsRaw = JSON.stringify({
       code,
@@ -116,8 +117,8 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
       }))
     })
 
-    // Collapsed: title "code", description as summary, no raw JSON key.
-    expect(container.textContent).toContain('代码')
+    // Collapsed: generic program title, description as summary, no raw JSON key.
+    expect(container.textContent).toContain('工具调用')
     expect(container.textContent).toContain('提取官方 catalogVersion')
     expect(container.querySelector('.dshc-code-card')).toBeNull()
 
@@ -204,15 +205,20 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
 
   it('sub-call-activity：正确归类子调用标题与 ×N 计数，并在 turn/end 清空残留活跃指示', () => {
     const t = (key: keyof typeof hubZh) => hubZh[key]
-    expect(formatCodeRunActivityTitle([], t)).toEqual({ title: '代码', activity: undefined, count: 0 })
+    expect(formatCodeRunActivityTitle([], t)).toEqual({ title: '工具调用', activity: undefined, count: 0 })
     expect(formatCodeRunActivityTitle(['read', 'read_image', 'document_read'], t)).toEqual({
-      title: '读取 ×3',
+      title: '读取文件 ×3',
       activity: 'read',
       count: 3,
     })
     expect(formatCodeRunActivityTitle(['read', 'bash'], t)).toEqual({
-      title: '代码 ×2',
+      title: '工具调用 ×2',
       activity: undefined,
+      count: 2,
+    })
+    expect(formatCodeRunActivityTitle(['skill', 'skill'], t)).toEqual({
+      title: '加载技能 ×2',
+      activity: 'skills',
       count: 2,
     })
 
@@ -260,7 +266,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     const rootEl = container.querySelector('.dshc-code-root') as HTMLElement
     expect(rootEl.getAttribute('data-activity')).toBe('read')
     expect(rootEl.getAttribute('data-subcall-count')).toBe('3')
-    expect(container.textContent).toContain('读取 ×3')
+    expect(container.textContent).toContain('读取文件 ×3')
     expect(container.querySelector('.dshc-code-card')).toBeNull()
 
     // Verbose auto-expands and disables collapse from the title.
@@ -290,6 +296,45 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
       }))
     })
     expect(container.querySelector('.dshc-code-card')).toBeNull()
+  })
+
+  it('CodeRunToolView：程序行折叠时隐藏宿主追加的子调用列表，展开后恢复', () => {
+    installCodemodeStyles()
+    const argsRaw = JSON.stringify({ code: 'return 1', description: '加载两个技能' })
+    act(() => {
+      root.render(createElement('div', { 'data-chat-call-id': 'call-group' },
+        createElement(CodeRunToolView, {
+          callId: 'call-group',
+          toolName: 'code_run',
+          phase: 'result',
+          block: {
+            callId: 'call-group',
+            kind: 'tool-result',
+            isError: false,
+            call: { name: 'code_run', argsRaw },
+            content: [{ type: 'text', text: 'done' }],
+            subCalls: [{ name: 'skill' }, { name: 'skill' }],
+          },
+          useSubCalls: () => ['skill', 'skill'],
+        }),
+        createElement('div', null,
+          createElement('div', { 'data-subcalls': '' }, 'nested calls')),
+      ))
+    })
+
+    const program = container.querySelector('[data-program-call="code_run"]') as HTMLElement
+    expect(program.getAttribute('data-activity')).toBe('skills')
+    expect(program.getAttribute('data-collapsed')).toBe('true')
+    expect(container.textContent).toContain('加载技能 ×2')
+    expect(container.textContent).toContain('加载两个技能')
+    const nested = container.querySelector('[data-chat-call-id] > div:has(> [data-subcalls])') as HTMLElement
+    expect(window.getComputedStyle(nested).display).toBe('none')
+
+    act(() => {
+      (container.querySelector('[data-disclosure-row]') as HTMLElement).click()
+    })
+    expect(program.getAttribute('data-collapsed')).toBe('false')
+    expect(window.getComputedStyle(nested).display).not.toBe('none')
   })
 
   it('installSessionIslandActivities：新旧活动服务均注册来源与图标', () => {

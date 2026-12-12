@@ -19,6 +19,16 @@ export const CODEMODE_CSS = `
   white-space: nowrap;
 }
 
+/*
+ * The host appends a program call's sub-call rows as a sibling of the custom
+ * toolview. There is no slot-level container to put them behind this row's
+ * disclosure, so the collapsed row hides that one structural sibling. Scope by
+ * the direct data-chat-call-id child and the subcall marker; no hashed class.
+ */
+[data-chat-call-id]:has(> .dshc-code-root[data-collapsed='true']) > div:has(> [data-subcalls]) {
+  display: none !important;
+}
+
 .dshc-code-header {
   display: flex;
   align-items: center;
