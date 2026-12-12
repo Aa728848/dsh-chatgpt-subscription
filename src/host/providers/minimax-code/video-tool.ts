@@ -1936,8 +1936,24 @@ export function createMinimaxGenerateVideoTool(ctx: Context, options: MinimaxVid
         const state = taskStatusOf(queried.body)
         // Measured terminal spelling is `succeeded`; an unknown status falls through to the budget timeout.
         if (state.status === 'succeeded') {
-          settled = state
-          break
+          // A succeeded task can still lack its delivery URL; the service explicitly asks the
+          // same task_id to be queried again rather than submitted anew.
+          if (state.videoUrl !== undefined) {
+            settled = state
+            break
+          }
+          if (now() >= deadline) {
+            const detail = firstStringField(queried.body, ['message', 'status_msg', 'error']) ?? 'no delivery reason given'
+            throw new HarnessError(
+              'video task ' + taskId + ' (model ' + model + ') completed upstream but its delivery file is still '
+              + 'not ready after ' + Math.round(budgetMs / 1000) + 's. Upstream says: ' + detail
+              + '. Query the same task id again later; do not submit a new task.',
+              'MINIMAX_VIDEO_DELIVERY_PENDING',
+            )
+          }
+          await sleepFn(pollIntervalMs)
+          exec.signal?.throwIfAborted()
+          continue
         }
         if (state.status === 'failed' || state.status === 'cancelled' || state.status === 'canceled') {
           const reason = firstStringField(queried.body, ['message', 'status_msg', 'error']) ?? 'no reason given'

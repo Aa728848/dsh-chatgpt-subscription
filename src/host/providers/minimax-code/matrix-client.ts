@@ -133,9 +133,23 @@ function businessStatusOf(body: Record<string, unknown>): readonly MatrixNonZero
 
 /** The service's own sentence for one business refusal, when it supplied one. */
 function businessMessageOf(body: Record<string, unknown>): string {
+  const top = body.message
+  if (typeof top === 'string' && top.trim() !== '' && top.trim().toLowerCase() !== 'success') return top.trim()
   const base = asRecord(body.base_resp)
   const text = base?.status_msg
   return typeof text === 'string' ? text.trim() : ''
+}
+
+/**
+ * A video query may finish the task before the delivery file is ready. The service then
+ * reports `code: 503` together with `status: succeeded`; that is a poll-again signal, not
+ * a terminal business failure, and repeating the same task id is free.
+ */
+function isVideoDeliveryPending(tool: string, codes: readonly MatrixNonZeroCode[], body: Record<string, unknown>): boolean {
+  if (tool !== MATRIX_TOOL_QUERY_VIDEO) return false
+  if (!codes.every(entry => entry.field === 'code' && entry.code === 503)) return false
+  const status = matrixPayloadField(body, 'status')
+  return typeof status === 'string' && status.trim().toLowerCase() === 'succeeded'
 }
 
 /**
@@ -227,6 +241,9 @@ export async function callMatrixTool(options: CallMatrixToolOptions): Promise<Ma
 
   const nonZeroCodes = businessStatusOf(body)
   if (nonZeroCodes.length > 0) {
+    if (isVideoDeliveryPending(options.tool, nonZeroCodes, body)) {
+      return { tool: options.tool, status: response.status, body }
+    }
     const detail = businessMessageOf(body)
     // Name the field each refusal code came from, including both when both are non-zero.
     const codes = nonZeroCodes.map(entry => entry.field + ' ' + String(entry.code)).join(', ')

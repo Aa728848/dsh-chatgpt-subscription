@@ -1394,6 +1394,25 @@ describe('minimax_generate_video', () => {
     await expect(readFile(path.join(work, String(result.videoPath)))).resolves.toBeDefined()
   })
 
+  it('polls the same succeeded task when delivery preparation returns code 503', async () => {
+    const pending = {
+      code: 503,
+      message: 'the video is ready but could not be prepared for delivery; query the same task_id and model again later',
+      status: 'succeeded',
+      base_resp: { status_code: 0, status_msg: 'success' },
+    }
+    const { fetchFn, calls } = queuedFetch([
+      { status: 200, body: { base_resp: { status_code: 0 }, task_id: 'task-42' } },
+      { status: 200, body: pending },
+      { status: 200, body: { base_resp: { status_code: 0 }, status: 'succeeded', video_url: 'https://cdn.example.com/out.mp4' } },
+      { status: 200, body: MP4, headers: { 'content-type': 'video/mp4' } },
+    ])
+    const result = await generateTool(fetchFn).execute({ prompt: 'a cat' }, execution())
+    expect(result.taskId).toBe('task-42')
+    expect(calls.filter(call => call.url.includes('query_video_generation'))).toHaveLength(2)
+    expect(calls.filter(call => call.url.includes('submit_video_generation'))).toHaveLength(1)
+  })
+
   it('exposes the presentation meta with the field names the client reads', async () => {
     const { fetchFn } = queuedFetch(successPlan())
     const tool = generateTool(fetchFn)

@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
+  MATRIX_TOOL_QUERY_VIDEO,
   MATRIX_TOOL_VIDEOS_UNDERSTAND,
   MatrixToolError,
   callMatrixTool,
@@ -156,6 +157,33 @@ describe('callMatrixTool', () => {
     expect(failure.classification.retryable).toBe(false)
     expect(failure.classification.accountScoped).toBe(false)
     expect(failure.message).toContain('code 123')
+  })
+
+  it('keeps a succeeded video task with code 503 queryable instead of failing delivery', async () => {
+    const { fetchFn } = mockFetch(200, JSON.stringify({
+      code: 503,
+      message: 'the video is ready but could not be prepared for delivery; query the same task_id and model again later',
+      status: 'succeeded',
+      base_resp: { status_code: 0, status_msg: 'success' },
+    }))
+    const response = await callMatrixTool({
+      region: 'cn', accessToken: 'tok', tool: MATRIX_TOOL_QUERY_VIDEO, body: {}, fetchFn,
+    })
+    expect(response.body).toMatchObject({ code: 503, status: 'succeeded' })
+    expect(response.status).toBe(200)
+  })
+
+  it('names the top-level message when a non-video business call is refused', async () => {
+    const { fetchFn } = mockFetch(200, JSON.stringify({
+      code: 503,
+      message: 'the video is ready but could not be prepared for delivery',
+      base_resp: { status_code: 0, status_msg: 'success' },
+    }))
+    const failure = await callMatrixTool({
+      region: 'cn', accessToken: 'tok', tool: MATRIX_TOOL_VIDEOS_UNDERSTAND, body: {}, fetchFn,
+    }).catch((caught: unknown) => caught) as MatrixToolError
+    expect(failure.message).toContain('could not be prepared for delivery')
+    expect(failure.message).not.toContain('503: success')
   })
 
   it('reports a non-zero base_resp status_code as the same business failure', async () => {
