@@ -348,6 +348,108 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(chunks.some((chunk) => chunk.type === 'finish' || chunk.type === 'usage')).toBe(false)
   })
 
+  it('续写请求在出字前额度用尽时冷却当前账号并由下一个账号接续', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-quota-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount({ ...credentials(), uid: 'u-1', accessToken: 'jt-1' })
+    await pool.addAccount({ ...credentials(), uid: 'u-2', accessToken: 'jt-2' })
+    const maxTokensSse = frame({
+      id: 'rsp-max',
+      model: 'lite',
+      choices: [{ delta: { content: '前半' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    }) + 'data:[DONE]\n'
+    const stopSse = frame({
+      id: 'rsp-stop',
+      model: 'lite',
+      choices: [{ delta: { content: '后半' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 20, completion_tokens: 3 },
+    }) + 'data:[DONE]\n'
+    const seenUsers: string[] = []
+    let chatCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const user = new Headers(init?.headers).get('cosy-user') ?? ''
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      seenUsers.push(user)
+      chatCalls += 1
+      if (chatCalls === 1) return sseResponse(maxTokensSse)
+      if (chatCalls === 2) {
+        return new Response('data:' + JSON.stringify({
+          headers: { 'Content-Type': ['application/json'] },
+          body: JSON.stringify({ code: 112, message: 'quota exhausted' }),
+          statusCodeValue: 403,
+          statusCode: 'FORBIDDEN',
+        }) + '\n', { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      return sseResponse(stopSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder', model: 'Lite', sessionId: 'continuation-quota',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '写完整答案' }] }],
+    } as never)) chunks.push(chunk as Record<string, unknown>)
+
+    expect(seenUsers).toEqual(['u-1', 'u-1', 'u-2'])
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('前半后半')
+    expect(chunks.filter((chunk) => chunk.type === 'block-start').map((chunk) => chunk.index)).toEqual([0, 1])
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
+      expect.objectContaining({ reason: { kind: 'stop' } }),
+    ])
+    const accounts = await pool.listAccounts()
+    expect(accounts.some(account => account.cooldownReason?.includes('额度已用尽'))).toBe(true)
+  })
+
+  it('已产生内容后额度用尽时不重放，但仍冷却当前账号', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-post-content-quota-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const partialThenQuota = frame({
+      id: 'rsp-partial', model: 'lite', choices: [{ delta: { content: '已经输出' } }],
+    }) + 'data:' + JSON.stringify({
+      headers: { 'Content-Type': ['application/json'] },
+      body: JSON.stringify({ code: 112, message: 'quota exhausted' }),
+      statusCodeValue: 403,
+      statusCode: 'FORBIDDEN',
+    }) + '\n'
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      return sseResponse(partialThenQuota)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    let caught: { code?: string } | undefined
+    try {
+      for await (const chunk of prepared.stream({
+        provider: 'qoder', model: 'Lite', sessionId: 'post-content-quota',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '写答案' }] }],
+      } as never)) chunks.push(chunk as Record<string, unknown>)
+    } catch (error) {
+      caught = error as { code?: string }
+    }
+
+    expect(caught?.code).toBe('QUOTA')
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('已经输出')
+    const accounts = await pool.listAccounts()
+    expect(accounts.some(account => account.cooldownReason?.includes('额度已用尽'))).toBe(true)
+  })
+
   it('续写请求排队时留在同一模型和账号，等待后继续而不拼接其它路由', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-continuation-model-'))
     const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })

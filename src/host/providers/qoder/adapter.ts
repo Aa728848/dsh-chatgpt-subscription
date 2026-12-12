@@ -730,6 +730,30 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     }
 
     try {
+    const rotationForFailure = (failure: LlmError, responseHeaders?: Headers): RotationOutcome =>
+      failure.code === 'RATE_LIMIT' || failure.code === 'QUOTA'
+        ? {
+            kind: 'cooldown',
+            durationMs: (responseHeaders === undefined ? undefined : retryAfterMs(responseHeaders)) ?? QODER_POOL_COOLDOWN_MS,
+            reason: failure.code === 'QUOTA'
+              ? PROVIDER_NAME + '：当前账号额度已用尽'
+              : PROVIDER_NAME + ' 429：上游限流或额度用尽',
+          }
+        : failure.code === 'AUTH'
+          ? { kind: 'auth', reason: failure.message }
+          : { kind: 'none' }
+
+    /** A stream that already emitted content cannot be replayed, but its account still has to cool. */
+    const recordPostContentFailure = async (failure: LlmError, responseHeaders?: Headers): Promise<void> => {
+      const rotation = rotationForFailure(failure, responseHeaders)
+      if (rotation.kind === 'none' || picked.accountId === null || this.accountPool === null) return
+      if (rotation.kind === 'cooldown') {
+        await this.accountPool.markCooldown(picked.accountId, rotation.durationMs, rotation.reason).catch(() => undefined)
+      } else {
+        await this.accountPool.markAuthFailed(picked.accountId, rotation.reason).catch(() => undefined)
+      }
+    }
+
     const handlePreContentFailure = async (
       failure: LlmError,
       responseHeaders?: Headers,
@@ -801,18 +825,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
         }
       }
 
-      const rotation: RotationOutcome = failure.code === 'RATE_LIMIT' || failure.code === 'QUOTA'
-        ? {
-            kind: 'cooldown',
-            durationMs: (responseHeaders === undefined ? undefined : retryAfterMs(responseHeaders)) ?? QODER_POOL_COOLDOWN_MS,
-            reason: failure.code === 'QUOTA'
-              ? PROVIDER_NAME + '：当前账号额度已用尽'
-              : PROVIDER_NAME + ' 429：上游限流或额度用尽',
-          }
-        : failure.code === 'AUTH'
-          ? { kind: 'auth', reason: failure.message }
-          : { kind: 'none' }
-      if (outputContinuations > 0) return false
+      const rotation = rotationForFailure(failure, responseHeaders)
       if (await rotatePooledAccount(this.accountPool, picked.accountId, triedAccounts, rotation)) {
         const nextPicked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
         await closeBusiness()
@@ -1020,6 +1033,8 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
             emitTiming('error')
             continue
           }
+        } else if (yielded && error instanceof LlmError) {
+          await recordPostContentFailure(error, response.headers)
         }
         throw error
       } finally {
