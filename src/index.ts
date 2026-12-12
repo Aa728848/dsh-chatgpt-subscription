@@ -2554,6 +2554,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: modelFetch[SUB2API_PROVIDER_ID], attachments: ctx.attachments, accountPool: sub2ApiPool,
       promptCache: promptCacheOverrides[SUB2API_PROVIDER_ID],
       cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
+      reasoningSeed: {
+        selection: () => resolveReasoningSeedSelection(pluginConfig),
+        allowProvider: reasoningSeedProviderAllowed,
+      },
     })
     const sub2ApiClaim = claimProviderRoute(ctx, { providerId: SUB2API_PROVIDER_ID, label: SUB2API_PROVIDER_NAME, adapter: sub2ApiAdapter })
     const disposeSub2ApiRoutes = registerSub2ApiRoutes(ctx, sub2ApiPool, sub2ApiSettings, sub2ApiCatalog, {

@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { reasoningSeedReplayText } from '../../common/reasoning-seed-replay.ts'
 import type { GenerateOptions, Message, OutboundContentBlock, StreamChunk, TokenUsage } from '../../common/llm-compat.ts'
 import { LlmError, extractSystemText, formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
@@ -122,11 +123,16 @@ export function buildSub2ApiChatRequest(
         return [{ id, type: 'function', function: { name: block.name, arguments: argsText(block.arguments) } }]
       })
       const content = contentValue(message, images, false)
-      if (content !== '' || toolCalls.length > 0) messages.push({
+      const seedReasoning = reasoningSeedReplayText(message)
+      const entry: Record<string, unknown> = {
         role: 'assistant',
         content,
         ...(toolCalls.length === 0 ? {} : { tool_calls: toolCalls }),
-      })
+      }
+      // Sub2API's Chat gateway forwards DeepSeek-style historical reasoning as reasoning_content.
+      // Only the marked seed is replayed here; other historical reasoning stays on its original line.
+      if (seedReasoning !== null) entry.reasoning_content = seedReasoning
+      if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push(entry)
       continue
     }
     messages.push({ role: 'user', content: contentValue(message, images, entry.supportsImages) })

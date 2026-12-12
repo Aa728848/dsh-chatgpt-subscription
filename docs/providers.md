@@ -573,6 +573,7 @@
 
 - **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度；不同模型组的 Key 可以共存，请求会跳过不支持当前模型的账号。
 - **协议**：默认自动按模型选择：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions；账号也可显式固定 Chat、Anthropic Messages、Gemini 或 Responses。原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
+- **精简思考示范**：设置页可对 Sub2API 模型手动开启；仅 Chat Completions 通道回放 `reasoning_content`，账号固定到 Responses、Anthropic Messages 或 Gemini 时不注入。默认仍只对 CodeArts 的 DeepSeek V4.1 Flash 开启。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
 - **持续模式**：`gpt-6.3-astra` 的思考档位末尾提供「持续」；Chat 与 Responses 两条映射都会附加持续工作说明，并省略上游不支持的伪档位，用于第三方弱覆盖场景。
 - **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT 与 DeepSeek 等已登记模型同时给出默认思考档；设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。

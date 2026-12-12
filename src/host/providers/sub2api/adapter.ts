@@ -27,6 +27,7 @@ import { sub2ApiUrl, type Sub2ApiResolvedProtocol } from '../../../shared/sub2ap
 import type { Sub2ApiAccountPool } from './account-pool.ts'
 import { sub2ApiCredentialFingerprint, sub2ApiEffectiveProtocol, Sub2ApiSettingsStore } from './token-store.ts'
 import { Sub2ApiCatalogManager, resolveSub2ApiModel, sub2ApiEffectiveReasoningEffort, sub2ApiModelOptions, type Sub2ApiModelEntry } from './model-catalog.ts'
+import { insertReasoningSeed, shouldSeedLocalRequest, type ReasoningSeedSelection, type SeedMessage } from '../../runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { assertSub2ApiStreamComplete, buildSub2ApiChatRequest, closeSub2ApiChatStream, createSub2ApiChatStreamState, processSub2ApiStreamLine } from './mapper.ts'
 import { buildSub2ApiResponsesRequest } from './mapper-responses.ts'
 import { assertSub2ApiAnthropicStreamComplete, buildSub2ApiMessagesRequest, closeSub2ApiAnthropicStream, createSub2ApiAnthropicStreamState, processSub2ApiAnthropicLine } from './mapper-messages.ts'
@@ -63,12 +64,19 @@ interface ClassifiedError extends LlmError {
   sub2ApiDetail?: string
 }
 
+/** The Chat-only seed injector; the provider applies it after the account protocol is known. */
+export interface Sub2ApiReasoningSeedOptions {
+  readonly selection: () => ReasoningSeedSelection
+  readonly allowProvider?: (provider: string) => boolean
+}
+
 export interface Sub2ApiAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
   promptCache?: PromptCacheOverride
   cacheAffinity?: () => boolean
   accountPool: Sub2ApiAccountPool
+  reasoningSeed?: Sub2ApiReasoningSeedOptions
 }
 
 export async function classifySub2ApiResponse(response: Response, apiKey?: string): Promise<ClassifiedError> {
@@ -370,6 +378,31 @@ export class Sub2ApiAdapter extends LlmAdapter {
     }
   }
 
+  private seedChatRequest(
+    options: NormalizedGenerateOptions,
+    entry: Sub2ApiModelEntry,
+  ): NormalizedGenerateOptions {
+    const seed = this.options.reasoningSeed
+    if (seed === undefined || options.messages.length === 0) return options
+    let selection: ReasoningSeedSelection
+    try {
+      selection = seed.selection()
+    } catch {
+      return options
+    }
+    const eligible = shouldSeedLocalRequest({
+      provider: PROVIDER_ID,
+      model: entry.id,
+      purpose: options.purpose,
+      reasoningEffort: options.reasoningEffort,
+      tools: options.tools,
+    }, seed.allowProvider, selection)
+    if (!eligible) return options
+    // The seed builder only reads role/content/source; GenerateOptions uses a wider id type.
+    const messages = insertReasoningSeed(options.messages as unknown as SeedMessage[], PROVIDER_ID, entry.id)
+    return messages === options.messages ? options : { ...options, messages: [...messages] as unknown as NormalizedGenerateOptions['messages'] }
+  }
+
   private async *requestStream(options: GenerateOptions, signal: AbortSignal, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     const useAffinity = this.options.cacheAffinity?.() ?? true
     const preferred = useAffinity ? this.preferredAccounts(options.sessionId) : []
@@ -397,7 +430,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const settings = await this.settingsStore.read()
       const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options) as NormalizedGenerateOptions, this.options.promptCache)
       const images = await resolveRequestImages(normalized, this.options.attachments, signal)
-      const requestOptions = offloadOldestRequestImages(normalized, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
+      let requestOptions = offloadOldestRequestImages(normalized, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
       const scope = sub2ApiCredentialFingerprint(credentials)
       const sessionId = requestOptions.sessionId?.trim()
       const sessionKey = sessionId !== undefined && sessionId !== '' && !isAuxiliaryRequest(requestOptions)
@@ -408,6 +441,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       let protocol = this.fallbacks.get(fallbackKey) ?? selected
       noteSub2ApiModelProtocol(entry.id, protocol)
       noteSub2ApiSessionProtocol(sessionId, entry.id, protocol)
+      if (protocol === 'chat') requestOptions = this.seedChatRequest(requestOptions, entry)
       const remotePair = account.id + ':' + entry.id
       const storedCompaction = protocol === 'responses' ? latestSub2ApiCompaction(requestOptions.messages, entry.id, scope) : null
       let checkpoint = storedCompaction?.checkpoint ?? null
@@ -459,6 +493,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           noteSub2ApiModelProtocol(entry.id, 'chat')
           noteSub2ApiSessionProtocol(sessionId, entry.id, 'chat')
+          if (protocol === 'chat') requestOptions = this.seedChatRequest(requestOptions, entry)
           body = this.buildBody('chat', requestOptions, images, entry, settings, undefined, sessionKey)
           continue
         }

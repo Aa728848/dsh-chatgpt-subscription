@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[Sub2API] 精简思考示范可在 Chat 通道启用**：在设置里勾选 Sub2API 模型后，DeepSeek V4.1 Flash 等模型会参考更短的思考笔记；该功能只在 Chat Completions 通道生效，账号固定到 Responses、Anthropic Messages 或 Gemini 时不会注入。默认仍只开启 CodeArts 的 DeepSeek V4.1 Flash。
+
 ## 1.36.1 - 2026-12-12
 
 - **[Command Code / Sub2API]** 移除 GPT-6.3 Astra 尚未确认支持的「持续」选项，旧会话也不再通过提示词模拟持续工作。

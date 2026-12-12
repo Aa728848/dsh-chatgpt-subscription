@@ -106,7 +106,7 @@
 | `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 是否启用 `progress_update` 工具与提示引导 |
 | `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 连续未汇报工具步数的提醒阈值 |
 | `progressUpdatesLanguage` | `'auto' \| 'zh' \| 'en' \| 'ru'` | `'auto'` | **热生效（volatile）** | 进展汇报输出语言 |
-| `reasoningSeedTargets` | `{ provider: string; model: string }[]` | `[{ provider: 'codearts', model: 'deepseek-v4.1-flash' }]` | **热生效（volatile）** | 精简思考示范的生效供应商模型路线。设置页第二级按供应商列出具备回放通道、且不需要签名或加密思考的模型；同一模型出现在多条可承载线路时会分别列出。已确认不可用的模型和签名/加密思考模型不会出现，手工写入也不会在运行期生效；`[]` 关闭。未设置时默认启用 CodeArts 的 DeepSeek V4.1 Flash；旧字段 `deepseekV41FlashReasoningSeed` / `minimaxM4ReasoningSeed` 任一开启时由旧开关接管，一旦写入具体路线就由路线列表接管，`[]` 关闭 |
+| `reasoningSeedTargets` | `{ provider: string; model: string }[]` | `[{ provider: 'codearts', model: 'deepseek-v4.1-flash' }]` | **热生效（volatile）** | 精简思考示范的生效供应商模型路线。设置页第二级按供应商列出具备回放通道、且不需要签名或加密思考的模型；同一模型出现在多条可承载线路时会分别列出。已确认不可用的模型和签名/加密思考模型不会出现，手工写入也不会在运行期生效；`[]` 关闭。未设置时默认启用 CodeArts 的 DeepSeek V4.1 Flash；旧字段 `deepseekV41FlashReasoningSeed` / `minimaxM4ReasoningSeed` 任一开启时由旧开关接管，一旦写入具体路线就由路线列表接管，`[]` 关闭；Sub2API 仅在 Chat Completions 通道生效，账号固定到其他协议时不会注入 |
 | `planModePipeline` | `boolean` | `true` | **热生效（volatile）** | 是否在 `dispatch` 预设下开放 `enter_plan_mode` / `leave_plan_mode` |
 | `dispatchExecutionGuard` | `boolean` | `true` | **热生效（volatile）** | 执行期拦截子代理越权调用主控专用工具、拦截空 `sleep` 及校验 Mandate v2 账本 |
 | `teamPolicyCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 把内置 Agent Teams 的 `team:policy` 段从 system prompt 摘掉，改为开关切换时以尾部用户消息投递一次，避免中途开团队协作刷掉整段前缀缓存 |

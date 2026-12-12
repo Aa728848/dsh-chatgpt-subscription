@@ -20,6 +20,7 @@ import { QIANFAN_TOKEN_PLAN_PROVIDER_NAME } from '../../../shared/qianfan-token-
 import { QIANWEN_TOKEN_PLAN_PROVIDER_NAME } from '../../../shared/qianwen-token-plan-contracts.ts'
 import { QODER_PROVIDER_NAME } from '../../../shared/qoder-contracts.ts'
 import { RELAYONE_PROVIDER_NAME } from '../../../shared/relayone-contracts.ts'
+import { SUB2API_PROVIDER_NAME } from '../../../shared/sub2api-contracts.ts'
 import { TENCENT_TOKENHUB_PROVIDER_NAME } from '../../../shared/tencent-tokenhub-contracts.ts'
 import { VOLCENGINE_ARK_PROVIDER_NAME } from '../../../shared/volcengine-ark-contracts.ts'
 import { PROVIDER_NAME as COMMAND_CODE_PROVIDER_NAME } from '../../providers/command-code/types.ts'
@@ -43,6 +44,7 @@ export const REASONING_SEED_KNOWN_PROVIDER_NAMES: Readonly<Record<string, string
   'opencode-go': OPENCODE_GO_PROVIDER_NAME,
   relayone: RELAYONE_PROVIDER_NAME,
   'command-code': COMMAND_CODE_PROVIDER_NAME,
+  sub2api: SUB2API_PROVIDER_NAME,
   codearts: CODEARTS_PROVIDER_NAME,
   'workbuddy-subscription': WORKBUDDY_PROVIDER_NAME,
 }

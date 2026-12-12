@@ -7,6 +7,7 @@ import {
   processSub2ApiStreamLine,
 } from '../../../src/host/providers/sub2api/mapper.ts'
 import { buildSub2ApiResponsesRequest } from '../../../src/host/providers/sub2api/mapper-responses.ts'
+import { insertReasoningSeed, REASONING_SEED_EXCHANGES } from '../../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { modelEntry, settings } from './helpers.ts'
 
 describe('Sub2API Chat mapper', () => {
@@ -44,6 +45,38 @@ describe('Sub2API Chat mapper', () => {
     expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, settings({ defaultReasoningEffort: 'max' })).reasoning).toEqual({ effort: 'medium' })
   })
 
+  it('replays only seed reasoning as reasoning_content on the Chat wire', () => {
+    const entry = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'chat' })
+    const messages = insertReasoningSeed([
+      { role: 'system', content: [{ type: 'text', text: 'You are concise.' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Fix the test.' }] },
+    ], 'sub2api', 'deepseek-v4.1-flash')
+    const body = buildSub2ApiChatRequest({
+      provider: 'sub2api',
+      model: 'deepseek-v4.1-flash',
+      messages,
+      tools: [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }],
+    } as never, new Map(), entry, settings())
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content)).toEqual(
+      REASONING_SEED_EXCHANGES.slice(0, 5).map(exchange => exchange.reasoning),
+    )
+    expect(JSON.stringify(assistants.map(message => message.content))).not.toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
+  })
+  it('drops unmarked historical reasoning instead of replaying it', () => {
+    const entry = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'chat' })
+    const body = buildSub2ApiChatRequest({
+      provider: 'sub2api',
+      model: 'deepseek-v4.1-flash',
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'You are concise.' }] },
+        { role: 'assistant', content: [{ type: 'reasoning', text: 'unmarked historical thought' }], source: { kind: 'model', provider: 'sub2api', model: 'deepseek-v4.1-flash' } },
+        { role: 'user', content: [{ type: 'text', text: 'Continue.' }] },
+      ],
+      tools: [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }],
+    } as never, new Map(), entry, settings())
+    expect(JSON.stringify(body.messages)).not.toContain('unmarked historical thought')
+  })
   it('builds a Chat request with system, tools, assistant tool calls and tool results', () => {
     const options = {
       provider: 'sub2api',

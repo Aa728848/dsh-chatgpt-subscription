@@ -4,6 +4,7 @@ import { Sub2ApiAccountPool } from '../../../src/host/providers/sub2api/account-
 import type { Sub2ApiCatalogManager, Sub2ApiModelEntry } from '../../../src/host/providers/sub2api/model-catalog.ts'
 import type { Sub2ApiSettingsStore } from '../../../src/host/providers/sub2api/token-store.ts'
 import { resetSub2ApiCacheStats, readSub2ApiCacheStats } from '../../../src/host/providers/sub2api/cache-stats.ts'
+import { REASONING_SEED_EXCHANGES } from '../../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { BASE_URL, credentials, jsonResponse, memoryBackend, modelEntry, settings, sse } from './helpers.ts'
 
 function catalog(entries: Sub2ApiModelEntry[] = [modelEntry()]): Sub2ApiCatalogManager {
@@ -29,6 +30,12 @@ async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
   const chunks: unknown[] = []
   for await (const chunk of stream) chunks.push(chunk)
   return chunks
+}
+const SEED_ENTRY = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'chat' })
+const SEED_TOOLS = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }]
+const SEED_SELECTION = { targets: [{ provider: 'sub2api', model: 'deepseek-v4.1-flash' }] }
+function seedTurn(sessionId = 'seed-session'): never {
+  return { provider: 'sub2api', model: 'deepseek-v4.1-flash', sessionId, tools: SEED_TOOLS, messages: [{ role: 'user', content: [{ type: 'text', text: 'Fix the test.' }] }] } as never
 }
 
 describe('Sub2ApiAdapter', () => {
@@ -60,6 +67,73 @@ describe('Sub2ApiAdapter', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 1, inputTokens: 5, cacheReadTokens: 4, cacheWriteTokens: 1, outputTokens: 2 })
   })
 
+  it('injects selected seed reasoning only on the Chat wire', async () => {
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(credentials(), '主力账号')
+    const bodies: Array<{ messages: Array<{ role?: string; reasoning_content?: unknown }> }> = []
+    const fetchFn: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as { messages: Array<{ role?: string; reasoning_content?: unknown }> })
+      return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([SEED_ENTRY]), {
+      accountPool: pool, fetchFn,
+      reasoningSeed: { selection: () => SEED_SELECTION },
+    })
+    await collect(adapter.stream(seedTurn()))
+    const assistants = bodies[0]!.messages.filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content)).toEqual(
+      REASONING_SEED_EXCHANGES.slice(0, 5).map(exchange => exchange.reasoning),
+    )
+  })
+
+  it('leaves a forced non-Chat protocol untouched', async () => {
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount({ ...credentials(), protocol: 'messages' }, '消息协议账号')
+    const bodies: unknown[] = []
+    const fetchFn: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as unknown)
+      return sse([
+        JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 1 } } }),
+        JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+        JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'OK' } }),
+        JSON.stringify({ type: 'content_block_stop', index: 0 }),
+        JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }),
+        JSON.stringify({ type: 'message_stop' }),
+      ])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([SEED_ENTRY]), {
+      accountPool: pool, fetchFn,
+      reasoningSeed: { selection: () => SEED_SELECTION },
+    })
+    await collect(adapter.stream(seedTurn('seed-messages')))
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0])).not.toContain('Practice round 1')
+  })
+
+  it('injects the seed after a native protocol falls back to Chat', async () => {
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount({ ...credentials(), protocol: 'responses' }, '回退协议账号')
+    const entry = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'responses' })
+    const bodies: Array<{ messages: Array<{ role?: string; reasoning_content?: unknown }> }> = []
+    let calls = 0
+    const fetchFn: typeof fetch = async (_input, init) => {
+      calls += 1
+      bodies.push(JSON.parse(String(init?.body)) as { messages: Array<{ role?: string; reasoning_content?: unknown }> })
+      if (calls === 1) return jsonResponse({ error: { message: 'unsupported endpoint' } }, 404)
+      return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([entry]), {
+      accountPool: pool, fetchFn,
+      reasoningSeed: { selection: () => SEED_SELECTION },
+    })
+    await collect(adapter.stream(seedTurn('seed-fallback')))
+    expect(bodies).toHaveLength(2)
+    expect(JSON.stringify(bodies[0])).not.toContain('Practice round 1')
+    const assistants = bodies[1]!.messages.filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content)).toEqual(
+      REASONING_SEED_EXCHANGES.slice(0, 5).map(exchange => exchange.reasoning),
+    )
+  })
   it('exposes the configured default effort in resolved model metadata', async () => {
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
     await pool.addAccount(credentials(), '主力账号')

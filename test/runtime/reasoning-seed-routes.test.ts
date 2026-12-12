@@ -115,6 +115,23 @@ describe('reasoning seed route catalog', () => {
     expect(catalog.calls).toContain('workbuddy-subscription')
   })
 
+  it('offers Sub2API Chat candidates and keeps signed families out', async () => {
+    const catalog = reader({
+      sub2api: [
+        { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+        { id: 'glm-5.4', name: 'GLM 5.4' },
+        { id: 'claude-sonnet-5', name: 'Claude Sonnet 5' },
+        { id: 'gpt-6-astra', name: 'GPT 6 Astra' },
+      ],
+    })
+    const result = await listReasoningSeedRoutes(catalog)
+    expect(result.routes).toEqual([
+      { provider: 'sub2api', providerName: 'sub2api', model: 'deepseek-v4.1-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
+      { provider: 'sub2api', providerName: 'sub2api', model: 'glm-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
+    ])
+    expect(result.providers).toContainEqual({ id: 'sub2api', name: 'sub2api', state: 'ready' })
+  })
+
   it('honors the runtime provider gate and isolates one failing catalog', async () => {
     const catalog = reader({
       'command-code': [{ id: 'deepseek/deepseek-v4.1-flash' }],
@@ -178,6 +195,7 @@ describe('reasoning seed route catalog', () => {
       expect(reasoningSeedProviderSupported(id), id).toBe(true)
       expect(REASONING_SEED_KNOWN_PROVIDER_NAMES[id]?.trim(), id).not.toBe('')
     }
+    expect(REASONING_SEED_KNOWN_PROVIDER_NAMES.sub2api).toBe('Sub2API')
   })
 
   it('deduplicates catalog reads and prevents invalidated work from backfilling', async () => {

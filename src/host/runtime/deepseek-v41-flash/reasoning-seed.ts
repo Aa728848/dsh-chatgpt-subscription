@@ -125,7 +125,13 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
   'volcengine-ark', 'tencent-tokenhub', 'qianfan-token-plan', 'alibaba-token-plan', 'qianwen-token-plan',
   'qoder',
 ])
-const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts'])
+const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts', 'sub2api'])
+/**
+ * These providers inject the seed themselves after their real wire protocol is known.
+ * The global stream listener must skip them: a forced or fallback protocol would otherwise
+ * leave practice turns in a request whose mapper cannot replay their reasoning.
+ */
+const ADAPTER_SEEDED_PROVIDERS: ReadonlySet<string> = new Set(['sub2api'])
 const WORKBUDDY_PROVIDER = 'workbuddy-subscription'
 
 export function reasoningSeedCarriage(provider: unknown, model?: unknown): ReasoningSeedCarriage | undefined {
@@ -425,15 +431,20 @@ export function reasoningSeedSupport(provider: unknown, model: unknown): Reasoni
 
 const DEFAULT_SEED_SELECTION: ReasoningSeedSelection = { models: REASONING_SEED_MODEL_IDS }
 
-export function shouldSeedRequest(
+function seedProvider(options: ReasoningSeedStreamOptions): string | undefined {
+  if (typeof options.provider !== 'string') return undefined
+  const provider = options.provider.trim().toLowerCase()
+  return provider === '' ? undefined : provider
+}
+
+function canSeedRequest(
   options: ReasoningSeedStreamOptions,
-  allowProvider?: (provider: string) => boolean,
-  selection: ReasoningSeedSelection = DEFAULT_SEED_SELECTION,
+  provider: string | undefined,
+  allowProvider: ((provider: string) => boolean) | undefined,
+  selection: ReasoningSeedSelection,
 ): boolean {
   // 摘要、标题等辅助请求不是对话，它们的提示词自成一体。
-  if (options.purpose !== undefined) return false
-  if (typeof options.provider !== 'string' || options.provider.trim() === '') return false
-  const provider = options.provider.trim().toLowerCase()
+  if (options.purpose !== undefined || provider === undefined) return false
   // 目录里出现的模型也必须再次过能力门，防止旧配置继续启用未验证路线。
   const support = reasoningSeedSupport(provider, options.model)
   if (support === undefined) return false
@@ -448,6 +459,28 @@ export function shouldSeedRequest(
   if (options.tools === undefined || options.tools.length === 0) return false
   if (typeof options.reasoningEffort === 'string' && THINKING_OFF.has(options.reasoningEffort.trim().toLowerCase())) return false
   return true
+}
+
+/** Global listener gate. Adapter-seeded lines are handled by shouldSeedLocalRequest. */
+export function shouldSeedRequest(
+  options: ReasoningSeedStreamOptions,
+  allowProvider?: (provider: string) => boolean,
+  selection: ReasoningSeedSelection = DEFAULT_SEED_SELECTION,
+): boolean {
+  const provider = seedProvider(options)
+  if (provider !== undefined && ADAPTER_SEEDED_PROVIDERS.has(provider)) return false
+  return canSeedRequest(options, provider, allowProvider, selection)
+}
+
+/** Adapter gate for providers that only know their wire protocol after routing. */
+export function shouldSeedLocalRequest(
+  options: ReasoningSeedStreamOptions,
+  allowProvider?: (provider: string) => boolean,
+  selection: ReasoningSeedSelection = DEFAULT_SEED_SELECTION,
+): boolean {
+  const provider = seedProvider(options)
+  if (provider === undefined || !ADAPTER_SEEDED_PROVIDERS.has(provider)) return false
+  return canSeedRequest(options, provider, allowProvider, selection)
 }
 
 export function installDeepSeekV41FlashReasoningSeed(

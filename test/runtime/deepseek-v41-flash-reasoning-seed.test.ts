@@ -10,6 +10,7 @@ import {
   reasoningSeedCarriage,
   resolveReasoningSeedSelection,
   shouldSeedRequest,
+  shouldSeedLocalRequest,
   type ReasoningSeedChunk,
   type ReasoningSeedSelection,
   type ReasoningSeedStreamListener,
@@ -222,6 +223,20 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ provider: 'opencode-zen', model: 'deepseek-v4.1-flash' }), zdrOff)).toBe(true)
   })
 
+  it('defers adapter-seeded routes to the protocol-aware local gate', () => {
+    const route = { provider: 'sub2api', model: 'deepseek-v4.1-flash' }
+    const selection = { targets: [route] }
+    expect(reasoningSeedCarriage('sub2api', route.model)).toBe('marker')
+    expect(shouldSeedRequest(request(route), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request(route), undefined, selection)).toBe(true)
+    expect(shouldSeedLocalRequest(request({ ...route, provider: 'qoder' }), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request({ ...route, purpose: 'title' }), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request({ ...route, tools: [] }), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request({ ...route, reasoningEffort: 'off' }), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request(route), () => false, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request(route), undefined, { targets: [{ provider: 'sub2api', model: 'deepseek-v4-pro' }] })).toBe(false)
+  })
+
   it('skips other models, auxiliary calls, tool-less requests and disabled thinking', () => {
     expect(shouldSeedRequest(request({ model: 'deepseek-v4-pro' }))).toBe(false)
     expect(shouldSeedRequest(request({ provider: 'kimi-code', model: 'k3.1-pro' }))).toBe(false)
@@ -345,7 +360,7 @@ describe('reasoning seed placement', () => {
   })
 
   it('marks chat-wire seed turns without a line or blocks that signed replay readers would pick up', () => {
-    for (const provider of ['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts']) {
+    for (const provider of ['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts', 'sub2api']) {
       const seed = buildReasoningSeedMessages(provider, 'deepseek-v4.1-flash').find(message => message.role === 'assistant')
       expect((seed?.source as { replayState: unknown }).replayState).toEqual({ response: { kind: 'reasoning-seed' } })
       expect(reasoningSeedReplayText(seed)).toBe(REASONING_SEED_EXCHANGES[0]!.reasoning)
