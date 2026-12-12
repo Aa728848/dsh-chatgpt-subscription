@@ -12,7 +12,7 @@ export function credentials(apiKey = 'sk_test', baseUrl = BASE_URL): Sub2ApiPool
 }
 
 export function modelEntry(overrides: Partial<Sub2ApiModelEntry> = {}): Sub2ApiModelEntry {
-  return { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'anthropic', contextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, ...overrides }
+  return { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'anthropic', contextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, reasoningEfforts: [], defaultReasoningEffort: null, ...overrides }
 }
 
 export function settings(overrides: Partial<Sub2ApiSettings> = {}): Sub2ApiSettings {
@@ -49,6 +49,7 @@ export function webStatus(overrides: Partial<Sub2ApiStatusDto> = {}): Sub2ApiSta
     models: [{
       id: 'claude-sonnet-5', name: 'Claude Sonnet 5', hint: '200K · text+image · anthropic', enabled: true,
       contextWindow: 200_000, defaultContextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, vendor: 'anthropic',
+      reasoningEfforts: [], defaultReasoningEffort: null,
     }],
     contextWindowOverrides: {},
     catalog: { state: 'ready', fetchedAt: 1_700_000_000_000, error: null, count: 1 },

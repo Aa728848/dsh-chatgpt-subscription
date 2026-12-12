@@ -139,7 +139,7 @@
   - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。
 - **可选 Dots 工具**：设置页的「增强功能」中开启「启用 Dots 工具」后，注册 `chatgpt_dots_list`、`chatgpt_dots_messages`、`chatgpt_dots_send`、`chatgpt_dots_wait` 四个工具；它们复用本线路账号池，访问 `/backend-api/tbo` 与 `/backend-api/messaging/rooms/*`，可列 Dot、发任务、读消息并轮询等待回复。默认关闭，且账号必须已开通 Dots；`/backend-api/tbo` 返回 404/403 时会明确提示当前账号没有该权限。
 - **随包兜底模型表**：
-  - GPT-6 家族：`gpt-6.2-astra`（默认窗口 272K）、`gpt-6.2-sol`（默认窗口 500K）、`gpt-6.1-sol`、`gpt-6.1-terra`（默认窗口 500K）、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`（默认窗口 272K，最高可覆盖至 **872K**；档位 `low`/`medium`/`high`/`xhigh`/`max`，历史 `none`/`minimal` 自动折算为 `low`）；
+  - GPT-6 家族：`gpt-6.3-astra`（默认窗口 272K）、`gpt-6.2-astra`（默认窗口 272K）、`gpt-6.2-sol`（默认窗口 500K）、`gpt-6.1-sol`、`gpt-6.1-terra`（默认窗口 500K）、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`（默认窗口 272K，最高可覆盖至 **872K**；档位 `low`/`medium`/`high`/`xhigh`/`max`，历史 `none`/`minimal` 自动折算为 `low`）；
   - GPT-5.6 及更早家族：`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5`、`gpt-5.4`、`gpt-5.4-mini`、`gpt-5.3-codex-spark`（最高可覆盖至 **1M**）；
   - 实际可选模型以账号实时 `/backend-api/codex/models` 返回清单为准，本地持久化目录快照加速冷启动。
 
@@ -568,9 +568,9 @@
 ## 30. Sub2API：`sub2api`
 
 - **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度。
-- **协议**：账号可选自动识别或显式指定 Responses、Chat、Anthropic Messages、Gemini。自动模式按 `/v1/models` 形状选择；原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
+- **协议**：默认使用 Responses；账号也可选自动识别或显式指定 Chat、Anthropic Messages、Gemini。自动模式按 `/v1/models` 形状选择；原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
-- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。
+- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT 与 DeepSeek 等已登记模型同时给出默认思考档，未知模型不伪造档位。
 - **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
 - **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。
 - **验证边界**：目录、四种协议 mapper、remote-v2 压缩、协议回退、账号池和设置卡有离线测试；尚未对真实 Sub2API 部署做线上探测，原生入口是否被某部署的转换层完整支持以实际部署为准。详见 [线路设计与证据](sub2api-line-plan.md)。
@@ -579,7 +579,7 @@
 
 - **鉴权与端点**：账号池内每个账号独立保存 OpenAI API Key 与 Base URL；默认 `https://api.openai.com`，请求统一走 `/v1/responses`，只发送 Bearer 鉴权，不携带 ChatGPT 订阅的账号头、beta 头或 turn-state。凭据走 Windows DPAPI / macOS Keychain / Linux Secret Service，支持主备、轮询与粘性轮换；401/403 标记该账号失效，408/429/5xx 冷却后换号，400 不跨账号重试。
 - **模型目录**：当前账号的 `GET /v1/models` 决定可用模型；已知 id 继承随包能力表，未知 id 用保守默认值（128K 上下文、16K 输出），用户可在设置页覆盖上下文窗口。快照按 Key+端点指纹隔离，冷启动先读本地快照，网络刷新在后台进行；随包兜底表不被用户白名单过滤，显式空选仍表示全部关闭。
-- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
+- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.3 / 6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
 - **缓存对齐**：GPT-6.2+ 的可复用指令放在输入首条 `developer` 消息，避免顶层 `instructions` 按未缓存输入计费；GPT-5.6+ 使用 `prompt_cache_options.ttl`（30 分钟 / 12 小时），文档列出的旧模型可显式使用 `prompt_cache_retention: '24h'`；旧模型才发送 `prompt_cache_key`。同一 DSH 会话优先复用上次账号，映射持久化到本机 `storages/chatgpt-api-affinity.json`（只保存会话哈希与账号 id），只有该账号冷却或鉴权失败才换号。设置页可切换保留策略，并用 Responses `usage` 显示缓存读取、写入、可计量请求与读取命中率；没有缓存明细的请求显示为未计量，不伪造 0%。
 - **服务端压缩**：默认开启。请求带 `context_management: [{ type: 'compaction', compact_threshold: 窗口的 90% }]`，响应中的加密 `compaction` 项随输出项保存并在下一轮历史最前回放；只回放本线路 provider 标记的项。端点以 400 明确拒绝该字段时，同一次调用内去掉字段重试并把拒绝结果记忆到进程结束。
 - **不做**：额度/余额显示、输入框徽章、媒体生成工具、Chat Completions 自动回退、订阅端点。

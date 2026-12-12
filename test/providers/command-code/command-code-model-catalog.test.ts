@@ -84,6 +84,7 @@ describe('Command Code model catalog against the official registry', () => {
     for (const id of [
       'claude-haiku-5-5',
       'gpt-6.1-terra',
+      'gpt-6.3-astra',
       'moonshotai/Kimi-K3.1-Pro',
       'minimax/minimax-m3.1-flash',
       'ornith/ornith-1.5-122b',
@@ -145,7 +146,7 @@ describe('Command Code model catalog against the official registry', () => {
 
   it('offers every visible model in the offline fallback', () => {
     const visible = fixture.models.filter((model) => !model.hidden).map((model) => model.id)
-    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'minimax/minimax-m4'])
+    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4'])
   })
 
   it('keeps the live-only MiniMax M4 outside the CLI transcription but in the offline fallback', () => {

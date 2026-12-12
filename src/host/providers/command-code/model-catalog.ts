@@ -1009,9 +1009,18 @@ export const COMMAND_CODE_MODELS: readonly CommandCodeModelDef[] = [
 /** Models the public catalog serves that the embedded CLI registry does not yet transcribe. The
  * registry snapshot pinned by the catalog test is a faithful CLI artifact; an id that appears
  * only on `/provider/v1/models` must not be inserted into it. This overlay keeps the live-only
- * model selectable offline while claiming only the fields the public listing actually
- * publishes. */
+ * model selectable offline, using the public listing plus the same model's official OpenAI facts
+ * only when both sources name the exact id. */
 export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = [
+  {
+    id: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
+    inputModalities: ['text', 'image'],
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    contextWindow: 1050000,
+    maxTokens: null,
+    hidden: false,
+  },
   {
     id: 'minimax/minimax-m4',
     name: 'MiniMax M4',
@@ -1044,6 +1053,13 @@ export interface ShippedDefaultMigration {
 
 /** Default-selection deltas recognized by `resolveEnabledModelIds` in `./routes.ts`. */
 export const SHIPPED_DEFAULT_MIGRATIONS: readonly ShippedDefaultMigration[] = [
+  {
+    version: '1.88.5',
+    added: [
+      'gpt-6.3-astra',
+    ],
+    retired: [],
+  },
   {
     version: '1.88.4',
     added: [

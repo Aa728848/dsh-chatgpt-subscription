@@ -191,7 +191,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
     return buildResolvedRegionalModelInfo({
       provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
       contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
-      declaredMaxOutputTokens: entry.maxOutputTokens, efforts: [], configuredEffort: null,
+      declaredMaxOutputTokens: entry.maxOutputTokens, efforts: entry.reasoningEfforts, configuredEffort: entry.defaultReasoningEffort,
     })
   }
 

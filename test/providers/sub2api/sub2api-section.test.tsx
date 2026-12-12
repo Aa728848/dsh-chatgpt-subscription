@@ -50,7 +50,7 @@ describe('Sub2ApiSection', () => {
     expect(add).toBeDefined()
     await act(async () => { add!.click() })
     expect(container.querySelector('#dshs2-base-url')).not.toBeNull()
-    expect(container.querySelector<HTMLSelectElement>('#dshs2-protocol')?.value).toBe('auto')
+    expect(container.querySelector<HTMLSelectElement>('#dshs2-protocol')?.value).toBe('responses')
     expect(container.querySelector<HTMLSelectElement>('#dshs2-protocol')?.options).toHaveLength(5)
     const key = container.querySelector<HTMLInputElement>('#dshs2-api-key')
     expect(key?.type).toBe('password')

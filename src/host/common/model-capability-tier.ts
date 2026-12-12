@@ -44,6 +44,7 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'claude-opus-4.8': 'frontier',
   'claude-sonnet-5.5': 'frontier',
   // OpenAI Astra, Sol (flagship astronomical tier) & GPT-5.5 (MRCR v2 ~87.5%, Terminal-Bench leader)
+  'gpt-6.3-astra': 'frontier',
   'gpt-6.2-astra': 'frontier',
   'gpt-6-astra': 'frontier',
   'gpt-6.2-sol': 'frontier',

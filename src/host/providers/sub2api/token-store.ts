@@ -14,7 +14,7 @@ import { PROVIDER_NAME } from './types.ts'
 export interface Sub2ApiCredentials {
   apiKey: string
   authenticatedAt: number
-  /** Selected mode; old rows default to chat, which is what they were using. */
+  /** Selected mode; a missing legacy value defaults to Responses. */
   protocol: Sub2ApiProtocol
   /** Effective native protocol when the selected mode is `auto`. */
   resolvedProtocol: Sub2ApiResolvedProtocol | null
@@ -50,7 +50,7 @@ export function parseSub2ApiCredentials(value: unknown): Sub2ApiCredentials {
 }
 
 export function normalizeSub2ApiProtocol(value: unknown): Sub2ApiProtocol {
-  return value === 'auto' || value === 'responses' || value === 'chat' || value === 'messages' || value === 'gemini' ? value : 'chat'
+  return value === 'auto' || value === 'responses' || value === 'chat' || value === 'messages' || value === 'gemini' ? value : 'responses'
 }
 
 export function normalizeSub2ApiResolvedProtocol(value: unknown): Sub2ApiResolvedProtocol | null {
@@ -58,7 +58,7 @@ export function normalizeSub2ApiResolvedProtocol(value: unknown): Sub2ApiResolve
 }
 
 export function sub2ApiEffectiveProtocol(credentials: Pick<Sub2ApiCredentials, 'protocol' | 'resolvedProtocol'>): Sub2ApiResolvedProtocol {
-  return credentials.protocol === 'auto' ? credentials.resolvedProtocol ?? 'chat' : credentials.protocol
+  return credentials.protocol === 'auto' ? credentials.resolvedProtocol ?? 'responses' : credentials.protocol
 }
 
 /** Pool identity is the key AND the deployment it is used against. */

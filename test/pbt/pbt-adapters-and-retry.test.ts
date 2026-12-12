@@ -490,7 +490,7 @@ describe('Adapters, Retry Classification, Compaction & Local Brokers (PBT)', () 
 
     // Sub2API protocol detection
     expect(detectSub2ApiProtocol({ models: [] })).toBe('gemini')
-    expect(detectSub2ApiProtocol(null)).toBe('chat')
+    expect(detectSub2ApiProtocol(null)).toBe('responses')
 
     // Grok catalog & usage non-negativity
     expect(GROK_MODEL_CATALOG.length).toBeGreaterThan(0)

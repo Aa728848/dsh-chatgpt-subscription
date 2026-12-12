@@ -27,7 +27,7 @@ routing headers. Each account owns its API key and Base URL; requests go to
 - function tools, `tool_choice: auto`, `parallel_tool_calls: true`
 - `max_output_tokens` when DSH sets a cap
 - `reasoning: { effort, summary? }` from the session choice or the line default;
-  GPT-6.2 Astra/Sol expose `low` through `max` (no `none`), including the highest `max` tier
+  GPT-6.3 Astra and GPT-6.2 Astra/Sol expose `low` through `max` (no `none`), including the highest `max` tier
 - `text: { verbosity }` only for models whose catalog entry declares support
 - `service_tier: priority` only when the user enables priority processing
 - Stable prefix: GPT-6.2+ places leading instructions in the first `developer` input
@@ -69,4 +69,3 @@ routing headers. Each account owns its API key and Base URL; requests go to
   shipped table; unknown ids use conservative defaults (128K context, 16K output) and the
   user can override the context window in the card.
 - The exact billing behavior of server-side compaction is not asserted by this line.
-

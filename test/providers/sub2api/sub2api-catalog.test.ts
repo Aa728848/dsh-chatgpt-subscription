@@ -24,15 +24,17 @@ describe('Sub2API catalog', () => {
       object: 'list',
       data: [
         { id: 'gpt-6.2-astra', object: 'model', owned_by: 'openai', context_window: 400_000, max_output_tokens: 128_000, supports_images: true },
-        { id: 'deepseek-v4.1-flash', object: 'model' },
+        { id: 'relay-unknown-model', object: 'model' },
+        { id: 'gpt-5.2', object: 'model' },
       ],
     })
     expect(openai).toEqual([
-      { id: 'gpt-6.2-astra', name: 'gpt-6.2-astra', vendor: 'openai', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true },
-      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', vendor: null, contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', vendor: 'openai', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'medium' },
+      { id: 'relay-unknown-model', name: 'relay-unknown-model', vendor: null, contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
+      { id: 'gpt-5.2', name: 'GPT-5.2', vendor: 'openai', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium' },
     ])
     const anthropic = parseSub2ApiModelListing({ data: [{ id: 'claude-opus-5', type: 'model', display_name: 'Claude Opus 5' }] })
-    expect(anthropic[0]).toMatchObject({ id: 'claude-opus-5', name: 'Claude Opus 5', supportsImages: false })
+    expect(anthropic[0]).toMatchObject({ id: 'claude-opus-5', name: 'Claude Opus 5', contextWindow: 1_000_000, supportsImages: true })
     const gemini = parseSub2ApiModelListing({ models: [{ name: 'models/gemini-4-argon', displayName: 'Gemini 4 Argon', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536 }] })
     expect(gemini[0]).toMatchObject({ id: 'gemini-4-argon', name: 'Gemini 4 Argon', contextWindow: 1_048_576, maxOutputTokens: 65_536 })
   })

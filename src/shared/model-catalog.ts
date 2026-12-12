@@ -54,6 +54,20 @@ export interface CodexModelCatalogEntry {
 
 export const CODEX_MODEL_CATALOG = [
   {
+    id: 'gpt-6.3-astra',
+    name: '6.3 Astra',
+    contextWindow: 272_000,
+    inputModalities: ['text', 'image'],
+    defaultReasoningEffort: 'low',
+    reasoningProfile: 'gpt-6',
+    supportsReasoningSummary: true,
+    maxTokens: GPT_6_MAX_TOKENS,
+    fallbackModelId: 'gpt-6.2-astra',
+    supportsOutputVerbosity: true,
+    defaultOutputVerbosity: 'low',
+    useResponsesLite: true,
+  },
+  {
     id: 'gpt-5.6-sol',
     name: '5.6 Sol',
     contextWindow: 272_000,
@@ -230,6 +244,7 @@ export const CODEX_MODEL_CATALOG = [
 export type CodexModelId = typeof CODEX_MODEL_CATALOG[number]['id']
 
 export const DEFAULT_VISIBLE_CODEX_MODEL_IDS = [
+  'gpt-6.3-astra',
   'gpt-6-astra',
   'gpt-6.1-sol',
   'gpt-6.1-terra',

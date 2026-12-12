@@ -7,6 +7,7 @@ describe('CodexChatGptAdapter', () => {
     const adapter = new CodexChatGptAdapter({ stream: () => { throw new Error('unused') } } as never)
     expect(adapter.providerInfo(PROVIDER_ID)).toEqual({ id: 'codex-chatgpt', name: 'Codex（ChatGPT 订阅）' })
     expect(await adapter.listModels()).toMatchObject([
+      { id: 'gpt-6.3-astra', name: '6.3 Astra', inputModalities: ['text', 'image'] },
       { id: 'gpt-5.6-sol', name: '5.6 Sol', inputModalities: ['text', 'image'] },
       { id: 'gpt-6-astra', name: '6 Astra', inputModalities: ['text', 'image'] },
       { id: 'gpt-6.1-sol', name: '6.1 Sol', inputModalities: ['text', 'image'] },
@@ -111,6 +112,7 @@ describe('CodexChatGptAdapter', () => {
     // models carry 272K, and the default level is `low` for Astra, 6.1 Terra
     // and both 6.2 models but `medium` for 6 Sol and 6 Luna.
     for (const [model, name, contextWindow, defaultEffort] of [
+      ['gpt-6.3-astra', '6.3 Astra', 272_000, 'low'],
       ['gpt-6-astra', '6 Astra', 272_000, 'low'],
       ['gpt-6.1-terra', '6.1 Terra', 500_000, 'low'],
       ['gpt-6-sol', '6 Sol', 272_000, 'medium'],

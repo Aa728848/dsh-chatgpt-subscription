@@ -480,6 +480,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveModelCapabilityTier('claude-opus-4-8', 'claude')).toBe('frontier')
     expect(resolveModelCapabilityTier('anthropic/claude-sonnet-5-5[1m]', 'claude-api')).toBe('frontier')
     expect(resolveModelCapabilityTier('gpt-6.2-astra', 'codex-chatgpt')).toBe('frontier')
+    expect(resolveModelCapabilityTier('gpt-6.3-astra', 'codex-chatgpt')).toBe('frontier')
     expect(resolveModelCapabilityTier('gpt-6-astra', 'codex-chatgpt')).toBe('frontier')
     expect(resolveModelCapabilityTier('gpt-6.1-sol', 'codex-chatgpt')).toBe('frontier')
     expect(resolveModelCapabilityTier('gpt-6-sol', 'codex-chatgpt')).toBe('frontier')
@@ -868,6 +869,10 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
 
     // 2. 官方 TTL、DSH 内置线别名与聚合网关按模型参考
     expect(resolveEffectiveCacheTtl({ provider: 'codex-chatgpt', model: 'gpt-6-astra' })).toEqual({
+      ttlMs: 30 * 60_000,
+      source: 'official-provider',
+    })
+    expect(resolveEffectiveCacheTtl({ provider: 'chatgpt-api', model: 'gpt-6.3-astra' })).toEqual({
       ttlMs: 30 * 60_000,
       source: 'official-provider',
     })

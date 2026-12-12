@@ -132,8 +132,12 @@ export function buildSub2ApiChatRequest(
     type: 'function',
     function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
   }))
-  const effort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
-    ? options.reasoningEffort.trim() : undefined
+  const requestedEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
+    ? options.reasoningEffort.trim() : entry.defaultReasoningEffort
+  const explicitEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
+  const effort = requestedEffort !== null && requestedEffort !== undefined
+    && (explicitEffort || entry.reasoningEfforts.includes(requestedEffort))
+    ? requestedEffort : undefined
   return {
     model: options.model,
     messages,

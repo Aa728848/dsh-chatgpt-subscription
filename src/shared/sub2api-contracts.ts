@@ -40,13 +40,15 @@ export function sub2ApiUrl(baseUrl: string, pathname: string): string {
 export interface Sub2ApiModelDto {
   id: string
   name: string
-  /** One quiet line: context, image support and the serving vendor. */
+  /** One quiet line: context, image support and whether a reasoning ladder exists. */
   hint: string
   enabled: boolean
   contextWindow: number
   defaultContextWindow: number
   maxOutputTokens: number
   supportsImages: boolean
+  reasoningEfforts: readonly string[]
+  defaultReasoningEffort: string | null
   vendor: string | null
 }
 

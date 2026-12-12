@@ -99,7 +99,7 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
     : catalog.state === 'ready' ? t.catalogLive : t.catalogSnapshot
   const groups = useMemo(() => new Map(models.map(model => [model.id, modelVendorGroup(model.vendor ?? model.id, t.otherGroup)])), [models, t.otherGroup])
 
-  const openAdd = (): void => setEditor({ baseUrl: status?.accounts[0]?.baseUrl ?? '', alias: '', apiKey: '', protocol: 'auto' })
+  const openAdd = (): void => setEditor({ baseUrl: status?.accounts[0]?.baseUrl ?? '', alias: '', apiKey: '', protocol: 'responses' })
   const openEdit = (accountId: string): void => {
     const account = status?.accounts.find(entry => entry.id === accountId)
     if (account === undefined) return

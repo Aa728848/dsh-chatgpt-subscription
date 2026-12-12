@@ -136,6 +136,11 @@ export function buildSub2ApiResponsesRequest(
     type: 'function', name: tool.name, description: tool.description, strict: false,
     parameters: stripMetaSchema(tool.parameters),
   }))
+  const requestedEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
+    ? options.reasoningEffort.trim() : entry.defaultReasoningEffort
+  const explicitEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
+  const effort = requestedEffort !== null && requestedEffort !== undefined && requestedEffort !== 'none'
+    && (explicitEffort || entry.reasoningEfforts.includes(requestedEffort)) ? requestedEffort : undefined
   return {
     model: options.model,
     stream: true,
@@ -143,6 +148,7 @@ export function buildSub2ApiResponsesRequest(
     input,
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
+    ...(effort === undefined ? {} : { reasoning: { effort } }),
     ...(sessionKey === undefined ? {} : { prompt_cache_key: sessionKey }),
     store: false,
   }

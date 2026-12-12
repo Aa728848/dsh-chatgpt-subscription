@@ -99,7 +99,7 @@ export class Sub2ApiAccountPool extends EndpointKeyAccountPool<
         apiKey,
         authenticatedAt: Date.now(),
         baseUrl,
-        protocol: entry.protocol ?? 'chat',
+        protocol: entry.protocol ?? 'responses',
         resolvedProtocol: entry.resolvedProtocol ?? null,
       }),
       buildUpdated: (existing, apiKey, baseUrl, entry) => ({

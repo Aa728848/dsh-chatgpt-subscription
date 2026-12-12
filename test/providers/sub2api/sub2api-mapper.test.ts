@@ -6,9 +6,27 @@ import {
   createSub2ApiChatStreamState,
   processSub2ApiStreamLine,
 } from '../../../src/host/providers/sub2api/mapper.ts'
+import { buildSub2ApiResponsesRequest } from '../../../src/host/providers/sub2api/mapper-responses.ts'
 import { modelEntry } from './helpers.ts'
 
 describe('Sub2API Chat mapper', () => {
+  it('sends the known default reasoning effort on Responses and preserves an explicit choice', () => {
+    const entry = modelEntry({
+      id: 'gpt-6.3-astra',
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultReasoningEffort: 'medium',
+    })
+    const base = {
+      provider: 'sub2api',
+      model: 'gpt-6.3-astra',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    }
+    const defaults = buildSub2ApiResponsesRequest(base as never, new Map(), entry, { enabled: true, enabledModelIds: null, contextWindowOverrides: {} })
+    expect(defaults.reasoning).toEqual({ effort: 'medium' })
+    const explicit = buildSub2ApiResponsesRequest({ ...base, reasoningEffort: 'high' } as never, new Map(), entry, { enabled: true, enabledModelIds: null, contextWindowOverrides: {} })
+    expect(explicit.reasoning).toEqual({ effort: 'high' })
+  })
+
   it('builds a Chat request with system, tools, assistant tool calls and tool results', () => {
     const options = {
       provider: 'sub2api',

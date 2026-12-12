@@ -123,7 +123,7 @@ export function registerSub2ApiRoutes(
             const keyToVerify = apiKey !== '' ? apiKey : existing?.credentials.apiKey
             if (keyToVerify === undefined || keyToVerify === '') throw new Error('A valid Sub2API API key is required.')
             const incoming = await fetchSub2ApiModels(baseUrl.value, keyToVerify, fetchFn)
-            const protocol = normalizeSub2ApiProtocol(body.protocol ?? existing?.credentials.protocol ?? 'auto')
+            const protocol = normalizeSub2ApiProtocol(body.protocol ?? existing?.credentials.protocol ?? 'responses')
             const resolvedProtocol = protocol === 'auto' ? detectSub2ApiProtocol(incoming) : null
             // A pool rotates one request to another key without changing the
             // selected model. Every key must therefore cover the models the
