@@ -245,7 +245,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     )).toEqual([])
   })
 
-  it('CodeRunToolView：标题行展示子调用活动概括，并在 programCallsOpen 模式下自动展开与恢复', () => {
+  it('CodeRunToolView：标题行展示子调用活动概括，完全展开只打开子调用而不自动展开源码', () => {
     const baseBlock = {
       callId: 'call-act',
       kind: 'tool-result' as const,
@@ -269,7 +269,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     expect(container.textContent).toContain('读取文件 ×3')
     expect(container.querySelector('.dshc-code-card')).toBeNull()
 
-    // Verbose auto-expands and disables collapse from the title.
+    // Verbose exposes the child rows; the source block stays collapsed.
     act(() => {
       root.render(createElement(CodeRunToolView, {
         callId: 'call-act',
@@ -279,11 +279,20 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
         useProgramCallsOpen: () => true,
       }))
     })
-    expect(container.querySelector('.dshc-code-card')).not.toBeNull()
+    expect(rootEl.getAttribute('data-collapsed')).toBe('false')
+    expect(container.querySelector('.dshc-code-card')).toBeNull()
+
+    // The row still toggles its own source without collapsing the child rows.
     act(() => {
       (container.querySelector('[data-disclosure-row]') as HTMLElement).click()
     })
     expect(container.querySelector('.dshc-code-card')).not.toBeNull()
+    expect(rootEl.getAttribute('data-collapsed')).toBe('false')
+    act(() => {
+      (container.querySelector('[data-disclosure-row]') as HTMLElement).click()
+    })
+    expect(container.querySelector('.dshc-code-card')).toBeNull()
+    expect(rootEl.getAttribute('data-collapsed')).toBe('false')
 
     // Leaving verbose restores the user's previous collapsed state.
     act(() => {
@@ -296,6 +305,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
       }))
     })
     expect(container.querySelector('.dshc-code-card')).toBeNull()
+    expect(rootEl.getAttribute('data-collapsed')).toBe('true')
   })
 
   it('CodeRunToolView：程序行折叠时隐藏宿主追加的子调用列表，展开后恢复', () => {

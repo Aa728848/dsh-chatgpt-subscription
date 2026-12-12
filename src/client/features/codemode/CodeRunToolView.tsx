@@ -243,16 +243,20 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
 
   const sourceText = code ?? rawFallback
   const expandable = state !== 'preparing' && (sourceText !== null || outputText !== null)
-  const collapsible = expandable && !programCallsOpen
-  const open = expandable && (programCallsOpen || expanded)
+  // "Fully expanded" opens the program's child rows, not the source block:
+  // the source stays behind this row's own disclosure until the reader asks
+  // for it. Outside that mode both states move together as before.
+  const collapsible = expandable
+  const sourceOpen = expandable && expanded
+  const groupOpen = expandable && (programCallsOpen || expanded)
   const running = state === 'preparing' || state === 'running'
 
   const errorLine = state === 'error' && outputText !== null ? firstLine(outputText) : null
   const summaryText = errorLine ?? (description !== '' ? description : (block.callId ?? ''))
 
   const highlightedLines = useMemo(
-    () => (open && sourceText !== null ? tokenizeCodeLines(sourceText, language) : null),
-    [open, sourceText, language],
+    () => (sourceOpen && sourceText !== null ? tokenizeCodeLines(sourceText, language) : null),
+    [sourceOpen, sourceText, language],
   )
 
   const onCopy = useCallback(() => {
@@ -290,7 +294,7 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
       data-variant="code"
       data-tool={props.toolName ?? 'code_run'}
       data-program-call={props.toolName ?? 'code_run'}
-      data-collapsed={open ? 'false' : 'true'}
+      data-collapsed={groupOpen ? 'false' : 'true'}
       data-state={state}
       data-activity={activityHeader.activity}
       data-subcall-count={activityHeader.count > 0 ? String(activityHeader.count) : undefined}
@@ -303,12 +307,12 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
           data-expandable={collapsible ? 'true' : undefined}
           role={collapsible ? 'button' : undefined}
           tabIndex={collapsible ? 0 : undefined}
-          aria-expanded={collapsible ? open : undefined}
+          aria-expanded={collapsible ? sourceOpen : undefined}
           onClick={collapsible ? toggle : undefined}
           onKeyDown={collapsible ? onRowKeyDown : undefined}
         >
           <span className="dshc-code-leading" aria-hidden="true">
-            {open ? (
+            {sourceOpen ? (
               collapsible ? <ChevronUpIcon /> : activityIcon
             ) : (
               <>
@@ -334,7 +338,7 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
         </div>
       </div>
 
-      {open && (
+      {sourceOpen && (
         <div className="dshc-code-body-wrap">
           {sourceText !== null && highlightedLines !== null && (
             <div className="dshc-code-body-scroll">

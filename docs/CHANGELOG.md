@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- **[Code Mode] 程序调用按同类子步骤分组展示**：`code_run` 现在像原生 PTC 程序调用一样，把「加载技能 ×2」「运行命令 ×3」等归成一条可展开的记录；折叠时内部子调用一起收起，标题后仍显示这次程序的任务描述。
+- **[Code Mode] 程序调用按同类子步骤分组展示**：`code_run` 现在像原生 PTC 程序调用一样，把「加载技能 ×2」「运行命令 ×3」等归成一条可展开的记录；折叠时内部子调用一起收起，完全展开时只展开子步骤而不自动摊开程序源码。
 - **[Sub2API] 精简思考示范可在 Chat 通道启用**：在设置里勾选 Sub2API 模型后，DeepSeek V4.1 Flash 等模型会参考更短的思考笔记；该功能只在 Chat Completions 通道生效，账号固定到 Responses、Anthropic Messages 或 Gemini 时不会注入。默认仍只开启 CodeArts 的 DeepSeek V4.1 Flash。
 - **[Sub2API] DeepSeek 不再被网关的 OpenAI 标签误送到 Responses**：自动协议现在优先使用内置模型事实和明确的 DeepSeek 身份，DeepSeek V4.1 Flash 会正确走 Chat Completions，精简思考示范也能正常启用。
 - **[Codex / ChatGPT API] `video_read` 只提供给 GPT-6.3 Astra**：之前装有 ffmpeg 时，其他模型的会话也会在工具列表里看到它；在 DSH 0.2.2 上调用会报 unknown tool，在 DSH 0.3 上则白白占用上下文。现在只有选用 GPT-6.3 Astra 的会话能看到和调用它。
