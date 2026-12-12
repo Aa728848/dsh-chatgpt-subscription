@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import {
   PANEL_TAB_ID,
   PANEL_TAB_KIND,
@@ -15,6 +16,7 @@ import { ProgressUpdatesSettingsSection } from '../../src/client/features/progre
 import { PLUGIN_ID } from '../../src/client/common/plugin-style.ts'
 import { STYLE_NAME as PROGRESS_STYLE_NAME, installProgressUpdatesStyles } from '../../src/client/features/progress-updates/styles.ts'
 import { ProgressUpdatesPanel, ProgressUpdatesTab } from '../../src/client/features/progress-updates/updates-panel.tsx'
+import { SeedProviderIcon } from '../../src/client/features/progress-updates/seed-provider-icon.tsx'
 import type { ProgressSnapshotSource } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSettingsForm, ProgressUpdatesSettingsValues } from '../../src/client/features/progress-updates/settings-binding.ts'
 import type { ReasoningSeedProviderInfo, ReasoningSeedRouteOption } from '../../src/shared/reasoning-seed-models.ts'
@@ -1624,3 +1626,12 @@ describe('E. 宿主那一行被单独关掉', () => {
     expect(live).toEqual(before)
   })
 })
+
+describe('H. 精简思考示范供应商图标', () => {
+  it('Sub2API 使用线路图标而不是首字母', () => {
+    const html = renderToStaticMarkup(createElement(SeedProviderIcon, { provider: 'sub2api', name: 'Sub2API' }))
+    expect(html).toContain('data:image/svg+xml;base64')
+    expect(html).not.toContain('dsh-progress-seed-provider-mark')
+  })
+})
+

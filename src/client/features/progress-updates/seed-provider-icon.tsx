@@ -15,6 +15,7 @@ const SEED_PROVIDER_BRANDS: Readonly<Record<string, HubProviderId>> = {
   'opencode-go': 'opencode-go',
   relayone: 'relayone',
   'command-code': 'command-code',
+  sub2api: 'sub2api',
   codearts: 'codearts',
   'workbuddy-subscription': 'workbuddy',
 }
