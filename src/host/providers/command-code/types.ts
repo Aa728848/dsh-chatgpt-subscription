@@ -1,6 +1,7 @@
 
 import type { CommandCodeApiEnv, CommandCodeWire } from '../../../shared/command-code-contracts.ts'
 import { COMMAND_CODE_CATALOG_ONLY_MODELS, commandCodeModelDef, COMMAND_CODE_MODELS } from './model-catalog.ts'
+import { PERSISTENT_REASONING_EFFORT, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 
 export const PROVIDER_ID = 'command-code'
 export const PROVIDER_NAME = 'Command Code'
@@ -138,7 +139,8 @@ export function wireForCatalogEntry(entry: { supportedEndpoints?: readonly strin
  */
 export function reasoningEffortsFor(modelId: string): string[] {
   const declared = commandCodeModelDef(modelId)?.reasoningEfforts ?? []
-  return declared.map((effort) => (effort === 'off' ? DISABLED_THINKING_EFFORT : effort))
+  const efforts = declared.map((effort) => (effort === 'off' ? DISABLED_THINKING_EFFORT : effort))
+  return [...withPersistentReasoningEffort(modelId, efforts)]
 }
 
 /**
@@ -156,7 +158,7 @@ export const DISABLED_THINKING_EFFORT = 'none'
 export function wireReasoningEffort(effort: string | undefined | null): string | undefined {
   if (effort === undefined || effort === null) return undefined
   const value = String(effort).trim()
-  if (value === '' || value === DISABLED_THINKING_EFFORT || value === 'off') return undefined
+  if (value === '' || value === DISABLED_THINKING_EFFORT || value === 'off' || value === PERSISTENT_REASONING_EFFORT) return undefined
   return value
 }
 

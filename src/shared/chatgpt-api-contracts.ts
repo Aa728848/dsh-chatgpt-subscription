@@ -6,10 +6,11 @@ export const CHATGPT_API_ROUTE_PREFIX = '/chatgpt-api/api'
 /** Official endpoint; every request path appends /v1 below this origin. */
 export const CHATGPT_API_DEFAULT_BASE_URL = 'https://api.openai.com'
 
-export type ChatGptApiReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type ChatGptApiReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'persistent'
 export const CHATGPT_API_REASONING_EFFORTS: readonly ChatGptApiReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 export function isChatGptApiReasoningEffort(value: unknown): value is ChatGptApiReasoningEffort {
-  return typeof value === 'string' && (CHATGPT_API_REASONING_EFFORTS as readonly string[]).includes(value)
+  return value === 'persistent'
+    || (typeof value === 'string' && (CHATGPT_API_REASONING_EFFORTS as readonly string[]).includes(value))
 }
 
 export type ChatGptApiReasoningSummary = 'auto' | 'concise' | 'detailed'

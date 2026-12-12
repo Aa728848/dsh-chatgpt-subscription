@@ -1,4 +1,5 @@
 import type { CodexOutputVerbosity } from './contracts.ts'
+import { PERSISTENT_REASONING_EFFORT, withPersistentReasoningEffort } from './persistent-mode.ts'
 
 export type CodexModelModality = 'text' | 'image'
 
@@ -262,18 +263,21 @@ export const DEFAULT_CODEX_MODEL = CODEX_MODEL_CATALOG[0]
 export const STANDARD_REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'] as const
 export const GPT_56_REASONING_EFFORTS = [...STANDARD_REASONING_EFFORTS, 'max'] as const
 export const GPT_6_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-export type CodexReasoningEffort = typeof GPT_56_REASONING_EFFORTS[number]
+export type CodexReasoningEffort = typeof GPT_56_REASONING_EFFORTS[number] | typeof PERSISTENT_REASONING_EFFORT
 
 export function reasoningEffortsForModel(model: string): readonly CodexReasoningEffort[] {
   const profile = resolveCodexCatalogEntry(model).reasoningProfile
-  if (profile === 'gpt-6') return GPT_6_REASONING_EFFORTS
-  return profile === 'gpt-5.6'
-    ? GPT_56_REASONING_EFFORTS
-    : STANDARD_REASONING_EFFORTS
+  const efforts = profile === 'gpt-6'
+    ? GPT_6_REASONING_EFFORTS
+    : profile === 'gpt-5.6'
+      ? GPT_56_REASONING_EFFORTS
+      : STANDARD_REASONING_EFFORTS
+  return withPersistentReasoningEffort(model, efforts) as readonly CodexReasoningEffort[]
 }
 
 export function isCodexReasoningEffort(value: unknown): value is CodexReasoningEffort {
-  return typeof value === 'string' && GPT_56_REASONING_EFFORTS.some((effort) => effort === value)
+  return value === PERSISTENT_REASONING_EFFORT
+    || (typeof value === 'string' && GPT_56_REASONING_EFFORTS.some((effort) => effort === value))
 }
 
 export function modelSupportsReasoningEffort(model: string, effort: unknown): effort is CodexReasoningEffort {

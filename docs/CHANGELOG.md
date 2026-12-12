@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[ChatGPT / Codex / Command Code / Sub2API] GPT-6.3 Astra 新增「持续」模式**：模型菜单的思考档位末尾新增「持续」；Codex、Command Code 与 Sub2API 会按持续工作说明继续推进，ChatGPT API 还会启用官方最长 24 小时的 Persistent reasoning。持续模式会显著增加 token 消耗，并与普通思考档位互斥。
 - **[Sub2API] 流在结束事件前中断时自动重试**：网关提前断开 Anthropic 流会被识别为可重试的暂时故障，不会把半截回复当作完成，也不再让整轮直接失败。
 
 ## 1.32.0 - 2026-12-12

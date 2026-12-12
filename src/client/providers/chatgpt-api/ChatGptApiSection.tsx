@@ -15,7 +15,7 @@ import { useChatGptApiSection, type ChatGptApiSectionProps } from './useChatGptA
 export type { ChatGptApiSectionProps }
 
 const EFFORT_KEYS: Record<ChatGptApiReasoningEffort, ChatGptApiLocaleKey> = {
-  none: 'effortNone', minimal: 'effortMinimal', low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax',
+  none: 'effortNone', minimal: 'effortMinimal', low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax', persistent: 'effortPersistent',
 }
 const SUMMARY_KEYS: Record<ChatGptApiReasoningSummary, ChatGptApiLocaleKey> = {
   auto: 'summaryAuto', concise: 'summaryConcise', detailed: 'summaryDetailed',

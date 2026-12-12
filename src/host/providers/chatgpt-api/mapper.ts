@@ -10,6 +10,7 @@ import {
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
 import type { ChatGptApiReasoningEffort } from '../../../shared/chatgpt-api-contracts.ts'
+import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_DEADLINE, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { ChatGptApiModelEntry } from './model-catalog.ts'
 import type { ChatGptApiSettings } from './token-store.ts'
 
@@ -104,7 +105,9 @@ function toolCallsOf(message: Message): WireItem[] {
 function effortFor(options: GenerateOptions, settings: ChatGptApiSettings, entry: ChatGptApiModelEntry): ChatGptApiReasoningEffort | undefined {
   const requested = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
     ? options.reasoningEffort.trim() : settings.defaultReasoningEffort
-  return requested !== null && requested !== undefined
+  // The mode has its own wire field and is not a reasoning.effort value. An
+  // auxiliary request may inherit it from session memory; drop it there too.
+  return requested !== null && requested !== undefined && requested !== PERSISTENT_REASONING_EFFORT
     && (entry.reasoningEfforts as readonly string[]).includes(requested)
     ? requested as ChatGptApiReasoningEffort : undefined
 }
@@ -158,9 +161,11 @@ export function buildChatGptApiRequest(
 ): Record<string, unknown> {
   const { entry, settings } = context
   const leadingEnd = leadingSystemEndIndex(options.messages)
+  const persistent = isPersistentReasoningRequest(options)
   const instructionParts = [
     options.system?.trim(),
     ...options.messages.slice(0, leadingEnd).map(message => extractSystemText(message.content)),
+    persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,
   ].filter((value): value is string => Boolean(value && value.trim() !== ''))
   const instructions = appendGptEngineeringGuidance(instructionParts.join('\n\n'), options.tools)
   const latestCompaction = latestChatGptApiCompactionIndex(options.messages, options.model)
@@ -212,13 +217,16 @@ export function buildChatGptApiRequest(
     if (content.length > 0) input.push({ role: message.role, content })
   }
 
-  const tools = (options.tools ?? []).map(tool => ({
+  const tools: Array<Record<string, unknown>> = (options.tools ?? []).map(tool => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
     parameters: stripMetaSchema(tool.parameters),
     strict: false,
   }))
+  // Persistent reasoning measures time with the hosted clock; it is not a DSH
+  // tool, so the API executes it and returns clock_call/clock_call_output items.
+  if (persistent) tools.push({ type: 'clock' })
   const developerPrefix = usesDeveloperCachePrefix(entry.id)
   if (developerPrefix && instructions !== '') {
     const at = input.findIndex(item => item.type !== 'compaction' && item.type !== 'configuration_update')
@@ -226,7 +234,8 @@ export function buildChatGptApiRequest(
       type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }],
     })
   }
-  const effort = effortFor(options, settings, entry)
+  // The beta rejects reasoning.effort alongside the persistent deadline.
+  const effort = persistent ? undefined : effortFor(options, settings, entry)
   const compaction = settings.serverCompaction && entry.supportsServerCompaction
   const request: Record<string, unknown> = {
     model: options.model,
@@ -236,14 +245,19 @@ export function buildChatGptApiRequest(
     ...(developerPrefix || instructions === '' ? {} : { instructions }),
     input,
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
-    ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
-    ...(effort === undefined ? {} : {
-      reasoning: {
-        effort,
-        ...(settings.reasoningSummary !== null && entry.supportsReasoningSummary
-          ? { summary: settings.reasoningSummary } : {}),
-      },
-    }),
+    // Persistent mode is a 24-hour background task; a local output cap would
+    // truncate the very work the mode was chosen for.
+    ...(!persistent && options.maxTokens !== undefined ? { max_output_tokens: options.maxTokens } : {}),
+    ...(persistent ? { background: true } : {}),
+    ...(persistent
+      ? { reasoning: { experimental: { persistent: { deadline: PERSISTENT_REASONING_DEADLINE } } } }
+      : effort === undefined ? {} : {
+          reasoning: {
+            effort,
+            ...(settings.reasoningSummary !== null && entry.supportsReasoningSummary
+              ? { summary: settings.reasoningSummary } : {}),
+          },
+        }),
     ...(settings.verbosity !== null && entry.supportsVerbosity ? { text: { verbosity: settings.verbosity } } : {}),
     ...(settings.fastMode ? { service_tier: 'priority' } : {}),
     // GPT-5.6+ routes automatically; the key is still the documented control on older models.

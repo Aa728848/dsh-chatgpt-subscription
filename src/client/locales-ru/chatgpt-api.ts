@@ -16,7 +16,7 @@ export const dictionary: Record<ChatGptApiLocaleKey, string> = {
   selectionHint: 'Без явного выбора включены все модели каталога. Пустой список явно отключает все.', selectAll: 'Выбрать все', clearAll: 'Очистить',
   catalogEmpty: 'Настройте ключ, чтобы прочитать каталог моделей.', catalogLoading: 'Чтение каталога моделей…', catalogError: 'Ошибка синхронизации каталога', catalogStale: 'Показан последний успешный каталог; фоновое обновление не удалось.',
   reasoningSection: 'Рассуждение', defaultEffort: 'Уровень рассуждения по умолчанию', effortHint: 'Передаётся только моделям, поддерживающим этот уровень; выбор в текущей сессии имеет приоритет.', effortDefault: 'По умолчанию модели',
-  effortNone: 'Выкл.', effortMinimal: 'Минимальный', effortLow: 'Низкий', effortMedium: 'Средний', effortHigh: 'Высокий', effortXhigh: 'Очень высокий', effortMax: 'Максимальный',
+  effortNone: 'Выкл.', effortMinimal: 'Минимальный', effortLow: 'Низкий', effortMedium: 'Средний', effortHigh: 'Высокий', effortXhigh: 'Очень высокий', effortMax: 'Максимальный', effortPersistent: 'Постоянный',
   reasoningSummary: 'Сводка рассуждений', summaryHint: 'Запрашивает читаемую сводку рассуждений; отключение экономит выходные токены.', summaryDefault: 'Без сводки', summaryAuto: 'Авто', summaryConcise: 'Кратко', summaryDetailed: 'Подробно',
   optionsSection: 'Параметры запросов', optionsHint: 'Эти параметры действуют только на запросы этой линии.',
   cacheTtl: 'Минимальное время жизни кеша промпта', cacheTtlHint: 'GPT-5.6+ использует 30 минут или 12 часов; старые модели могут включить 24 часа. Более долгое хранение дороже при записи кеша.', cacheTtlAuto: 'По умолчанию модели', cacheTtl30m: '30 минут', cacheTtl12h: '12 часов', cacheTtl24h: '24 часа (старые модели)',

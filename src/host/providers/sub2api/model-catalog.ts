@@ -3,6 +3,7 @@ import { catalogSnapshotName, catalogSnapshotPath, rehydrateCatalogCache, writeC
 import type { Sub2ApiCatalogDto, Sub2ApiModelDto } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 import { fetchSub2ApiModels } from './client.ts'
+import { withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 
 export interface Sub2ApiModelEntry {
   id: string
@@ -224,7 +225,10 @@ export function parsePersistedSub2ApiModelEntries(value: unknown): Sub2ApiModelE
 }
 
 export function resolveSub2ApiModel(entries: readonly Sub2ApiModelEntry[], id: string): Sub2ApiModelEntry | undefined {
-  return entries.find(entry => entry.id === id)
+  const entry = entries.find(candidate => candidate.id === id)
+  if (entry === undefined) return undefined
+  const reasoningEfforts = withPersistentReasoningEffort(entry.id, entry.reasoningEfforts)
+  return reasoningEfforts === entry.reasoningEfforts ? entry : { ...entry, reasoningEfforts: [...reasoningEfforts] }
 }
 
 function capacityLabel(tokens: number): string {
@@ -246,7 +250,7 @@ export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], setti
       defaultContextWindow: entry.contextWindow,
       maxOutputTokens: entry.maxOutputTokens,
       supportsImages: entry.supportsImages,
-      reasoningEfforts: [...entry.reasoningEfforts],
+      reasoningEfforts: [...withPersistentReasoningEffort(entry.id, entry.reasoningEfforts)],
       defaultReasoningEffort: entry.defaultReasoningEffort,
       vendor: entry.vendor,
     }

@@ -9,6 +9,7 @@ import {
 import { gptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
 import { createHash } from 'node:crypto'
 import { codexDefaultOutputVerbosity, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
+import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../shared/contracts.ts'
 import {
   checkpointFromMetadata,
@@ -181,6 +182,7 @@ export async function buildResponsesPayload(
   // The caller's answer wins; without one the model's own catalog decides, and
   // a model no catalog states a protocol for is not Lite.
   const useResponsesLite = wire.useResponsesLite ?? codexModelUsesResponsesLite(options.model)
+  const persistent = isPersistentReasoningRequest(options)
   const resolveLocalRawImages = supportsImageInput(options)
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
@@ -190,6 +192,7 @@ export async function buildResponsesPayload(
     gptEngineeringGuidance(options.tools),
     commandToolInstruction(options.tools),
     runCodeInstruction(options.tools),
+    persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,
   ].filter((value): value is string => Boolean(value))
 
   const input: Array<Record<string, unknown>> = []
@@ -305,7 +308,7 @@ export async function buildResponsesPayload(
   input.unshift(...prefix)
 
   const toolDeclarations = tools.length > 0 ? tools.map(toolDeclaration) : undefined
-  const reasoning = reasoningBlock(options, reasoningSummary, useResponsesLite)
+  const reasoning = reasoningBlock(options, reasoningSummary, useResponsesLite, persistent)
   // "Follow the provider" is the user's default, and the provider's own client sends the
   // catalog's `default_verbosity` (low) on every request. Omitting the field is NOT the same
   // thing: the server then applies its own implicit medium, so a user who never opened this
@@ -488,10 +491,13 @@ function reasoningBlock(
   options: GenerateOptions,
   reasoningSummary: CodexReasoningSummary | null,
   useResponsesLite: boolean,
+  persistent: boolean,
 ): Record<string, unknown> | undefined {
   const context = useResponsesLite ? { context: 'all_turns' } : {}
-  if (options.reasoningEffort === undefined) {
-    // Lite still needs the block: it carries the context the request asks for.
+  // Persistent mode is not a wire reasoning level: the Codex app carries it as a
+  // developer section and the subscription endpoint has no valid `persistent`
+  // effort. Keep the Lite context, drop the effort, and let the instructions speak.
+  if (persistent || options.reasoningEffort === PERSISTENT_REASONING_EFFORT || options.reasoningEffort === undefined) {
     return useResponsesLite ? context : undefined
   }
   const effort = codexWireReasoningEffort(options.model, options.reasoningEffort)

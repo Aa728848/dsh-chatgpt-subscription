@@ -27,7 +27,10 @@ routing headers. Each account owns its API key and Base URL; requests go to
 - function tools, `tool_choice: auto`, `parallel_tool_calls: true`
 - `max_output_tokens` when DSH sets a cap
 - `reasoning: { effort, summary? }` from the session choice or the line default;
-  GPT-6.3 Astra and GPT-6.2 Astra/Sol expose `low` through `max` (no `none`), including the highest `max` tier
+  GPT-6.3 Astra and GPT-6.2 Astra/Sol expose `low` through `max` (no `none`), including the highest `max` tier.
+  GPT-6.3 Astra additionally exposes `persistent` as the final picker level; it sends
+  `reasoning: { experimental: { persistent: { deadline: "24h" } } }`, `background: true`,
+  and the hosted `clock` tool, and omits both `reasoning.effort` and `max_output_tokens`.
 - `text: { verbosity }` only for models whose catalog entry declares support
 - `service_tier: priority` only when the user enables priority processing
 - Stable prefix: GPT-6.2+ places leading instructions in the first `developer` input
@@ -65,6 +68,9 @@ routing headers. Each account owns its API key and Base URL; requests go to
   mocks; real server-side compaction, observed cache hit rates, priority processing entitlement
   and exact model context windows need a live key. The hit-rate panel reports what the API
   returns, but only a live run can establish the real percentages.
+- No live key was available to exercise the Persistent reasoning beta. The request shape
+  follows the published guide and offline mapper tests only; real 24-hour background work,
+  clock-item replay, and billing remain unverified.
 - `/v1/models` returns ids but no context or capability metadata. Known ids inherit the
   shipped table; unknown ids use conservative defaults (128K context, 16K output) and the
   user can override the context window in the card.

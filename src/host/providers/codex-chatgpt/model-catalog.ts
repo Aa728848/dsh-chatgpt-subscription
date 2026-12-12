@@ -4,6 +4,7 @@ import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { CODEX_CHATGPT_PROVIDER_ID } from '../../../compat.ts'
 import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
+import { PERSISTENT_REASONING_EFFORT, reasoningEffortLabel, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 import type { CodexCatalogEntry } from './codex-catalog.ts'
 import type { SubscriptionPreferenceStore } from './preferences.ts'
 
@@ -57,9 +58,12 @@ export function resolveCodexModel(
   // The listing's levels are filtered through the shared vocabulary: an effort
   // this line cannot express is not an effort the picker should offer.
   const listedEfforts = liveEntry?.reasoningEfforts?.filter(isCodexReasoningEffort)
-  const efforts = listedEfforts !== undefined && listedEfforts.length > 0
+  const baseEfforts = listedEfforts !== undefined && listedEfforts.length > 0
     ? listedEfforts
     : reasoningEffortsForModel(model)
+  // A live listing describes the levels the account may use but does not know
+  // about the app-level Persistent mode, so the line adds that final mode here.
+  const efforts = withPersistentReasoningEffort(model, baseEfforts)
   // A listing default only applies when the shipped table did not name one this
   // line can express; otherwise the shipped default is the known-good choice.
   const statedDefault = liveEntry?.defaultReasoningEffort ?? entry.defaultReasoningEffort
@@ -83,9 +87,9 @@ export function resolveCodexModel(
     // treated as an addition to the prompt.
     ...(codexToolUpdateMode() === undefined ? {} : { toolUpdate: codexToolUpdateMode() }),
     reasoning: {
-      efforts: orderReasoningEfforts(efforts, GPT_56_REASONING_EFFORTS).map((effort) => ({
+      efforts: orderReasoningEfforts(efforts, [...GPT_56_REASONING_EFFORTS, PERSISTENT_REASONING_EFFORT]).map((effort) => ({
         id: ReasoningEffortId(effort),
-        name: effort,
+        name: reasoningEffortLabel(effort),
       })),
       ...(defaultEffort ? { defaultEffort: ReasoningEffortId(defaultEffort) } : {}),
     },

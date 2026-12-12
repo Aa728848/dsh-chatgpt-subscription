@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[GPT-6.3 Astra] 持续模式**：新增共享 `persistent-mode` 契约，`gpt-6.3-astra` 的思考档位末尾追加 `persistent`（显示「持续」）。Codex 订阅 mapper 注入 `<persistent_mode>` 说明并省略伪 effort；ChatGPT API 发送 `reasoning.experimental.persistent.deadline='24h'`、`background:true` 与托管 `clock`，省略 effort/output cap；Command Code 与 Sub2API 的 Chat/Responses mapper 做提示级回落并过滤伪档位。离线测试覆盖三线路请求体、Command Code 与 Sub2API 双协议。
 - **[workbuddy] 评审跟进修复**：`prompt_cache_key` 的拒绝标记改为按 `credentials.backend + protocol` 作用域，并要求错误体出现明确的“未知/不支持/非法”措辞，避免无关 400 回显字段名时误降级；工具（搜索/读页/生图/视频）失败现在会按 401 续期、11140 限制、402/14018 冷却、429 冷却、11158 模型停用写入号池，且不自动重放有副作用的生成请求；`usage.quota.model` 优先作为停用模型；`MessagesStreamState` 也解析 `usage.credit`/`usage.quota`，两条流共用账本与额度护栏；features schema 补齐 `activityReport`/`webActivity`；11140 文案只把“账号 + restrict”或精确 `restricted` 视为风控；网页活跃与视频轮询的 sleep 可被 abort 打断；补了缓存键后端隔离、工具失败写池、messages usage、quota 模型与 features 往返测试。
 - **[workbuddy] 混合区域号池按模型区域选号**：`WorkBuddyAccountPool.getEffectiveCredential(…, model)` 先用 `workBuddyModelRegions`（内置 `FALLBACK_MODELS` 精确 id，所有同 id 行的区域并集）排除不提供该模型的区域账号；表外 id 不筛选；若排除后没有可用账号，则退回不筛选，交由网关判定，避免内置表落后于实时目录时导致模型不可用。测试覆盖：锁定国际区账号时 `minimax-m4` 仍发往国区、双区模型与未知 id 保持锁定账号、国区账号用尽后退回国际区。
 - **[workbuddy] 对齐 `misakano7545/workbuddy2api-panel@7268546` 的网关行为（均未在本线路实测）**：

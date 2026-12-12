@@ -13,14 +13,17 @@ import {
   relayOneToolResult,
 } from '../relayone/mapper-shared.ts'
 import type { Sub2ApiModelEntry } from './model-catalog.ts'
+import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 import { latestSub2ApiCompaction } from './remote-compaction.ts'
 
 const SUB2API_GPT_TOOL_BATCH_GUIDANCE = 'After a batch of related tool results gives you a meaningful finding or completes a stage, send one short, user-visible assistant text update before the next batch of tool calls, then continue working in the same turn. Say what the results established, not just what you intend to do. Put the update in assistant text, not hidden reasoning or a tool argument. Skip routine batches with nothing new to report, and do not repeat an update already delivered through progress_update. Leave the full recap for the final answer.'
 
 function gptGuidance(base: string, options: GenerateOptions, entry: Sub2ApiModelEntry): string {
-  if (!/^gpt-/i.test(entry.id) || !options.tools?.length) return base
-  return appendGptEngineeringGuidance(base, options.tools) + '\n\n' + SUB2API_GPT_TOOL_BATCH_GUIDANCE
+  const persistent = isPersistentReasoningRequest(options)
+  const withMode = persistent ? [base, PERSISTENT_MODE_INSTRUCTIONS].filter(Boolean).join('\n\n') : base
+  if (!/^gpt-/i.test(entry.id) || !options.tools?.length) return withMode
+  return appendGptEngineeringGuidance(withMode, options.tools) + '\n\n' + SUB2API_GPT_TOOL_BATCH_GUIDANCE
 }
 
 function gptSystemText(options: GenerateOptions, entry: Sub2ApiModelEntry): string {
@@ -139,8 +142,10 @@ export function buildSub2ApiResponsesRequest(
   const requestedEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
     ? options.reasoningEffort.trim() : entry.defaultReasoningEffort
   const explicitEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
-  const effort = requestedEffort !== null && requestedEffort !== undefined && requestedEffort !== 'none'
-    && (explicitEffort || entry.reasoningEfforts.includes(requestedEffort)) ? requestedEffort : undefined
+  const persistent = isPersistentReasoningRequest(options)
+  const effort = persistent || requestedEffort === PERSISTENT_REASONING_EFFORT ? undefined
+    : requestedEffort !== null && requestedEffort !== undefined && requestedEffort !== 'none'
+      && (explicitEffort || entry.reasoningEfforts.includes(requestedEffort)) ? requestedEffort : undefined
   return {
     model: options.model,
     stream: true,

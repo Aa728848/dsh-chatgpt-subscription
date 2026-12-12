@@ -131,9 +131,9 @@ describe('CodexChatGptAdapter', () => {
         defaultMaxTokens: 128_000,
         reasoning: { defaultEffort },
       })
-      expect(prepared.model.reasoning?.efforts.map(effort => effort.id)).toEqual([
-        'low', 'medium', 'high', 'xhigh', 'max',
-      ])
+      expect(prepared.model.reasoning?.efforts.map(effort => effort.id)).toEqual(model === 'gpt-6.3-astra'
+        ? ['low', 'medium', 'high', 'xhigh', 'max', 'persistent']
+        : ['low', 'medium', 'high', 'xhigh', 'max'])
       preferences.contextWindowOverrides[model] = 872_000
       expect((await adapter.resolveModel(PROVIDER_ID, model)).context?.contextWindow).toBe(872_000)
       // The prepared call keeps the generation it was bound to.

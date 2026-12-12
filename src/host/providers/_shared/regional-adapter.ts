@@ -19,6 +19,7 @@ import { LlmError } from '../../common/llm-compat.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { readStreamLines } from '../../common/sse-reader.ts'
+import { reasoningEffortLabel } from '../../../shared/persistent-mode.ts'
 
 export interface RegionalRetryPolicyConfig {
   mode: 'normal'
@@ -118,7 +119,7 @@ export function buildResolvedRegionalModelInfo(params: {
       ? {}
       : {
           reasoning: {
-            efforts: params.efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: effort })),
+            efforts: params.efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: reasoningEffortLabel(effort) })),
             ...(defaultEffortId === undefined ? {} : { defaultEffort: defaultEffortId }),
           },
         }),
