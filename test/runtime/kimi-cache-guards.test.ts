@@ -7,6 +7,7 @@ import {
   readScopeProvider,
 } from '../../src/host/runtime/guards/ptc-sdk-cache-guard.ts'
 import { installPlanModeCacheGuard } from '../../src/host/runtime/guards/plan-mode-cache-guard.ts'
+import { readScopeSelection, scopeToolToModels } from '../../src/host/common/model-scoped-tools.ts'
 import {
   COMPACTION_SERVICE_NAME,
   KIMI_CODE_MODELS,
@@ -211,6 +212,34 @@ describe('installPtcSdkCacheGuard — tools.definitions', () => {
     expect(definitions(scope, { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a'])
     expect(definitions(createScope('codex-chatgpt'), { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a', 'b'])
     guard.dispose()
+  })
+
+  it('keeps a model-scoped tool away from models it does not serve, even when the step filter is ignored', () => {
+    const tools = new FakeTools([{ name: 'a' }, { name: 'video_read' }])
+    const guard = installPtcSdkCacheGuard(createHost(tools).ctx)
+    const unscope = scopeToolToModels('video_read', selection => selection.provider === 'codex-chatgpt' && selection.model === 'gpt-6.3-astra')
+    const definitions = tools.definitions.bind(tools)
+    // A protected line ignores the step filter, so only the model scope can hide it.
+    expect(definitions(createScope('claude-subscription', 'claude-opus-5-5'), { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a'])
+    expect(definitions(createScope('codex-chatgpt', 'gpt-6.2-astra'), { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a'])
+    expect(definitions(createScope('codex-chatgpt', 'gpt-6.3-astra'), { admitted: ['a', 'video_read'] }).map(entry => entry.name)).toEqual(['a', 'video_read'])
+    // A host without step admission admits it everywhere; the scope still decides.
+    expect(definitions(createScope('unmanaged-provider', 'any'), { admitted: ['a', 'video_read'] }).map(entry => entry.name)).toEqual(['a'])
+    // An unreadable scope keeps the host's own answer.
+    expect(definitions(undefined).map(entry => entry.name)).toEqual(['a', 'video_read'])
+    unscope()
+    expect(definitions(createScope('claude-subscription', 'claude-opus-5-5'), { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a', 'video_read'])
+    guard.dispose()
+  })
+
+  it('reads the live model selection before the logged request header', () => {
+    const scope = {
+      model: { current: () => ({ provider: 'codex-chatgpt', model: 'gpt-6.3-astra' }) },
+      session: { requestHeader: () => ({ config: { provider: 'claude-subscription', model: 'claude-opus-5-5' } }) },
+    }
+    expect(readScopeSelection(scope)).toEqual({ provider: 'codex-chatgpt', model: 'gpt-6.3-astra' })
+    expect(readScopeSelection(createScope('kimi-code'))).toEqual({ provider: 'kimi-code', model: 'kimi-for-coding' })
+    expect(readScopeSelection(undefined)).toBeUndefined()
   })
 
   it('leaves tools.executable enforcing the step admission', () => {
