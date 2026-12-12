@@ -49,6 +49,30 @@ describe('Codex remote compaction v2', () => {
     ])
   })
 
+  it('keeps the Lite additional_tools item in the static head', () => {
+    const toolItem = {
+      type: 'additional_tools',
+      id: 'at_1',
+      role: 'developer',
+      tools: [{ type: 'namespace', name: 'functions', tools: [{ type: 'function', name: 'bash' }] }],
+    }
+    const developerItem = { type: 'message', role: 'developer', content: [] }
+    const current = { type: 'message', role: 'user', content: 'current' }
+    const projected = projectFreshCodexCompaction({
+      model: 'gpt-6.3-astra',
+      input: [toolItem, developerItem, { type: 'message', role: 'user', content: 'old' }, current],
+    }, {
+      model: 'gpt-6.3-astra',
+      item: { type: 'compaction', encrypted_content: 'opaque' },
+    })
+    expect(projected.input).toEqual([
+      toolItem,
+      developerItem,
+      { type: 'compaction', encrypted_content: 'opaque' },
+      current,
+    ])
+  })
+
   it('rejects checkpoints from an incompatible model configuration', () => {
     expect(checkpointFromMetadata({
       model: 'gpt-6.2-astra',

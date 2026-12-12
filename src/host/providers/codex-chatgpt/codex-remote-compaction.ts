@@ -97,7 +97,11 @@ export function projectFreshCodexCompaction<T extends Record<string, unknown>>(
     latestUser = index
   }
   const head = firstUser < 0 ? [] : input.slice(0, firstUser).filter(item =>
-    item.type === 'message' && (item.role === 'developer' || item.role === 'system'))
+    // Lite carries its tool declarations in an `additional_tools` input item, not
+    // in the top-level `tools` field. Dropping it here leaves the post-checkpoint
+    // answer without any callable tools, even though the normal head still has it.
+    item.type === 'additional_tools'
+    || (item.type === 'message' && (item.role === 'developer' || item.role === 'system')))
   const tail = latestUser < 0 ? [] : input.slice(latestUser)
   return { ...payload, input: [...head, structuredClone(checkpoint.item), ...tail] } as T
 }
