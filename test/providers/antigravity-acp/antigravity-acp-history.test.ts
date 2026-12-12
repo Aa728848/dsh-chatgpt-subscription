@@ -11,6 +11,7 @@ import {
   CURRENT_REQUEST_HEADING,
   REPLAY_ANCHOR_INSTRUCTION,
   REPLAY_ARCHIVE_HEADING,
+  REPLAY_LATER_ARRIVALS_HEADING,
   buildPrompt,
   canContinue,
   fingerprintMessages,
@@ -218,6 +219,31 @@ describe('replay framing', () => {
     expect(joined.indexOf(ACTIVE_REQUEST_HEADING)).toBeLessThan(joined.indexOf(REPLAY_ARCHIVE_HEADING))
     expect(prompt.coveredMessages).toBe(messages.length)
     expect(prompt.fingerprint).toBe(fingerprintMessages(messages, 0, messages.length))
+  })
+
+  it('keeps the results and messages that arrived after the request in a compacted replay', () => {
+    const messages = bulkyHistory()
+    const later = (text: string, kind: string, form: string): Message =>
+      ({ role: 'user', content: [{ type: 'text', text }], source: { kind, form } } as unknown as Message)
+    messages.push(
+      { role: 'assistant', content: [{ type: 'text', text: 'dispatched two subagents' }] },
+      later('Background subagent researcher finished. Result: the codeword is HERON.', 'subagent-settled', 'notice'),
+      later('Message from agent reviewer: the tests pass.', 'agent-message', 'relay'),
+      later('Time sampled while preparing turn 9', 'time-context', 'snapshot'),
+    )
+    const prompt = buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0)
+    const texts = textsOf(prompt)
+    const joined = texts.join('\n')
+    expect(joined).toContain(REPLAY_ARCHIVE_HEADING)
+    const heading = texts.indexOf(REPLAY_LATER_ARRIVALS_HEADING)
+    expect(heading).toBeGreaterThan(-1)
+    expect(texts.slice(heading + 1, heading + 3)).toEqual([
+      'Background subagent researcher finished. Result: the codeword is HERON.',
+      'Message from agent reviewer: the tests pass.',
+    ])
+    expect(joined).not.toContain('Time sampled while preparing turn 9')
+    expect(heading).toBeLessThan(texts.indexOf(REPLAY_ANCHOR_INSTRUCTION))
+    expect(texts.at(-1)).toBe(`${CURRENT_REQUEST_HEADING}\nA。`)
   })
 
   it('carries the attachment of the replay request into the archive tail', () => {

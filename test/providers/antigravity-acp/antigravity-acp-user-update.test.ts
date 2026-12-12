@@ -121,7 +121,7 @@ const textOf = (chunks: StreamChunk[]) => chunks.filter((chunk) => chunk.type ==
 const request = (messages: Message[]) => ({ provider: 'antigravity-acp', model: 'gemini-4-neon', sessionId: 'user-update', messages, tools: TOOLS })
 
 describe('ACP user messages appended during work', () => {
-  it('adds new human text and images only to the last tool result', async () => {
+  it('adds mid-turn user and DSH messages with images to the last tool result', async () => {
     const h = await harness()
     try {
       const first = await collect(h.adapter.stream(request([user('start tools')]) as never))
@@ -146,10 +146,12 @@ describe('ACP user messages appended during work', () => {
       ]) as never))
       const answer = textOf(second)
       expect(answer).toContain('SECOND=text:two')
+      expect(answer).toContain('[from the user]')
       expect(answer).toContain('release after this')
+      expect(answer).toContain('[from DSH]')
+      expect(answer).toContain('automatic reminder')
       expect(answer).toContain('image:' + PNG)
-      expect(answer).not.toContain('automatic reminder')
-      expect(answer.match(/not a tool result/g)).toHaveLength(1)
+      expect(answer.match(/arrived while you were working/g)).toHaveLength(1)
     } finally {
       await h.dispose()
     }

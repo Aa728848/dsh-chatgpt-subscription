@@ -64,7 +64,10 @@ import {
   canContinue,
   fingerprintMessages,
   fingerprintTools,
+  isDeliverableMessage,
+  isHumanMessage,
   recoveryTextSequence,
+  renderDeliverable,
   restoredPromptStart,
   type AcpPromptBlock,
 } from './history.ts'
@@ -909,10 +912,13 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const lastResult = [...results.entries()].reverse().find(([callId]) => turn.surfaced.has(callId))
     const imageBudget = lastResult === undefined ? ACP_MAX_INLINE_IMAGE_BYTES : ACP_MAX_INLINE_IMAGE_BYTES
       - (lastResult[1].images ?? []).reduce((sum, image) => sum + Math.ceil(image.data.length * 0.75), 0)
-    const userUpdate = collectUserUpdates(added, images, Math.max(0, imageBudget))
-    if (userUpdate !== undefined && lastResult !== undefined) {
-      lastResult[1].text = `${lastResult[1].text}${lastResult[1].text === '' ? '' : '\n\n'}${userUpdate.text}`
-      lastResult[1].images = [...(lastResult[1].images ?? []), ...userUpdate.images]
+    // Everything DSH appended since the agent's last step reaches it on the last result: human
+    // messages and the harness's own notices/relay messages alike.
+    const arrived = added.filter(isDeliverableMessage)
+    const arrival = collectArrivals(arrived, images, Math.max(0, imageBudget))
+    if (arrival !== undefined && lastResult !== undefined) {
+      lastResult[1].text = `${lastResult[1].text}${lastResult[1].text === '' ? '' : '\n\n'}${arrival.text}`
+      lastResult[1].images = [...(lastResult[1].images ?? []), ...arrival.images]
     }
     for (const callId of [...turn.surfaced]) {
       const outcome = results.get(callId)
@@ -921,7 +927,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         : outcome)
       turn.surfaced.delete(callId)
     }
-    if (userUpdate !== undefined && lastResult === undefined) {
+    if (arrival !== undefined && lastResult === undefined) {
       // A running ACP prompt cannot accept a separate user message. Confirm the old
       // prompt's cancellation, then let the normal parked/cold path send this increment.
       await this.closeTurn(turn)
@@ -1787,54 +1793,41 @@ function collectToolResults(
   return results
 }
 
-interface UserUpdate {
+interface ArrivalUpdate {
   text: string
   images: ToolCallImage[]
 }
 
-/** Collect only newly appended human input; DSH's injected reminders stay out of the native turn. */
-function collectUserUpdates(
+/**
+ * Render everything that reached the conversation while the agent worked, using the same rendering
+ * and labels as the next prompt. The note keeps it from being mistaken for tool output.
+ */
+function collectArrivals(
   messages: readonly Message[],
   images: ResolvedRequestImages,
   initialImageBudget: number,
-): UserUpdate | undefined {
-  const parts: string[] = []
+): ArrivalUpdate | undefined {
+  if (messages.length === 0) return undefined
+  const lines = [
+    '[arrived while you were working]',
+    'The following reached this conversation while you were working. It is not part of the tool result above.',
+    'Read it and take it into account before you continue.',
+  ]
   const carried: ToolCallImage[] = []
-  let found = false
-  let omittedImages = 0
   let imageBudget = initialImageBudget
+  const admitImage = (bytes: number): boolean => {
+    if (bytes > imageBudget) return false
+    imageBudget -= bytes
+    return true
+  }
   for (const message of messages) {
-    if (message.role !== 'user') continue
-    const kind = message.source?.kind
-    if (kind !== undefined && kind !== 'user') continue
-    found = true
-    for (const block of message.content) {
-      if (block.type === 'text' && block.text.trim() !== '') parts.push(block.text)
-      if (block.type === 'file') {
-        const name = (block.attachment as { name?: string }).name ?? 'attachment'
-        parts.push(`[file attached: ${name}]`)
-      }
-      if (block.type !== 'image') continue
-      const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-      const bytes = inline === undefined ? 0 : Math.ceil(inline.data.length * 0.75)
-      if (inline === undefined || bytes > imageBudget) {
-        omittedImages += 1
-        continue
-      }
-      imageBudget -= bytes
-      carried.push({ mediaType: inline.mediaType, data: inline.data })
+    lines.push(isHumanMessage(message) ? '[from the user]' : '[from DSH]')
+    for (const block of renderDeliverable(message, images, admitImage)) {
+      if (block.type === 'text') lines.push(block.text)
+      else carried.push({ mediaType: block.mimeType, data: block.data })
     }
   }
-  if (!found) return undefined
-  const note = omittedImages === 0 ? '' : `[${omittedImages} user image${omittedImages === 1 ? '' : 's'} omitted by the inline budget]`
-  return {
-    text: [
-      'This is a user message sent while you were working, not a tool result.',
-      ...parts,
-      ...(note === '' ? [] : [note]),
-    ].join('\n\n'),
-    images: carried,
-  }
+  return { text: lines.join('\n'), images: carried }
 }
 
 /**
