@@ -48,7 +48,7 @@ import {
 } from './remote-compaction.ts'
 
 const RETRY_POLICY = createPooledKeyRetryPolicy(
-  ['RATE_LIMIT', 'SERVER_ERROR', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  ['RATE_LIMIT', 'SERVER_ERROR', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS', 'STREAM_CLOSED'],
   'dsh-chatgpt-subscription.sub2api.retry',
 )
 

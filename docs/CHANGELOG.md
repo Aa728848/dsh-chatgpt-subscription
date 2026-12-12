@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[Sub2API] 流在结束事件前中断时自动重试**：网关提前断开 Anthropic 流会被识别为可重试的暂时故障，不会把半截回复当作完成，也不再让整轮直接失败。
+
 ## 1.32.0 - 2026-12-12
 
 - **[ChatGPT / Codex / Command Code] 新增 GPT-6.3 Astra**：Codex 订阅默认使用 272K 窗口并最高可调到 872K，ChatGPT API 与 Command Code 按 1.05M 窗口、128K 输出和 `low`–`max` 思考档展示；缓存继续使用 30 分钟 / 12 小时两档写入。

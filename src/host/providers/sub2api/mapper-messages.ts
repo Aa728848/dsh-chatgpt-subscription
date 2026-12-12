@@ -6,7 +6,6 @@ import {
   createRelayOneAnthropicStreamState,
   feedRelayOneAnthropicPayload,
   closeRelayOneAnthropicStream,
-  assertRelayOneAnthropicStreamComplete,
   type RelayOneAnthropicStreamState,
 } from '../relayone/mapper-anthropic.ts'
 import type { RelayOneModelEntry } from '../relayone/model-catalog.ts'
@@ -87,11 +86,13 @@ export function closeSub2ApiAnthropicStream(state: Sub2ApiAnthropicStreamState):
 }
 
 export function assertSub2ApiAnthropicStreamComplete(state: Sub2ApiAnthropicStreamState): void {
-  try {
-    assertRelayOneAnthropicStreamComplete(state)
-  } catch (error) {
-    throw mapError(error)
-  }
+  if (state.sawMessageStop) return
+  // A clean EOF without the terminal event is a truncated gateway response, not a malformed
+  // event: the provider retry policy may safely resend it because no turn was completed.
+  throw new LlmError(
+    'Sub2API gateway closed the Anthropic stream before message_stop; the incomplete reply was not applied.',
+    'STREAM_CLOSED',
+  )
 }
 
 export function sub2ApiAnthropicUsage(chunks: readonly StreamChunk[]): TokenUsage | null {

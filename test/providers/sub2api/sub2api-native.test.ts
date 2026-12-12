@@ -128,6 +128,36 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 1, cacheReadTokens: 1, outputTokens: 1 })
   })
 
+  it('classifies a Messages stream closed before message_stop as a retryable incomplete response', async () => {
+    const entry = modelEntry()
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('messages'), '截断流账号')
+    const fetchFn: typeof fetch = async () => sse([
+      JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 3 } } }),
+      JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call_1', name: 'danger', input: {} } }),
+      JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{}' } }),
+      JSON.stringify({ type: 'content_block_stop', index: 0 }),
+      JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 1 } }),
+    ])
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([entry]), { accountPool: pool, fetchFn })
+    const chunks: Array<{ type?: string }> = []
+    let failure: unknown
+    try {
+      for await (const chunk of adapter.stream({ provider: 'sub2api', model: 'claude-sonnet-5', sessionId: 'truncated-session', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] } as never)) {
+        chunks.push(chunk as { type?: string })
+      }
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toMatchObject({ code: 'STREAM_CLOSED' })
+    expect(chunks.some(chunk => (chunk as { block?: { type?: string } }).block?.type === 'tool-call')).toBe(true)
+    expect(chunks.some(chunk => chunk.type === 'finish')).toBe(false)
+    const policy = adapter.providerRetryPolicy()
+    if (policy.mode !== 'normal') throw new Error('expected a bounded Sub2API retry policy')
+    expect(policy.maxRetries).toBe(3)
+    expect(policy.retryableCodes).toContain('STREAM_CLOSED')
+  })
+
   it('uses native Gemini streaming and rewrites its replay provider', async () => {
     const entry = modelEntry({ id: 'gemini-3-pro', name: 'Gemini 3 Pro', vendor: 'google' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
