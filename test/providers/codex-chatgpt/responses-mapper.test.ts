@@ -59,6 +59,97 @@ describe('Responses payload mapping', () => {
     expect(payload).toMatchObject({ stream: true, store: false, tool_choice: 'auto', reasoning: { effort: 'high' } })
   })
 
+  it('forwards images nested in consecutive tool results after the tool outputs', async () => {
+    const options = {
+      provider: 'codex-chatgpt', model: 'gpt-6-sol',
+      messages: [
+        { id: 'm1', role: 'assistant', source: { kind: 'model', provider: 'codex-chatgpt', model: 'gpt-6-sol' }, content: [
+          { type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' },
+          { type: 'tool-call', id: 'call_2', name: 'read_image', arguments: '{}' },
+        ] },
+        { id: 'm2', role: 'user', source: { kind: 'tool', callId: 'call_1' }, content: [
+          { type: 'tool-result', toolCallId: 'call_1', content: [
+            { type: 'text', text: 'first' },
+            { type: 'image', attachment: { attachmentId: 'img_1', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+          ] },
+        ] },
+        { id: 'm3', role: 'user', source: { kind: 'tool', callId: 'call_2' }, content: [
+          { type: 'tool-result', toolCallId: 'call_2', content: [
+            { type: 'tool-result', toolCallId: 'nested', content: [
+              { type: 'image', attachment: { attachmentId: 'img_2', name: 'b.jpg', mediaType: 'image/jpeg', bytes: 3, width: 1, height: 1 } },
+            ] },
+          ] },
+        ] },
+      ],
+    } as unknown as GenerateOptions
+    const payload = await buildResponsesPayload(options, {
+      readImage: async (ref) => ({ ref, data: new Uint8Array([1, 2, 3]) }),
+    })
+    expect(payload.input.filter((item) => item.type === 'function_call_output').map((item) => item.output)).toEqual([
+      'first\n[image: a.png]',
+      '[image: b.jpg]',
+    ])
+    const imageItems = payload.input.filter((item) => item.role === 'user'
+      && Array.isArray(item.content)
+      && item.content.some((part) => (part as { type?: string }).type === 'input_image'))
+    expect(imageItems).toHaveLength(1)
+    expect(imageItems[0]!.content).toEqual([
+      { type: 'input_image', image_url: 'data:image/png;base64,AQID' },
+      { type: 'input_image', image_url: 'data:image/jpeg;base64,AQID' },
+    ])
+  })
+
+  it('keeps an unreadable tool-result image visible as text', async () => {
+    const options = {
+      provider: 'codex-chatgpt', model: 'gpt-6-sol',
+      messages: [
+        { id: 'm1', role: 'assistant', source: { kind: 'model', provider: 'codex-chatgpt', model: 'gpt-6-sol' }, content: [
+          { type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' },
+        ] },
+        { id: 'm2', role: 'user', source: { kind: 'tool', callId: 'call_1' }, content: [
+          { type: 'tool-result', toolCallId: 'call_1', content: [
+            { type: 'image', attachment: { attachmentId: 'missing', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+          ] },
+        ] },
+      ],
+    } as unknown as GenerateOptions
+    const payload = await buildResponsesPayload(options, {
+      readImage: async () => { throw new Error('missing attachment') },
+    })
+    const imageItems = payload.input.filter((item) => item.role === 'user'
+      && Array.isArray(item.content)
+      && item.content.some((part) => (part as { type?: string }).type === 'input_text'
+        && String((part as { text?: unknown }).text).includes('[image unavailable:')))
+    expect(imageItems).toHaveLength(1)
+    expect(imageItems[0]!.content).toEqual([{
+      type: 'input_text',
+      text: '[image unavailable: a.png could not be read; ask the user to attach it again if the image is needed]',
+    }])
+  })
+
+  it('does not add tool-result images for a text-only Codex model', async () => {
+    let reads = 0
+    const options = {
+      provider: 'codex-chatgpt', model: 'gpt-5.3-codex-spark',
+      messages: [
+        { id: 'm1', role: 'assistant', source: { kind: 'model', provider: 'codex-chatgpt', model: 'gpt-5.3-codex-spark' }, content: [
+          { type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' },
+        ] },
+        { id: 'm2', role: 'user', source: { kind: 'tool', callId: 'call_1' }, content: [
+          { type: 'tool-result', toolCallId: 'call_1', content: [
+            { type: 'image', attachment: { attachmentId: 'img_1', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+          ] },
+        ] },
+      ],
+    } as unknown as GenerateOptions
+    const payload = await buildResponsesPayload(options, {
+      readImage: async (ref) => { reads += 1; return { ref, data: new Uint8Array([1, 2, 3]) } },
+    })
+    expect(reads).toBe(0)
+    expect(payload.input.some((item) => Array.isArray(item.content)
+      && item.content.some((part) => (part as { type?: string }).type === 'input_image'))).toBe(false)
+  })
+
   it('maps the tool-role result message 0.1.7 delivers to the same function_call_output item', async () => {
     // The harness now sends the result as its own `role: 'tool'` message; the
     // adapter normalizes it, and this route still has to answer the call.

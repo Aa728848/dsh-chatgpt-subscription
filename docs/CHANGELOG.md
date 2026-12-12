@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[OpenCode Go / OpenCode Zen / Codex] 工具读取的图片会真正发给模型**：`read_image` 等工具返回的图片不再只显示为文件名占位文本，而是随连续工具结果一并以图片发送；不支持图片输入的模型仍保持纯文本，图片读取失败时会明确告知模型而不是静默丢弃。
+
 ## 1.33.0 - 2026-12-12
 
 - **[ChatGPT / Codex / Command Code / Sub2API] GPT-6.3 Astra 新增「持续」模式**：模型菜单的思考档位末尾新增「持续」；Codex、Command Code 与 Sub2API 会按持续工作说明继续推进，ChatGPT API 还会启用官方最长 24 小时的 Persistent reasoning。持续模式会显著增加 token 消耗，并与普通思考档位互斥。

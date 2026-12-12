@@ -28,6 +28,70 @@ describe('OpenCode Go request and stream mapping', () => {
     expect(JSON.stringify(body.tools)).not.toContain('$schema')
   })
 
+  it('forwards images from consecutive tool results in one user message', () => {
+    const body = buildOpenCodeGoChatRequest({
+      provider: 'opencode-go', model: 'deepseek-v4.1-flash',
+      messages: [
+        { role: 'assistant', content: [
+          { type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' },
+          { type: 'tool-call', id: 'call_2', name: 'read_image', arguments: '{}' },
+        ] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_1', content: [
+          { type: 'text', text: 'first' },
+          { type: 'image', attachment: { attachmentId: 'img_1', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+        ] }] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_2', content: [
+          { type: 'tool-result', toolCallId: 'nested', content: [
+            { type: 'image', attachment: { attachmentId: 'img_2', name: 'b.jpg', mediaType: 'image/jpeg', bytes: 3, width: 1, height: 1 } },
+          ] },
+        ] }] },
+      ],
+    } as never, new Map([
+      ['img_1', { kind: 'inline' as const, mediaType: 'image/png', data: 'AQID' }],
+      ['img_2', { kind: 'inline' as const, mediaType: 'image/jpeg', data: 'BAUG' }],
+    ]), modelEntry(), settings())
+    const messages = body.messages as Array<Record<string, unknown>>
+    expect(messages.slice(-3)).toEqual([
+      { role: 'tool', tool_call_id: 'call_1', content: 'first\n[image: a.png]' },
+      { role: 'tool', tool_call_id: 'call_2', content: '[image: b.jpg]' },
+      { role: 'user', content: [
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,BAUG' } },
+      ] },
+    ])
+  })
+
+  it('keeps an unreadable tool-result image visible as text', () => {
+    const body = buildOpenCodeGoChatRequest({
+      provider: 'opencode-go', model: 'deepseek-v4.1-flash',
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' }] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_1', content: [
+          { type: 'image', attachment: { attachmentId: 'missing', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+        ] }] },
+      ],
+    } as never, new Map(), modelEntry(), settings())
+    const messages = body.messages as Array<Record<string, unknown>>
+    expect(messages.at(-1)).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: '[image unavailable: a.png could not be read; ask the user to attach it again if the image is needed]' }],
+    })
+  })
+
+  it('does not add an image message when the model declares no image input', () => {
+    const body = buildOpenCodeGoChatRequest({
+      provider: 'opencode-go', model: 'deepseek-v4.1-flash',
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' }] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_1', content: [
+          { type: 'image', attachment: { attachmentId: 'img_1', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
+        ] }] },
+      ],
+    } as never, new Map(), modelEntry({ supportsImages: false }), settings())
+    const messages = body.messages as Array<Record<string, unknown>>
+    expect(messages.at(-1)).toEqual({ role: 'tool', tool_call_id: 'call_1', content: '[image: a.png]' })
+  })
+
   it('replays MiniMax M4 reasoning only for the same line and model', () => {
     const model = 'minimax-m4'
     const assistant = (sourceModel: string) => ({

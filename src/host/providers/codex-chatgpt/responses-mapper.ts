@@ -183,7 +183,8 @@ export async function buildResponsesPayload(
   // a model no catalog states a protocol for is not Lite.
   const useResponsesLite = wire.useResponsesLite ?? codexModelUsesResponsesLite(options.model)
   const persistent = isPersistentReasoningRequest(options)
-  const resolveLocalRawImages = supportsImageInput(options)
+  const supportsImages = supportsImageInput(options)
+  const resolveLocalRawImages = supportsImages
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
   const instructionParts = [
@@ -199,8 +200,17 @@ export async function buildResponsesPayload(
   const knownToolCalls = new Map<string, string | undefined>()
   const localImageStats: LocalRawImageStats = { attempted: 0, resolved: 0, failed: 0 }
   const nativeCompaction = latestCodexCompaction(options.messages, options.model, wire.compHash ?? null)
+  // A Responses function_call_output carries text only. Images returned by a
+  // tool wait here and ride one user item after the contiguous tool outputs.
+  const pendingToolImages: Array<Record<string, unknown>> = []
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    input.push({ role: 'user', content: pendingToolImages.splice(0) })
+  }
   for (let messageIndex = leadingEnd; messageIndex < options.messages.length; messageIndex += 1) {
     const message = options.messages[messageIndex]!
+    const toolResult = message.content.find((block) => block.type === 'tool-result')
+    if (toolResult?.type !== 'tool-result') flushToolImages()
     // The opaque checkpoint replaces earlier wire input only; DSH keeps the
     // original transcript for display, editing and a later local fallback.
     if (nativeCompaction !== null && messageIndex < nativeCompaction.index && message.role !== 'developer') continue
@@ -227,7 +237,6 @@ export async function buildResponsesPayload(
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
       continue
     }
-    const toolResult = message.content.find((block) => block.type === 'tool-result')
     if (toolResult?.type === 'tool-result') {
       const originalCallId = String(toolResult.toolCallId)
       const callId = normalizeCallId(originalCallId)
@@ -248,6 +257,12 @@ export async function buildResponsesPayload(
             text: `Tool result for unavailable call ${originalCallId}${toolResult.isError ? ' (error)' : ''}:\n${rawOutput}`,
           }],
         })
+      }
+      if (supportsImages) {
+        const imageRefs = toolResultImageRefs(toolResult.content)
+        if (imageRefs.length > 0) {
+          pendingToolImages.push(...await toolResultImageParts(imageRefs, attachments, options.signal))
+        }
       }
       continue
     }
@@ -275,6 +290,7 @@ export async function buildResponsesPayload(
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
     }
   }
+  flushToolImages()
 
   // Bound the image payload HERE, on the built input, because this is the only
   // point where every image form is visible: pasted attachments, tool-read
@@ -820,6 +836,46 @@ function blocksToText(blocks: readonly ContentBlock[]): string {
     if (block.type === 'tool-result') return blocksToText(block.content)
     return ''
   }).filter(Boolean).join('\n')
+}
+
+/** Tool results nest content; the cap prevents a malformed history from recursing forever. */
+const MAX_TOOL_RESULT_IMAGE_DEPTH = 64
+
+function toolResultImageRefs(blocks: readonly ContentBlock[], depth = 0): ImageAttachmentRef[] {
+  if (depth >= MAX_TOOL_RESULT_IMAGE_DEPTH) return []
+  const refs: ImageAttachmentRef[] = []
+  for (const block of blocks) {
+    if (block.type === 'image') refs.push(block.attachment)
+    else if (block.type === 'tool-result') refs.push(...toolResultImageRefs(block.content, depth + 1))
+  }
+  return refs
+}
+
+function isAbortError(error: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal?.aborted === true) return true
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
+}
+
+async function toolResultImageParts(
+  refs: readonly ImageAttachmentRef[],
+  attachments: Pick<AttachmentStore, 'readImage'>,
+  signal: AbortSignal | undefined,
+): Promise<Array<Record<string, unknown>>> {
+  const parts: Array<Record<string, unknown>> = []
+  for (const ref of refs) {
+    try {
+      parts.push({ type: 'input_image', image_url: await imageDataUrl(ref, attachments, signal) })
+    } catch (error) {
+      if (isAbortError(error, signal)) throw error
+      // Do not silently drop the image: tell the model the tool result could
+      // not be read instead of leaving it to infer from filename text.
+      parts.push({
+        type: 'input_text',
+        text: `[image unavailable: ${ref.name ?? ref.attachmentId} could not be read; ask the user to attach it again if the image is needed]`,
+      })
+    }
+  }
+  return parts
 }
 
 function replayOutputItems(
