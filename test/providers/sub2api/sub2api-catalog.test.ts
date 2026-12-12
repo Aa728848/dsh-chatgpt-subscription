@@ -20,6 +20,10 @@ describe('Sub2API catalog', () => {
     expect(sub2ApiUrl('https://example.com/', '/v1/models')).toBe('https://example.com/v1/models')
   })
 
+  it('keeps a known DeepSeek model on Chat when the gateway labels it OpenAI', () => {
+    const [entry] = parseSub2ApiModelListing({ data: [{ id: 'deepseek-v4.1-flash', owned_by: 'openai' }] })
+    expect(entry).toMatchObject({ id: 'deepseek-v4.1-flash', vendor: 'openai', protocol: 'chat' })
+  })
   it('parses OpenAI, Anthropic and Gemini listing shapes without inventing capabilities', () => {
     const openai = parseSub2ApiModelListing({
       object: 'list',
@@ -49,7 +53,10 @@ describe('Sub2API catalog', () => {
     expect(selectSub2ApiModelProtocol('claude-sonnet-5', 'openai')).toBe('messages')
     expect(selectSub2ApiModelProtocol('gpt-5.4', 'anthropic')).toBe('responses')
     expect(selectSub2ApiModelProtocol('deepseek-v4.1-flash', 'deepseek')).toBe('chat')
+    expect(selectSub2ApiModelProtocol('deepseek-v4.1-flash', 'openai')).toBe('chat')
+    expect(selectSub2ApiModelProtocol('deepseek-v4.1-flash-sg', 'openai')).toBe('chat')
     expect(selectSub2ApiModelProtocol('gemini-4-argon', 'google')).toBe('chat')
+    expect(selectSub2ApiModelProtocol('gemini-4-argon', 'openai')).toBe('chat')
   })
 
   it('round-trips the production snapshot codec', () => {

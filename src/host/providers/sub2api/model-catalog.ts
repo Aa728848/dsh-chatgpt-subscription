@@ -105,11 +105,13 @@ function knownModelFacts(id: string): Sub2ApiKnownModelFacts | undefined {
 /** Route by the model the catalog actually serves, not by one account-wide listing shape. */
 export function selectSub2ApiModelProtocol(id: string, vendor: string | null): Sub2ApiResolvedProtocol {
   const model = bareModelId(id)
-  const normalizedVendor = vendor?.trim().toLowerCase() ?? ''
-  // A concrete model id is stronger evidence than a gateway's vendor label,
-  // which some deployments copy from the group instead of the upstream model.
+  // A known model fact or a concrete non-OpenAI family is stronger evidence than
+  // a gateway's vendor label, which some deployments copy from the group or default to openai.
+  const knownVendor = knownModelFacts(id)?.vendor
+  const normalizedVendor = (knownVendor ?? vendor)?.trim().toLowerCase() ?? ''
   if (/^claude(?:[-_.]|$)/.test(model)) return 'messages'
   if (/^(?:gpt(?:-|\d)|o[1-9](?:-|$)|codex|chatgpt)/.test(model)) return 'responses'
+  if (/^deepseek(?:[-_.]|$)/.test(model)) return 'chat'
   if (normalizedVendor === 'anthropic') return 'messages'
   if (normalizedVendor === 'openai') return 'responses'
   return 'chat'
