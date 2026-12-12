@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 1.32.0 - 2026-12-12
+
+- **[ChatGPT / Codex / Command Code] 新增 GPT-6.3 Astra**：Codex 订阅默认使用 272K 窗口并最高可调到 872K，ChatGPT API 与 Command Code 按 1.05M 窗口、128K 输出和 `low`–`max` 思考档展示；缓存继续使用 30 分钟 / 12 小时两档写入。
+- **[Sub2API] 补齐常见模型元数据并默认使用 Responses**：中转目录只返回模型名时，GPT-6.3、GPT-6.x、GPT-5.x 以及常见 Claude、Gemini、DeepSeek 等模型会显示真实上下文、输出上限、图片能力和默认思考档，未知模型仍保守回退；新账号默认走 Responses，部署不支持时自动回退 Chat Completions。
+- **[Qoder] 长输出续写遇到额度用尽时会自动换号**：续写请求在产生新内容前收到 `code 112` 时，会冷却当前账号并由池内下一个可用账号接续，已生成文本不会重复；如果内容已经产生，则保留当前输出并冷却账号，后续任务会自动避开它。
+- **[MiniMax] 视频已生成但交付文件未就绪时继续等待**：查询返回 `code 503` 且 `status=succeeded` 时会保持同一 task_id 继续查询，不再误报 `503: success` 或重新提交计费任务；超过等待预算后会显示上游的真实原因、task_id 和模型。
+
 ## 1.31.0 - 2026-12-12
 
 - **[Harness 兼容] 支持 DeepSeek Harness 0.3.0-alpha.1**：适配新版执行宿主、会话状态和活动面板接口，同时保留既有 Harness 版本支持；四套内置预设的编排方式保持不变。
