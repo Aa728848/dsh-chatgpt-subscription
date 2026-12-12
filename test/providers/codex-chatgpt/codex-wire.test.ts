@@ -39,7 +39,7 @@ describe('codex wire headers', () => {
 
     expect(agent).toContain(`dsh-chatgpt-subscription/${PLUGIN_VERSION}`)
     expect(agent).toContain(`codex_cli_rs/${CODEX_UPSTREAM_VERSION}`)
-    expect(CODEX_UPSTREAM_VERSION).toBe('0.166.0')
+    expect(CODEX_UPSTREAM_VERSION).toBe('0.177.3')
   })
 
   it('omits the account id when the credential states none', () => {

@@ -23,7 +23,7 @@ describe('CodexChatGptAdapter', () => {
       { id: 'gpt-6.2-astra', name: '6.2 Astra', inputModalities: ['text', 'image'] },
       { id: 'gpt-6.2-sol', name: '6.2 Sol', inputModalities: ['text', 'image'] },
     ])
-    // The windows and the default reasoning levels are the official 0.166.0
+    // The windows and the default reasoning levels are the official 0.177.3
     // catalog's, not this line's guesses: 5.6 Sol starts at `low` while its
     // Terra and Luna siblings start at `medium`.
     for (const [model, defaultEffort] of [

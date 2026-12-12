@@ -98,7 +98,7 @@ export const CODEX_MODEL_CATALOG = [
   {
     id: 'gpt-6.1-sol',
     name: '6.1 Sol',
-    contextWindow: 272_000,
+    contextWindow: 500_000,
     inputModalities: ['text', 'image'],
     defaultReasoningEffort: 'low',
     reasoningProfile: 'gpt-6',

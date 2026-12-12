@@ -82,14 +82,14 @@ describe('official Codex request defaults', () => {
     expect(String(message?.id)).toMatch(/^msg_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
   })
 
-  it('states the catalog facts the official 0.166.0 catalog states', () => {
+  it('states the catalog facts the official 0.177.3 catalog states', () => {
     // The shipped table is what answers when the live listing cannot be read, so
     // it has to carry the official facts: the window each model really has and
     // the reasoning level it starts at.
     for (const [model, contextWindow, defaultEffort] of [
       ['gpt-6.3-astra', 272_000, 'low'],
       ['gpt-6-astra', 272_000, 'low'],
-      ['gpt-6.1-sol', 272_000, 'low'],
+      ['gpt-6.1-sol', 500_000, 'low'],
       ['gpt-6.1-terra', 500_000, 'low'],
       ['gpt-6-sol', 272_000, 'medium'],
       ['gpt-6-luna', 272_000, 'medium'],
@@ -106,7 +106,7 @@ describe('official Codex request defaults', () => {
   })
 
   it('marks the Lite models the official catalog marks, and only those', () => {
-    // Every model the official 0.166.0 catalog lists but 5.5 speaks the Lite
+    // Every model the official 0.177.3 catalog lists but 5.5 speaks the Lite
     // protocol.
     for (const model of ['gpt-6.3-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.2-astra', 'gpt-6.2-sol']) {
       expect(codexModelUsesResponsesLite(model), model).toBe(true)

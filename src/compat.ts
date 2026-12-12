@@ -64,7 +64,7 @@ export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage' as c
  * and model listing so the backend knows which client surface is speaking.
  * Independent of the plugin version.
  */
-export const CODEX_UPSTREAM_VERSION = '0.166.0' as const
+export const CODEX_UPSTREAM_VERSION = '0.177.3' as const
 export const CODEX_CLIENT_VERSION = CODEX_UPSTREAM_VERSION
 export const CODEX_MODELS_URL = `${CODEX_API_BASE}/models?client_version=${CODEX_CLIENT_VERSION}` as const
 /**

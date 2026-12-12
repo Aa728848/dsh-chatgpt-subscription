@@ -162,7 +162,7 @@ describe('Codex Responses Lite wire contract', () => {
     expect(calls[0]!.headers.get('x-openai-internal-codex-responses-lite')).toBe('true')
     expect(calls[0]!.headers.get('x-codex-routing-hint')).toBe('model=gpt-5.6-terra')
     expect(calls[0]!.headers.get('originator')).toBe('codex_cli_rs')
-    expect(calls[0]!.headers.get('user-agent')?.startsWith('codex_cli_rs/0.166.0 ')).toBe(true)
+    expect(calls[0]!.headers.get('user-agent')?.startsWith('codex_cli_rs/0.177.3 ')).toBe(true)
 
     expect(calls[1]!.body.model).toBe('gpt-5.5')
     expect(calls[1]!.body.parallel_tool_calls).toBe(true)
