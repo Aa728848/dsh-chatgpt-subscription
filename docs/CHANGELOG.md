@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[Harness 兼容] 支持 DeepSeek Harness 0.3.0-rc.1**：跟随候选版更新 Cordis、Loader 与 Schemastery 稳定版依赖；插件现有会话面板、子智能体设置和预设行为无需迁移，旧版 Harness 仍可继续使用。
+
 ## 1.35.1 - 2026-12-12
 
 - **[Codex] 上下文压缩后工具不再短暂消失**：修复 GPT-6.3 Astra 等 Lite 模型在远程压缩后的第一条请求里丢失工具清单的问题；压缩后仍能继续调用命令和其他工具。

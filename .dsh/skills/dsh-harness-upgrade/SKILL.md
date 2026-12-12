@@ -6,7 +6,7 @@ description: Use when the DSH harness this plugin supports moves to a new releas
 # Keeping this plugin working across DSH generations
 
 This plugin ships **one code base for every supported harness generation**
-(0.2.1-alpha.5 through 0.3.0-alpha.1 today). Users are
+(0.2.1-alpha.5 through 0.3.0-rc.1 today). Users are
 spread across `latest` / `next` / `alpha`, so a new harness release never licenses
 dropping an old one: every breaking change gets bridged at a boundary, and both
 generations keep passing tests. This skill is the procedure, the seams, and the
@@ -445,9 +445,10 @@ Record the detailed verification numbers from all three runs in `references/<har
 
 ## 7. Current state
 
-- Tested baseline: **0.3.0-alpha.1** (`^0.3.0-alpha.1` in `devDependencies`, `peerDependencies` covering `0.2.1-alpha.5` through `^0.3.0-alpha.1`, with optional peers `@deepseek-ai/dsh-session-store`, `@deepseek-ai/dsh-tool-registry-native`, and `@deepseek-ai/dsh-tool-executor-native`, Cordis `4.2.0-alpha.4`, Loader `1.2.0-alpha.4`, Schemastery `3.20.0-alpha.4`, and `react@^18.2.0 || ^19.0.0`), aligned with local `dsh-v0.3.0-alpha.1` (`8d5a8f0d76`). Forced host/client/test/scripts typecheck, build, lockfile (`npm ci --dry-run`) and package checks pass (`npm pack --dry-run`: **2046 files / 4.7 MB**, `19.0 MB` unpacked). Both the new baseline and the exact `0.2.3-alpha.4` clean room reach **613 passed | 3 skipped (616)** files, **9492 passed | 12 skipped (9504)** tests, **0 failed**. Details are recorded in `references/0.3.0-alpha.1.md`.
+- Tested baseline: **0.3.0-rc.1** (`^0.3.0-rc.1` in `devDependencies`, `peerDependencies` covering `0.2.1-alpha.5` through `^0.3.0-rc.1`, with optional peers `@deepseek-ai/dsh-session-store`, `@deepseek-ai/dsh-tool-registry-native`, and `@deepseek-ai/dsh-tool-executor-native`, Cordis `4.2.0`, Loader `1.2.0`, Schemastery `3.20.0`, and `react@^18.2.0 || ^19.0.0`), aligned with local `dsh-v0.3.0-rc.1` (`bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`). Forced host/client/test/scripts typecheck, build, lockfile (`npm ci --dry-run`) and package checks pass (`npm pack --dry-run`: **2062 files / 4,680,171 bytes**, `19,070,700 bytes` unpacked). Both the RC baseline and the exact `0.3.0-alpha.1` clean room reach **619 passed | 3 skipped (622)** files, **9567 passed | 15 skipped (9582)** tests, **0 failed**. Details are recorded in `references/0.3.0-rc.1.md`.
+- `references/0.3.0-rc.1.md` covers `0.3.0-rc.1`: imported and forked packages were source-identical to `0.3.0-alpha.1`, so the round was manifest-only; the additive Session-panel activity action slot and subagent sidebar row action were audited but not adopted, and the vendor promotion to Cordis `4.2.0` / Loader `1.2.0` / Schemastery `3.20.0` is recorded with identical new/old-generation test counts.
 - `references/0.3.0-alpha.1.md` covers `0.3.0-alpha.1`: dual-generation `environment` / `host` tool declarations and parent propagation, `sessionData` state registration and service-bound test data, `sessionActivities` / `sessionPanelActivities` registration with new item text and statuses, unchanged four-preset behavior, and identical new/old-generation verification results.
-- Tested baseline retained for the previous round: **0.2.3-alpha.4** (`da0d984253`).
+- Tested baseline retained for the previous round: **0.3.0-alpha.1** (`8d5a8f0d76`).
 - What 0.1.7 changed, and how each was bridged: `references/0.1.7-alpha.1.md` — the
   two fatal-at-boot rewrites (conversation model, settings API). `references/0.1.7-rc.1.md`
   covers the rc.1 delta: **no behavioural change was needed**, the only seam touched
