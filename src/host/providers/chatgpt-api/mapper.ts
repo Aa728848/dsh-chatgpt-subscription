@@ -12,6 +12,8 @@ import {
 import type { ChatGptApiReasoningEffort } from '../../../shared/chatgpt-api-contracts.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_DEADLINE, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { ChatGptApiModelEntry } from './model-catalog.ts'
+import { audioInputParts, createAudioWireState, type AudioWireState, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { codexModelSupportsAudioInput } from '../../../shared/model-catalog.ts'
 import type { ChatGptApiSettings } from './token-store.ts'
 
 type WireItem = Record<string, unknown>
@@ -20,6 +22,8 @@ export interface ChatGptApiRequestContext {
   entry: ChatGptApiModelEntry
   settings: ChatGptApiSettings
   promptCacheKey?: string
+  /** Recordings read for this request; absent means none were read. */
+  audio?: ResolvedRequestAudios
 }
 
 function cleanText(text: string): string {
@@ -49,12 +53,22 @@ function imageParts(message: Message, images: ResolvedRequestImages, accepted: b
   return parts
 }
 
-function messageContent(message: Message, images: ResolvedRequestImages, accepted: boolean): WireItem[] {
+function audioParts(message: Message, audio: AudioWireState): WireItem[] {
+  if (message.role !== 'user') return []
+  const parts: WireItem[] = []
+  for (const block of message.content) {
+    if (block.type === 'audio') parts.push(...audioInputParts(block as unknown as Record<string, unknown>, audio))
+  }
+  return parts
+}
+
+function messageContent(message: Message, images: ResolvedRequestImages, accepted: boolean, audio: AudioWireState): WireItem[] {
   const parts: WireItem[] = []
   // Never leak hidden assistant reasoning blocks into visible `output_text` when replay items are absent.
   const text = textOf(message.content, message.role !== 'assistant')
   if (text !== '') parts.push({ type: message.role === 'assistant' ? 'output_text' : 'input_text', text })
   parts.push(...imageParts(message, images, accepted))
+  parts.push(...audioParts(message, audio))
   return parts
 }
 
@@ -169,6 +183,7 @@ export function buildChatGptApiRequest(
   ].filter((value): value is string => Boolean(value && value.trim() !== ''))
   const instructions = appendGptEngineeringGuidance(instructionParts.join('\n\n'), options.tools)
   const latestCompaction = latestChatGptApiCompactionIndex(options.messages, options.model)
+  const audio = createAudioWireState(codexModelSupportsAudioInput(entry.id), context.audio)
   const input: WireItem[] = []
   const knownCalls = new Set<string>()
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
@@ -195,7 +210,7 @@ export function buildChatGptApiRequest(
       const hasText = replay.some(item => item.type === 'message' && Array.isArray(item.content)
         && item.content.some(part => isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' && part.text.trim() !== ''))
       if (!hasText) {
-        const content = messageContent(message, images, entry.supportsImages)
+        const content = messageContent(message, images, entry.supportsImages, audio)
         if (content.length > 0) replay.push({ role: 'assistant', content })
       }
       input.push(...replay)
@@ -206,7 +221,7 @@ export function buildChatGptApiRequest(
       }
       continue
     }
-    const content = messageContent(message, images, entry.supportsImages)
+    const content = messageContent(message, images, entry.supportsImages, audio)
     if (message.role === 'assistant') {
       for (const call of toolCallsOf(message)) {
         if (knownCalls.has(String(call.call_id))) continue

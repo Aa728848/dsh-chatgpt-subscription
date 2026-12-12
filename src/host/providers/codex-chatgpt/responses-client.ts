@@ -125,7 +125,7 @@ export class ResponsesClient {
   private readonly turnStates = new Map<string, TurnStateEntry>()
   constructor(
     private readonly oauth: OAuthService,
-    private readonly attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
+    private readonly attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>,
     private readonly options: ResponsesClientOptions = {},
   ) {
     this.fetchFn = options.fetchFn ?? fetch

@@ -1,6 +1,6 @@
 import { catalogSnapshotName, readCatalogSnapshot, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import { CODEX_MODELS_URL } from '../../../compat.ts'
-import { CODEX_MODEL_CATALOG } from '../../../shared/model-catalog.ts'
+import { CODEX_MODEL_CATALOG, type CodexModelModality } from '../../../shared/model-catalog.ts'
 import { codexAccountIdentity } from './codex-identity.ts'
 import type { StoredOAuthCredentials } from '../../infra/storage/token-store.ts'
 import { codexHeaders } from '../../infra/network/wire-auth.ts'
@@ -25,7 +25,7 @@ export interface CodexCatalogEntry {
   name: string
   /** Window the listing stated, or null when it stated none. */
   contextWindow: number | null
-  inputModalities: readonly ('text' | 'image')[]
+  inputModalities: readonly CodexModelModality[]
   /** Reasoning levels the listing says the model accepts; absent when it stated none. */
   reasoningEfforts?: readonly string[]
   defaultReasoningEffort?: string | null
@@ -259,12 +259,12 @@ function parseListingEntry(value: unknown): CodexCatalogEntry[] {
   }]
 }
 
-function parseModalities(value: unknown): ('text' | 'image')[] | null {
+function parseModalities(value: unknown): CodexModelModality[] | null {
   if (!Array.isArray(value)) return null
-  const out: ('text' | 'image')[] = []
+  const out: CodexModelModality[] = []
   for (const item of value) {
     const name = asString(item)
-    if (name === 'text' || name === 'image') out.push(name)
+    if (name === 'text' || name === 'image' || name === 'audio') out.push(name)
   }
   return out.length > 0 ? out : null
 }

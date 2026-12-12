@@ -177,3 +177,35 @@ describe('ChatGPT API request mapper', () => {
     expect(JSON.stringify(input)).toContain('new question')
   })
 })
+
+describe('ChatGPT API audio input', () => {
+  const settings = defaultChatGptApiSettings()
+  const audioNotice = {
+    role: 'user' as const,
+    content: [{ type: 'audio', attachment: { attachmentId: 'sha256:wav', mediaType: 'audio/wav', bytes: 4, name: 'beeps.wav', origin: 'dsh-file' } }],
+  } as unknown as Message
+  const audio = new Map([['sha256:wav', { kind: 'inline' as const, url: 'data:audio/wav;base64,UklGRg==' }]])
+
+  it('sends the recording to GPT-6.3 Astra as an input_audio part', () => {
+    const entry = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.3-astra')!
+    const body = buildChatGptApiRequest(options({
+      model: 'gpt-6.3-astra',
+      messages: [...options().messages, audioNotice],
+    }), NO_RESOLVED_IMAGES, { entry, settings, audio }) as { input: Array<{ role?: string; content?: unknown }> }
+    expect(body.input.at(-1)).toEqual({ role: 'user', content: [
+      { type: 'input_text', text: '<audio name=[Audio #1] path="beeps.wav">' },
+      { type: 'input_audio', audio_url: 'data:audio/wav;base64,UklGRg==' },
+      { type: 'input_text', text: '</audio>' },
+    ] })
+  })
+
+  it('states the omission for a model without audio input', () => {
+    const entry = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.2-sol')!
+    const body = buildChatGptApiRequest(options({
+      messages: [...options().messages, audioNotice],
+    }), NO_RESOLVED_IMAGES, { entry, settings, audio }) as { input: Array<{ role?: string; content?: unknown }> }
+    expect(body.input.at(-1)).toEqual({ role: 'user', content: [
+      { type: 'input_text', text: '[audio omitted: beeps.wav - the selected model does not accept audio input]' },
+    ] })
+  })
+})

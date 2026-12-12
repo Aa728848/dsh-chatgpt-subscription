@@ -191,6 +191,8 @@ import { MAX_VIDEO_FILE_BYTES, readVideoBytes } from './host/providers/kimi-code
 import type { VideoAttachmentRef } from './host/providers/kimi-code/modalities.ts'
 import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
+import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
+import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
 import {
   FileCredentialStore as KimiCodeCredentialStore,
   FileModelSettingsStore as KimiCodeModelSettingsStore,
@@ -866,6 +868,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
     [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
+  // 原生音频同样在 agent/pre-step 放宽为 audio 块，只给声明了音频输入的 Responses 线路。
+  installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID],
+    (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
   // 号池存储位置：设置卡文档优先，其次 profile poolStorage；getter 让运行中的设置变更生效。
   // 凭据存储可选并通过 get 读取：旧 host 没有该服务，inject 会导致插件无法挂载。

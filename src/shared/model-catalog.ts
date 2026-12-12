@@ -1,7 +1,7 @@
 import type { CodexOutputVerbosity } from './contracts.ts'
 import { PERSISTENT_REASONING_EFFORT, withPersistentReasoningEffort } from './persistent-mode.ts'
 
-export type CodexModelModality = 'text' | 'image'
+export type CodexModelModality = 'text' | 'image' | 'audio'
 
 export const GPT_56_MAX_CONTEXT_WINDOW = 1_000_000
 // Codex subscription limits from the model catalog; the public API advertises 1.05M for these families.
@@ -58,7 +58,8 @@ export const CODEX_MODEL_CATALOG = [
     id: 'gpt-6.3-astra',
     name: '6.3 Astra',
     contextWindow: 272_000,
-    inputModalities: ['text', 'image'],
+    // The official client's bundled catalog lists audio for this model only.
+    inputModalities: ['text', 'image', 'audio'],
     defaultReasoningEffort: 'low',
     reasoningProfile: 'gpt-6',
     supportsReasoningSummary: true,
@@ -304,6 +305,22 @@ export function resolveCodexCatalogEntry(model: string): CodexModelCatalogEntry 
 
 export function codexModelSupportsImageInput(model: string): boolean {
   return resolveCodexCatalogEntry(model).inputModalities.includes('image')
+}
+
+/**
+ * What the shipped table states for this id. An id it never heard of keeps the
+ * default entry's text and image answer, but never inherits audio: audio is
+ * stated per model, and guessing it would send recordings to a model that
+ * cannot hear them.
+ */
+export function codexShippedInputModalities(model: string): readonly CodexModelModality[] {
+  const entry: CodexModelCatalogEntry | undefined = CODEX_MODEL_CATALOG.find((candidate) => candidate.id === model)
+  if (entry !== undefined) return entry.inputModalities
+  return (DEFAULT_CODEX_MODEL as CodexModelCatalogEntry).inputModalities.filter((modality) => modality !== 'audio')
+}
+
+export function codexModelSupportsAudioInput(model: string): boolean {
+  return codexShippedInputModalities(model).includes('audio')
 }
 
 export function codexModelSupportsReasoningSummary(model: string): boolean {

@@ -7,8 +7,16 @@ import {
   type Message,
 } from '../../common/llm-compat.ts'
 import { gptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
+import {
+  audioInputParts,
+  createAudioWireState,
+  NO_RESOLVED_AUDIO,
+  requestHasAudio,
+  resolveRequestAudio,
+  type AudioWireState,
+} from '../../common/audio-request.ts'
 import { createHash } from 'node:crypto'
-import { codexDefaultOutputVerbosity, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
+import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../shared/contracts.ts'
 import {
@@ -171,7 +179,7 @@ function normalizeReplayCallIds(
 
 export async function buildResponsesPayload(
   options: GenerateOptions,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>,
   localRawImages: LocalRawImageOptions = {},
   outputVerbosity: CodexOutputVerbosity | null = null,
   fastMode: boolean = false,
@@ -185,6 +193,15 @@ export async function buildResponsesPayload(
   const persistent = isPersistentReasoningRequest(options)
   const supportsImages = supportsImageInput(options)
   const resolveLocalRawImages = supportsImages
+  // Recordings are read once per request; a model without audio input gets a
+  // stated omission instead, so a model switch never silently drops a clip.
+  const supportsAudio = supportsAudioInput(options)
+  const audio = createAudioWireState(
+    supportsAudio,
+    supportsAudio && requestHasAudio(options)
+      ? await resolveRequestAudio(options, attachments, options.signal)
+      : NO_RESOLVED_AUDIO,
+  )
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
   const instructionParts = [
@@ -231,7 +248,7 @@ export async function buildResponsesPayload(
         }
       }
       if (!replayItems.some((item) => item.type === 'message')) {
-        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages)
+        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, audio)
         if (content.length > 0) input.push({ role: message.role, content })
       }
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -279,12 +296,13 @@ export async function buildResponsesPayload(
           localRawImages,
           localImageStats,
           resolveLocalRawImages,
+          audio,
         )
         if (content.length > 0) input.push({ role: 'developer', content })
       }
       continue
     }
-    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages)
+    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, audio)
     if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -578,6 +596,10 @@ function supportsImageInput(options: GenerateOptions): boolean {
   return options.provider === 'codex-chatgpt' && codexModelSupportsImageInput(options.model)
 }
 
+function supportsAudioInput(options: GenerateOptions): boolean {
+  return options.provider === 'codex-chatgpt' && codexModelSupportsAudioInput(options.model)
+}
+
 function commandToolInstruction(tools: GenerateOptions['tools']): string | undefined {
   const names = tools
     ?.filter((tool) => isCommandTool(tool.name))
@@ -659,6 +681,7 @@ async function mapContent(
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
   resolveLocalRawImages: boolean,
+  audio: AudioWireState,
 ): Promise<Array<Record<string, unknown>>> {
   const result: Array<Record<string, unknown>> = []
   for (const block of message.content) {
@@ -671,6 +694,9 @@ async function mapContent(
     } else if (block.type === 'image') {
       if (message.role !== 'user') continue
       result.push({ type: 'input_image', image_url: await imageDataUrl(block.attachment, attachments, signal) })
+    } else if (block.type === 'audio') {
+      if (message.role !== 'user') continue
+      result.push(...audioInputParts(block as unknown as Record<string, unknown>, audio))
     }
   }
   return result

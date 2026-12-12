@@ -3,7 +3,7 @@ import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { CODEX_CHATGPT_PROVIDER_ID } from '../../../compat.ts'
-import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
+import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT, reasoningEffortLabel, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 import type { CodexCatalogEntry } from './codex-catalog.ts'
 import type { SubscriptionPreferenceStore } from './preferences.ts'
@@ -42,7 +42,7 @@ export function listCodexModels(
 }
 
 /** The shipped table as picker rows. */
-function shippedModels(): { id: string; name: string; inputModalities: readonly ('text' | 'image')[] }[] {
+function shippedModels(): { id: string; name: string; inputModalities: readonly CodexModelModality[] }[] {
   return CODEX_MODEL_CATALOG.map(entry => ({ id: entry.id, name: entry.name, inputModalities: entry.inputModalities }))
 }
 
@@ -76,7 +76,7 @@ export function resolveCodexModel(
     // A live entry carries the backend's own display name, which is authoritative
     // for a model this shipped table has never heard of.
     name: liveEntry?.name ?? (entry.id === model ? entry.name : model),
-    inputModalities: [...(liveEntry?.inputModalities ?? entry.inputModalities)],
+    inputModalities: [...(liveEntry?.inputModalities ?? codexShippedInputModalities(model))],
     context: { contextWindow: configuredContextWindow ?? liveEntry?.contextWindow ?? entry.contextWindow },
     // DSH charges this much of the window to the completion when it plans compaction; the
     // request builder never transmits it.
