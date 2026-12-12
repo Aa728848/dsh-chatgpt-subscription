@@ -130,22 +130,9 @@ export function registerSub2ApiRoutes(
             const incoming = await fetchSub2ApiModels(baseUrl.value, keyToVerify, fetchFn)
             const protocol = normalizeSub2ApiProtocol(body.protocol ?? existing?.credentials.protocol ?? 'responses')
             const resolvedProtocol = protocol === 'auto' ? detectSub2ApiProtocol(incoming) : null
-            // A pool rotates one request to another key without changing the
-            // selected model. Every key must therefore cover the models the
-            // current catalog exposes; a superset is fine, a missing model is not.
-            if (accountId === undefined) {
-              const stable = await pool.stableAccount()
-              if (stable !== null) {
-                const existing = await fetchSub2ApiModels(stable.credentials.baseUrl, stable.credentials.apiKey, fetchFn).catch(() => null)
-                if (existing !== null) {
-                  const incomingIds = new Set(parseSub2ApiModelListing(incoming).map(entry => entry.id))
-                  const missing = parseSub2ApiModelListing(existing).map(entry => entry.id).filter(id => !incomingIds.has(id))
-                  if (missing.length > 0) {
-                    throw new Error('这个 Key 缺少账号池当前可见的模型：' + missing.slice(0, 3).join('、') + (missing.length > 3 ? ' 等' : '') + '。请使用同一模型分组的 Key。')
-                  }
-                }
-              }
-            }
+            // A pool may hold keys from different model groups. The adapter
+            // resolves the requested model per account and skips an account that
+            // cannot serve it, so a narrower key must remain addable.
             await pool.saveAccount({
               ...(accountId === undefined ? {} : { accountId }),
               ...(typeof body.alias === 'string' ? { alias: body.alias } : {}),

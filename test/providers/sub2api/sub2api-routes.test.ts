@@ -97,16 +97,18 @@ describe('Sub2API routes', () => {
     expect(emit).toHaveBeenCalledWith('llm/adapters-updated')
   })
 
-  it('refuses a pool key that cannot serve a model the current catalog exposes', async () => {
+  it('adds keys from different model groups to the same pool', async () => {
     setup(async (_url, init) => {
       const authorization = (init?.headers as Record<string, string>).authorization
       const ids = authorization === 'Bearer sk_a' ? ['a'] : authorization === 'Bearer sk_b' ? ['b'] : ['a', 'b']
       return jsonResponse({ data: ids.map(id => ({ id })) })
     })
     expect((await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_a' })).status).toBe(200)
-    const missing = await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_b' })
-    expect(missing.status).toBe(400)
-    expect(missing.json.error).toContain('缺少账号池当前可见的模型')
-    expect((await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_c' })).status).toBe(200)
+    const second = await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_b' })
+    expect(second.status).toBe(200)
+    expect(second.json.value.accounts).toHaveLength(2)
+    const third = await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_c' })
+    expect(third.status).toBe(200)
+    expect(third.json.value.accounts).toHaveLength(3)
   })
 })

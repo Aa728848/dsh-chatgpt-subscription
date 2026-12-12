@@ -84,6 +84,32 @@ describe('Sub2ApiAdapter', () => {
     expect(keys).toEqual(['Bearer sk_first', 'Bearer sk_first'])
   })
 
+  it('skips an account whose catalog lacks the requested model', async () => {
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    const first = await pool.addAccount(credentials('sk_first'), '第一个')
+    const second = await pool.addAccount(credentials('sk_second'), '第二个')
+    await pool.setPrimary(second.id)
+    const entries = new Map([[first.id, [modelEntry()]], [second.id, []]])
+    let current: Sub2ApiModelEntry[] = []
+    const perAccountCatalog = {
+      restore: async (accountId: string) => { current = entries.get(accountId) ?? []; return current },
+      refresh: async (target: { accountId: string }) => { current = entries.get(target.accountId) ?? []; return current },
+      warm: async (target: { accountId: string }) => { current = entries.get(target.accountId) ?? []; return current },
+      snapshot: () => ({ entries: current, fetchedAt: 1, scope: 'per-account' }),
+      startRefresh: () => undefined,
+      startWarm: () => undefined,
+      dto: () => ({ state: 'ready' as const, fetchedAt: 1, error: null, count: current.length }),
+    } as unknown as Sub2ApiCatalogManager
+    const keys: string[] = []
+    const fetchFn: typeof fetch = async (_input, init) => {
+      keys.push((init?.headers as Record<string, string>).authorization)
+      return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), perAccountCatalog, { accountPool: pool, fetchFn })
+    await collect(adapter.stream(request()))
+    expect(keys).toEqual(['Bearer sk_first'])
+  })
+
   it('keeps the cached prefix stable across two turns and counts both reads', async () => {
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
     await pool.addAccount(credentials(), '主力账号')
