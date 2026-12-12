@@ -1,7 +1,7 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { reasoningSeedReplayText } from '../../common/reasoning-seed-replay.ts'
 import type { GenerateOptions, Message, OutboundContentBlock, StreamChunk, TokenUsage } from '../../common/llm-compat.ts'
-import { LlmError, extractSystemText, formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
+import { LlmError, extractSystemText, formatMidConversationSystemReminder, formatToolUpdateNotice } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import {
@@ -37,12 +37,13 @@ function textOf(content: unknown): string {
   }).filter(Boolean).join('\n')
 }
 function instructionText(message: Message): string {
+  const toolNotice = formatToolUpdateNotice(message.content)
   const filtered = message.content.filter(block => block.type !== 'tool-addition' && block.type !== 'tool-removal')
-  if (message.role === 'system') {
-    const text = extractSystemText(filtered, value => value.replace(/\0/g, ''))
-    if (text !== '') return text
-  }
-  return textOf(filtered).trim()
+  const extracted = message.role === 'system'
+    ? extractSystemText(filtered, value => value.replace(/\0/g, ''))
+    : ''
+  const text = extracted !== '' ? extracted : textOf(filtered).trim()
+  return [toolNotice, text].filter(Boolean).join('\n\n')
 }
 function leadingInstructionEnd(messages: readonly Message[]): number {
   let end = 0

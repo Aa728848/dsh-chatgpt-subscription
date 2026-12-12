@@ -126,6 +126,13 @@ export function cachedQoderModelCatalog(region: QoderRegion): readonly QoderMode
   return runtime.length > 0 ? runtime : bundledQoderCatalog(region)
 }
 
+/** Whether this process may express tool changes in history; an operator can turn it off. */
+export function qoderToolUpdateMode(): 'in-history' | undefined {
+  const raw = (process.env.DSH_QODER_TOOL_UPDATE ?? '').trim().toLowerCase()
+  if (raw !== '' && ['0', 'false', 'no', 'off', 'none'].includes(raw)) return undefined
+  return 'in-history'
+}
+
 /**
  * 一行的白名单该按哪一套规则收敛；**口径只有这一处**。
  *
@@ -571,7 +578,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       declaredMaxOutputTokens: resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget),
       efforts: entry.reasoningEfforts,
       configuredEffort: settings.defaultReasoningEffort,
-      toolUpdate: null,
+      toolUpdate: qoderToolUpdateMode() ?? null,
     })
   }
 

@@ -14,7 +14,7 @@ import type { QoderReasoningEffort } from '../../../shared/qoder-contracts.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
-  midConversationSystemToUserMessage,
+  midConversationUpdateToUserMessage,
   type GenerateOptions,
   type Message,
   type OutboundContentBlock,
@@ -384,7 +384,7 @@ export function buildQoderChatRequest(
     toolResultImages: 'when-supported',
     fallbackEmptyToolCallId: true,
     formatToolCallId: qoderWireToolCallId,
-    mapMidConversation: midConversationSystemToUserMessage,
+    mapMidConversation: midConversationUpdateToUserMessage,
     assistantEmptyContent: ' ',
     reasoningField: qoderReasoningDialect.outboundKey(),
     replayReasoning: (message) => extractQoderReplayReasoning(message, context.modelKey, replay, options.model),

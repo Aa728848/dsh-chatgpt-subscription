@@ -141,4 +141,36 @@ describe('Sub2API Chat mapper', () => {
     closeSub2ApiChatStream(incomplete)
     expect(incomplete.finished).toBe(true)
   })
+
+  it('renders a tool removal so retained declarations are explained', () => {
+    const body = buildSub2ApiChatRequest({
+      provider: 'sub2api',
+      model: 'claude-sonnet-5',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Start.' }] },
+        { role: 'developer', content: [{ type: 'tool-removal', toolName: 'read_file' }, { type: 'text', text: 'Continue.' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Next.' }] },
+      ],
+    } as never, new Map(), modelEntry(), settings())
+    const text = JSON.stringify(body.messages)
+    expect(text).toContain('read_file')
+    expect(text).toContain('no longer available')
+    expect(text).toContain('Continue.')
+  })
+
+  it('renders a tool removal on the Responses wire too', () => {
+    const body = buildSub2ApiResponsesRequest({
+      provider: 'sub2api',
+      model: 'gpt-6.3-astra',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Start.' }] },
+        { role: 'developer', content: [{ type: 'tool-removal', toolName: 'read_file' }, { type: 'text', text: 'Continue.' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Next.' }] },
+      ],
+    } as never, new Map(), modelEntry({ id: 'gpt-6.3-astra' }), settings())
+    const text = JSON.stringify(body)
+    expect(text).toContain('read_file')
+    expect(text).toContain('no longer available')
+    expect(text).toContain('Continue.')
+  })
 })

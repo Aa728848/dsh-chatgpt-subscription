@@ -7,6 +7,7 @@
 - **[Sub2API] 精简思考示范可在 Chat 通道启用**：在设置里勾选 Sub2API 模型后，DeepSeek V4.1 Flash 等模型会参考更短的思考笔记；该功能只在 Chat Completions 通道生效，账号固定到 Responses、Anthropic Messages 或 Gemini 时不会注入。默认仍只开启 CodeArts 的 DeepSeek V4.1 Flash。
 - **[Sub2API] DeepSeek 不再被网关的 OpenAI 标签误送到 Responses**：自动协议现在优先使用内置模型事实和明确的 DeepSeek 身份，DeepSeek V4.1 Flash 会正确走 Chat Completions，精简思考示范也能正常启用。
 - **[Codex / ChatGPT API] `video_read` 只提供给 GPT-6.3 Astra**：之前装有 ffmpeg 时，其他模型的会话也会在工具列表里看到它；在 DSH 0.2.2 上调用会报 unknown tool，在 DSH 0.3 上则白白占用上下文。现在只有选用 GPT-6.3 Astra 的会话能看到和调用它。
+- **[Qoder / Copilot / Sub2API / OpenCode Zen] 工具增删时保留缓存前缀**：会话中途新增或移除工具时，不再重建顶部工具表；模型会收到明确的工具变更提示，避免继续调用已经移除的工具。
 
 ## 1.36.1 - 2026-12-12
 

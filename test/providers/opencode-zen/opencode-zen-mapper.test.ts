@@ -70,4 +70,20 @@ describe('opencode-zen chat mapper', () => {
     feedOpenCodeZenChatPayload(state, { choices: [{ delta: { content: 'partial' } }] })
     expect(closeOpenCodeZenStream(state).at(-1)?.type).toBe('finish')
   })
+
+  it('renders a tool removal so retained declarations are explained', () => {
+    const options = {
+      model: 'big-pickle',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Start.' }] },
+        { role: 'developer', content: [{ type: 'tool-removal', toolName: 'read' }, { type: 'text', text: 'Continue.' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Next.' }] },
+      ],
+    }
+    const body = buildOpenCodeZenChatRequest(options as never, new Map(), entry, defaultOpenCodeZenSettings())
+    const text = JSON.stringify(body.messages)
+    expect(text).toContain('read')
+    expect(text).toContain('no longer available')
+    expect(text).toContain('Continue.')
+  })
 })

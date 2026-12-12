@@ -56,6 +56,20 @@ describe('buildQoderChatRequest', () => {
     expect(body.request_id).not.toBe(again.request_id)
   })
 
+  it('renders a tool removal so retained declarations are explained', () => {
+    const body = buildQoderChatRequest(options({
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Start.' }] },
+        { role: 'developer', content: [{ type: 'tool-removal', toolName: 'read_file' }, { type: 'text', text: 'Continue.' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Next.' }] },
+      ],
+    }), undefined as never, DEFAULT_QODER_WIRE_REQUEST_OPTIONS, CTX)
+    const text = JSON.stringify(body.messages)
+    expect(text).toContain('read_file')
+    expect(text).toContain('no longer available')
+    expect(text).toContain('Continue.')
+  })
+
   it('request_set_id 按用户 turn 稳定，chat_record_id 按请求唯一', () => {
     const firstTurn = options({
       sessionId: 'session-a' as never,

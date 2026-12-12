@@ -4,6 +4,7 @@
 import {
   extractSystemText,
   formatMidConversationSystemReminder,
+  formatToolUpdateNotice,
   LlmError,
   type ContentBlock,
   type GenerateOptions,
@@ -65,12 +66,11 @@ function toolResultImageBlocks(content: readonly ContentBlock[], depth = 0): Con
 }
 
 function instructionText(message: Message): string {
+  const toolNotice = formatToolUpdateNotice(message.content)
   const filtered = message.content.filter(block => block.type !== 'tool-addition' && block.type !== 'tool-removal')
-  if (message.role === 'system') {
-    const text = extractSystemText(filtered, stripNul)
-    if (text !== '') return text
-  }
-  return textOf(filtered).trim()
+  const extracted = message.role === 'system' ? extractSystemText(filtered, stripNul) : ''
+  const text = extracted !== '' ? extracted : textOf(filtered).trim()
+  return [toolNotice, text].filter(Boolean).join('\n\n')
 }
 
 function leadingInstructionEndIndex(messages: readonly Message[]): number {

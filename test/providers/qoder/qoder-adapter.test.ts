@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { QoderAdapter } from '../../../src/host/providers/qoder/adapter.ts'
+import { QoderAdapter, qoderToolUpdateMode } from '../../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
 import {
   clearCachedQoderModelCatalog,
@@ -85,6 +85,16 @@ function sseResponse(body: string): Response {
   })
 }
 
+describe('qoderToolUpdateMode', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('defaults to in-history and honors the operator off switch', () => {
+    expect(qoderToolUpdateMode()).toBe('in-history')
+    vi.stubEnv('DSH_QODER_TOOL_UPDATE', '0')
+    expect(qoderToolUpdateMode()).toBeUndefined()
+  })
+})
+
 describe('QoderAdapter 端到端（mock fetch）', () => {
   it('请求：COSY 头 + 编码 body；响应：信封 SSE 拆回 text 与 usage', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-'))
@@ -123,6 +133,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     void adapter
 
     const prepared = await withFetch.prepareCall('qoder', 'Lite')
+    expect(prepared.model.toolUpdate).toBe('in-history')
     const chunks: Array<Record<string, unknown>> = []
     for await (const chunk of prepared.stream({
       provider: 'qoder',

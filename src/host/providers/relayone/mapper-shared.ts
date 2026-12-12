@@ -1,5 +1,6 @@
 import {
   extractSystemText,
+  formatToolUpdateNotice,
   type ContentBlock,
   type GenerateOptions,
   type Message,
@@ -44,12 +45,13 @@ export function relayOneToolResult(message: Message): ContentBlock & { type: 'to
   return message.content.find((block): block is ContentBlock & { type: 'tool-result' } => block.type === 'tool-result')
 }
 export function relayOneInstructionText(message: Message): string {
+  const toolNotice = formatToolUpdateNotice(message.content)
   const filtered = message.content.filter(block => block.type !== 'tool-addition' && block.type !== 'tool-removal')
-  if (message.role === 'system') {
-    const text = extractSystemText(filtered, value => value.replace(/\0/g, ''))
-    if (text !== '') return text
-  }
-  return relayOneTextOf(filtered).trim()
+  const extracted = message.role === 'system'
+    ? extractSystemText(filtered, value => value.replace(/\0/g, ''))
+    : ''
+  const text = extracted !== '' ? extracted : relayOneTextOf(filtered).trim()
+  return [toolNotice, text].filter(Boolean).join('\n\n')
 }
 export function relayOneLeadingInstructionEndIndex(messages: readonly Message[]): number {
   let end = 0

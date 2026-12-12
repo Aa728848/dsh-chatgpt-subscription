@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertCopilotStreamComplete, buildCopilotChatRequest, classifyCopilotFailure, copilotUsage, createCopilotStreamState, processCopilotStreamLine } from '../../../src/host/providers/copilot/mapper.ts'
+import { assertCopilotStreamComplete, buildCopilotChatRequest, classifyCopilotFailure, copilotUsage, createCopilotStreamState, processCopilotStreamLine, projectDshMessages } from '../../../src/host/providers/copilot/mapper.ts'
 import { PROVIDER_NAME } from '../../../src/host/providers/copilot/types.ts'
 import { t } from '../../../src/host/common/i18n/index.ts'
 
@@ -42,6 +42,18 @@ describe('Copilot request mapping', () => {
   it('omits an explicit output cap unless the caller states one', () => {
     expect(buildCopilotChatRequest({ model: 'm', messages }).body.max_tokens).toBeUndefined()
     expect(buildCopilotChatRequest({ model: 'm', messages, maxOutputTokens: 4096 }).body.max_tokens).toBe(4096)
+  })
+
+  it('keeps a tool removal as a system notice instead of dropping it', () => {
+    const [message] = projectDshMessages([{
+      role: 'developer',
+      content: [{ type: 'tool-removal', toolName: 'read_file' }, { type: 'text', text: 'Continue.' }],
+    }])
+    const content = message!.content as Array<{ type: string; text: string }>
+    expect(message!.role).toBe('system')
+    expect(content[0]?.text).toContain('read_file')
+    expect(content[0]?.text).toContain('no longer available')
+    expect(content[1]).toEqual({ type: 'text', text: 'Continue.' })
   })
 })
 
