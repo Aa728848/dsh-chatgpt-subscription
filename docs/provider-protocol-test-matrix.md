@@ -2,6 +2,8 @@
 
 本表记录新线路接入时的协议与验收证据；既有线路保持原有记录，新增行只追加。
 
+GPT-6.3 Astra「持续」模式：离线覆盖 Codex 订阅和 ChatGPT API 的请求映射，以及 Command Code、Sub2API（Chat / Responses）的目录与旧会话隔离；不代表在线长任务验证。
+
 | Provider | 认证 | 目录 | 协议与流式 | 推理 / 工具 / 额度与关键机制 | 离线验证与实测边界 |
 | --- | --- | --- | --- | --- | --- |
 | `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI Chat / Responses / Anthropic Messages / Gemini 四协议 SSE | `reasoning_content` / `reasoning` 按目录档位；流式工具调用与 tool result 续轮；图片按目录声明内联（12 MiB 预算）；rolling / weekly / monthly 额度；稳定 `x-opencode-session` | 26 项专项离线测试；实测 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |
@@ -14,7 +16,7 @@
 | `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 | 离线覆盖签名结构与三部署表 |
 | `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 | 离线覆盖三形状路由与回退 |
 | `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE；Imagine Images/Videos | 设备码凭据解析、两种 `cached_tokens`、订阅头与 `conv-id`、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 | 离线覆盖凭据、映射、额度与账户池迁移；未做真实订阅账号实测 |
-| `sub2api` | 自托管 Base URL + API Key，Host 加密池 | 实时 `/v1/models` 多形状解析 + 账号隔离快照；常见模型元数据补全；默认 Responses | Responses / Anthropic Messages / Gemini / Chat SSE；remote-v2 加密压缩 | 默认思考档、缓存读写分计、稳定前缀、账号粘性、401/429 换号、压缩检查点作用域 | 目录三形状、已知元数据、协议检测与默认 Responses、四协议 mapper、remote-v2 压缩、回退、账号池与设置卡；未做真实部署调用 |
+| `sub2api` | 自托管 Base URL + API Key，Host 加密池 | 实时 `/v1/models` 多形状解析 + 账号隔离快照；常见模型元数据补全；模型条目带协议 | Responses / Anthropic Messages / Gemini / Chat SSE；默认按模型分流，remote-v2 加密压缩 | 默认思考档、缓存读写分计、稳定前缀、账号粘性、401/429 换号、压缩检查点作用域 | 目录三形状、模型级协议分流与旧账号迁移、四协议 mapper、remote-v2 压缩、回退、账号池与设置卡；未做真实部署调用 |
 | `chatgpt-api` | OpenAI API Key + 独立 Base URL，Host 加密池 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | Responses SSE，加密推理与压缩项回放 | GPT-6.3 / 6.2+ developer 前缀、5.6+ cache TTL、旧模型 24h retention、会话账号粘性（跨重启）、缓存命中率卡片、reasoning summary / verbosity / priority；`context_management` 压缩及 400 降级 | 目录 codec、请求映射、缓存字段分代、压缩回放、压缩拒绝重试、账号粘性/切换、设置页；未做真实 Key 外网调用 |
 | `codearts` | 华为云 OAuth2（PKCE + DPoP）→ 临时 STS AK/SK，Host 加密多账号池 | 实时 `/v1/model/builtin` + agent/福利合并 + 落盘快照 + 随包保守参数表 | OpenAI Chat SSE，含 `reasoning_content`、工具增量与旧版累计帧 | `SDK-HMAC-SHA256` 签名结构、DPoP proof、token 解析与续期、积分未知态、stable chat id、账户池 | 协议/存储/目录/映射/适配器 31 项离线测试；未做真实华为云登录与聊天调用 |
 | `workbuddy-subscription`（网关对齐增量） | 沿用既有登录与号池 | 沿用 `/v3/config` | OpenAI Chat SSE（gzip）/ 国区 Messages | 6020/6021 不冷却不换号、402/14018 冷却到 UTC+8 04:00、11158 账号+模型冷却持久化、11140 不换号；`usage.credit` / `usage.quota` 护栏；按账号 `prompt_cache_key` 与点名拒绝一次降级；空 text 段补位；`<think:…>` 流式剥离；默认关闭的自动领取、每日活跃上报、国际区网页活跃与订阅工具 | 离线覆盖分流、持久化往返、缓存键与降级、末帧解析、分块无关属性测试、自动领取与工具请求形态、活动事件与网页会话收尾、UI 折叠开关；以上端点与版本号均未用真实账号实测 |

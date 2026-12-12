@@ -1016,7 +1016,7 @@ export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = 
     id: 'gpt-6.3-astra',
     name: 'GPT-6.3 Astra',
     inputModalities: ['text', 'image'],
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'],
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     contextWindow: 1050000,
     maxTokens: null,
     hidden: false,

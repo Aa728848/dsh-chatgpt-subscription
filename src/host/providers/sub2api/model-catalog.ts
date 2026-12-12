@@ -1,14 +1,15 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { catalogSnapshotName, catalogSnapshotPath, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
-import type { Sub2ApiCatalogDto, Sub2ApiModelDto } from '../../../shared/sub2api-contracts.ts'
+import type { Sub2ApiCatalogDto, Sub2ApiModelDto, Sub2ApiProtocol, Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 import { fetchSub2ApiModels } from './client.ts'
-import { withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
 
 export interface Sub2ApiModelEntry {
   id: string
   name: string
   vendor: string | null
+  /** Wire protocol selected for this row when the account uses auto routing. */
+  protocol: Sub2ApiResolvedProtocol
   contextWindow: number
   maxOutputTokens: number
   supportsImages: boolean
@@ -101,6 +102,25 @@ function knownModelFacts(id: string): Sub2ApiKnownModelFacts | undefined {
   return KNOWN_MODEL_FACTS[bareModelId(id)]
 }
 
+/** Route by the model the catalog actually serves, not by one account-wide listing shape. */
+export function selectSub2ApiModelProtocol(id: string, vendor: string | null): Sub2ApiResolvedProtocol {
+  const model = bareModelId(id)
+  const normalizedVendor = vendor?.trim().toLowerCase() ?? ''
+  // A concrete model id is stronger evidence than a gateway's vendor label,
+  // which some deployments copy from the group instead of the upstream model.
+  if (/^claude(?:[-_.]|$)/.test(model)) return 'messages'
+  if (/^(?:gpt(?:-|\d)|o[1-9](?:-|$)|codex|chatgpt)/.test(model)) return 'responses'
+  if (normalizedVendor === 'anthropic') return 'messages'
+  if (normalizedVendor === 'openai') return 'responses'
+  return 'chat'
+}
+
+export function sub2ApiProtocolLabel(protocol: Sub2ApiResolvedProtocol): string {
+  return protocol === 'responses' ? 'Responses'
+    : protocol === 'messages' ? 'Claude Messages'
+      : protocol === 'gemini' ? 'Gemini' : 'Chat Completions'
+}
+
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 }
@@ -174,6 +194,7 @@ export function parseSub2ApiModelListing(payload: unknown): Sub2ApiModelEntry[] 
       id,
       name: display !== null && display !== id ? display : known?.name ?? id,
       vendor,
+      protocol: selectSub2ApiModelProtocol(id, vendor),
       contextWindow,
       maxOutputTokens,
       supportsImages: image ?? known?.supportsImages ?? false,
@@ -181,20 +202,6 @@ export function parseSub2ApiModelListing(payload: unknown): Sub2ApiModelEntry[] 
     })
   }
   return entries
-}
-
-/**
- * Read the group shape from a model listing. This is only a save-time default:
- * an explicit account protocol always wins, and a shape we cannot name falls
- * back to Responses, the native OpenAI entry the adapter can downgrade from.
- */
-export function detectSub2ApiProtocol(payload: unknown): 'responses' | 'messages' | 'gemini' | 'chat' {
-  if (!isRecord(payload)) return 'responses'
-  if (Array.isArray(payload.models)) return 'gemini'
-  if (!Array.isArray(payload.data)) return 'responses'
-  const anthropicShaped = payload.data.some(raw => isRecord(raw)
-    && (typeof raw.display_name === 'string' || typeof raw.displayName === 'string'))
-  return anthropicShaped ? 'messages' : 'responses'
 }
 
 export function persistedSub2ApiModelEntries(entries: readonly Sub2ApiModelEntry[]): Sub2ApiModelEntry[] {
@@ -223,6 +230,8 @@ export function parsePersistedSub2ApiModelEntries(value: unknown): Sub2ApiModelE
       id,
       name: text(raw.name) ?? known?.name ?? id,
       vendor: text(raw.vendor) ?? known?.vendor ?? null,
+      // Recompute local routing on upgrade instead of freezing a stale listing shape.
+      protocol: selectSub2ApiModelProtocol(id, text(raw.vendor) ?? known?.vendor ?? null),
       contextWindow,
       maxOutputTokens: positiveInt(raw.maxOutputTokens) ?? known?.maxOutputTokens ?? Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow),
       supportsImages: typeof raw.supportsImages === 'boolean' ? raw.supportsImages : known?.supportsImages ?? false,
@@ -234,32 +243,31 @@ export function parsePersistedSub2ApiModelEntries(value: unknown): Sub2ApiModelE
 }
 
 export function resolveSub2ApiModel(entries: readonly Sub2ApiModelEntry[], id: string): Sub2ApiModelEntry | undefined {
-  const entry = entries.find(candidate => candidate.id === id)
-  if (entry === undefined) return undefined
-  const reasoningEfforts = withPersistentReasoningEffort(entry.id, entry.reasoningEfforts)
-  return reasoningEfforts === entry.reasoningEfforts ? entry : { ...entry, reasoningEfforts: [...reasoningEfforts] }
+  return entries.find(candidate => candidate.id === id)
 }
 
 function capacityLabel(tokens: number): string {
   return tokens >= 1_000_000 ? Math.round(tokens / 100_000) / 10 + 'M' : Math.round(tokens / 1000) + 'K'
 }
 
-export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], settings: Sub2ApiSettings): Sub2ApiModelDto[] {
+export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], settings: Sub2ApiSettings, selected: Sub2ApiProtocol = 'auto'): Sub2ApiModelDto[] {
   return entries.map(entry => {
     const contextWindow = settings.contextWindowOverrides[entry.id] ?? entry.contextWindow
+    const protocol = selected === 'auto' ? entry.protocol : selected
     // The checklist already groups by vendor; repeating it in every row is the
     // duplicate fact the UI discipline forbids.
-    const hint = [capacityLabel(contextWindow), entry.supportsImages ? 'text+image' : 'text', entry.reasoningEfforts.length > 0 ? 'reasoning' : ''].filter(Boolean).join(' · ')
+    const hint = [capacityLabel(contextWindow), entry.supportsImages ? 'text+image' : 'text', entry.reasoningEfforts.length > 0 ? 'reasoning' : '', sub2ApiProtocolLabel(protocol)].filter(Boolean).join(' · ')
     return {
       id: entry.id,
       name: entry.name,
+      protocol,
       hint,
       enabled: settings.enabledModelIds === null || settings.enabledModelIds.includes(entry.id),
       contextWindow,
       defaultContextWindow: entry.contextWindow,
       maxOutputTokens: entry.maxOutputTokens,
       supportsImages: entry.supportsImages,
-      reasoningEfforts: [...withPersistentReasoningEffort(entry.id, entry.reasoningEfforts)],
+      reasoningEfforts: [...entry.reasoningEfforts],
       defaultReasoningEffort: entry.defaultReasoningEffort,
       vendor: entry.vendor,
     }

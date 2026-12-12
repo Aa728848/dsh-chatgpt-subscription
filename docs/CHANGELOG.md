@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **[Command Code / Sub2API]** 移除 GPT-6.3 Astra 尚未确认支持的「持续」选项，旧会话也不再通过提示词模拟持续工作。
+- **[Sub2API] 协议按模型自动选择**：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions；同一账号不再因为模型列表形状把所有请求都发到 Anthropic 入口，仍可在账号上手动固定协议。
+
 ## 1.36.0 - 2026-12-12
 
 - **[Harness 兼容] 支持 DeepSeek Harness 0.3.0-rc.1**：跟随候选版更新 Cordis、Loader 与 Schemastery 稳定版依赖；插件现有会话面板、子智能体设置和预设行为无需迁移，旧版 Harness 仍可继续使用。

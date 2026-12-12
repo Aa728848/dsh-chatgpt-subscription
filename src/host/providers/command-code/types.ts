@@ -1,7 +1,7 @@
 
 import type { CommandCodeApiEnv, CommandCodeWire } from '../../../shared/command-code-contracts.ts'
 import { COMMAND_CODE_CATALOG_ONLY_MODELS, commandCodeModelDef, COMMAND_CODE_MODELS } from './model-catalog.ts'
-import { PERSISTENT_REASONING_EFFORT, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
+import { PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 
 export const PROVIDER_ID = 'command-code'
 export const PROVIDER_NAME = 'Command Code'
@@ -139,8 +139,7 @@ export function wireForCatalogEntry(entry: { supportedEndpoints?: readonly strin
  */
 export function reasoningEffortsFor(modelId: string): string[] {
   const declared = commandCodeModelDef(modelId)?.reasoningEfforts ?? []
-  const efforts = declared.map((effort) => (effort === 'off' ? DISABLED_THINKING_EFFORT : effort))
-  return [...withPersistentReasoningEffort(modelId, efforts)]
+  return declared.map((effort) => (effort === 'off' ? DISABLED_THINKING_EFFORT : effort))
 }
 
 /**

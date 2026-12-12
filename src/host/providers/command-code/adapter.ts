@@ -34,7 +34,6 @@ import {
   wireForCatalogEntry,
   wireForModel,
 } from './types.ts'
-import { reasoningEffortLabel } from '../../../shared/persistent-mode.ts'
 import type { CommandCodeApiEnv, CommandCodeWire } from '../../../shared/command-code-contracts.ts'
 import {
   FileCredentialStore,
@@ -331,7 +330,7 @@ export class CommandCodeAdapter extends LlmAdapter {
         ? {}
         : {
             reasoning: {
-              efforts: efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: reasoningEffortLabel(effort) })),
+              efforts: efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: effort })),
               ...(defaultEffortId === undefined ? {} : { defaultEffort: defaultEffortId }),
             },
           }),

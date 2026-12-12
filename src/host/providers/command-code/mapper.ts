@@ -20,7 +20,6 @@ import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { anthropicThinkingBudget, declaredMaxOutputTokens, wireReasoningEffort } from './types.ts'
 import type { CommandCodeWire } from '../../../shared/command-code-contracts.ts'
-import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS } from '../../../shared/persistent-mode.ts'
 
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
@@ -361,11 +360,7 @@ function leadingSystemText(options: GenerateOptions): string | undefined {
     const text = extractSystemText(options.messages[index]!.content, sanitizeText)
     if (text !== '') parts.push(text)
   }
-  const base = parts.length === 0 ? '' : parts.join('\n\n')
-  if (!isPersistentReasoningRequest(options)) {
-    return base === '' ? undefined : base
-  }
-  return [base, PERSISTENT_MODE_INSTRUCTIONS].filter(Boolean).join('\n\n')
+  return parts.length === 0 ? undefined : parts.join('\n\n')
 }
 
 function nonSystemMessages(options: GenerateOptions): Message[] {

@@ -12,11 +12,11 @@ import {
 } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
 import type { Sub2ApiCatalogManager } from './model-catalog.ts'
-import { detectSub2ApiProtocol, parseSub2ApiModelListing, sub2ApiModelOptions } from './model-catalog.ts'
-import { normalizeSub2ApiProtocol, type Sub2ApiSettingsPatch, type Sub2ApiSettingsStore } from './token-store.ts'
+import { parseSub2ApiModelListing, sub2ApiModelOptions } from './model-catalog.ts'
+import { normalizeSub2ApiProtocol, sub2ApiEffectiveProtocol, type Sub2ApiSettingsPatch, type Sub2ApiSettingsStore } from './token-store.ts'
 import { fetchSub2ApiModels, testSub2ApiConnection } from './client.ts'
 import { readSub2ApiCacheStats, resetSub2ApiCacheStats } from './cache-stats.ts'
-import { noteSub2ApiModelProtocols } from './remote-compaction.ts'
+import { noteSub2ApiModelProtocol } from './remote-compaction.ts'
 import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 export interface Sub2ApiRouteOptions {
@@ -44,11 +44,9 @@ export async function getSub2ApiWebStatus(
   const [data, settings] = await Promise.all([pool.read(), settingsStore.read()])
   const activeId = data.activeAccountId ?? data.accounts.find(account => account.isPrimary)?.id ?? data.accounts[0]?.id
   if (activeId !== undefined) await catalog.restore(activeId)
-  const models = sub2ApiModelOptions(catalog.snapshot().entries, settings)
-  if (data.accounts.length > 0 && activeId !== undefined) {
-    const account = data.accounts.find(entry => entry.id === activeId)
-    if (account !== undefined) catalog.startWarm({ accountId: account.id, baseUrl: account.credentials.baseUrl, apiKey: account.credentials.apiKey })
-  }
+  const account = activeId === undefined ? undefined : data.accounts.find(entry => entry.id === activeId)
+  const models = sub2ApiModelOptions(catalog.snapshot().entries, settings, account?.credentials.protocol ?? 'auto')
+  if (account !== undefined) catalog.startWarm({ accountId: account.id, baseUrl: account.credentials.baseUrl, apiKey: account.credentials.apiKey })
   return {
     providerId: SUB2API_PROVIDER_ID,
     enabled: settings.enabled,
@@ -128,8 +126,8 @@ export function registerSub2ApiRoutes(
             const keyToVerify = apiKey !== '' ? apiKey : existing?.credentials.apiKey
             if (keyToVerify === undefined || keyToVerify === '') throw new Error('A valid Sub2API API key is required.')
             const incoming = await fetchSub2ApiModels(baseUrl.value, keyToVerify, fetchFn)
-            const protocol = normalizeSub2ApiProtocol(body.protocol ?? existing?.credentials.protocol ?? 'responses')
-            const resolvedProtocol = protocol === 'auto' ? detectSub2ApiProtocol(incoming) : null
+            const entries = parseSub2ApiModelListing(incoming)
+            const protocol = normalizeSub2ApiProtocol(body.protocol ?? existing?.credentials.protocol ?? 'auto')
             // A pool may hold keys from different model groups. The adapter
             // resolves the requested model per account and skips an account that
             // cannot serve it, so a narrower key must remain addable.
@@ -139,9 +137,10 @@ export function registerSub2ApiRoutes(
               baseUrl: baseUrl.value,
               ...(apiKey === '' ? {} : { apiKey }),
               protocol,
-              resolvedProtocol,
             })
-            noteSub2ApiModelProtocols(parseSub2ApiModelListing(incoming).map(entry => entry.id), resolvedProtocol ?? protocol)
+            for (const entry of entries) {
+              noteSub2ApiModelProtocol(entry.id, sub2ApiEffectiveProtocol({ protocol }, entry.protocol))
+            }
           } else if (action === 'strategy') {
             const strategy = body.strategy
             if (strategy !== 'sequential' && strategy !== 'round-robin' && strategy !== 'sticky') throw new Error('Unsupported rotation strategy.')

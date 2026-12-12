@@ -61,11 +61,12 @@ describe('Sub2API routes', () => {
     expect(JSON.stringify(added.json)).not.toContain('sk_secret')
     expect(added.json.value.accounts).toHaveLength(1)
     expect(added.json.value.accounts[0].baseUrl).toBe(BASE_URL)
-    expect(added.json.value.accounts[0]).toMatchObject({ protocol: 'responses', protocolMode: 'responses' })
+    expect(added.json.value.accounts[0]).toMatchObject({ protocol: 'auto' })
     expect(added.json.value.models[0].id).toBe('claude-sonnet-5')
+    expect(added.json.value.models[0].protocol).toBe('messages')
     expect(emit).toHaveBeenCalledWith('llm/adapters-updated')
     expect((await pool.read()).accounts[0]?.credentials.baseUrl).toBe(BASE_URL)
-    expect((await pool.read()).accounts[0]?.credentials).toMatchObject({ protocol: 'responses', resolvedProtocol: null })
+    expect((await pool.read()).accounts[0]?.credentials).toMatchObject({ protocol: 'auto' })
   })
 
   it('applies the tri-state model selection and rejects cross-origin mutation', async () => {

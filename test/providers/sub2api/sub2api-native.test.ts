@@ -31,8 +31,8 @@ async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
   return chunks
 }
 
-function nativeCredentials(protocol: 'responses' | 'messages' | 'gemini') {
-  return { ...credentials(), protocol, resolvedProtocol: null as null }
+function nativeCredentials(protocol: 'auto' | 'responses' | 'messages' | 'gemini') {
+  return { ...credentials(), protocol }
 }
 
 describe('Sub2ApiAdapter native protocols', () => {
@@ -42,7 +42,7 @@ describe('Sub2ApiAdapter native protocols', () => {
   })
 
   it('uses Responses with remote-v2 compaction and replays the scoped checkpoint', async () => {
-    const entry = modelEntry({ id: 'gpt-6-astra', name: 'GPT 6 Astra', vendor: 'openai' })
+    const entry = modelEntry({ id: 'gpt-6-astra', name: 'GPT 6 Astra', vendor: 'openai', protocol: 'responses' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
     await pool.addAccount(nativeCredentials('responses'), '原生 GPT')
     const bodies: Array<Record<string, unknown>> = []
@@ -128,6 +128,43 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 1, cacheReadTokens: 1, outputTokens: 1 })
   })
 
+  it('routes each model by its catalog protocol in auto mode, ignoring the legacy account shape', async () => {
+    const entries = [
+      modelEntry({ id: 'gpt-6-astra', name: 'GPT 6 Astra', vendor: 'openai', protocol: 'responses' }),
+      modelEntry({ id: 'claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'anthropic', protocol: 'messages' }),
+      modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'chat' }),
+    ]
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount({ ...nativeCredentials('auto'), resolvedProtocol: 'messages' } as never, '自动协议账号')
+    const urls: string[] = []
+    const fetchFn: typeof fetch = async input => {
+      const url = String(input)
+      urls.push(url)
+      if (url.endsWith('/v1/responses')) return sse([
+        JSON.stringify({ type: 'response.output_text.delta', delta: 'gpt' }),
+        JSON.stringify({ type: 'response.completed', response: { output: [], usage: { input_tokens: 1, output_tokens: 1 } } }),
+      ])
+      if (url.endsWith('/v1/messages')) return sse([
+        JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 1 } } }),
+        JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+        JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'claude' } }),
+        JSON.stringify({ type: 'content_block_stop', index: 0 }),
+        JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }),
+        JSON.stringify({ type: 'message_stop' }),
+      ])
+      return sse([JSON.stringify({ choices: [{ delta: { content: 'chat' }, finish_reason: 'stop' }] })])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog(entries), { accountPool: pool, fetchFn })
+    for (const model of entries.map(entry => entry.id)) {
+      await collect(adapter.stream({ provider: 'sub2api', model, sessionId: 'auto-' + model, messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] } as never))
+    }
+    expect(urls).toEqual([
+      BASE_URL + '/v1/responses',
+      BASE_URL + '/v1/messages',
+      BASE_URL + '/v1/chat/completions',
+    ])
+  })
+
   it('classifies a Messages stream closed before message_stop as a retryable incomplete response', async () => {
     const entry = modelEntry()
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
@@ -159,7 +196,7 @@ describe('Sub2ApiAdapter native protocols', () => {
   })
 
   it('uses native Gemini streaming and rewrites its replay provider', async () => {
-    const entry = modelEntry({ id: 'gemini-3-pro', name: 'Gemini 3 Pro', vendor: 'google' })
+    const entry = modelEntry({ id: 'gemini-3-pro', name: 'Gemini 3 Pro', vendor: 'google', protocol: 'chat' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
     await pool.addAccount(nativeCredentials('gemini'), '原生 Gemini')
     const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = []
@@ -182,7 +219,7 @@ describe('Sub2ApiAdapter native protocols', () => {
   })
 
   it('falls back to Chat when a native endpoint is not served and remembers the fallback', async () => {
-    const entry = modelEntry({ id: 'gpt-6-astra', vendor: 'openai' })
+    const entry = modelEntry({ id: 'gpt-6-astra', vendor: 'openai', protocol: 'responses' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
     await pool.addAccount(nativeCredentials('responses'), '回退账号')
     const urls: string[] = []
@@ -202,7 +239,8 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(calls[2]?.body.prompt_cache_key).toBeTypeOf('string')
     expect(calls[2]?.headers.get('x-session-affinity')).toBe(calls[2]?.body.prompt_cache_key)
     expect(sub2ApiRemoteCompactionOwns('fallback-session', 'gpt-6-astra')).toBe(false)
-    expect(sub2ApiEffectiveProtocol(nativeCredentials('responses'))).toBe('responses')
+    expect(sub2ApiEffectiveProtocol(nativeCredentials('responses'), 'chat')).toBe('responses')
+    expect(sub2ApiEffectiveProtocol(nativeCredentials('auto'), 'messages')).toBe('messages')
   })
 
   it('releases local compaction only for a session actually served by Responses', () => {

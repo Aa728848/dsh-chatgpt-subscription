@@ -4,7 +4,7 @@
 
 - Provider id：`sub2api`，路由前缀 `/sub2api/api`。只连接用户自己的 Sub2API 部署，不代理某个固定运营方的账号。
 - 账号：`Base URL + API Key` 绑定为一个账号，可加入共享 `AccountPoolCore`；URL 允许自托管 HTTP/HTTPS，拒绝内嵌凭据、query 与 hash。
-- 协议：新账号默认 `responses`，也可选 `auto` / `chat` / `messages` / `gemini`。`auto` 在保存时按 `/v1/models` 形状解析：`models[]` 为 Gemini，`data[]` 带 `display_name` 为 Anthropic Messages，其余 `data[]` 为 OpenAI Responses；用户可显式覆盖。原生入口不可用时回退到 `/v1/chat/completions`，并记住回退结果。
+- 协议：新账号默认 `auto`，按目录中的实际模型逐条选择：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions。也可在账号上显式固定 `responses` / `chat` / `messages` / `gemini`，显式模式优先。原生入口不可用时回退到 `/v1/chat/completions`，并记住回退结果。
 - 目录：读取当前 Key 的 `/v1/models`，兼容 OpenAI `data[].id`、Anthropic `data[].id/display_name`、Gemini `models[].name` 三种形态；上游显式声明的上下文、输出和图片能力优先，缺失时用常见模型的内置元数据补全，未知模型仍回退到保守的 128K / 8K 预算。
 - 额度：Sub2API 的公开推理网关不提供套餐用量接口；本线路不显示额度条，也不把未知写成 0。
 - 默认思考档位：设置页「增强功能」可在已启用模型支持的档位中选择全局默认；模型不支持所选档位时回退该模型目录默认。账号池已支持多部署/多 Key、主备、轮询、粘性与失败换号，本次不改变其边界。
@@ -40,7 +40,7 @@
 
 ## 已知边界
 
-- 原生入口按账号协议生效；同一池可以混用不同协议，但模型目录仍来自稳定账号。协议端点返回 404/405/415 或不支持字样时回退 Chat，不会把普通参数错误伪装成协议回退。
+- 自动入口按模型协议生效；同一账号内 GPT、Claude 与其他模型可以分别走 Responses、Anthropic Messages 与 Chat，同一池也可混用显式协议。模型目录仍来自稳定账号。协议端点返回 404/405/415 或不支持字样时回退 Chat，不会把普通参数错误伪装成协议回退。
 - 账号池的模型目录来自当前稳定账号。新增 Key 不做全量覆盖校验；某账号缺少当前模型时会被排除并尝试下一个，若没有账号能服务该模型则返回明确的 NOT_FOUND，而不是静默换模型。
 - 未对真实 Sub2API 部署做线上探测；Responses 压缩、Messages SSE 和 Gemini SSE 目前由离线夹具验证，若某部署的转换层拒绝这些原生入口，运行时会回退 Chat。
 - 未验证真实缓存命中率、网关对 `max_tokens`/`max_completion_tokens` 的接受差异，以及自托管服务的限流头；这些都不在 UI 中宣称。

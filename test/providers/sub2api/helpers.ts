@@ -8,11 +8,11 @@ import type { Sub2ApiStatusDto } from '../../../src/shared/sub2api-contracts.ts'
 export const BASE_URL = 'https://sub2api.example.com'
 
 export function credentials(apiKey = 'sk_test', baseUrl = BASE_URL): Sub2ApiPoolCredentials {
-  return { apiKey, authenticatedAt: 1_700_000_000_000, baseUrl, protocol: 'chat', resolvedProtocol: null }
+  return { apiKey, authenticatedAt: 1_700_000_000_000, baseUrl, protocol: 'chat' }
 }
 
 export function modelEntry(overrides: Partial<Sub2ApiModelEntry> = {}): Sub2ApiModelEntry {
-  return { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'anthropic', contextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, reasoningEfforts: [], defaultReasoningEffort: null, ...overrides }
+  return { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', vendor: 'anthropic', protocol: 'messages', contextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, reasoningEfforts: [], defaultReasoningEffort: null, ...overrides }
 }
 
 export function settings(overrides: Partial<Sub2ApiSettings> = {}): Sub2ApiSettings {
@@ -43,11 +43,11 @@ export function webStatus(overrides: Partial<Sub2ApiStatusDto> = {}): Sub2ApiSta
     enabled: true,
     authenticated: true,
     storagePath: 'DPAPI: sub2api-pool.json',
-    accounts: [{ id: 'acc_1', alias: '主力账号', isPrimary: true, baseUrl: BASE_URL, protocol: 'chat', protocolMode: 'auto' }],
+    accounts: [{ id: 'acc_1', alias: '主力账号', isPrimary: true, baseUrl: BASE_URL, protocol: 'auto' }],
     activeAccountId: 'acc_1',
     rotationStrategy: 'sticky',
     models: [{
-      id: 'claude-sonnet-5', name: 'Claude Sonnet 5', hint: '200K · text+image · anthropic', enabled: true,
+      id: 'claude-sonnet-5', name: 'Claude Sonnet 5', protocol: 'messages', hint: '200K · text+image · anthropic', enabled: true,
       contextWindow: 200_000, defaultContextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, vendor: 'anthropic',
       reasoningEfforts: [], defaultReasoningEffort: null,
     }],

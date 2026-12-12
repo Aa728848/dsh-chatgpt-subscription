@@ -47,6 +47,8 @@ export function sub2ApiUrl(baseUrl: string, pathname: string): string {
 export interface Sub2ApiModelDto {
   id: string
   name: string
+  /** Wire protocol this catalog row uses when the account is set to auto. */
+  protocol: Sub2ApiResolvedProtocol
   /** One quiet line: context, image support and whether a reasoning ladder exists. */
   hint: string
   enabled: boolean
@@ -79,10 +81,8 @@ export interface Sub2ApiCacheStatsDto {
 /** One pooled key and the deployment it belongs to. Never carries the key. */
 export interface Sub2ApiAccountSummaryDto extends PoolAccountSummaryDto {
   baseUrl: string
-  /** Effective protocol after auto resolution. */
-  protocol: Sub2ApiResolvedProtocol
-  /** What the user selected; `auto` keeps the detected protocol visible after a save. */
-  protocolMode: Sub2ApiProtocol
+  /** Selected mode; `auto` routes every catalog model by its own protocol. */
+  protocol: Sub2ApiProtocol
 }
 
 export interface Sub2ApiStatusDto {

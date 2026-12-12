@@ -8,7 +8,6 @@ import {
   normalizeSub2ApiBaseUrl,
   type Sub2ApiAccountSummaryDto,
   type Sub2ApiProtocol,
-  type Sub2ApiResolvedProtocol,
 } from '../../../shared/sub2api-contracts.ts'
 import {
   EndpointKeyAccountPool,
@@ -18,7 +17,6 @@ import {
 import {
   parseSub2ApiCredentials,
   sub2ApiCredentialFingerprint,
-  sub2ApiEffectiveProtocol,
   type Sub2ApiPoolCredentials,
 } from './token-store.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
@@ -46,7 +44,6 @@ export interface Sub2ApiSaveAccountInput {
   baseUrl: string
   apiKey?: string
   protocol?: Sub2ApiProtocol
-  resolvedProtocol?: Sub2ApiResolvedProtocol | null
 }
 
 export interface Sub2ApiAccountPoolOptions {
@@ -73,8 +70,7 @@ export class Sub2ApiAccountPool extends EndpointKeyAccountPool<
       extendSummary: (account, base) => ({
         ...base,
         baseUrl: account.credentials.baseUrl,
-        protocol: sub2ApiEffectiveProtocol(account.credentials),
-        protocolMode: account.credentials.protocol,
+        protocol: account.credentials.protocol,
       }),
       ...(options.backend === undefined ? {} : { backend: options.backend }),
       ...(options.maxAccounts === undefined ? {} : { maxAccounts: options.maxAccounts }),
@@ -99,15 +95,13 @@ export class Sub2ApiAccountPool extends EndpointKeyAccountPool<
         apiKey,
         authenticatedAt: Date.now(),
         baseUrl,
-        protocol: entry.protocol ?? 'responses',
-        resolvedProtocol: entry.resolvedProtocol ?? null,
+        protocol: entry.protocol ?? 'auto',
       }),
       buildUpdated: (existing, apiKey, baseUrl, entry) => ({
         apiKey: apiKey ?? existing.apiKey,
         authenticatedAt: apiKey === undefined ? existing.authenticatedAt : Date.now(),
         baseUrl,
         protocol: entry.protocol ?? existing.protocol,
-        resolvedProtocol: entry.resolvedProtocol === undefined ? existing.resolvedProtocol : entry.resolvedProtocol,
       }),
     })
   }

@@ -11,7 +11,8 @@ import { buildOpenAIRequest } from '../../src/host/providers/command-code/mapper
 import { reasoningEffortsFor, wireReasoningEffort } from '../../src/host/providers/command-code/types.ts'
 import { buildSub2ApiResponsesRequest } from '../../src/host/providers/sub2api/mapper-responses.ts'
 import { modelEntry } from './sub2api/helpers.ts'
-import { isPersistentReasoningModel, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../src/shared/persistent-mode.ts'
+import { parseSub2ApiModelListing, parsePersistedSub2ApiModelEntries, resolveSub2ApiModel, sub2ApiModelOptions } from '../../src/host/providers/sub2api/model-catalog.ts'
+import { isPersistentReasoningModel, PERSISTENT_REASONING_EFFORT } from '../../src/shared/persistent-mode.ts'
 
 function options(overrides: Record<string, unknown> = {}): GenerateOptions {
   return {
@@ -98,30 +99,40 @@ describe('ChatGPT API Persistent reasoning', () => {
   })
 })
 
-describe('Command Code persistent fallback', () => {
-  it('advertises the mode on GPT-6.3 Astra only and never sends the pseudo effort', () => {
-    expect(reasoningEffortsFor('gpt-6.3-astra')).toContain(PERSISTENT_REASONING_EFFORT)
+describe('Command Code without Persistent support', () => {
+  it('hides the mode and ignores stale selections', () => {
+    expect(reasoningEffortsFor('gpt-6.3-astra')).not.toContain(PERSISTENT_REASONING_EFFORT)
     expect(reasoningEffortsFor('gpt-6.2-astra')).not.toContain(PERSISTENT_REASONING_EFFORT)
     expect(wireReasoningEffort(PERSISTENT_REASONING_EFFORT)).toBeUndefined()
     const body = buildOpenAIRequest(options({ provider: 'command-code', model: 'gpt-6.3-astra', reasoningEffort: PERSISTENT_REASONING_EFFORT })) as Record<string, unknown>
-    expect(JSON.stringify(body.messages)).toContain('<persistent_mode>')
+    expect(JSON.stringify(body.messages)).not.toContain('<persistent_mode>')
     expect(body).not.toHaveProperty('reasoning_effort')
   })
 })
 
-describe('Sub2API persistent fallback', () => {
+describe('Sub2API without Persistent support', () => {
   const entry = modelEntry({ id: 'gpt-6.3-astra', reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' })
   const settings = { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null }
 
-  it('carries the developer section and never sends the pseudo effort on Chat', () => {
+  it('keeps the mode out of live and cached catalogs and picker options', () => {
+    const raw = { ...entry, reasoningEfforts: ['high', 'persistent'], defaultReasoningEffort: 'persistent' }
+    for (const entries of [parseSub2ApiModelListing({ data: [raw] }), parsePersistedSub2ApiModelEntries([raw])!]) {
+      const model = resolveSub2ApiModel(entries, entry.id)
+      expect(model?.reasoningEfforts).toEqual(['high'])
+      expect(model?.defaultReasoningEffort).not.toBe('persistent')
+      expect(sub2ApiModelOptions(entries, settings as never)[0]?.reasoningEfforts).toEqual(['high'])
+    }
+  })
+
+  it('ignores stale selections on Chat', () => {
     const body = buildSub2ApiChatRequest(options({ provider: 'sub2api', reasoningEffort: PERSISTENT_REASONING_EFFORT }), new Map(), entry, settings as never) as Record<string, unknown>
-    expect(JSON.stringify(body.messages)).toContain('<persistent_mode>')
+    expect(JSON.stringify(body.messages)).not.toContain('<persistent_mode>')
     expect(body).not.toHaveProperty('reasoning_effort')
   })
 
-  it('carries the section and never sends the pseudo effort on Responses', () => {
+  it('ignores stale selections on Responses', () => {
     const body = buildSub2ApiResponsesRequest(options({ provider: 'sub2api', reasoningEffort: PERSISTENT_REASONING_EFFORT }), new Map(), entry, settings as never)
-    expect(JSON.stringify(body)).toContain('<persistent_mode>')
+    expect(JSON.stringify(body)).not.toContain('<persistent_mode>')
     expect(body).not.toHaveProperty('reasoning')
   })
 })

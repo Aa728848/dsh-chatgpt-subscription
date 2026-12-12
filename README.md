@@ -31,7 +31,7 @@
 | WorkBuddy | `workbuddy-subscription` | 浏览器授权 / 复用桌面端登录 |
 | Qwen Token Plan | `qianwen-token-plan` | API Key |
 | MOSBRIDGE | `relayone` | API Key |
-| Sub2API | `sub2api` | 自托管部署地址 + API Key（可多账号池；默认 Responses，常见模型元数据自动补全） |
+| Sub2API | `sub2api` | 自托管部署地址 + API Key（可多账号池；默认按模型自动选择协议，常见模型元数据自动补全） |
 | Ollama Cloud | `ollama` | API Key |
 | Google Antigravity | `antigravity-acp` | 复用本机官方 `agy` 登录态 |
 | AWS Quick | `aws-quick` | 复用本机 Quick Desktop 登录态 |
@@ -55,6 +55,7 @@
 
 ## 主要能力
 
+- GPT-6.3 Astra 的「持续」模式仅在 Codex 订阅和 ChatGPT API 线路提供。
 - **多账号池与独立代理**：支持顺序耗尽、轮流、固定当前三种轮换策略，遇到限流自动冷却切换；每条线路可单独配置系统代理、自定义代理或直连。
 - **跨平台凭据存储**：默认使用系统加密密钥环（Windows DPAPI / macOS Keychain / Linux Secret Service），无桌面环境的服务器可切换为 DSH 凭据库。
 - **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `direct` 直通、`dispatch` 调度、`explore` 探索（统一 Supervisor / Worker / Verifier 角色）与 `reverse` 逆向（图/前沿驱动）四套预设。

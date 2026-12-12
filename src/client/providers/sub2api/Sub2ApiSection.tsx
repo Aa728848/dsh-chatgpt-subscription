@@ -36,11 +36,12 @@ function cacheHitRatio(stats: Sub2ApiStatusDto['cacheStats']): number | null {
   return denominator === 0 ? null : stats.cacheReadTokens / denominator
 }
 
-function protocolLabel(protocol: Sub2ApiStatusDto['accounts'][number]['protocol'], t: typeof zh): string {
+function protocolLabel(protocol: Sub2ApiProtocol, t: typeof zh): string {
   return protocol === 'responses' ? t.protocolResponses
     : protocol === 'messages' ? t.protocolMessages
       : protocol === 'gemini' ? t.protocolGemini
-        : protocol === 'chat' ? t.protocolChat : t.protocolUnknown
+        : protocol === 'chat' ? t.protocolChat
+          : protocol === 'auto' ? t.protocolAuto : t.protocolUnknown
 }
 
 export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
@@ -104,11 +105,11 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
     high: t.effortHigh, xhigh: t.effortXhigh, max: t.effortMax,
   })[effort]
 
-  const openAdd = (): void => setEditor({ baseUrl: status?.accounts[0]?.baseUrl ?? '', alias: '', apiKey: '', protocol: 'responses' })
+  const openAdd = (): void => setEditor({ baseUrl: status?.accounts[0]?.baseUrl ?? '', alias: '', apiKey: '', protocol: 'auto' })
   const openEdit = (accountId: string): void => {
     const account = status?.accounts.find(entry => entry.id === accountId)
     if (account === undefined) return
-    setEditor({ accountId, baseUrl: account.baseUrl, alias: account.alias, apiKey: '', protocol: account.protocolMode })
+    setEditor({ accountId, baseUrl: account.baseUrl, alias: account.alias, apiKey: '', protocol: account.protocol })
   }
 
   const saveAccount = async (): Promise<void> => {

@@ -5,6 +5,7 @@ import {
   parseSub2ApiModelListing,
   persistedSub2ApiModelEntries,
   resolveSub2ApiModel,
+  selectSub2ApiModelProtocol,
   sub2ApiModelOptions,
 } from '../../../src/host/providers/sub2api/model-catalog.ts'
 import { modelEntry, settings } from './helpers.ts'
@@ -29,21 +30,38 @@ describe('Sub2API catalog', () => {
       ],
     })
     expect(openai).toEqual([
-      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', vendor: 'openai', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'medium' },
-      { id: 'relay-unknown-model', name: 'relay-unknown-model', vendor: null, contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
-      { id: 'gpt-5.2', name: 'GPT-5.2', vendor: 'openai', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium' },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', vendor: 'openai', protocol: 'responses', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'medium' },
+      { id: 'relay-unknown-model', name: 'relay-unknown-model', vendor: null, protocol: 'chat', contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
+      { id: 'gpt-5.2', name: 'GPT-5.2', vendor: 'openai', protocol: 'responses', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium' },
     ])
     const anthropic = parseSub2ApiModelListing({ data: [{ id: 'claude-opus-5', type: 'model', display_name: 'Claude Opus 5' }] })
-    expect(anthropic[0]).toMatchObject({ id: 'claude-opus-5', name: 'Claude Opus 5', contextWindow: 1_000_000, supportsImages: true })
+    expect(anthropic[0]).toMatchObject({ id: 'claude-opus-5', name: 'Claude Opus 5', protocol: 'messages', contextWindow: 1_000_000, supportsImages: true })
     const gemini = parseSub2ApiModelListing({ models: [{ name: 'models/gemini-4-argon', displayName: 'Gemini 4 Argon', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536 }] })
-    expect(gemini[0]).toMatchObject({ id: 'gemini-4-argon', name: 'Gemini 4 Argon', contextWindow: 1_048_576, maxOutputTokens: 65_536 })
+    expect(gemini[0]).toMatchObject({ id: 'gemini-4-argon', name: 'Gemini 4 Argon', protocol: 'chat', contextWindow: 1_048_576, maxOutputTokens: 65_536 })
+  })
+
+  it('selects the wire protocol per model instead of from one listing shape', () => {
+    expect(selectSub2ApiModelProtocol('gpt-6.3-astra', null)).toBe('responses')
+    expect(selectSub2ApiModelProtocol('o4-mini', 'other')).toBe('responses')
+    expect(selectSub2ApiModelProtocol('vendor-alias', 'OpenAI')).toBe('responses')
+    expect(selectSub2ApiModelProtocol('claude-sonnet-5', null)).toBe('messages')
+    expect(selectSub2ApiModelProtocol('vendor-alias', 'anthropic')).toBe('messages')
+    expect(selectSub2ApiModelProtocol('claude-sonnet-5', 'openai')).toBe('messages')
+    expect(selectSub2ApiModelProtocol('gpt-5.4', 'anthropic')).toBe('responses')
+    expect(selectSub2ApiModelProtocol('deepseek-v4.1-flash', 'deepseek')).toBe('chat')
+    expect(selectSub2ApiModelProtocol('gemini-4-argon', 'google')).toBe('chat')
   })
 
   it('round-trips the production snapshot codec', () => {
-    const entries = [modelEntry(), modelEntry({ id: 'gemini-4-argon', name: 'Gemini 4 Argon', vendor: 'google', supportsImages: true })]
+    const entries = [modelEntry(), modelEntry({ id: 'gemini-4-argon', name: 'Gemini 4 Argon', vendor: 'google', protocol: 'chat', supportsImages: true })]
     const restored = parsePersistedSub2ApiModelEntries(persistedSub2ApiModelEntries(entries))
     expect(restored).toEqual(entries)
     expect(resolveSub2ApiModel(restored!, 'gemini-4-argon')?.name).toBe('Gemini 4 Argon')
+  })
+
+  it('recomputes routing for a legacy snapshot without a protocol field', () => {
+    const legacy = [{ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', vendor: 'openai', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: [], defaultReasoningEffort: null }]
+    expect(parsePersistedSub2ApiModelEntries(legacy)?.[0]?.protocol).toBe('responses')
   })
 
   it('keeps selection tri-state and reflects a context override in the hint', () => {
@@ -54,5 +72,10 @@ describe('Sub2API catalog', () => {
     const overridden = sub2ApiModelOptions(entries, settings({ enabledModelIds: ['claude-sonnet-5'], contextWindowOverrides: { 'claude-sonnet-5': 1_000_000 } }))[0]
     expect(overridden?.contextWindow).toBe(1_000_000)
     expect(overridden?.hint).toContain('1M')
+    expect(overridden?.protocol).toBe('messages')
+    expect(overridden?.hint).toContain('Claude Messages')
+    const forced = sub2ApiModelOptions([modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' })], settings(), 'messages')[0]
+    expect(forced?.protocol).toBe('messages')
+    expect(forced?.hint).toContain('Claude Messages')
   })
 })

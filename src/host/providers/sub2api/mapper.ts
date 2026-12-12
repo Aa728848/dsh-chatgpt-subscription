@@ -11,7 +11,7 @@ import {
 } from '../../common/request-images.ts'
 import { sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
-import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
+import { PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
@@ -95,10 +95,7 @@ export function buildSub2ApiChatRequest(
   settings: Sub2ApiSettings,
 ): Record<string, unknown> {
   const messages: Record<string, unknown>[] = []
-  const persistent = isPersistentReasoningRequest(options)
-  const system = persistent
-    ? [systemText(options), PERSISTENT_MODE_INSTRUCTIONS].filter(Boolean).join('\n\n')
-    : systemText(options)
+  const system = systemText(options)
   if (system !== '') messages.push({ role: 'system', content: system })
   const end = leadingInstructionEnd(options.messages)
   const knownCalls = new Set<string>()
@@ -141,9 +138,7 @@ export function buildSub2ApiChatRequest(
   const requestedEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
     ? options.reasoningEffort.trim() : sub2ApiEffectiveReasoningEffort(entry, settings)
   const explicitEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
-  // The gateway has no Persistent wire field; the instructions above carry the
-  // behaviour and the ordinary effort must not leak the pseudo-level.
-  const effort = persistent || requestedEffort === PERSISTENT_REASONING_EFFORT ? undefined
+  const effort = requestedEffort === PERSISTENT_REASONING_EFFORT ? undefined
     : requestedEffort !== null && requestedEffort !== undefined
       && (explicitEffort || entry.reasoningEfforts.includes(requestedEffort))
       ? requestedEffort : undefined

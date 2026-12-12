@@ -36,7 +36,6 @@ import {
   isDefiniteSub2ApiCompactionFailure,
   latestSub2ApiCompaction,
   noteSub2ApiModelProtocol,
-  noteSub2ApiModelProtocols,
   noteSub2ApiRemoteCompactionResult,
   noteSub2ApiSessionProtocol,
   projectFreshSub2ApiCompaction,
@@ -166,9 +165,9 @@ export class Sub2ApiAdapter extends LlmAdapter {
     await this.catalog.warm({ accountId: stable.id, baseUrl: stable.credentials.baseUrl, apiKey: stable.credentials.apiKey }, this.fetchFn)
       .catch(() => this.catalog.snapshot().entries)
     const entries = this.catalog.snapshot().entries
-    noteSub2ApiModelProtocols(entries.map(entry => entry.id), sub2ApiEffectiveProtocol(stable.credentials))
+    for (const entry of entries) noteSub2ApiModelProtocol(entry.id, sub2ApiEffectiveProtocol(stable.credentials, entry.protocol))
     const prov = provider || PROVIDER_ID
-    return sub2ApiModelOptions(entries, settings)
+    return sub2ApiModelOptions(entries, settings, stable.credentials.protocol)
       .filter(model => model.enabled)
       .map(model => toRegionalModelInfo(prov, model))
   }
@@ -187,7 +186,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
     if (entry === undefined) {
       throw new LlmError('Sub2API model "' + model + '" is not in the current key catalog. Refresh the line settings.', 'NOT_FOUND')
     }
-    noteSub2ApiModelProtocols(this.catalog.snapshot().entries.map(item => item.id), sub2ApiEffectiveProtocol(stable.credentials))
+    for (const item of this.catalog.snapshot().entries) noteSub2ApiModelProtocol(item.id, sub2ApiEffectiveProtocol(stable.credentials, item.protocol))
     return buildResolvedRegionalModelInfo({
       provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
       contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
@@ -404,7 +403,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const sessionKey = sessionId !== undefined && sessionId !== '' && !isAuxiliaryRequest(requestOptions)
         && promptCachePolicyOf(PROVIDER_ID, this.options.promptCache).mode !== 'none'
         ? stableSessionId(JSON.stringify([PROVIDER_ID, scope, entry.id, sessionId])) : undefined
-      const selected = sub2ApiEffectiveProtocol(credentials)
+      const selected = sub2ApiEffectiveProtocol(credentials, entry.protocol)
       const fallbackKey = account.id + ':' + entry.id + ':' + selected
       let protocol = this.fallbacks.get(fallbackKey) ?? selected
       noteSub2ApiModelProtocol(entry.id, protocol)

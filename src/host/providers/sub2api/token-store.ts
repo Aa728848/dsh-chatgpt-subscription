@@ -20,10 +20,8 @@ import { PROVIDER_NAME } from './types.ts'
 export interface Sub2ApiCredentials {
   apiKey: string
   authenticatedAt: number
-  /** Selected mode; a missing legacy value defaults to Responses. */
+  /** Selected mode; a missing legacy value defaults to per-model auto routing. */
   protocol: Sub2ApiProtocol
-  /** Effective native protocol when the selected mode is `auto`. */
-  resolvedProtocol: Sub2ApiResolvedProtocol | null
 }
 
 export interface Sub2ApiPoolCredentials extends Sub2ApiCredentials {
@@ -54,20 +52,18 @@ export function parseSub2ApiCredentials(value: unknown): Sub2ApiCredentials {
     apiKey,
     authenticatedAt: typeof value.authenticatedAt === 'number' && Number.isFinite(value.authenticatedAt) ? value.authenticatedAt : Date.now(),
     protocol: normalizeSub2ApiProtocol(value.protocol),
-    resolvedProtocol: normalizeSub2ApiResolvedProtocol(value.resolvedProtocol),
   }
 }
 
 export function normalizeSub2ApiProtocol(value: unknown): Sub2ApiProtocol {
-  return value === 'auto' || value === 'responses' || value === 'chat' || value === 'messages' || value === 'gemini' ? value : 'responses'
+  return value === 'auto' || value === 'responses' || value === 'chat' || value === 'messages' || value === 'gemini' ? value : 'auto'
 }
 
-export function normalizeSub2ApiResolvedProtocol(value: unknown): Sub2ApiResolvedProtocol | null {
-  return value === 'responses' || value === 'chat' || value === 'messages' || value === 'gemini' ? value : null
-}
-
-export function sub2ApiEffectiveProtocol(credentials: Pick<Sub2ApiCredentials, 'protocol' | 'resolvedProtocol'>): Sub2ApiResolvedProtocol {
-  return credentials.protocol === 'auto' ? credentials.resolvedProtocol ?? 'responses' : credentials.protocol
+export function sub2ApiEffectiveProtocol(
+  credentials: Pick<Sub2ApiCredentials, 'protocol'>,
+  modelProtocol: Sub2ApiResolvedProtocol,
+): Sub2ApiResolvedProtocol {
+  return credentials.protocol === 'auto' ? modelProtocol : credentials.protocol
 }
 
 /** Pool identity is the key AND the deployment it is used against. */

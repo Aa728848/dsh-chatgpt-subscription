@@ -77,7 +77,7 @@ import { resolveOutputBudget as resolveClineOutputBudget } from '../../src/host/
 import { classifyQoderEnvelopeFailure } from '../../src/host/providers/qoder/mapper.ts'
 import { QoderBusinessLifecycle } from '../../src/host/providers/qoder/business-lifecycle.ts'
 import { acpError, isAcpErrorCode } from '../../src/host/providers/antigravity-acp/errors.ts'
-import { detectSub2ApiProtocol } from '../../src/host/providers/sub2api/model-catalog.ts'
+import { selectSub2ApiModelProtocol } from '../../src/host/providers/sub2api/model-catalog.ts'
 import { GROK_MODEL_CATALOG, resolveGrokModel } from '../../src/host/providers/grok/model-catalog.ts'
 import { classifyGrokFailure, parseGrokUsage } from '../../src/host/providers/grok/mapper.ts'
 import { QuickExecutionBroker } from '../../src/host/providers/aws-quick/execution-broker.ts'
@@ -488,9 +488,10 @@ describe('Adapters, Retry Classification, Compaction & Local Brokers (PBT)', () 
     expect(selectRelayOneProtocol('deepseek-chat', 'deepseek', ['openai'])).toBe('openai-chat')
     expect(fallbackRelayOneProtocol({ id: 'm', endpoints: ['openai-responses', 'openai'] } as never, 'openai-responses')).toBe('openai-chat')
 
-    // Sub2API protocol detection
-    expect(detectSub2ApiProtocol({ models: [] })).toBe('gemini')
-    expect(detectSub2ApiProtocol(null)).toBe('responses')
+    // Sub2API per-model protocol selection
+    expect(selectSub2ApiModelProtocol('gpt-5.4', null)).toBe('responses')
+    expect(selectSub2ApiModelProtocol('claude-sonnet-4-5', null)).toBe('messages')
+    expect(selectSub2ApiModelProtocol('deepseek-chat', null)).toBe('chat')
 
     // Grok catalog & usage non-negativity
     expect(GROK_MODEL_CATALOG.length).toBeGreaterThan(0)

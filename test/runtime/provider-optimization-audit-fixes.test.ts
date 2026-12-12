@@ -376,7 +376,7 @@ describe('provider optimization audit fixes', () => {
       source: { kind: 'model', provider: 'sub2api', model: 'claude-sonnet-4-6', replayState: finish.replayState },
       content: [{ type: 'reasoning', text: 't' }, { type: 'text', text: 'ok' }],
     }
-    const subEntry = { id: 'claude-sonnet-4-6', name: 'Claude', vendor: 'anthropic', contextWindow: 200_000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null }
+    const subEntry = { id: 'claude-sonnet-4-6', name: 'Claude', vendor: 'anthropic', protocol: 'messages' as const, contextWindow: 200_000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null }
     const relayBody = buildRelayOneAnthropicRequest(
       { provider: 'relayone', model: 'claude-sonnet-4-6', messages: [subMsg] } as never,
       new Map(),
@@ -416,7 +416,7 @@ describe('provider optimization audit fixes', () => {
         ],
       } as never,
       new Map(),
-      { id: 'gemini-3-pro', name: 'Gemini', vendor: 'google', contextWindow: 1_000_000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
+      { id: 'gemini-3-pro', name: 'Gemini', vendor: 'google', protocol: 'chat', contextWindow: 1_000_000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
       { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null },
     )
     expect(JSON.stringify(geminiBody.contents)).toContain('real-gemini-sig')
