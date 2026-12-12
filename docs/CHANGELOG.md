@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 1.36.0 - 2026-12-12
+
 - **[Harness 兼容] 支持 DeepSeek Harness 0.3.0-rc.1**：跟随候选版更新 Cordis、Loader 与 Schemastery 稳定版依赖；插件现有会话面板、子智能体设置和预设行为无需迁移，旧版 Harness 仍可继续使用。
 
 ## 1.35.1 - 2026-12-12
