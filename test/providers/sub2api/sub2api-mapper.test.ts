@@ -7,7 +7,7 @@ import {
   processSub2ApiStreamLine,
 } from '../../../src/host/providers/sub2api/mapper.ts'
 import { buildSub2ApiResponsesRequest } from '../../../src/host/providers/sub2api/mapper-responses.ts'
-import { modelEntry } from './helpers.ts'
+import { modelEntry, settings } from './helpers.ts'
 
 describe('Sub2API Chat mapper', () => {
   it('sends the known default reasoning effort on Responses and preserves an explicit choice', () => {
@@ -21,10 +21,27 @@ describe('Sub2API Chat mapper', () => {
       model: 'gpt-6.3-astra',
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
     }
-    const defaults = buildSub2ApiResponsesRequest(base as never, new Map(), entry, { enabled: true, enabledModelIds: null, contextWindowOverrides: {} })
+    const defaults = buildSub2ApiResponsesRequest(base as never, new Map(), entry, settings())
     expect(defaults.reasoning).toEqual({ effort: 'medium' })
-    const explicit = buildSub2ApiResponsesRequest({ ...base, reasoningEffort: 'high' } as never, new Map(), entry, { enabled: true, enabledModelIds: null, contextWindowOverrides: {} })
+    const explicit = buildSub2ApiResponsesRequest({ ...base, reasoningEffort: 'high' } as never, new Map(), entry, settings())
     expect(explicit.reasoning).toEqual({ effort: 'high' })
+  })
+
+  it('applies the configured default effort only when the model offers it', () => {
+    const entry = modelEntry({
+      id: 'gpt-6.3-astra',
+      reasoningEfforts: ['low', 'medium', 'high'],
+      defaultReasoningEffort: 'medium',
+    })
+    const options = {
+      provider: 'sub2api', model: 'gpt-6.3-astra',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    }
+    const configured = settings({ defaultReasoningEffort: 'high' })
+    expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, configured).reasoning).toEqual({ effort: 'high' })
+    expect(buildSub2ApiChatRequest(options as never, new Map(), entry, configured).reasoning_effort).toBe('high')
+    // A global level the serving model does not expose falls back to that model's own default.
+    expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, settings({ defaultReasoningEffort: 'max' })).reasoning).toEqual({ effort: 'medium' })
   })
 
   it('builds a Chat request with system, tools, assistant tool calls and tool results', () => {
@@ -44,7 +61,7 @@ describe('Sub2API Chat mapper', () => {
       ],
       tools: [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: {} } }],
     } as never
-    const body = buildSub2ApiChatRequest(options, new Map(), modelEntry())
+    const body = buildSub2ApiChatRequest(options, new Map(), modelEntry(), settings())
     expect(body).toMatchObject({
       model: 'claude-sonnet-5',
       stream: true,

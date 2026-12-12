@@ -5,7 +5,9 @@ import {
   SUB2API_PROVIDER_ID,
   SUB2API_ROUTE_PREFIX,
   normalizeSub2ApiBaseUrl,
+  isSub2ApiReasoningEffort,
   type Sub2ApiConnectionDto,
+  type Sub2ApiReasoningEffort,
   type Sub2ApiStatusDto,
 } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
@@ -57,6 +59,7 @@ export async function getSub2ApiWebStatus(
     rotationStrategy: data.rotationStrategy,
     models,
     contextWindowOverrides: settings.contextWindowOverrides,
+    defaultReasoningEffort: settings.defaultReasoningEffort,
     catalog: catalog.dto(),
     cacheStats: readSub2ApiCacheStats(),
     serving: readOption(options.serving, true),
@@ -66,10 +69,12 @@ export async function getSub2ApiWebStatus(
 
 function parseSettingsPatch(body: Record<string, unknown>, catalog: Sub2ApiCatalogManager): Sub2ApiSettingsPatch {
   const ids = new Set(catalog.snapshot().entries.map(entry => entry.id))
-  return parseCommonSettingsPatch(body, {
+  return parseCommonSettingsPatch<Sub2ApiReasoningEffort>(body, {
     knownModelIds: () => ids,
     skipUnknownWhenEmpty: true,
     unknownModelError: 'enabledModelIds contains a model outside the current catalog',
+    isReasoningEffort: isSub2ApiReasoningEffort,
+    invalidReasoningError: 'defaultReasoningEffort is invalid',
   }) as Sub2ApiSettingsPatch
 }
 
@@ -106,7 +111,7 @@ export function registerSub2ApiRoutes(
           if (!isSameOriginMutation(request)) return crossOrigin(response)
           const patch = parseSettingsPatch(await readJson(request), catalog)
           await settingsStore.update(patch)
-          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.contextWindowOverrides !== undefined) ctx.emit?.('llm/adapters-updated')
+          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.contextWindowOverrides !== undefined || patch.defaultReasoningEffort !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }
         if (path === 'accounts' && method === 'POST') {

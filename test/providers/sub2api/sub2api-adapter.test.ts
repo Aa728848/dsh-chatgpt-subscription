@@ -60,6 +60,15 @@ describe('Sub2ApiAdapter', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 1, inputTokens: 5, cacheReadTokens: 4, cacheWriteTokens: 1, outputTokens: 2 })
   })
 
+  it('exposes the configured default effort in resolved model metadata', async () => {
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(credentials(), '主力账号')
+    const entry = modelEntry({ id: 'gpt-6.3-astra', reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'low' })
+    const adapter = new Sub2ApiAdapter(pool, store(settings({ defaultReasoningEffort: 'high' })), catalog([entry]), { accountPool: pool, fetchFn: async () => { throw new Error('unused') } })
+    const resolved = await adapter.resolveModel('sub2api', 'gpt-6.3-astra')
+    expect(resolved.reasoning?.defaultEffort).toBe('high')
+  })
+
   it('keeps one session on the account that warmed its prefix', async () => {
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
     await pool.addAccount(credentials('sk_first'), '第一个')

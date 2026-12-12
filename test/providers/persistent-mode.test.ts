@@ -111,10 +111,10 @@ describe('Command Code persistent fallback', () => {
 
 describe('Sub2API persistent fallback', () => {
   const entry = modelEntry({ id: 'gpt-6.3-astra', reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' })
-  const settings = { enabled: true, enabledModelIds: null, contextWindowOverrides: {} }
+  const settings = { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null }
 
   it('carries the developer section and never sends the pseudo effort on Chat', () => {
-    const body = buildSub2ApiChatRequest(options({ provider: 'sub2api', reasoningEffort: PERSISTENT_REASONING_EFFORT }), new Map(), entry) as Record<string, unknown>
+    const body = buildSub2ApiChatRequest(options({ provider: 'sub2api', reasoningEffort: PERSISTENT_REASONING_EFFORT }), new Map(), entry, settings as never) as Record<string, unknown>
     expect(JSON.stringify(body.messages)).toContain('<persistent_mode>')
     expect(body).not.toHaveProperty('reasoning_effort')
   })

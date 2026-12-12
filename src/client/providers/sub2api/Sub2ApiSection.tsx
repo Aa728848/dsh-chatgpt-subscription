@@ -8,7 +8,7 @@ import { useLineDict } from '../../common/line-locale.ts'
 import { modelVendorGroup } from '../../common/model-vendors.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
-import { SUB2API_ROUTE_PREFIX, type Sub2ApiProtocol, type Sub2ApiSettingsUpdateDto, type Sub2ApiStatusDto } from '../../../shared/sub2api-contracts.ts'
+import { SUB2API_REASONING_EFFORTS, SUB2API_ROUTE_PREFIX, type Sub2ApiProtocol, type Sub2ApiReasoningEffort, type Sub2ApiSettingsUpdateDto, type Sub2ApiStatusDto } from '../../../shared/sub2api-contracts.ts'
 import { NS_SUB2API, zh } from './locales.ts'
 
 const api = createLineApi(SUB2API_ROUTE_PREFIX, 'Sub2API')
@@ -98,6 +98,11 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
     ? t.catalogIdle
     : catalog.state === 'ready' ? t.catalogLive : t.catalogSnapshot
   const groups = useMemo(() => new Map(models.map(model => [model.id, modelVendorGroup(model.vendor ?? model.id, t.otherGroup)])), [models, t.otherGroup])
+  const offeredEfforts = SUB2API_REASONING_EFFORTS.filter(effort => enabledModels.some(model => model.reasoningEfforts.includes(effort)))
+  const effortLabel = (effort: Sub2ApiReasoningEffort): string => ({
+    none: t.effortNone, minimal: t.effortMinimal, low: t.effortLow, medium: t.effortMedium,
+    high: t.effortHigh, xhigh: t.effortXhigh, max: t.effortMax,
+  })[effort]
 
   const openAdd = (): void => setEditor({ baseUrl: status?.accounts[0]?.baseUrl ?? '', alias: '', apiKey: '', protocol: 'responses' })
   const openEdit = (accountId: string): void => {
@@ -234,6 +239,20 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
         groupByVendor
         labels={{ selectAll: t.selectAll, clearAll: t.clearAll, list: t.modelsSection }}
       />
+    </section>
+
+    <section className="dsha-group">
+      <div className="dsha-grouphead"><h3>{t.enhanced}</h3></div>
+      <div className="dsha-pref-row">
+        <div><strong>{t.defaultReasoningEffort}</strong><p className="dsha-muted">{t.defaultReasoningEffortHint}</p></div>
+        <select className="dsha-select" aria-label={t.defaultReasoningEffort} value={status?.defaultReasoningEffort ?? ''} disabled={busy !== null} onChange={event => {
+          const value = event.currentTarget.value
+          void saveSettings({ defaultReasoningEffort: value === '' ? null : value as Sub2ApiReasoningEffort })
+        }}>
+          <option value="">{t.defaultEffortAuto}</option>
+          {offeredEfforts.map(effort => <option key={effort} value={effort}>{effortLabel(effort)}</option>)}
+        </select>
+      </div>
     </section>
 
     <section className="dsha-group">

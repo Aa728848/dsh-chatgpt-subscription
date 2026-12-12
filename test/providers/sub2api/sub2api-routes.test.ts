@@ -83,6 +83,20 @@ describe('Sub2API routes', () => {
     expect(status).toBe(403)
   })
 
+  it('persists the default effort and keeps multiple deployments in one pool', async () => {
+    const { emit } = setup(async () => jsonResponse({ data: [{ id: 'claude-sonnet-5' }] }))
+    expect((await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_a' })).status).toBe(200)
+    expect((await call('POST', '/sub2api/api/accounts', { baseUrl: 'https://backup.example.com', apiKey: 'sk_b' })).status).toBe(200)
+    const saved = await call('POST', '/sub2api/api/settings', { defaultReasoningEffort: 'high' })
+    expect(saved.status).toBe(200)
+    expect(saved.json.value.defaultReasoningEffort).toBe('high')
+    expect(saved.json.value.accounts).toHaveLength(2)
+    expect((await call('POST', '/sub2api/api/settings', { defaultReasoningEffort: 'turbo' })).status).toBe(400)
+    const strategy = await call('POST', '/sub2api/api/accounts', { action: 'strategy', strategy: 'round-robin' })
+    expect(strategy.json.value.rotationStrategy).toBe('round-robin')
+    expect(emit).toHaveBeenCalledWith('llm/adapters-updated')
+  })
+
   it('refuses a pool key that cannot serve a model the current catalog exposes', async () => {
     setup(async (_url, init) => {
       const authorization = (init?.headers as Record<string, string>).authorization

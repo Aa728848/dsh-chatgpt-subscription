@@ -18,6 +18,15 @@ export interface Sub2ApiModelEntry {
   defaultReasoningEffort: string | null
 }
 
+/** The user's default wins only when the selected model actually offers it. */
+export function sub2ApiEffectiveReasoningEffort(
+  entry: Pick<Sub2ApiModelEntry, 'reasoningEfforts' | 'defaultReasoningEffort'>,
+  settings: Pick<Sub2ApiSettings, 'defaultReasoningEffort'>,
+): string | null {
+  const configured = settings.defaultReasoningEffort
+  return configured !== null && entry.reasoningEfforts.includes(configured) ? configured : entry.defaultReasoningEffort
+}
+
 const DEFAULT_CONTEXT_WINDOW = 128_000
 const DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 

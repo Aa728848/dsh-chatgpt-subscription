@@ -11,6 +11,13 @@ export const SUB2API_DEFAULT_BASE_URL = 'http://127.0.0.1:8080'
 export type Sub2ApiProtocol = 'auto' | 'responses' | 'chat' | 'messages' | 'gemini'
 export type Sub2ApiResolvedProtocol = Exclude<Sub2ApiProtocol, 'auto'>
 
+/** Reasoning levels this line can send as a default; `persistent` stays a per-turn mode. */
+export const SUB2API_REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Sub2ApiReasoningEffort = typeof SUB2API_REASONING_EFFORTS[number]
+export function isSub2ApiReasoningEffort(value: unknown): value is Sub2ApiReasoningEffort {
+  return typeof value === 'string' && (SUB2API_REASONING_EFFORTS as readonly string[]).includes(value)
+}
+
 export type Sub2ApiBaseUrlError = 'empty' | 'invalid' | 'scheme' | 'credentials' | 'query'
 export type Sub2ApiBaseUrlResult = { ok: true; value: string } | { ok: false; reason: Sub2ApiBaseUrlError }
 
@@ -88,6 +95,7 @@ export interface Sub2ApiStatusDto {
   rotationStrategy: AccountRotationStrategy
   models: readonly Sub2ApiModelDto[]
   contextWindowOverrides: Readonly<Record<string, number>>
+  defaultReasoningEffort: Sub2ApiReasoningEffort | null
   catalog: Sub2ApiCatalogDto
   cacheStats: Sub2ApiCacheStatsDto
   serving: boolean
@@ -99,6 +107,7 @@ export interface Sub2ApiSettingsUpdateDto {
   /** An empty array is an explicit all-off selection; null is not accepted by a patch. */
   enabledModelIds?: string[]
   contextWindowOverrides?: Record<string, number | null>
+  defaultReasoningEffort?: Sub2ApiReasoningEffort | null
 }
 
 export interface Sub2ApiConnectionDto {

@@ -8,7 +8,13 @@ import {
   parseNullableModelIdList,
   parsePositiveContextOverrides,
 } from '../../infra/storage/platform-token-store.ts'
-import type { Sub2ApiProtocol, Sub2ApiResolvedProtocol, Sub2ApiSettingsUpdateDto } from '../../../shared/sub2api-contracts.ts'
+import {
+  isSub2ApiReasoningEffort,
+  type Sub2ApiProtocol,
+  type Sub2ApiReasoningEffort,
+  type Sub2ApiResolvedProtocol,
+  type Sub2ApiSettingsUpdateDto,
+} from '../../../shared/sub2api-contracts.ts'
 import { PROVIDER_NAME } from './types.ts'
 
 export interface Sub2ApiCredentials {
@@ -29,12 +35,15 @@ export interface Sub2ApiSettings {
   /** null = every currently listed model; [] = explicitly none. */
   enabledModelIds: string[] | null
   contextWindowOverrides: Record<string, number>
+  /** Global preference; a model that does not offer it keeps its own default. */
+  defaultReasoningEffort: Sub2ApiReasoningEffort | null
 }
 
 export interface Sub2ApiSettingsPatch {
   enabled?: boolean
   enabledModelIds?: string[]
   contextWindowOverrides?: ContextWindowOverridePatch
+  defaultReasoningEffort?: Sub2ApiReasoningEffort | null
 }
 
 export function parseSub2ApiCredentials(value: unknown): Sub2ApiCredentials {
@@ -67,7 +76,7 @@ export function sub2ApiCredentialFingerprint(credentials: Sub2ApiPoolCredentials
 }
 
 export function defaultSub2ApiSettings(): Sub2ApiSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {} }
+  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null }
 }
 
 export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
@@ -76,6 +85,7 @@ export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
     enabled: value.enabled !== false,
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000),
+    defaultReasoningEffort: isSub2ApiReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
   }
 }
 
@@ -87,6 +97,7 @@ export function mergeSub2ApiSettings(current: Sub2ApiSettings, patch: Sub2ApiSet
       ? current.contextWindowOverrides
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
+    defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
   })
 }
 

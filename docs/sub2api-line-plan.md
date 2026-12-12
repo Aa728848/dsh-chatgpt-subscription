@@ -7,6 +7,7 @@
 - 协议：新账号默认 `responses`，也可选 `auto` / `chat` / `messages` / `gemini`。`auto` 在保存时按 `/v1/models` 形状解析：`models[]` 为 Gemini，`data[]` 带 `display_name` 为 Anthropic Messages，其余 `data[]` 为 OpenAI Responses；用户可显式覆盖。原生入口不可用时回退到 `/v1/chat/completions`，并记住回退结果。
 - 目录：读取当前 Key 的 `/v1/models`，兼容 OpenAI `data[].id`、Anthropic `data[].id/display_name`、Gemini `models[].name` 三种形态；上游显式声明的上下文、输出和图片能力优先，缺失时用常见模型的内置元数据补全，未知模型仍回退到保守的 128K / 8K 预算。
 - 额度：Sub2API 的公开推理网关不提供套餐用量接口；本线路不显示额度条，也不把未知写成 0。
+- 默认思考档位：设置页「增强功能」可在已启用模型支持的档位中选择全局默认；模型不支持所选档位时回退该模型目录默认。账号池已支持多部署/多 Key、主备、轮询、粘性与失败换号，本次不改变其边界。
 
 ## 官方依据
 

@@ -389,7 +389,7 @@ describe('provider optimization audit fixes', () => {
       { provider: 'sub2api', model: 'claude-sonnet-4-6', messages: [subMsg] } as never,
       new Map(),
       subEntry,
-      { enabled: true, enabledModelIds: null, contextWindowOverrides: {} },
+      { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null },
     )
     expect(JSON.stringify(sub2Body.messages)).toContain('sig-sub2')
 
@@ -417,7 +417,7 @@ describe('provider optimization audit fixes', () => {
       } as never,
       new Map(),
       { id: 'gemini-3-pro', name: 'Gemini', vendor: 'google', contextWindow: 1_000_000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
-      { enabled: true, enabledModelIds: null, contextWindowOverrides: {} },
+      { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null },
     )
     expect(JSON.stringify(geminiBody.contents)).toContain('real-gemini-sig')
 

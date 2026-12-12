@@ -16,7 +16,7 @@ export function modelEntry(overrides: Partial<Sub2ApiModelEntry> = {}): Sub2ApiM
 }
 
 export function settings(overrides: Partial<Sub2ApiSettings> = {}): Sub2ApiSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, ...overrides }
+  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, ...overrides }
 }
 
 export function memoryBackend(initial?: PoolData<Sub2ApiPoolAccount>): CredentialStore<PoolData<Sub2ApiPoolAccount>> & { data: PoolData<Sub2ApiPoolAccount> | null } {
@@ -52,6 +52,7 @@ export function webStatus(overrides: Partial<Sub2ApiStatusDto> = {}): Sub2ApiSta
       reasoningEfforts: [], defaultReasoningEffort: null,
     }],
     contextWindowOverrides: {},
+    defaultReasoningEffort: null,
     catalog: { state: 'ready', fetchedAt: 1_700_000_000_000, error: null, count: 1 },
     cacheStats: { requests: 2, inputTokens: 80, cacheReadTokens: 20, cacheWriteTokens: 5, outputTokens: 12, lastAt: 1_700_000_000_000 },
     serving: true,

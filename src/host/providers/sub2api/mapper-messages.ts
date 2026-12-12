@@ -10,7 +10,8 @@ import {
 } from '../relayone/mapper-anthropic.ts'
 import type { RelayOneModelEntry } from '../relayone/model-catalog.ts'
 import type { RelayOneSettings } from '../relayone/token-store.ts'
-import type { Sub2ApiModelEntry } from './model-catalog.ts'
+import { isRelayOneReasoningEffort } from '../../../shared/relayone-contracts.ts'
+import { sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 
 const RELAYONE_SETTINGS: RelayOneSettings = {
@@ -27,7 +28,7 @@ function relayEntry(entry: Sub2ApiModelEntry): RelayOneModelEntry {
     id: entry.id, name: entry.name, kind: 'chat', groups: [], endpoints: [],
     protocol: 'anthropic', vendor: entry.vendor, description: null,
     contextWindow: entry.contextWindow, maxOutputTokens: entry.maxOutputTokens,
-    reasoningEfforts: [], supportsImages: entry.supportsImages, parameterSchema: null,
+    reasoningEfforts: entry.reasoningEfforts.filter(isRelayOneReasoningEffort), supportsImages: entry.supportsImages, parameterSchema: null,
   }
 }
 
@@ -36,9 +37,15 @@ export function buildSub2ApiMessagesRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages,
   entry: Sub2ApiModelEntry,
-  _settings: Sub2ApiSettings,
+  settings: Sub2ApiSettings,
 ): Record<string, unknown> {
-  return buildRelayOneAnthropicRequest(options, images, relayEntry(entry), RELAYONE_SETTINGS, false, 'sub2api')
+  const effective = sub2ApiEffectiveReasoningEffort(entry, settings)
+  const defaultReasoningEffort = isRelayOneReasoningEffort(effective) ? effective : null
+  return buildRelayOneAnthropicRequest(
+    options, images, relayEntry(entry),
+    { ...RELAYONE_SETTINGS, defaultReasoningEffort },
+    false, 'sub2api',
+  )
 }
 
 export type Sub2ApiAnthropicStreamState = RelayOneAnthropicStreamState

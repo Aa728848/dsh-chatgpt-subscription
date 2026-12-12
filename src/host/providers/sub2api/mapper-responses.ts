@@ -12,7 +12,7 @@ import {
   relayOneTextOf,
   relayOneToolResult,
 } from '../relayone/mapper-shared.ts'
-import type { Sub2ApiModelEntry } from './model-catalog.ts'
+import { sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 import { latestSub2ApiCompaction } from './remote-compaction.ts'
@@ -140,7 +140,7 @@ export function buildSub2ApiResponsesRequest(
     parameters: stripMetaSchema(tool.parameters),
   }))
   const requestedEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
-    ? options.reasoningEffort.trim() : entry.defaultReasoningEffort
+    ? options.reasoningEffort.trim() : sub2ApiEffectiveReasoningEffort(entry, settings)
   const explicitEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
   const persistent = isPersistentReasoningRequest(options)
   const effort = persistent || requestedEffort === PERSISTENT_REASONING_EFFORT ? undefined

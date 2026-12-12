@@ -9,7 +9,8 @@ import {
   unavailableImageText,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
-import type { Sub2ApiModelEntry } from './model-catalog.ts'
+import { sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
+import type { Sub2ApiSettings } from './token-store.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 
 function stringOf(value: unknown): string | undefined {
@@ -91,6 +92,7 @@ export function buildSub2ApiChatRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages,
   entry: Sub2ApiModelEntry,
+  settings: Sub2ApiSettings,
 ): Record<string, unknown> {
   const messages: Record<string, unknown>[] = []
   const persistent = isPersistentReasoningRequest(options)
@@ -137,7 +139,7 @@ export function buildSub2ApiChatRequest(
     function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
   }))
   const requestedEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
-    ? options.reasoningEffort.trim() : entry.defaultReasoningEffort
+    ? options.reasoningEffort.trim() : sub2ApiEffectiveReasoningEffort(entry, settings)
   const explicitEffort = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
   // The gateway has no Persistent wire field; the instructions above carry the
   // behaviour and the ordinary effort must not leak the pseudo-level.

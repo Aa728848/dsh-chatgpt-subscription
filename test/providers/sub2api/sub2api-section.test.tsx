@@ -44,6 +44,29 @@ describe('Sub2ApiSection', () => {
     expect(container.textContent).not.toContain('sk_test')
   })
 
+  it('renders and saves a default effort offered by the enabled models', async () => {
+    const baseline = webStatus()
+    const status = webStatus({
+      defaultReasoningEffort: 'high',
+      models: [{ ...baseline.models[0]!, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium' }],
+    })
+    const bodies: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/sub2api/api/settings')) bodies.push(String(init?.body))
+      return response(status)
+    }))
+    await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="默认思考档位"]')
+    expect(select?.value).toBe('high')
+    expect([...select!.options].map(option => option.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh'])
+    await act(async () => {
+      select!.value = 'low'
+      select!.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(bodies.some(body => body.includes('"defaultReasoningEffort":"low"'))).toBe(true)
+  })
+
   it('opens the Base URL and password fields from the single heading action', async () => {
     await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
     const add = [...container.querySelectorAll('button')].find(button => button.textContent === '添加账号')

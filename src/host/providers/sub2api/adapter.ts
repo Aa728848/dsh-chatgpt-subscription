@@ -26,7 +26,7 @@ import { SUB2API_CHAT_PATH, SUB2API_COOLDOWN_MS, SUB2API_MAX_REQUEST_IMAGE_BYTES
 import { sub2ApiUrl, type Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
 import { sub2ApiCredentialFingerprint, sub2ApiEffectiveProtocol, Sub2ApiSettingsStore } from './token-store.ts'
-import { Sub2ApiCatalogManager, resolveSub2ApiModel, sub2ApiModelOptions, type Sub2ApiModelEntry } from './model-catalog.ts'
+import { Sub2ApiCatalogManager, resolveSub2ApiModel, sub2ApiEffectiveReasoningEffort, sub2ApiModelOptions, type Sub2ApiModelEntry } from './model-catalog.ts'
 import { assertSub2ApiStreamComplete, buildSub2ApiChatRequest, closeSub2ApiChatStream, createSub2ApiChatStreamState, processSub2ApiStreamLine } from './mapper.ts'
 import { buildSub2ApiResponsesRequest } from './mapper-responses.ts'
 import { assertSub2ApiAnthropicStreamComplete, buildSub2ApiMessagesRequest, closeSub2ApiAnthropicStream, createSub2ApiAnthropicStreamState, processSub2ApiAnthropicLine } from './mapper-messages.ts'
@@ -191,7 +191,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
     return buildResolvedRegionalModelInfo({
       provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
       contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
-      declaredMaxOutputTokens: entry.maxOutputTokens, efforts: entry.reasoningEfforts, configuredEffort: entry.defaultReasoningEffort,
+      declaredMaxOutputTokens: entry.maxOutputTokens, efforts: entry.reasoningEfforts, configuredEffort: sub2ApiEffectiveReasoningEffort(entry, settings),
     })
   }
 
@@ -250,7 +250,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       return body
     }
     if (protocol === 'gemini') return buildSub2ApiGeminiRequest(requestOptions, images, entry, settings)
-    const body = buildSub2ApiChatRequest(requestOptions, images, entry)
+    const body = buildSub2ApiChatRequest(requestOptions, images, entry, settings)
     if (sessionKey !== undefined && isOpenAIModel(entry.id)) body.prompt_cache_key = sessionKey
     return body
   }
