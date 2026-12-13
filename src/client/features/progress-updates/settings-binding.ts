@@ -29,6 +29,10 @@ export interface ProgressUpdatesSettingsValues {
   cacheWarmupAllProviders?: boolean
   cacheWarmupRetrieval?: boolean
   cacheWaitWarmup?: boolean
+  idleCacheWarmup?: boolean
+  idleCacheWarmupMaxCount?: number
+  idleCacheWarmupMaxMinutes?: number
+  idleCacheWarmupMinTokens?: number
   /** 0 means no limit (missing key = 0). */
   compactAfterTasksThreshold?: number
   /** Soft watermark ratio of context window (default 0.6; 0 disables ratio watermark). */
@@ -96,6 +100,10 @@ export type ProgressUpdatesField =
   | 'cacheWarmupAllProviders'
   | 'cacheWarmupRetrieval'
   | 'cacheWaitWarmup'
+  | 'idleCacheWarmup'
+  | 'idleCacheWarmupMaxCount'
+  | 'idleCacheWarmupMaxMinutes'
+  | 'idleCacheWarmupMinTokens'
   | 'compactAfterTasksThreshold'
   | 'compactSoftRatio'
   | 'compactBeforeCacheExpiry'

@@ -109,16 +109,16 @@ describe('CodexChatGptAdapter', () => {
       status: () => preferences,
     } as never)
     // The GPT-6 family windows and default levels come from the official
-    // catalog: 6.1 Terra and 6.2 Sol carry 500K while Astra and the 6.x Sol/Luna
-    // models carry 272K, and the default level is `low` for Astra, 6.1 Terra
-    // and both 6.2 models but `medium` for 6 Sol and 6 Luna.
+    // catalog with the shared 6.2/6.3 tier: those models carry 500K while the
+    // 6.x Sol/Luna models carry 272K. The default level is `low` for Astra,
+    // 6.1 Terra and both 6.2 models but `medium` for 6 Sol and 6 Luna.
     for (const [model, name, contextWindow, defaultEffort] of [
-      ['gpt-6.3-astra', '6.3 Astra', 272_000, 'low'],
+      ['gpt-6.3-astra', '6.3 Astra', 500_000, 'low'],
       ['gpt-6-astra', '6 Astra', 272_000, 'low'],
       ['gpt-6.1-terra', '6.1 Terra', 500_000, 'low'],
       ['gpt-6-sol', '6 Sol', 272_000, 'medium'],
       ['gpt-6-luna', '6 Luna', 272_000, 'medium'],
-      ['gpt-6.2-astra', '6.2 Astra', 272_000, 'low'],
+      ['gpt-6.2-astra', '6.2 Astra', 500_000, 'low'],
       ['gpt-6.2-sol', '6.2 Sol', 500_000, 'low'],
     ] as const) {
       // Only GPT-6.3 Astra hears audio, as in the official client's catalog.
@@ -131,7 +131,7 @@ describe('CodexChatGptAdapter', () => {
         id: model,
         inputModalities,
         context: { contextWindow },
-        defaultMaxTokens: 128_000,
+        defaultMaxTokens: 32_768,
         reasoning: { defaultEffort },
       })
       expect(prepared.model.reasoning?.efforts.map(effort => effort.id)).toEqual(model === 'gpt-6.3-astra'
@@ -186,12 +186,14 @@ describe('CodexChatGptAdapter', () => {
     const adapter = new CodexChatGptAdapter(client, undefined, async () => listing)
 
     const prepared = await adapter.prepareCall(PROVIDER_ID, 'gpt-6-astra')
-    expect(prepared.model.context?.contextWindow).toBe(400_000)
+    // The live listing states the protocol, while the GPT default window keeps
+    // the Codex-scale watermark for this model.
+    expect(prepared.model.context?.contextWindow).toBe(272_000)
     for await (const _chunk of prepared.stream({} as never)) {   }
 
     expect(resolve?.('gpt-6-astra')).toMatchObject({
       useResponsesLite: false,
-      contextWindow: 400_000,
+      contextWindow: 272_000,
       autoCompactTokenLimit: null,
       compHash: null,
     })

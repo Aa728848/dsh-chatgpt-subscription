@@ -66,6 +66,7 @@ function driftLabel(
 }
 
 function KimiLatestRequestRows(input: {
+  label?: string
   status: KimiCodeWebStatus
   request: KimiCodeRequestDiagnostic
   t: typeof zh
@@ -84,7 +85,7 @@ function KimiLatestRequestRows(input: {
   return (
     <>
       <div className="dsha-row">
-        <span className="dsha-label">{t.cacheLastRequest}</span>
+        <span className="dsha-label">{input.label ?? t.cacheLastRequest}</span>
         <span className="dsha-value">
           {account}{request.accountChanged ? t.cacheAccountChanged : ''} · {outcome}
         </span>
@@ -503,6 +504,15 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             )}
             {status.cache.lastRequest !== undefined && (
               <KimiLatestRequestRows status={status} request={status.cache.lastRequest} t={t} />
+            )}
+            {status.cache.auxiliaryRequests?.filter(entry => entry.purpose === 'compaction').slice(-1).map(request => (
+              <KimiLatestRequestRows key={request.id} label={t.cacheCompactionRequest} status={status} request={request} t={t} />
+            ))}
+            {status.cache.idleWarmup && (
+              <div className="dsha-row">
+                <span className="dsha-label">{t.idleWarmup}</span>
+                <span className="dsha-value">{t[`idle_${status.cache.idleWarmup}`]}</span>
+              </div>
             )}
             {/* Keep cache writes separate from fresh prompt tokens because they are billed distinctly. */}
             <div className="dsha-row">

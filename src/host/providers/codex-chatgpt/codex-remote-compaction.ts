@@ -54,14 +54,23 @@ export function codexRemoteCompactionThreshold(
 
 /** Conservative, transport-independent estimate used only to schedule compaction. */
 export function estimateCodexPayloadTokens(payload: Record<string, unknown>): number {
-  const text = JSON.stringify([payload.instructions, payload.input, payload.tools]) ?? ''
+  let imageTokens = 0
+  const text = JSON.stringify([payload.instructions, payload.input, payload.tools], function (key, value: unknown) {
+    if (key === 'image_url' && this.type === 'input_image' && typeof value === 'string'
+      && /^data:image\/[^,]*;base64,/i.test(value.slice(0, 128))) {
+      // Transfer size depends on compression. Budget visual input without decoding or copying the image.
+      imageTokens += this.detail === 'low' ? 256 : 2048
+      return ''
+    }
+    return value
+  }) ?? ''
   let ascii = 0
   let nonAscii = 0
   for (const char of text) {
     if ((char.codePointAt(0) ?? 0) <= 0x7f) ascii += 1
     else nonAscii += 1
   }
-  return Math.ceil(ascii / 4) + nonAscii
+  return Math.ceil(ascii / 4) + nonAscii + imageTokens
 }
 
 export function shouldCompactCodexPayload(
@@ -184,4 +193,3 @@ function positive(value: number | null | undefined): number | null {
 function record(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? value : null
 }
-

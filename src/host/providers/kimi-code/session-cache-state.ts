@@ -6,11 +6,13 @@
  * attribution survive a restart. It is a diagnostic: nothing here changes a request.
  */
 
+import { IDLE_WARMUP_REASONS, type IdleWarmupReason } from '../../../shared/kimi-code-idle.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
 import { CommonSessionCacheStateStore } from '../../common/session-cache-state.ts'
 import type {
+  KimiCodePrefixDiagnostic,
   KimiCodeRequestAttemptDiagnostic,
   KimiCodeRequestDiagnostic,
   KimiCodeRequestUsageDiagnostic,
@@ -75,6 +77,8 @@ export interface KimiCodeSessionCacheRecord {
   lastAccountAt?: number
   /** Most recent requests, oldest first, capped at MAX_REQUEST_DIAGNOSTICS. */
   recentRequests?: KimiCodeRequestDiagnostic[]
+  idleWarmup?: IdleWarmupReason
+  auxiliaryRequests?: Array<KimiCodeRequestDiagnostic & { purpose: string }>
   /**
    * Consecutive warmup-qualified hits recorded for this session, when non-zero.
    *
@@ -132,10 +136,11 @@ export class SessionCacheStateStore extends CommonSessionCacheStateStore<KimiCod
   }
 
   /** Append bounded request evidence, including a first request that failed before usage. */
-  noteRequest(sessionId: string, request: KimiCodeRequestDiagnostic): void {
+  noteRequest(sessionId: string, request: KimiCodeRequestDiagnostic, purpose?: string): void {
+    if (sessionId.trim() === '') return
     const existing = this.read(sessionId)
     const base: KimiCodeSessionCacheRecord = existing ?? {
-      lastActiveAt: request.startedAt,
+      lastActiveAt: purpose === undefined ? request.startedAt : 0,
       totalTokens: 0,
       requests: 0,
       cachedTokens: 0,
@@ -145,6 +150,13 @@ export class SessionCacheStateStore extends CommonSessionCacheStateStore<KimiCod
       cacheWrite5mTokens: 0,
       cacheWrite1hTokens: 0,
       updatedAt: request.endedAt,
+    }
+    if (purpose !== undefined) {
+      const auxiliaryRequests = normalizeAuxiliaryRequests([
+        ...base.auxiliaryRequests ?? [], { ...request, purpose },
+      ])
+      this.write(sessionId, { ...base, auxiliaryRequests })
+      return
     }
     this.write(sessionId, {
       ...base,
@@ -212,6 +224,18 @@ function normalizeUsage(value: unknown): KimiCodeRequestUsageDiagnostic | undefi
   return { freshTokens, cacheReadTokens, cacheWriteTokens, outputTokens, reasoningTokens }
 }
 
+function normalizePrefix(value: unknown): KimiCodePrefixDiagnostic | undefined {
+  if (!isRecord(value)) return undefined
+  const { hash, cacheKey, system, tools, messages, messageCount, difference } = value
+  const digest = (field: unknown): field is string => typeof field === 'string' && /^[a-f0-9]{24}$/.test(field)
+  if (!digest(hash) || !digest(cacheKey) || !digest(system) || !digest(tools) || !digest(messages)
+    || typeof messageCount !== 'number' || !Number.isSafeInteger(messageCount) || messageCount < 0) return undefined
+  return { hash, cacheKey, system, tools, messages, messageCount,
+    ...(difference === 'model' || difference === 'cacheKey' || difference === 'system' || difference === 'tools'
+      || difference === 'messages' || difference === 'stable' ? { difference } : {}),
+  }
+}
+
 function normalizeRequestDiagnostic(value: unknown): KimiCodeRequestDiagnostic | undefined {
   if (!isRecord(value)) return undefined
   const id = optionalText(value.id, 128)
@@ -225,7 +249,9 @@ function normalizeRequestDiagnostic(value: unknown): KimiCodeRequestDiagnostic |
   if (id === undefined || model === undefined || startedAt === undefined || endedAt === undefined
     || wire === undefined || outcome === undefined) return undefined
   const usage = normalizeUsage(value.usage)
+  const prefix = normalizePrefix(value.prefix)
   const attempts = (Array.isArray(value.attempts) ? value.attempts : [])
+    .slice(-MAX_REQUEST_DIAGNOSTICS)
     .map(normalizeAttempt)
     .filter((attempt): attempt is KimiCodeRequestAttemptDiagnostic => attempt !== undefined)
   const accountId = optionalText(value.accountId)
@@ -245,6 +271,7 @@ function normalizeRequestDiagnostic(value: unknown): KimiCodeRequestDiagnostic |
     accountChanged: value.accountChanged === true,
     outcome,
     attempts,
+    ...(prefix === undefined ? {} : { prefix }),
     ...(accountId === undefined ? {} : { accountId }),
     ...(previousAccountId === undefined ? {} : { previousAccountId }),
     ...(code === undefined ? {} : { code }),
@@ -262,6 +289,18 @@ function normalizeRecentRequests(value: unknown): KimiCodeRequestDiagnostic[] {
     .map(normalizeRequestDiagnostic)
     .filter((request): request is KimiCodeRequestDiagnostic => request !== undefined)
     .slice(-MAX_REQUEST_DIAGNOSTICS)
+}
+
+function normalizeAuxiliaryRequests(value: unknown): Array<KimiCodeRequestDiagnostic & { purpose: string }> {
+  if (!Array.isArray(value)) return []
+  return value.slice(-MAX_REQUEST_DIAGNOSTICS).flatMap(item => {
+    if (!isRecord(item)) return []
+    const request = normalizeRequestDiagnostic(item)
+    if (request === undefined) return []
+    const purpose = typeof item.purpose === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(item.purpose)
+      ? item.purpose : 'auxiliary'
+    return [{ ...request, purpose }]
+  })
 }
 
 function normalizeRecord(value: unknown): KimiCodeSessionCacheRecord | undefined {
@@ -284,6 +323,8 @@ function normalizeRecord(value: unknown): KimiCodeSessionCacheRecord | undefined
   const lastRequestImageBytes = nonNegative(value.lastRequestImageBytes)
   const lastDroppedImages = nonNegative(value.lastDroppedImages)
   const recentRequests = normalizeRecentRequests(value.recentRequests)
+  const auxiliaryRequests = normalizeAuxiliaryRequests(value.auxiliaryRequests)
+  const idleWarmup = IDLE_WARMUP_REASONS.find(reason => reason === value.idleWarmup)
   const cacheWriteReported = value.cacheWriteReported === true ? true : undefined
   return {
     lastActiveAt,
@@ -306,6 +347,8 @@ function normalizeRecord(value: unknown): KimiCodeSessionCacheRecord | undefined
     ...(lastAccountId === undefined ? {} : { lastAccountId }),
     ...(lastAccountAt === undefined ? {} : { lastAccountAt }),
     ...(recentRequests.length > 0 ? { recentRequests } : {}),
+    ...(auxiliaryRequests.length > 0 ? { auxiliaryRequests } : {}),
+    ...(idleWarmup === undefined ? {} : { idleWarmup }),
     ...(warmupStreak > 0 ? { warmupConsecutiveHits: warmupStreak } : {}),
     ...(budgetDropped.length > 0 ? { budgetDropped } : {}),
     ...(lastRequestImageBytes === undefined ? {} : { lastRequestImageBytes }),

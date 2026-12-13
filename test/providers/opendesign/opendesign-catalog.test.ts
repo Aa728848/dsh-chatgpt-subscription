@@ -8,10 +8,9 @@ describe('resolveModelInfo', () => {
   it('carries the shipped vendor facts: window, output cap, modalities, ladder, price', () => {
     const info = resolveModelInfo('gpt-6-luna', { synced: [] })
     expect(info.displayName).toBe('GPT-6 Luna')
-    expect(info.contextWindow).toBe(1_050_000)
-    // maxTokens is the ADVERTISED BUDGET (the line default, 64k), clamped by the
-    // published ceiling — never the ceiling itself.
-    expect(info.maxTokens).toBe(64_000)
+    expect(info.contextWindow).toBe(272_000)
+    // GPT routes use the Codex-scale planning reservation, not the advertised 128k.
+    expect(info.maxTokens).toBe(32_768)
     expect(info.pricing).toEqual({ input: 0.1, output: 0.5 })
     expect(info.input).toEqual(['text', 'image'])
     expect(info.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
@@ -97,7 +96,7 @@ describe('resolveModelInfo', () => {
     // them per variant — the same rule `deepseek-v4-flash-vision-exp` follows.
     const expected = [
       { id: 'deepseek-v4.1-flash-eco', name: 'DeepSeek V4.1 Flash Eco', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000 },
-      { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', pricing: { input: 1, output: 5 }, contextWindow: 1_050_000 },
+      { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', pricing: { input: 1, output: 5 }, contextWindow: 500_000 },
       { id: 'hy4', name: 'Hunyuan H4', pricing: { input: 0.834, output: 2.501 }, contextWindow: 1_048_576 },
       { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', pricing: { input: 2, output: 10 }, contextWindow: 1_048_576 },
     ]
@@ -124,8 +123,8 @@ describe('resolveModelInfo', () => {
       { id: 'gemini-4-hydrogen', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
       { id: 'gemini-4-neon', pricing: { input: 3, output: 15 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
       { id: 'glm-5.4', pricing: { input: 1.4, output: 4.4 }, contextWindow: 1_048_576, maxTokens: 128_000, input: ['text'], efforts: ['low', 'high', 'max'] },
-      { id: 'gpt-6.2-astra', pricing: { input: 8, output: 40 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-      { id: 'gpt-6.2-sol', pricing: { input: 2, output: 10 }, contextWindow: 1_050_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-6.2-astra', pricing: { input: 8, output: 40 }, contextWindow: 500_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gpt-6.2-sol', pricing: { input: 2, output: 10 }, contextWindow: 500_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'hy4-flash', pricing: { input: 0.07, output: 0.281 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
       { id: 'muse-ember-1.0', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
       { id: 'muse-ember-1.1', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },

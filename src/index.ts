@@ -421,8 +421,13 @@ import {
   type DeferredBatchPrunerContext,
 } from './host/runtime/cache-warmup/deferred-batch-pruner.ts'
 import { sessionCacheState } from './host/providers/kimi-code/session-cache-state.ts'
+import { KimiIdleWarmup } from './host/providers/kimi-code/idle-warmup.ts'
+import { IDLE_WARMUP_DEFAULTS } from './shared/kimi-code-idle.ts'
 import {
   CACHE_WAIT_WARMUP_SETTING_DESCRIPTION,
+  agentRegistry,
+  createCacheWaitWorkReader,
+  defaultTimer,
   installKimiCacheWait,
   resolveCacheWaitWarmupEnabled,
   type KimiCacheWaitContext,
@@ -611,6 +616,10 @@ export interface Config {
    * 等待缓存续热：Kimi 主会话等待子代理时每 20 分钟续热一次，防止 25 分钟缓存过期重建。
    */
   cacheWaitWarmup?: Volatile<boolean>
+  idleCacheWarmup?: Volatile<boolean>
+  idleCacheWarmupMaxCount?: Volatile<number>
+  idleCacheWarmupMaxMinutes?: Volatile<number>
+  idleCacheWarmupMinTokens?: Volatile<number>
   /** 账号缓存亲和：轮换优先选前缀缓存仍热且余额不低于 20% 的账号。 */
   cacheAffinity?: Volatile<boolean>
   /** 全部任务完成后压缩的上下文阈值；0 不限，同时门控子代理完成后的自动压缩。 */
@@ -714,6 +723,10 @@ export interface ConfigInput {
   cacheWarmupProviders?: string[]
   cacheWarmupRetrieval?: boolean
   cacheWaitWarmup?: boolean
+  idleCacheWarmup?: boolean
+  idleCacheWarmupMaxCount?: number
+  idleCacheWarmupMaxMinutes?: number
+  idleCacheWarmupMinTokens?: number
   cacheAffinity?: boolean
   promptCacheOverrides?: Record<string, PromptCacheOverride>
   codexStreamIdleTimeoutMs?: number
@@ -839,6 +852,14 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description(CACHE_WARMUP_RETRIEVAL_SETTING_DESCRIPTION),
   cacheWaitWarmup: z.boolean().default(true).volatile()
     .description(CACHE_WAIT_WARMUP_SETTING_DESCRIPTION),
+  idleCacheWarmup: z.boolean().default(false).volatile()
+    .description('空闲时按限额为 Kimi 会话续热，可能产生额外请求费用。'),
+  idleCacheWarmupMaxCount: z.number().min(1).max(6).step(1)
+    .default(IDLE_WARMUP_DEFAULTS.idleCacheWarmupMaxCount).volatile().description('每次空闲最多续热次数。'),
+  idleCacheWarmupMaxMinutes: z.number().min(1).max(240).step(1)
+    .default(IDLE_WARMUP_DEFAULTS.idleCacheWarmupMaxMinutes).volatile().description('允许续热的最长空闲分钟数。'),
+  idleCacheWarmupMinTokens: z.number().min(1).max(1048576).step(1)
+    .default(IDLE_WARMUP_DEFAULTS.idleCacheWarmupMinTokens).volatile().description('允许续热的最低缓存命中量。'),
   cacheAffinity: z.boolean().default(true).volatile()
     .description(CACHE_AFFINITY_SETTING_DESCRIPTION),
   compactAfterTasksThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1)
@@ -1568,8 +1589,24 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return false
   }
 
+  let idleWarmup: KimiIdleWarmup | undefined
+  let idleAdapter: KimiCodeAdapter | undefined
   ctx.effect(() => {
-    const dispose = installKimiCacheWait(ctx as unknown as KimiCacheWaitContext, {
+    const host = ctx as unknown as KimiCacheWaitContext
+    idleWarmup = new KimiIdleWarmup({
+      timer: defaultTimer(), agents: agentRegistry(host), work: createCacheWaitWorkReader(host),
+      policy: () => ({
+        enabled: pluginConfig.idleCacheWarmup?.get() === true,
+        ttlMs: keepaliveTierMs(KIMI_CODE_PROVIDER_ID),
+        maxCount: pluginConfig.idleCacheWarmupMaxCount?.get() ?? IDLE_WARMUP_DEFAULTS.idleCacheWarmupMaxCount,
+        maxMinutes: pluginConfig.idleCacheWarmupMaxMinutes?.get() ?? IDLE_WARMUP_DEFAULTS.idleCacheWarmupMaxMinutes,
+        minTokens: pluginConfig.idleCacheWarmupMinTokens?.get() ?? IDLE_WARMUP_DEFAULTS.idleCacheWarmupMinTokens,
+      }),
+      report: (id, reason) => { sessionCacheState.update(id, state => ({ ...state, idleWarmup: reason })) },
+      send: async (...args) => await idleAdapter?.sendIdleWarmup(...args) ?? 'failed',
+    })
+    const dispose = installKimiCacheWait(host, {
+      idle: idleWarmup,
       warmup: () => resolveCacheWaitWarmupEnabled(pluginConfig, process.env),
       overrides: promptCacheOverrides,
       activity: (sessionId, provider = KIMI_CODE_PROVIDER_ID) => {
@@ -1972,6 +2009,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       kimiCodePreferences,
       {
         fetchFn: modelFetch['kimi-code'],
+        idleWarmup,
         attachments: ctx.attachments,
         videos: kimiVideos,
         // Live getter: a captured volatile value would route by an answer the user changed.
@@ -1979,6 +2017,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
       kimiCodeAccountPool,
     )
+    idleAdapter = kimiCodeAdapter
     const kimiCodeClaim = claimProviderRoute(ctx, {
       providerId: KIMI_CODE_PROVIDER_ID,
       label: KIMI_CODE_PROVIDER_NAME,

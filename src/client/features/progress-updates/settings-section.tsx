@@ -15,6 +15,7 @@ import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedN
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
+import { IDLE_WARMUP_DEFAULTS } from '../../../shared/kimi-code-idle.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
 import type { RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 import {
@@ -462,7 +463,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'cacheWarmup'
     | 'cacheWarmupAllProviders'
     | 'retrieval'
-    | 'cacheWaitWarmup'
+  | 'cacheWaitWarmup'
+  | 'idleCacheWarmup'
     | 'compactThreshold'
     | 'compactSoftRatio'
     | 'compactBeforeCacheExpiry'
@@ -522,6 +524,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const cacheWarmupAllProviders = value.cacheWarmupAllProviders !== false
   const retrieval = value.cacheWarmupRetrieval !== false
   const cacheWaitWarmup = value.cacheWaitWarmup !== false
+  const idleEnabled = value.idleCacheWarmup === true
   const scaffoldingMode: ScaffoldingMode = value.scaffoldingMode === 'full' || value.scaffoldingMode === 'minimal'
     ? value.scaffoldingMode
     : 'adaptive'
@@ -780,7 +783,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const failureIn = (rows: readonly string[]): string | undefined =>
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
   const cacheFailure = failureIn([
-    'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'compactThreshold',
+    'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'idleCacheWarmup', 'compactThreshold',
     'compactSoftRatio', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache',
     'cacheAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
@@ -946,6 +949,43 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           onClick={() => { write('cacheWaitWarmup', 'cacheWaitWarmup', !cacheWaitWarmup) }}
         />
       </CardRow>
+
+      <CardRow
+        part="settings-row-idle-cache-warmup"
+        brand="#d97724"
+        mark={<CacheWaitWarmupMark />}
+        name={translate('settingsIdleWarmupName')}
+        note={failure?.row === 'idleCacheWarmup' ? failure.text : translate('settingsIdleWarmupNote')}
+        danger={failure?.row === 'idleCacheWarmup'}
+        enabled={idleEnabled}
+      >
+        <button
+          type="button" role="switch" aria-checked={idleEnabled}
+          aria-label={translate('settingsIdleWarmupName')}
+          className="dsh-progress-switch" data-dsh-part="settings-idle-cache-warmup-switch"
+          disabled={!writable}
+          onClick={() => write('idleCacheWarmup', 'idleCacheWarmup', !idleEnabled)}
+        />
+      </CardRow>
+      {idleEnabled && ([
+          ['idleCacheWarmupMaxCount', 'settingsIdleCount', [1, 2, 3, 4, 5, 6]],
+          ['idleCacheWarmupMaxMinutes', 'settingsIdleMinutes', [15, 30, 60, 90, 120, 180, 240]],
+          ['idleCacheWarmupMinTokens', 'settingsIdleTokens', [1024, 4096, 16_384, 32_768, 65_536, 131_072]],
+      ] as const).map(([field, label, choices]) => {
+        const current = value[field] ?? IDLE_WARMUP_DEFAULTS[field]
+        return (
+          <CardRow key={field} part={`settings-row-${field}`} brand="#d97724" mark={<CacheWaitWarmupMark />}
+            name={translate(label)} note="">
+            <select className="dsh-progress-select" aria-label={translate(label)} disabled={!writable}
+              value={current} data-dsh-part={`settings-${field}`}
+              onChange={event => write('idleCacheWarmup', field, Number(event.target.value))}>
+              {[...new Set([...choices, current])].sort((a, b) => a - b).map(n => (
+                <option key={n} value={n}>{n.toLocaleString()}</option>
+              ))}
+            </select>
+          </CardRow>
+        )
+      })}
 
       <CardRow
         part="settings-row-compact-threshold"

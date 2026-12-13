@@ -1,4 +1,5 @@
 import { outputReservation } from '../../common/output-reservation.ts'
+import { openAiGptContextWindow, openAiGptReservedOutputTokens } from '../../common/openai-gpt-defaults.ts'
 import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmModelInfo, LlmResolvedModelInfo, ModelModality } from '@deepseek-ai/dsh-llm'
@@ -84,6 +85,12 @@ export function resolveCodexModel(
   const defaultEffort = isCodexReasoningEffort(statedDefault) && efforts.includes(statedDefault)
     ? statedDefault
     : efforts[0]
+  // GPT-5/6 routes use the shared Codex-scale default even when a live listing
+  // states a different advertised total; a user override still wins above.
+  const contextWindow = configuredContextWindow
+    ?? openAiGptContextWindow(model)
+    ?? liveEntry?.contextWindow
+    ?? entry.contextWindow
   return {
     provider: PROVIDER_ID,
     id: model,
@@ -91,10 +98,13 @@ export function resolveCodexModel(
     // for a model this shipped table has never heard of.
     name: liveEntry?.name ?? (entry.id === model ? entry.name : model),
     inputModalities: withVideoRead(model, liveEntry?.inputModalities ?? codexShippedInputModalities(model)),
-    context: { contextWindow: configuredContextWindow ?? liveEntry?.contextWindow ?? entry.contextWindow },
+    context: { contextWindow },
     // DSH charges this much of the window to the completion when it plans compaction; the
     // request builder never transmits it.
-    ...outputReservation(configuredContextWindow ?? liveEntry?.contextWindow ?? entry.contextWindow, codexModelMaxTokens(model)),
+    ...outputReservation(
+      contextWindow,
+      openAiGptReservedOutputTokens(model, codexModelMaxTokens(model)) ?? codexModelMaxTokens(model),
+    ),
     // No `systemPromptUpdate: 'in-history'`: the Responses wire carries the system prompt as a
     // developer message at the head of `input`, and the mapper still rebuilds that message
     // from the NEWEST system node on every request, so a later system message must not be
@@ -155,7 +165,7 @@ export function resolveCodexWireCapabilities(
   const fallback = resolveCodexCatalogEntry(model)
   return {
     useResponsesLite: liveEntry?.useResponsesLite ?? codexModelUsesResponsesLite(model),
-    contextWindow: liveEntry?.contextWindow ?? fallback.contextWindow,
+    contextWindow: openAiGptContextWindow(model) ?? liveEntry?.contextWindow ?? fallback.contextWindow,
     autoCompactTokenLimit: liveEntry?.autoCompactTokenLimit ?? null,
     compHash: liveEntry?.compHash ?? null,
   }

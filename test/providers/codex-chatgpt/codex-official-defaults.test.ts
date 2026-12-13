@@ -87,13 +87,13 @@ describe('official Codex request defaults', () => {
     // it has to carry the official facts: the window each model really has and
     // the reasoning level it starts at.
     for (const [model, contextWindow, defaultEffort] of [
-      ['gpt-6.3-astra', 272_000, 'low'],
+      ['gpt-6.3-astra', 500_000, 'low'],
       ['gpt-6-astra', 272_000, 'low'],
       ['gpt-6.1-sol', 500_000, 'low'],
       ['gpt-6.1-terra', 500_000, 'low'],
       ['gpt-6-sol', 272_000, 'medium'],
       ['gpt-6-luna', 272_000, 'medium'],
-      ['gpt-6.2-astra', 272_000, 'low'],
+      ['gpt-6.2-astra', 500_000, 'low'],
       ['gpt-6.2-sol', 500_000, 'low'],
       ['gpt-5.6-sol', 272_000, 'low'],
     ] as const) {

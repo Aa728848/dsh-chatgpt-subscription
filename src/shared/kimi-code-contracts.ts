@@ -6,6 +6,7 @@
  * https://api.kimi.com/coding/v1.
  */
 
+import type { IdleWarmupReason } from './kimi-code-idle.ts'
 import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 
 /** Region a Kimi Code account belongs to; decides which hosts the client uses. */
@@ -259,8 +260,19 @@ export interface KimiCodeRequestUsageDiagnostic {
 }
 
 /** Bounded request evidence used by cache/cost diagnostics and issue attribution. */
+export interface KimiCodePrefixDiagnostic {
+  hash: string
+  cacheKey: string
+  system: string
+  tools: string
+  messages: string
+  messageCount: number
+  difference?: 'model' | 'cacheKey' | 'system' | 'tools' | 'messages' | 'stable'
+}
+
 export interface KimiCodeRequestDiagnostic {
   id: string
+  prefix?: KimiCodePrefixDiagnostic
   startedAt: number
   endedAt: number
   model: string
@@ -352,6 +364,8 @@ export interface KimiCodeCacheStatsDto {
   continuation?: KimiCodeCacheContinuationDto
   /** Most recent bounded request diagnostic, including an unsuccessful request. */
   lastRequest?: KimiCodeRequestDiagnostic
+  idleWarmup?: IdleWarmupReason
+  auxiliaryRequests?: Array<KimiCodeRequestDiagnostic & { purpose: string }>
   /**
    * Per-request image payload budget and the latest turn's image usage, when known.
    */

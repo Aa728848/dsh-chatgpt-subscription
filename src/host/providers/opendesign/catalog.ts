@@ -6,6 +6,7 @@ import {
   type OpenDesignDiscoveredModel,
   type OpenDesignModelInfo,
 } from './types.ts'
+import { openAiGptContextWindow, openAiGptReservedOutputTokens } from '../../common/openai-gpt-defaults.ts'
 import type { OpenDesignCatalogModel } from './token-store.ts'
 
 /** The wire's whole modality vocabulary; a listing may claim more than it accepts. */
@@ -44,10 +45,11 @@ export function isModelServed(model: string, servedModelIds: readonly string[] |
 }
 
 /** Resolve the metadata one model is advertised with. Precedence per field: the user's
- * override, then the last gateway listing, then the shipped table, then the route-wide
- * fallback. The listing sits above the shipped table for the fields the table cannot carry
- * (window, modalities): the table's windows do not exist to be beaten, and its names/prices
- * are curated, so a listing that states no name keeps the table's. */
+ * override, then the GPT Codex-scale policy, then the last gateway listing, then the
+ * shipped table, then the route-wide fallback. The listing sits above the shipped table
+ * for the fields the table cannot carry (window, modalities): the table's windows do not
+ * exist to be beaten, and its names/prices are curated, so a listing that states no name
+ * keeps the table's. */
 export function resolveModelInfo(
   model: string,
   options: {
@@ -68,12 +70,15 @@ export function resolveModelInfo(
   } as OpenDesignDiscoveredModel
 
   const fallbackWindow = options.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW
-  const contextWindow = options.contextWindowOverride ?? published.contextWindow ?? fallbackWindow
-  const maxTokens = resolveOutputBudget(
+  const contextWindow = options.contextWindowOverride
+    ?? openAiGptContextWindow(model)
+    ?? published.contextWindow
+    ?? fallbackWindow
+  const maxTokens = openAiGptReservedOutputTokens(model, resolveOutputBudget(
     options.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
     published.maxTokens,
     contextWindow,
-  )
+  ))
   const reasoning = published.reasoning ?? shipped?.reasoning ?? true
   // Ladder precedence: the live listing, then the shipped table, then the line
   // default. An EMPTY published ladder is a statement (the model exposes none),

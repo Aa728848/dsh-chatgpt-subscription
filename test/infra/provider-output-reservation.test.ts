@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { outputReservation } from '../../src/host/common/output-reservation.ts'
+import { openAiGptReservedOutputTokens } from '../../src/host/common/openai-gpt-defaults.ts'
 import { CommandCodeAdapter } from '../../src/host/providers/command-code/adapter.ts'
 import { FALLBACK_MODELS as COMMAND, declaredMaxOutputTokens as commandCap } from '../../src/host/providers/command-code/types.ts'
 import { COMMAND_CODE_MODELS } from '../../src/host/providers/command-code/model-catalog.ts'
@@ -32,11 +33,13 @@ function valid(window: number, cap: number) {
 
 /**
  * A declared cap is reserved only while it fits DSH's compaction headroom;
- * a provider that declares none reserves nothing.
+ * GPT routes additionally get the Codex-scale planning budget even when the
+ * provider declares no cap. A non-GPT provider that declares none reserves nothing.
  */
 function reserved(row: ProviderRow): number | undefined {
-  if (row.cap === undefined) return undefined
-  return valid(row.window, row.cap) ? row.cap : undefined
+  const cap = openAiGptReservedOutputTokens(row.model, row.cap)
+  if (cap === undefined) return undefined
+  return outputReservation(row.window, cap).defaultMaxTokens
 }
 
 const rows: ProviderRow[] = [
@@ -108,15 +111,11 @@ describe('command line output reservations', () => {
   it.each(commandRows)('$model reserves only the officially declared cap', async row => {
     const info = await resolve(row)
     expect(info.context?.contextWindow).toBe(row.window)
-    if (row.cap === undefined) {
-      // This provider declares no cap, so the host publishes no default instead of
-      // inventing a number.
-      expect(info.defaultMaxTokens).toBeUndefined()
-      expect(info).not.toHaveProperty('defaultMaxTokens')
-    } else {
-      const expected = outputReservation(row.window, row.cap).defaultMaxTokens
-      expect(info.defaultMaxTokens).toBe(expected)
-      if (expected === undefined) expect(info).not.toHaveProperty('defaultMaxTokens')
-    }
+    // GPT routes get the Codex-scale planning reservation even without a declared
+    // cap; every other undeclared cap still publishes no default.
+    const cap = openAiGptReservedOutputTokens(row.model, row.cap)
+    const expected = cap === undefined ? undefined : outputReservation(row.window, cap).defaultMaxTokens
+    expect(info.defaultMaxTokens).toBe(expected)
+    if (expected === undefined) expect(info).not.toHaveProperty('defaultMaxTokens')
   })
 })

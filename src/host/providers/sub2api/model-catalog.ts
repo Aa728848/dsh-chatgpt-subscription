@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { openAiGptContextWindow } from '../../common/openai-gpt-defaults.ts'
 import { catalogSnapshotName, catalogSnapshotPath, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import type { Sub2ApiCatalogDto, Sub2ApiModelDto, Sub2ApiProtocol, Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
@@ -187,7 +188,9 @@ export function parseSub2ApiModelListing(payload: unknown): Sub2ApiModelEntry[] 
     const owned = text(raw.owned_by) ?? text(raw.ownedBy) ?? text(raw.vendor)
     const slash = id.indexOf('/')
     const vendor = owned ?? (slash > 0 ? id.slice(0, slash) : null) ?? known?.vendor ?? null
-    const contextWindow = positiveInt(raw.context_window) ?? positiveInt(raw.context_length)
+    // GPT routes expose the Codex-scale window rather than the relay's advertised total;
+    // a stored setting override still wins later in the settings layer.
+    const contextWindow = openAiGptContextWindow(id) ?? positiveInt(raw.context_window) ?? positiveInt(raw.context_length)
       ?? positiveInt(raw.max_context_window) ?? positiveInt(raw.inputTokenLimit) ?? known?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
     const maxOutputTokens = positiveInt(raw.max_output_tokens) ?? positiveInt(raw.max_tokens)
       ?? positiveInt(raw.outputTokenLimit) ?? known?.maxOutputTokens ?? Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow)
@@ -220,7 +223,7 @@ export function parsePersistedSub2ApiModelEntries(value: unknown): Sub2ApiModelE
     if (id === null || seen.has(id)) continue
     seen.add(id)
     const known = knownModelFacts(id)
-    const contextWindow = positiveInt(raw.contextWindow) ?? known?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+    const contextWindow = openAiGptContextWindow(id) ?? positiveInt(raw.contextWindow) ?? known?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
     const declaredEfforts = declaredReasoningEfforts(raw)
     const reasoningEfforts = declaredEfforts ?? (known === undefined ? [] : [...known.reasoningEfforts])
     const requestedDefault = text(raw.defaultReasoningEffort) ?? text(raw.default_reasoning_effort)

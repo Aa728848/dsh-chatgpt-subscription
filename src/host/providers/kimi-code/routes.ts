@@ -238,8 +238,12 @@ function sessionCacheDiagnostics(
   const warmup = warmupStatusOf(sessionId)
   const opening = openingInheritanceOf(sessionId)
   const continuation = continuationOf(sessionId)
-  const lastRequest = sessionCacheState.read(sessionId)?.recentRequests?.at(-1)
+  const record = sessionCacheState.read(sessionId)
+  const lastRequest = record?.recentRequests?.at(-1)
+  const auxiliaryRequests = record?.auxiliaryRequests
   return {
+    ...(record?.idleWarmup === undefined ? {} : { idleWarmup: record.idleWarmup }),
+    ...(auxiliaryRequests === undefined ? {} : { auxiliaryRequests }),
     ...(lastDrift === undefined ? {} : { lastDrift }),
     ...(warmup === undefined ? {} : { warmup }),
     ...(opening === undefined ? {} : { opening }),
@@ -283,7 +287,7 @@ function cacheHintOrNull(sessionId: string | undefined): KimiCodeCacheHintDto | 
 
 function durableCacheStats(sessionId?: string): KimiCodeCacheStatsDto | null {
   const durable = sessionCacheState.read(sessionId)
-  if (durable === undefined || (durable.requests === 0 && durable.recentRequests === undefined)) return null
+  if (durable === undefined || (durable.requests === 0 && !durable.recentRequests && !durable.auxiliaryRequests)) return null
   const total = durable.cachedTokens + durable.freshTokens
   return {
     requests: durable.requests,

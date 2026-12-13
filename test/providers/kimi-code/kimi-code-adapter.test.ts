@@ -16,6 +16,7 @@ import {
   resolveDefaultReasoningEffort,
 } from '../../../src/host/providers/kimi-code/adapter.ts'
 import { normalizeGenerateOptions } from '../../../src/host/common/llm-compat.ts'
+import type { KimiIdleWarmup } from '../../../src/host/providers/kimi-code/idle-warmup.ts'
 import { sessionCacheState } from '../../../src/host/providers/kimi-code/session-cache-state.ts'
 import {
   buildRequest,
@@ -67,6 +68,7 @@ async function buildAdapter(options: {
   catalog?: KimiCodeCatalogModel[]
   /** Account pool the adapter routes through; absent means the single-credential path. */
   pool?: KimiCodeAccountPool
+  idleWarmup?: KimiIdleWarmup
   /** Override of the cache-affinity switch (default: enabled, as in production). */
   cacheAffinity?: () => boolean
 } = {}) {
@@ -85,6 +87,7 @@ async function buildAdapter(options: {
   const adapter = new KimiCodeAdapter(store, modelSettings, undefined, {
     loadCatalog: async () => options.catalog ?? CATALOG,
     fetchFn: options.fetchFn,
+    idleWarmup: options.idleWarmup,
     attachments: options.attachments,
     ...(options.cacheAffinity === undefined ? {} : { cacheAffinity: options.cacheAffinity }),
   }, options.pool)
@@ -1571,6 +1574,106 @@ describe('KimiCodeAdapter cache affinity', () => {
       }] as never,
     })))
     expect(tokens[2]).toContain('at-acc-2')
+  })
+
+  it('replays only the successful cached wire request and never rotates an idle request', async () => {
+    const id = 'kc-idle-replay'
+    const { pool } = fakePool({ ids: ['acc-1'], defaultId: 'acc-1' })
+    const read = vi.fn(async (key: string): Promise<KimiCodeCredentials | undefined> => credentials({ accessToken: `at-${key}` }))
+    pool.idleCredential = read
+    const sent: RequestInit[] = []
+    const remember = vi.fn()
+    const { adapter } = await buildAdapter({ pool, idleWarmup: { begin: () => remember } as unknown as KimiIdleWarmup,
+      fetchFn: async (_url, init) => {
+        sent.push(init!)
+        return sseResponse([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 30_000, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 29_900 } } }])
+      },
+    })
+    await drain(adapter.stream(generateOptions('k3', { sessionId: id as never, system: 'cacheable' })))
+    const snapshot = remember.mock.calls[0]![0]
+    expect(snapshot).toMatchObject({ accountId: 'acc-1', cached: 29_900 })
+    const signal = new AbortController().signal
+    expect(await adapter.sendIdleWarmup(snapshot, signal, () => true)).toBe('warmed')
+    expect(authTokenOf(sent[1])).toBe(authTokenOf(sent[0]))
+    expect(JSON.parse(String(sent[1]!.body))).toEqual({ ...JSON.parse(String(sent[0]!.body)), max_completion_tokens: 1 })
+    expect(sessionCacheState.read(id)?.requests).toBe(1)
+    expect(await adapter.sendIdleWarmup(snapshot, signal, () => false)).toBe('failed')
+    read.mockResolvedValueOnce(undefined)
+    expect(await adapter.sendIdleWarmup(snapshot, signal, () => true)).toBe('account')
+    expect(sent).toHaveLength(2)
+  })
+
+  it('preserves the complete warm wire prefix and keeps compaction usage separate', async () => {
+    const sessionId = 'kc-compact-prefix'
+    const sent: { token: string; body: Record<string, any> }[] = []
+    const { pool, setDefault } = fakePool({ ids: ['acc-1', 'acc-2'], defaultId: 'acc-1' })
+    const { adapter } = await buildAdapter({ pool, fetchFn: async (_url, init) => {
+      sent.push({ token: authTokenOf(init!), body: JSON.parse(String(init?.body)) })
+      const response = sseResponse([
+        { choices: [{ delta: { content: 'private response' } }] },
+        { choices: [{ delta: {}, finish_reason: 'stop' }], usage: {
+          prompt_tokens: 373647, completion_tokens: 6764,
+          prompt_tokens_details: { cached_tokens: sent.length === 2 ? 2816 : 371222 },
+        } },
+      ])
+      response.headers.set('x-request-id', 'req-' + sent.length)
+      return response
+    } })
+    const main = generateOptions('k3.1-pro', {
+      sessionId: sessionId as never, reasoningEffort: 'high' as never,
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'private system' }] },
+        { role: 'user', content: [{ type: 'text', text: 'private message' }] },
+      ] as never,
+      tools: [{ name: 'read', description: 'read file', parameters: { type: 'object' } }] as never,
+    })
+    await drain(adapter.stream(main))
+    const before = sessionCacheState.read(sessionId)!
+    setDefault('acc-2')
+    await drain(adapter.stream({ ...main, reasoningEffort: undefined, purpose: 'compaction', maxTokens: 8192,
+      messages: [...main.messages, { role: 'user', content: [{ type: 'text', text: 'compact' }] }],
+    } as GenerateOptions))
+    const [a, b] = sent
+    expect(b!.token).toBe(a!.token)
+    expect(b!.body.prompt_cache_key).toBe('dsh-' + sessionId)
+    expect(b!.body.tools).toEqual(a!.body.tools)
+    expect(b!.body.messages.slice(0, -1)).toEqual(a!.body.messages)
+    expect(b!.body.reasoning_effort).toBe(a!.body.reasoning_effort)
+    const after = sessionCacheState.read(sessionId)!
+    expect(after).toMatchObject(before)
+    expect(after.auxiliaryRequests).toMatchObject([{
+      purpose: 'compaction', outcome: 'success', accountChanged: false,
+      attempts: [{ status: 200, providerRequestId: 'req-2' }],
+      usage: { freshTokens: 370831, cacheReadTokens: 2816 },
+      prefix: { hash: before.recentRequests![0]!.prefix!.hash, difference: 'stable' },
+    }])
+    expect(JSON.stringify(after.auxiliaryRequests)).not.toMatch(/private|dsh-kc-compact|at-acc/)
+    await drain(adapter.stream(main))
+    const final = sessionCacheState.read(sessionId)!
+    expect(final.requests).toBe(2)
+    expect(final.lastDrift).toBe('stable')
+    expect(final.auxiliaryRequests).toEqual(after.auxiliaryRequests)
+  })
+
+  it('bounds auxiliary failures and responses without usage, never filing a blank session', async () => {
+    const sessionId = 'kc-compact-failed'
+    const { adapter } = await buildAdapter({ fetchFn: async () => sseResponse([
+      { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+    ]) })
+    const options = { ...generateOptions('k3'), sessionId, purpose: 'compaction' } as GenerateOptions
+    await drain(adapter.stream(options))
+    const { adapter: broken } = await buildAdapter({ fetchFn: async () => new Response('private', { status: 400 }) })
+    await expect(drain(broken.stream(options))).rejects.toBeDefined()
+    const state = sessionCacheState.read(sessionId)!
+    expect(state.requests).toBe(0)
+    expect(state.auxiliaryRequests).toMatchObject([{ outcome: 'success' }, { outcome: 'error', attempts: [{ status: 400 }] }])
+    expect(state.auxiliaryRequests![0]!.usage).toBeUndefined()
+    for (let i = 0; i < 22; i++) await drain(adapter.stream(options))
+    expect(sessionCacheState.read(sessionId)!.auxiliaryRequests).toHaveLength(20)
+    const latest = sessionCacheState.read()
+    await drain(adapter.stream({ ...options, sessionId: ' ' as never }))
+    expect(sessionCacheState.read()).toEqual(latest)
   })
 
   it('keeps an ordinary 429 on the same account across an outer round-robin retry', async () => {

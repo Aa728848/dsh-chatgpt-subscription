@@ -1,4 +1,5 @@
 import { asRecord, isRecord } from '../../common/json-utils.ts'
+import { openAiGptContextWindow } from '../../common/openai-gpt-defaults.ts'
 import {
   BILLING_CREDITS_PATH,
   CATALOG_CACHE_TTL_MS,
@@ -936,7 +937,7 @@ export function buildModelOptions(
 }> {
   const enabled = new Set(enabledModelIds)
   return catalog.map((model) => {
-    const contextWindow = model.contextWindow ?? 128_000
+    const contextWindow = openAiGptContextWindow(model.id) ?? model.contextWindow ?? 128_000
     const efforts = reasoningEffortsFor(model.id)
     return {
       id: model.id,

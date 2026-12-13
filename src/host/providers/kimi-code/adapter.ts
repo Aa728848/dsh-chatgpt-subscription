@@ -1,5 +1,5 @@
 import { readStreamLines } from '../../common/sse-reader.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import {
@@ -188,6 +188,7 @@ import {
   reclassifyInBandError,
   reclassifyInBandResponsesError,
 } from '../../common/stream-error.ts'
+import type { IdlePrefix, KimiIdleWarmup } from './idle-warmup.ts'
 import { KimiCodeAccountPool, type KimiCodePoolAccount } from './account-pool.ts'
 import type { AccountSelectionHint, PoolData } from '../../common/account-pool.ts'
 import {
@@ -200,6 +201,7 @@ import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import type {
   KimiCodeRegion,
+  KimiCodePrefixDiagnostic,
   KimiCodeRequestAttemptDiagnostic,
   KimiCodeRequestDiagnostic,
   KimiCodeWire,
@@ -719,6 +721,7 @@ export interface KimiCodeAdapterOptions {
    * nothing turns it off.
    */
   cacheAffinity?: () => boolean
+  idleWarmup?: KimiIdleWarmup
 }
 
 /** Minimum cooldown for a proven account-owned usage limit near its reset. */
@@ -742,6 +745,36 @@ function rememberSameAccountRetry(signal: AbortSignal | undefined, accountId: st
 function clearSameAccountRetry(signal: AbortSignal | undefined): void {
   if (signal !== undefined) sameAccountRetryBySignal.delete(signal)
 }
+
+interface KimiRequestBuild {
+  body: string
+  options: NormalizedGenerateOptions
+  payload: Record<string, unknown>
+}
+
+/** Compare the actual wire projection, excluding newly appended summary instructions. */
+function wirePrefix(
+  payload: Record<string, unknown>,
+  baseline?: KimiCodeRequestDiagnostic,
+): KimiCodePrefixDiagnostic {
+  const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex').slice(0, 24)
+  const items = Array.isArray(payload.messages) ? payload.messages : []
+  const head = items[0]?.role === 'system' ? 1 : 0
+  const previous = baseline?.prefix
+  const messageCount = Math.min(items.length - head, previous?.messageCount ?? Infinity)
+  const fields = {
+    cacheKey: digest(payload.prompt_cache_key),
+    system: digest(payload.system ?? (head ? items[0] : null)),
+    tools: digest(payload.tools),
+    messages: digest(items.slice(head, head + messageCount)),
+  }
+  const hash = digest([payload.model, fields])
+  if (previous === undefined) return { ...fields, messageCount, hash }
+  const difference = payload.model !== baseline?.model ? 'model'
+    : (['cacheKey', 'system', 'tools', 'messages'] as const).find(key => previous[key] !== fields[key]) ?? 'stable'
+  return { ...fields, hash, messageCount, difference }
+}
+
 
 /** Only these non-secret, bounded upstream identities may enter durable diagnostics. */
 function upstreamRequestId(headers: Headers): string | undefined {
@@ -974,6 +1007,7 @@ function noteSessionCacheState(
     lastRequestFreshTokens: state.inputTokens,
     ...accountObservation,
     ...(recentRequests === undefined ? {} : { recentRequests }),
+    ...(priorRecord?.auxiliaryRequests === undefined ? {} : { auxiliaryRequests: priorRecord.auxiliaryRequests }),
     ...(previousRequestPromptTokens === undefined ? {} : { previousRequestPromptTokens }),
     ...(lastDrift === undefined ? {} : { lastDrift }),
     ...(budgetDropped === undefined ? {} : { budgetDropped }),
@@ -1294,6 +1328,31 @@ export class KimiCodeAdapter extends LlmAdapter {
     }
   }
 
+  async sendIdleWarmup(prefix: IdlePrefix, signal: AbortSignal, valid: () => boolean):
+    Promise<'warmed' | 'account' | 'failed'> {
+    const settings = await this.settings()
+    if (settings.enabled === false || !settings.enabledModelIds.includes(prefix.model)) return 'failed'
+    const credentials = await this.accountPool?.idleCredential(prefix.accountId)
+    if (!credentials || !credentials.accessToken) return 'account'
+    const base = credentials.baseUrl ?? codingBaseUrl(credentials.region ?? await resolveRegion())
+    if (prefix.endpoint !== `${base.replace(/\/+$/, '')}/v1/chat/completions`) return 'account'
+    const headers = await modelRequestHeaders(credentials.accessToken, 'openai')
+    if (!valid() || signal.aborted) return 'failed'
+    const response = await (this.options.fetchFn ?? fetch)(prefix.endpoint, {
+      method: 'POST', headers, body: prefix.body, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    })
+    if (!response.ok || !response.body) {
+      await response.body?.cancel()
+      return 'failed'
+    }
+    const state = createStreamState('openai', undefined, true)
+    for await (const line of readStreamLines(response.body, { cancelOnEarlyReturn: true })) {
+      processLine(line, state, 'openai')
+      if (state.finished) break
+    }
+    return state.sawUsage && state.cacheReadTokens > 0 ? 'warmed' : 'failed'
+  }
+
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const settings = await this.settings()
     // A title request on a harness that states no purpose is recognised by shape.
@@ -1331,13 +1390,15 @@ export class KimiCodeAdapter extends LlmAdapter {
     // hit-rate counters, activity clock, or image budget.
     const sideChannel = titleSideChannel || isAuxiliaryRequest(normalized)
     const sessionKey = typeof options.sessionId === 'string' ? options.sessionId.trim() : ''
+    const idle = sideChannel ? undefined : this.options.idleWarmup?.begin(sessionKey)
+    let idlePrefix: IdlePrefix | undefined
     const retrySignal = options.signal
     const sameAccountRetryId = sideChannel || retrySignal === undefined
       ? undefined
       : sameAccountRetryBySignal.get(retrySignal)
-    const previousAccountId = sideChannel || sessionKey === ''
-      ? undefined
-      : sessionCacheState.read(sessionKey)?.lastAccountId
+    const previous = sessionKey === '' ? undefined : sessionCacheState.read(sessionKey)
+    const previousAccountId = previous?.lastAccountId
+    const baseline = sideChannel ? previous?.recentRequests?.findLast(entry => entry.outcome === 'success') : undefined
     const requestDiagnostic: KimiCodeRequestDiagnostic = {
       id: randomUUID(),
       startedAt: Date.now(),
@@ -1505,7 +1566,7 @@ export class KimiCodeAdapter extends LlmAdapter {
     const buildBodyWithinLimit = (
       media: RequestMediaOptions,
       baseline: NormalizedGenerateOptions = boundedOptions,
-    ): { body: string; options: NormalizedGenerateOptions } => {
+    ): KimiRequestBuild => {
       let buildOptions = baseline
       for (let attempt = 0; ; attempt++) {
         const built = buildRequest(buildOptions, wire, images, undefined, media)
@@ -1516,7 +1577,7 @@ export class KimiCodeAdapter extends LlmAdapter {
         // The options come back WITH the body because they are what the upload set
 
         // must not be uploaded either.
-        if (bytes <= bodyLimit) return { body, options: buildOptions }
+        if (bytes <= bodyLimit) return { body, options: buildOptions, payload: built }
         // Nothing left to give back: the remainder is conversation text, tool schemas or video, none of which
         // this route may silently discard. The guard then reports the composition so the remedy names the real
         // cause. What the loop DID, which is not what the byte composition suggests. A guard answering from
@@ -1549,8 +1610,8 @@ export class KimiCodeAdapter extends LlmAdapter {
      * cannot change because a different account answered. The OPTIONS travel with the body because they,
      * not the plan, name the media this request still carries: see {@link mediaAttachmentIdsIn}.
      */
-    let measured: { body: string; options: NormalizedGenerateOptions } | undefined
-    let sentBuild: { body: string; options: NormalizedGenerateOptions } | undefined
+    let measured: KimiRequestBuild | undefined
+    let sentBuild: KimiRequestBuild | undefined
     // Actual hosted image references in the build that reached the service.
     // Planned references are not enough: an upload failure makes those bytes
     // inline again, and the usage card must describe the build that was sent.
@@ -1628,7 +1689,7 @@ export class KimiCodeAdapter extends LlmAdapter {
         startedAt: Date.now(),
         ...(accountId === undefined ? {} : { accountId }),
       }
-      if (!sideChannel) requestDiagnostic.attempts.push(attemptDiagnostic)
+      requestDiagnostic.attempts.push(attemptDiagnostic)
 
       // Every attempt uses the credential's own region and hosts: one pool may
       // legitimately hold accounts issued in different regions.
@@ -1714,6 +1775,7 @@ export class KimiCodeAdapter extends LlmAdapter {
       let body = finalBuild.body
 
       const post = async (payload: string): Promise<Response> => {
+        if (sessionKey !== '' && !titleSideChannel) requestDiagnostic.prefix = wirePrefix(finalBuild.payload, baseline)
         try {
           const response = await fetchWithContextBudgetRecovery(fetchFn)(endpoint, { method: 'POST', headers, body: payload, signal })
           // Response headers are transport activity: the connection is up and the
@@ -1787,7 +1849,7 @@ export class KimiCodeAdapter extends LlmAdapter {
         for (const item of uploads.cited) {
           uploader.forget({ baseUrl: base, accountScope, mediaType: item.mediaType, data: item.data })
         }
-        let inlineBuild: { body: string; options: NormalizedGenerateOptions } | undefined
+        let inlineBuild: KimiRequestBuild | undefined
 
         // references that were forgotten above may remain budget-exempt.
         const inlineOffload = offloadRequestImagesWithStickyBudget(
@@ -1827,6 +1889,12 @@ export class KimiCodeAdapter extends LlmAdapter {
       if (response.ok) {
         attemptDiagnostic.endedAt = Date.now()
         if (accountId !== undefined) requestDiagnostic.accountId = accountId
+        if (idle && wire === 'openai' && accountId && body.length <= 4 * 1024 * 1024) {
+          idlePrefix = {
+            model: options.model, accountId, endpoint, cached: 0,
+            body: JSON.stringify({ ...finalBuild.payload, max_completion_tokens: 1 }),
+          }
+        }
         clearSameAccountRetry(retrySignal)
         break
       }
@@ -1902,7 +1970,7 @@ export class KimiCodeAdapter extends LlmAdapter {
     // Recorded after the turn is built and sent, so the timestamp answers when this conversation last ran
     // — the input the cache-expiry hint needs. A side-channel title request is not this conversation, so
     // it must not refresh the session's timestamp.
-    if (!titleSideChannel) markSessionActive(requestOptions.sessionId)
+    if (!sideChannel) markSessionActive(requestOptions.sessionId)
     /**
      * Set the moment ANY chunk reaches the caller, and never cleared.
      *
@@ -2002,7 +2070,11 @@ export class KimiCodeAdapter extends LlmAdapter {
         } else {
           sessionCacheState.noteRequest(sessionKey, requestDiagnostic)
         }
+      } else if (sessionKey !== '' && normalized.purpose !== undefined && !titleSideChannel) {
+        sessionCacheState.noteRequest(sessionKey, requestDiagnostic, normalized.purpose)
       }
+      idle?.(requestDiagnostic.outcome === 'success' && diagnosticState?.sawUsage && idlePrefix
+        ? { ...idlePrefix, cached: diagnosticState.cacheReadTokens } : undefined)
       mainHeaderRelease()
     }
   }

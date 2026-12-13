@@ -141,6 +141,8 @@ describe('Sub2ApiAdapter', () => {
     const adapter = new Sub2ApiAdapter(pool, store(settings({ defaultReasoningEffort: 'high' })), catalog([entry]), { accountPool: pool, fetchFn: async () => { throw new Error('unused') } })
     const resolved = await adapter.resolveModel('sub2api', 'gpt-6.3-astra')
     expect(resolved.reasoning?.defaultEffort).toBe('high')
+    expect(resolved.context?.contextWindow).toBe(500_000)
+    expect(resolved.defaultMaxTokens).toBe(32_000)
   })
 
   it('keeps one session on the account that warmed its prefix', async () => {

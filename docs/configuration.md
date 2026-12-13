@@ -67,7 +67,7 @@
     completionQuestionCheck: false        # 询问式结尾检查，按风险分流，全模型生效（热生效）
     completionBlockerMarkers: false       # 机器可读阻塞类别标记，全模型生效（热生效，建议新会话启用）
     compactAfterTurnAbortOnSystemInput: true # 系统通知进入收件箱时也中止自动压缩（热生效）
-    mediaTools: true                      # 注册 16 个图像/音频/视频工具（重载插件或重启后生效）
+    mediaTools: true                      # 注册 17 个图像/音频/视频工具（重载插件或重启后生效）
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
     openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
     openModelsStateAnchor: auto           # 开源模型尾部状态锚模式：auto | recovery | full | off（热生效）
@@ -79,6 +79,10 @@
     cacheWarmupAllProviders: true         # 将大结果 ref:// 预览扩展至全部供应线路（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
     cacheWaitWarmup: true                 # 等待子代理或后台任务期间的续热：Kimi、Claude、Qoder、MiniMax 默认启用（热生效）
+    idleCacheWarmup: false               # 普通空闲续热，仅 Kimi Code；可能额外计费
+    idleCacheWarmupMaxCount: 1
+    idleCacheWarmupMaxMinutes: 60
+    idleCacheWarmupMinTokens: 16384
     compactSoftRatio: 0.6                 # 软水位压缩比例：0.5 | 0.6 | 0.7 | 0.8 | 0（热生效）
     compactBeforeCacheExpiry: true        # 过软水位且前缀缓存将到期时优先顺手压缩（热生效）
     deferredBatchPruning: false           # 仅在缓存过期或切模型重建前缀时批量无损瘦身旧大结果（热生效）
@@ -117,7 +121,7 @@
 | `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 检测末尾段落的文字反问并按全篇风险分流（对所有模型生效）：低风险短问句提醒直接执行或改用正式提问工具，含高风险词或超过 500 字的长汇报绝不催促直接执行，仅提醒改用正式提问工具并可先完成无须授权的独立步骤；开启时请关闭 auto-continue 自治循环 |
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
-| `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Grok Imagine 生图与视频共 16 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
+| `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Sub2API 生图/编辑、Grok Imagine 生图与视频共 17 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
 | `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「运行增强 → 缓存与上下文」中切换） |
 | `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「运行增强 → 缓存与上下文」中切换） |
 | `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
@@ -130,6 +134,10 @@
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
 | `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：覆盖所有有效缓存寿命大于 5 分钟的线路（Kimi、Qoder、MiniMax、Claude 1 小时档、OpenAI GPT-5.6/6 30 分钟档、Gemini 1 小时档、运行长 TTL 模型的聚合网关及长 `OLLAMA_KEEP_ALIVE` 的 Ollama）；5 分钟短档与动态磁盘缓存自动跳过 |
+| `idleCacheWarmup` | `boolean` | `false` | 热生效 | 独立于等待续热。仅 Kimi Code 的 OpenAI 协议主会话在确认空闲时复用上次成功请求，可能额外计费。 |
+| `idleCacheWarmupMaxCount` | `number` | `1` | 热生效 | 一次空闲期间的请求上限，整数 1–6。 |
+| `idleCacheWarmupMaxMinutes` | `number` | `60` | 热生效 | 从上次成功主请求起算，不随续热重置，整数 1–240。 |
+| `idleCacheWarmupMinTokens` | `number` | `16384` | 热生效 | 上次主请求实际读取缓存的最低 token 数，整数 1–1048576。 |
 | `compactAfterTasksThreshold` | `number` | `0` | **热生效（volatile）** | 会话完成时的压缩阈值（token）：上下文不足该值就跳过压缩，0 表示不限制；同时约束子代理完成后的自动压缩。主对话是否等待全部任务完成，由三条线路各自的「全部任务完成后压缩」开关决定；该开关只改变本轮开关的执行时机，不单独触发压缩 |
 | `compactSoftRatio` | `number`（`0` 或 `0.3..0.8`） | `0.6` | **热生效（volatile）** | 软水位压缩比例（亦可在「运行增强 → 缓存与上下文」中切换）：以 DSH 扣除最大输出预留与 65.5K headroom 后的真实可用压缩上限为分母，达到该比例后标记里程碑压缩时机，前沿旗舰放宽 5%、轻量模型提前 10%；设为 `0` 关闭比例水位 |
 | `compactBeforeCacheExpiry` | `boolean` | `true` | **热生效（volatile）** | 闲置临期看门狗：主会话已过软水位且无子任务时，回合结束先不打扰连续追问；当真正闲置至前缀缓存到期前 1–5 分钟时，由一次性轻量定时器趁热顺手压缩（期间有新消息或新回合立即取消；亦可在「运行增强 → 缓存与上下文」中切换） |
@@ -176,6 +184,8 @@ promptCacheOverrides:
 `mode: none` 会强制关闭该线路的全部缓存优化；`affinity` 需要 `scope: account`；`coldStart: warm`、`waitWarmup`、`hint` 都要求正整数 `ttlMs`；`warmupMs` 必须小于 `ttlMs`。只覆盖 `ttlMs` 而未写 `warmupMs` 时，续热点回到默认的 TTL 前 5 分钟，不会继承旧 TTL 的专用时间点。未知字段、非法数值和矛盾组合会在启动时报错，而不是静默开启。
 
 **`waitJobs`（布尔，默认 `false`）**：等待续热是否把**运行中的后台任务**也算作委派，而不只是子代理。只在 `waitWarmup` 开启时有意义；只写 `waitWarmup: false` 关掉续热时不必同时改它。内置 `kimi-code`、`qoder`、`minimax-code`、`claude`（订阅，路由 id `claude-subscription`）与 `claude-api` 为 `true`，其余线路一律 `false`。任务证据来自宿主写进所有者会话的 `job/registered` / `job/settled` 事件；不发这两个事件的旧世代宿主上该开关自然失效。未指定 `warmupMs` 时，决策点为 `ttlMs - 5 分钟`（导出纯函数 `cacheWaitDecisionMs(ttlMs)`，余量常量 `CACHE_WAIT_MARGIN_MS`）：Kimi 的 25 分钟 TTL 得到 20 分钟，Claude API 的 1 小时档得到 55 分钟。Qoder 与 MiniMax 保留约 30 分钟实测 TTL，但把 `warmupMs` 固定为 20 分钟，与 Kimi 的实际续热节奏一致。TTL ≤ 5 分钟且没有更早的 `warmupMs` 时余量放不下，该线路**没有续热**：不排定时器、不产生请求，每进程每线路只告警一次；策略校验不变，这样的部署照常启动。
+
+**普通空闲续热**：开启后，从下一次符合条件的 Kimi 主请求开始，按有效缓存期提前 5 分钟检查（默认第 20 分钟）。仅在确认没有运行中的回合、子代理和后台任务，且请求头、账号和模型仍匹配时，重放原请求并将输出限制为 1 token。重放可能按未命中价格收取整段输入费用。仅在内存保留最近 8 个候选会话，每个请求体最多约 400 万字符。新回合、压缩、会话销毁或前缀变化会取消旧计划。压缩后需新的成功主请求才能重新安排。状态见 Kimi 缓存卡片。
 
 **两条 Claude 线路的档位门**：`cacheWaitWarmup` 现在也管 Claude 订阅与 Claude API，但只在 **1 小时缓存档**生效（订阅线路的「跟随官方」留空即 1h）。适配器把每个主轮次实际写入的缓存寿命记进活动存储，控制器发现记录寿命与策略 `ttlMs`（3_600_000）不一致时对该会话不排定时器、不续热；5 分钟档因此从不产生续热请求。空闲时钟从请求**发出**时算起，流结束只补用量。订阅卡片另有默认关闭的 cache-keepalive：开启且实际为 1h 时，决策点先按上一响应的 request-id 调用 cache_touch，固定原账号；拒绝、404 或网络失败都在同次决策回退到原 steer 续热，5m 和 API 线路不使用 touch。
 

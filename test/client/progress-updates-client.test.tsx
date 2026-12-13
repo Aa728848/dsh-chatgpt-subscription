@@ -324,6 +324,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
     for (const moved of [
       'settings-row-cache-warmup', 'settings-row-cache-warmup-all-providers', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
+      'settings-row-idle-cache-warmup',
       'settings-row-compact-threshold', 'settings-row-cache-affinity',
       'settings-row-deepseek-v41-flash-optimization', 'settings-row-open-models-optimization',
       'settings-row-open-models-state-anchor', 'settings-row-scaffolding-mode',
@@ -351,7 +352,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('cache')
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(13)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(14)
     expect(container.textContent).toContain(zh.settingsCacheGroupNote)
     expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-deepseek-v41-flash-optimization"]')).not.toBeNull()
@@ -937,6 +938,30 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     })
     expect(form.writes).toEqual([['compactAfterTasksThreshold', 2_000_000]])
     expect(input.value).toBe('2M')
+  })
+
+  it('空闲续热默认关闭，与等待开关独立，并能设置上限', async () => {
+    const form = fakeForm({ cacheWaitWarmup: false })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    await openSettingsGroup('cache')
+    const idle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-idle-cache-warmup-switch"]')!
+    expect(idle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { idle.click() })
+    expect(form.writes).toEqual([['idleCacheWarmup', true]])
+  })
+
+  it('空闲续热回显限额，修改次数只写对应项', async () => {
+    const form = fakeForm({ idleCacheWarmup: true, idleCacheWarmupMaxCount: 2 })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    await openSettingsGroup('cache')
+    const count = container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-idleCacheWarmupMaxCount"]')!
+    expect(count.value).toBe('2')
+    await act(async () => { count.value = '3'; count.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(form.writes).toEqual([['idleCacheWarmupMaxCount', 3]])
   })
 
   it('缓存开关分别写 cacheWarmup、cacheWarmupRetrieval 与 cacheWaitWarmup，显式关闭时回显关闭', async () => {
@@ -1634,4 +1659,3 @@ describe('H. 精简思考示范供应商图标', () => {
     expect(html).not.toContain('dsh-progress-seed-provider-mark')
   })
 })
-

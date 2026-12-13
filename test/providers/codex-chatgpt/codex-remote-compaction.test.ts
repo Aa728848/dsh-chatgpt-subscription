@@ -8,8 +8,10 @@ import {
   checkpointFromOutputItems,
   codexRemoteCompactionEnabled,
   codexRemoteCompactionThreshold,
+  estimateCodexPayloadTokens,
   projectFreshCodexCompaction,
   resetCodexRemoteCompaction,
+  shouldCompactCodexPayload,
 } from '../../../src/host/providers/codex-chatgpt/codex-remote-compaction.ts'
 
 const capabilities = {
@@ -26,6 +28,23 @@ describe('Codex remote compaction v2', () => {
     expect(codexRemoteCompactionThreshold({ contextWindow: 1000, autoCompactTokenLimit: null, compHash: null })).toBe(900)
     expect(codexRemoteCompactionThreshold({ contextWindow: 1000, autoCompactTokenLimit: 2000, compHash: null })).toBe(900)
     expect(codexRemoteCompactionThreshold({ contextWindow: null, autoCompactTokenLimit: null, compHash: null })).toBeNull()
+  })
+
+  it('budgets inline images by detail, not transfer size, without changing the wire payload', () => {
+    const image = (size: number, detail = 'auto') => Object.freeze({
+      type: 'input_image', detail, image_url: 'data:image/png;base64,' + 'A'.repeat(size),
+    })
+    const payload = (part: unknown) => ({ input: [{ role: 'user', content: [part] }] })
+    const large = image(1_000_000)
+    const estimate = estimateCodexPayloadTokens(payload(large))
+    expect(estimate).toBe(estimateCodexPayloadTokens(payload(image(128))))
+    expect(estimate).toBeGreaterThan(estimateCodexPayloadTokens(payload(image(128, 'low'))))
+    expect(shouldCompactCodexPayload(payload(large), { contextWindow: 272_000 }, {})).toBe(false)
+    expect(shouldCompactCodexPayload(payload({ type: 'input_text', text: large.image_url }),
+      { contextWindow: 272_000 }, {})).toBe(true)
+    const tool = { input: [{ type: 'function_call_output', output: [large, large] }] }
+    expect(estimateCodexPayloadTokens(tool)).toBeGreaterThan(estimate * 1.9)
+    expect(estimateCodexPayloadTokens(tool)).toBeLessThan(estimate * 2.1)
   })
 
   it('keeps the static head and latest user turn around a fresh checkpoint', () => {
