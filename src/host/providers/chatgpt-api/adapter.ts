@@ -11,6 +11,7 @@ import {
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as CommonGenerateOptions } from '../../common/llm-compat.ts'
+import { openAiGptContextWindow, openAiGptReservedOutputTokens } from '../../common/openai-gpt-defaults.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
@@ -151,11 +152,14 @@ export class ChatGptApiAdapter extends LlmAdapter {
     const settings = await this.settingsStore.read()
     await this.catalog.warm()
     const entry = resolveChatGptApiModel(model, this.catalog.snapshot().entries)
-    const contextWindow = settings.contextWindowOverrides[entry.id] ?? entry.contextWindow
+    const contextWindow = settings.contextWindowOverrides[entry.id]
+      ?? openAiGptContextWindow(entry.id)
+      ?? entry.contextWindow
+    const reservedOutputTokens = openAiGptReservedOutputTokens(entry.id, entry.maxOutputTokens)
     return {
       ...this.modelInfo(provider, entry, settings),
       context: { contextWindow },
-      ...outputReservation(contextWindow, entry.maxOutputTokens),
+      ...(reservedOutputTokens === undefined ? {} : outputReservation(contextWindow, reservedOutputTokens)),
     }
   }
 

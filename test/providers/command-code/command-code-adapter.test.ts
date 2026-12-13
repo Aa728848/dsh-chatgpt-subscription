@@ -222,6 +222,13 @@ describe('CommandCodeAdapter catalog', () => {
     }
   })
 
+  it('resolves GPT models at the Codex-scale window and planning reservation', async () => {
+    const { adapter } = buildAdapter()
+    const resolved = await adapter.resolveModel('command-code', 'gpt-6-astra')
+    expect(resolved.context).toEqual({ contextWindow: 272_000 })
+    expect(resolved.defaultMaxTokens).toBe(32_768)
+  })
+
   it('sends an inline image to a vision-capable open-weight model', async () => {
     const { adapter, store } = buildAdapter()
     vi.spyOn(store, 'read').mockResolvedValue({ apiKey: 'cmd_key' })

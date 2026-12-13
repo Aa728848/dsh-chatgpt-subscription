@@ -78,7 +78,7 @@ describe('ChatGPT API adapter', () => {
     expect(body.model).toBe(MODEL)
     expect(body.stream).toBe(true)
     expect(body.store).toBe(false)
-    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 945_000 }])
+    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 450_000 }])
   })
 
   it('answers a role-tool result with function_call_output instead of forwarding the role', async () => {
@@ -96,6 +96,14 @@ describe('ChatGPT API adapter', () => {
     const body = JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body)) as { input: Array<Record<string, unknown>> }
     expect(body.input).toContainEqual({ type: 'function_call_output', call_id: 'call_1', output: 'file body' })
     expect(body.input.some(item => item.role === 'tool')).toBe(false)
+  })
+
+  it('resolves a GPT model at the Codex-scale window and planning reservation', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: vi.fn() as unknown as typeof fetch })
+    const resolved = await adapter.resolveModel('chatgpt-api', MODEL)
+    expect(resolved.context?.contextWindow).toBe(500_000)
+    expect(resolved.defaultMaxTokens).toBe(32_768)
   })
 
   it('retries once without context_management when the endpoint refuses compaction', async () => {

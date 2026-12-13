@@ -2,6 +2,7 @@ import { readStreamLines } from '../../common/sse-reader.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
+import { openAiGptReservedOutputTokens } from '../../common/openai-gpt-defaults.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import {
   LlmAdapter,
@@ -380,6 +381,8 @@ export class WorkBuddyAdapter extends LlmAdapter {
     const contextWindow = typeof override === 'number' && Number.isFinite(override) && override > 0
       ? override
       : defaultContextWindowFor(modelId, catalog)
+    const reservedOutputTokens = openAiGptReservedOutputTokens(modelId, maxOutputTokensFor(modelId, catalog))
+      ?? maxOutputTokensFor(modelId, catalog)
 
     return {
       provider,
@@ -387,7 +390,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
       name: entry.id === modelId ? entry.name : modelId,
       inputModalities: entry.supportsImage ? ['text', 'image'] : ['text'],
       context: { contextWindow: contextWindow || DEFAULT_CONTEXT_WINDOW },
-      ...outputReservation(contextWindow || DEFAULT_CONTEXT_WINDOW, maxOutputTokensFor(modelId, catalog)),
+      ...outputReservation(contextWindow || DEFAULT_CONTEXT_WINDOW, reservedOutputTokens),
       // No `systemPromptUpdate: 'in-history'`: the wire carries the system
       // prompt as the mandatory first message, never inside the history, so this
       // route cannot read a later system message as the effective prompt.

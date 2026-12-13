@@ -66,7 +66,7 @@ export const CODEX_MODEL_CATALOG = [
   {
     id: 'gpt-6.3-astra',
     name: '6.3 Astra',
-    contextWindow: 272_000,
+    contextWindow: 500_000,
     // The official client's bundled catalog lists audio for this model only.
     inputModalities: ['text', 'image', 'audio'],
     defaultReasoningEffort: 'low',
@@ -239,7 +239,7 @@ export const CODEX_MODEL_CATALOG = [
   {
     id: 'gpt-6.2-astra',
     name: '6.2 Astra',
-    contextWindow: 272_000,
+    contextWindow: 500_000,
     inputModalities: ['text', 'image'],
     defaultReasoningEffort: 'low',
     reasoningProfile: 'gpt-6',

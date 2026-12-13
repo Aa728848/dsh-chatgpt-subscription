@@ -34,9 +34,9 @@ describe('Sub2API catalog', () => {
       ],
     })
     expect(openai).toEqual([
-      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', vendor: 'openai', protocol: 'responses', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'medium' },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', vendor: 'openai', protocol: 'responses', contextWindow: 500_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'medium' },
       { id: 'relay-unknown-model', name: 'relay-unknown-model', vendor: null, protocol: 'chat', contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
-      { id: 'gpt-5.2', name: 'GPT-5.2', vendor: 'openai', protocol: 'responses', contextWindow: 400_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium' },
+      { id: 'gpt-5.2', name: 'GPT-5.2', vendor: 'openai', protocol: 'responses', contextWindow: 272_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium' },
     ])
     const anthropic = parseSub2ApiModelListing({ data: [{ id: 'claude-opus-5', type: 'model', display_name: 'Claude Opus 5' }] })
     expect(anthropic[0]).toMatchObject({ id: 'claude-opus-5', name: 'Claude Opus 5', protocol: 'messages', contextWindow: 1_000_000, supportsImages: true })

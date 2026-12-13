@@ -4,6 +4,7 @@
 
 import type { WorkBuddyModelCredits, WorkBuddyRegion } from '../../../shared/workbuddy-contracts.ts'
 import { DEFAULT_CONTEXT_WINDOW, FALLBACK_MAX_TOKENS } from './types.ts'
+import { openAiGptContextWindow } from '../../common/openai-gpt-defaults.ts'
 import { convergeWorkBuddyEffort } from '../../../shared/workbuddy-contracts.ts'
 
 export interface WorkBuddyModelEntry {
@@ -1072,5 +1073,6 @@ export function defaultContextWindowFor(
   id: string,
   catalog: readonly WorkBuddyModelEntry[] = FALLBACK_MODELS,
 ): number {
-  return resolveWorkBuddyModel(id, catalog).contextWindow || DEFAULT_CONTEXT_WINDOW
+  return openAiGptContextWindow(id)
+    ?? (resolveWorkBuddyModel(id, catalog).contextWindow || DEFAULT_CONTEXT_WINDOW)
 }

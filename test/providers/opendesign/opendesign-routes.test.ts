@@ -355,7 +355,7 @@ describe('OpenDesign settings API', () => {
     expect(model.contextWindow).toBe(256_000)
     expect(model.contextWindowOverride).toBe(256_000)
     // The published (vendor) window, before this model's override.
-    expect(model.defaultContextWindow).toBe(1_050_000)
+    expect(model.defaultContextWindow).toBe(272_000)
     const invalid = await call({ url: '/opendesign/api/models/context-window', method: 'POST', body: { model: 'gpt-6-luna', contextWindow: 0 } })
     expect(invalid.status).toBe(400)
     const cleared = await call({ url: '/opendesign/api/models/context-window', method: 'POST', body: { model: 'gpt-6-luna', contextWindow: null } })
