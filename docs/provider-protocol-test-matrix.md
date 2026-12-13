@@ -4,6 +4,8 @@
 
 GPT-6.3 Astra「持续」模式：离线覆盖 Codex 订阅和 ChatGPT API 的请求映射，以及 Command Code、Sub2API（Chat / Responses）的目录与旧会话隔离；不代表在线长任务验证。
 
+Codex 远程压缩：合成截图覆盖编码体积、清晰度、工具输出和文本阈值。Kimi Code：模拟端点比对主请求与压缩的账号、缓存键、工具和消息前缀，验证辅助用量隔离；虚拟时钟验证普通空闲续热及失效取消。离线结果不代表服务端实际命中率。
+
 | Provider | 认证 | 目录 | 协议与流式 | 推理 / 工具 / 额度与关键机制 | 离线验证与实测边界 |
 | --- | --- | --- | --- | --- | --- |
 | `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI Chat / Responses / Anthropic Messages / Gemini 四协议 SSE | `reasoning_content` / `reasoning` 按目录档位；流式工具调用与 tool result 续轮；图片按目录声明内联（12 MiB 预算）；rolling / weekly / monthly 额度；稳定 `x-opencode-session` | 26 项专项离线测试；实测 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |

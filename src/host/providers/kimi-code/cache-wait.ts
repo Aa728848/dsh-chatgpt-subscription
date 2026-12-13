@@ -1,5 +1,6 @@
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
+import type { KimiIdleWarmup } from './idle-warmup.ts'
 import { CACHE_TTL_MS, sessionLastActiveAt } from './cache-hint.ts'
 import { sessionCacheState } from './session-cache-state.ts'
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
@@ -105,6 +106,7 @@ export interface CacheWaitFallbackPolicy {
 }
 
 export interface CacheWaitOptions {
+  readonly idle?: KimiIdleWarmup
   /** Whether wait-time cache warmup is enabled (boolean or live getter). Enabled by default. */
   readonly warmup?: boolean | (() => boolean)
   /**
@@ -293,7 +295,7 @@ function diagnosticIds(ids: ReadonlySet<string>): string[] {
   return [...ids].slice(0, MAX_DIAGNOSTIC_IDS).map(id => id.slice(0, MAX_DIAGNOSTIC_ID_LENGTH))
 }
 
-function defaultTimer(): CacheWaitTimer {
+export function defaultTimer(): CacheWaitTimer {
   return {
     set(callback, delayMs) {
       const handle = setTimeout(callback, delayMs)
@@ -312,7 +314,7 @@ function defaultActivity(sessionId: string, provider: string = 'kimi-code'): Cac
   return { lastActiveAt, totalTokens: durable?.totalTokens }
 }
 
-function agentRegistry(ctx: {
+export function agentRegistry(ctx: {
   get?(name: string): unknown
   readonly agents?: CacheWaitAgents
 }): CacheWaitAgents | undefined {
@@ -370,6 +372,13 @@ export class KimiCacheWaitController {
     try {
       const type = text(event.type)
       if (type === undefined) return
+      if (type.startsWith('compaction/')) this.options.idle?.cancel(session.id, 'compaction')
+      else if (type === 'turn/start' || type === 'request/header' || type === 'user/message'
+        || type === 'system/message' || type === 'developer/message' || type === 'session/disposed') {
+        this.options.idle?.cancel(session.id, 'changed')
+      } else if (type === 'subagent/catalog' || type === 'job/registered') {
+        this.options.idle?.cancel(session.id, 'work')
+      }
       const data = record(event.data)
       if (type === 'request/header') {
         const cfg = record(record(data?.header)?.config)
@@ -425,6 +434,7 @@ export class KimiCacheWaitController {
         return
       }
       if (type === 'turn/end') {
+        this.options.idle?.end(session, this.pendingWork(session.id))
         // Every completed turn (including a warmup turn or a natural child report)
         // re-arms the wait timer (TTL minus the keepalive margin) while any child
         // subagent, or any background job on a line that opted in, remains active.
@@ -447,6 +457,7 @@ export class KimiCacheWaitController {
   disposeAgent(agent: CacheWaitAgent): void {
     const id = text(agent.id)
     if (id === undefined) return
+    this.options.idle?.cancel(id, 'changed')
     this.dropState(id)
     this.removeChild(id)
     this.providerBySession.delete(id)
@@ -488,6 +499,7 @@ export class KimiCacheWaitController {
 
   dispose(): void {
     if (this.disposed) return
+    this.options.idle?.dispose()
     this.disposed = true
     for (const state of this.states.values()) this.clearTimer(state)
     this.states.clear()

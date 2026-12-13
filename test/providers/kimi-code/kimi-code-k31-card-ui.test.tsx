@@ -366,6 +366,9 @@ describe('kimi-code K3.1 Pro card', () => {
         cacheWriteTokens: 0,
         cacheWrite5mTokens: 0,
         cacheWrite1hTokens: 0,
+        idleWarmup: 'compaction',
+        auxiliaryRequests: [{ ...requestDiagnostic({ usage: { freshTokens: 370831, cacheReadTokens: 2816,
+          cacheWriteTokens: null, outputTokens: 6764, reasoningTokens: null } }), purpose: 'compaction' }],
         lastRequest: requestDiagnostic({
           accountChanged: true,
           usage: {
@@ -384,6 +387,10 @@ describe('kimi-code K3.1 Pro card', () => {
     expect(node.textContent).toContain('3,920')
     expect(node.textContent).toContain('70.3%')
     expect(node.textContent).toContain('399,872')
+    expect(node.textContent).toContain(zh.idle_compaction)
+    expect(node.textContent).toContain(zh.cacheCompactionRequest)
+    expect(node.textContent).toContain('370,831')
+    expect(node.textContent).toContain('2,816')
   })
 
   it('distinguishes omitted usage fields from explicit zero readings', async () => {
