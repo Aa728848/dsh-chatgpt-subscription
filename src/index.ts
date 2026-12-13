@@ -559,8 +559,6 @@ export interface Config {
   completionQuestionCheck?: Volatile<boolean>
   /** 允许使用机器可读阻塞类别并从展示文本移除标记，默认关闭。 */
   completionBlockerMarkers?: Volatile<boolean>
-  /** 系统通知进入收件箱时也中止自动压缩，默认开启。 */
-  compactAfterTurnAbortOnSystemInput?: Volatile<boolean>
   /**
    * 四个图片/视频工具的总开关，默认开启。volatile 只允许保存；apply 只读一次，不热切换，
    * 修改后需重载插件或重启。
@@ -706,7 +704,6 @@ export interface ConfigInput {
   completionCheck?: boolean
   completionQuestionCheck?: boolean
   completionBlockerMarkers?: boolean
-  compactAfterTurnAbortOnSystemInput?: boolean
   mediaTools?: boolean
   teamPolicyCacheGuard?: boolean
   timelineCacheGuard?: boolean
@@ -796,8 +793,6 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('以文字反问收尾时进行提醒：低风险可逆工作提醒直接执行，高风险或长汇报仅提醒改用正式提问工具（对所有模型生效）；开启时建议关闭 auto-continue 自治循环。'),
   completionBlockerMarkers: z.boolean().default(false).volatile()
     .description('允许模型用独立行声明阻塞类别，展示时移除标记并阻止完成度提醒（对所有模型生效）。'),
-  compactAfterTurnAbortOnSystemInput: z.boolean().default(true).volatile()
-    .description('后台作业或子代理通知进入收件箱时也中止自动压缩，并在安全空闲时重试。'),
   mediaTools: z.boolean().default(true).volatile()
     .description('注册插件内置的图片与视频工具（修改后需重载插件生效）。'),
   teamPolicyCacheGuard: z.boolean().default(true).volatile()
@@ -1693,7 +1688,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           return (Array.isArray(nextStep) && nextStep.length > 0) || (Array.isArray(nextTurn) && nextTurn.length > 0)
         } catch { return false }
       },
-      abortOnSystemInput: () => pluginConfig.compactAfterTurnAbortOnSystemInput?.get() !== false,
       autoCompact: async (agent) => {
         const sessionId = agent.session?.id
         const provider = resolveCompactAgentProvider(agent)

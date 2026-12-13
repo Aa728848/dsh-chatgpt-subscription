@@ -59,7 +59,6 @@ export interface ProgressUpdatesSettingsValues {
   completionCheck?: boolean
   completionQuestionCheck?: boolean
   completionBlockerMarkers?: boolean
-  compactAfterTurnAbortOnSystemInput?: boolean
   /** Missing key falls back to the two legacy booleans below. */
   reasoningSeedTargets?: readonly ReasoningSeedTarget[]
   /** @deprecated Use `reasoningSeedTargets`; only echoed when the new field is absent. */
@@ -120,7 +119,6 @@ export type ProgressUpdatesField =
   | 'completionCheck'
   | 'completionQuestionCheck'
   | 'completionBlockerMarkers'
-  | 'compactAfterTurnAbortOnSystemInput'
   | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'advisorFeatureEnabled'

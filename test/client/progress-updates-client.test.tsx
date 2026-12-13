@@ -363,7 +363,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('execution')
     expect(container.querySelector('[data-dsh-part="settings-execution-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(8)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(7)
     expect(container.querySelector('[data-dsh-part="settings-row-plan-mode-pipeline"]')).not.toBeNull()
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-execution-back"]')!.click() })
 

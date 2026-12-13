@@ -353,25 +353,30 @@ describe('CompactAfterTurnController', () => {
     expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
   })
 
-  it('#166：压缩中用户 steer 会中止并保留到下一次安全空闲', async () => {
-    let attempts = 0
+  it('lets user input queue during compaction instead of aborting the attempt', async () => {
+    let release!: (value: unknown) => void
+    let seen: AbortSignal | undefined
     const compactNow = vi.fn<CompactNow>((_agent, signal) => {
-      attempts += 1
-      if (attempts > 1) return Promise.resolve({ id: 'after-steer' })
-      return new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)) })
+      seen = signal
+      return new Promise((resolve) => { release = resolve })
     })
     const { controller, flush } = setup(compactNow)
     controller.setArmed('s1', true)
     controller.observe(SESSION, turnEnd('completed'))
     controller.onStatus(AGENT, 'idle')
     await flush()
+    expect(controller.state('s1').phase).toBe('compacting')
+
+    // The host owns the inbox queue for a standalone compaction bracket; the
+    // controller must not discard the summary when a prompt arrives.
     controller.observe(SESSION, { type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'user' } }] } })
     await flush()
-    expect(controller.state('s1')).toMatchObject({ phase: 'armed', last: { kind: 'deferred' } })
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(AGENT, 'idle')
+    expect(seen?.aborted).toBe(false)
+    expect(controller.state('s1').phase).toBe('compacting')
+
+    release({ id: 'after-steer' })
     await flush()
-    expect(compactNow).toHaveBeenCalledTimes(2)
+    expect(compactNow).toHaveBeenCalledTimes(1)
     expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
   })
 
@@ -510,13 +515,13 @@ it('rechecks the switch after a busy automatic attempt instead of becoming a one
     expect(pending.compactNow).not.toHaveBeenCalled()
   })
 
-  it('#166：自动模式在 inbox 清空后重试，系统通知默认同等中止', async () => {
+  it('leaves automatic compaction running when a system notice queues during it', async () => {
     const agent = { session: SESSION, inbox: { nextStep: [], nextTurn: [{ id: 'job' }] } }
-    let attempts = 0
+    let release!: (value: unknown) => void
+    let seen: AbortSignal | undefined
     const first = vi.fn<CompactNow>((_agent, signal) => {
-      attempts += 1
-      if (attempts > 1) return Promise.resolve({ id: 'after-notice' })
-      return new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)) })
+      seen = signal
+      return new Promise((resolve) => { release = resolve })
     })
     const { controller, compactNow, flush } = automatic(() => true, first)
     controller.observe(SESSION, turnEnd('completed'))
@@ -529,33 +534,16 @@ it('rechecks the switch after a busy automatic attempt instead of becoming a one
     controller.onStatus(agent, 'idle')
     await flush()
     expect(compactNow).toHaveBeenCalledTimes(1)
-    controller.observe(SESSION, { type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'tool-jobs' } }] } })
-    await flush()
-    expect(controller.state('s1').last).toMatchObject({ kind: 'deferred' })
-    controller.onStatus(agent, 'idle')
-    await flush()
-    expect(compactNow).toHaveBeenCalledTimes(2)
-  })
+    expect(controller.state('s1').phase).toBe('compacting')
 
-  it('#166：配置关闭后系统通知不中止，自身 compaction 事件也不中止', async () => {
-    const tasks: Array<() => void> = []
-    let release!: (value: unknown) => void
-    const compactNow = vi.fn(() => new Promise(resolve => { release = resolve }))
-    const controller = new CompactAfterTurnController({
-      compactor: () => compactNow,
-      autoCompact: () => true,
-      abortOnSystemInput: () => false,
-      defer: task => { tasks.push(task) },
-    })
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(AGENT, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise(resolve => setTimeout(resolve, 0))
-    controller.observe(SESSION, { type: 'compaction/start', data: {} })
     controller.observe(SESSION, { type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'tool-jobs' } }] } })
-    release({ id: 'done' })
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(controller.state('s1').last).toMatchObject({ kind: 'compacted' })
+    await flush()
+    expect(seen?.aborted).toBe(false)
+    expect(controller.state('s1').phase).toBe('compacting')
+
+    release({ id: 'after-notice' })
+    await flush()
+    expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
   })
 
   it('resolves provider across DSH 0.2.3-alpha.3 agent.model, session.requestHeader, and legacy agent.options', () => {

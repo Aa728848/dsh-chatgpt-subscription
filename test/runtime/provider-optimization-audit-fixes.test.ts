@@ -149,22 +149,19 @@ describe('provider optimization audit fixes', () => {
     expect(resolveTimelineCacheGuardEnabled({ timelineCacheGuard: { get: () => timeline } })).toBe(false)
   })
 
-  it('forwards abortOnSystemInput and pendingInput from installCompactAfterTurn', () => {
+  it('forwards pendingInput from installCompactAfterTurn', () => {
     let captured: CompactAfterTurnController | undefined
     const pendingInput = vi.fn(() => false)
-    const abortOnSystemInput = vi.fn(() => false)
     const dispose = installCompactAfterTurn(
       { on: () => () => undefined },
       {
         pendingInput,
-        abortOnSystemInput,
         onController: controller => { captured = controller },
       },
     )
     expect(captured).toBeDefined()
-    const deps = (captured as unknown as { deps?: { pendingInput?: unknown; abortOnSystemInput?: unknown } }).deps
+    const deps = (captured as unknown as { deps?: { pendingInput?: unknown } }).deps
     expect(deps?.pendingInput).toBe(pendingInput)
-    expect(deps?.abortOnSystemInput).toBe(abortOnSystemInput)
     dispose?.()
   })
 

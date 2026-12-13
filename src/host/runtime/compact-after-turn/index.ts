@@ -95,7 +95,6 @@ export interface CompactAfterTurnDeps {
    */
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
-  readonly abortOnSystemInput?: () => boolean
   readonly now?: () => number
   readonly timer?: CompactAfterTurnTimer
   readonly logger?: { warn(message: string): void; info?(message: string): void } | undefined
@@ -249,13 +248,11 @@ export class CompactAfterTurnController {
     switch (event?.type) {
       case 'agent/inbox/spliced': {
         const inserted = isRecord(event.data) && Array.isArray(event.data['inserted']) ? event.data['inserted'] : []
-        if (inserted.length === 0 || !inserted.some(item => this.shouldAbortForInput(item))) return
-        this.clearExpiryTimer(state)
-        if (state.phase !== 'compacting') return
-        state.autoDeferred = true
-        state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
-        this.deps.logger?.info?.(`compact-after-turn: session ${id} deferred by inbox input`)
-        state.abort?.abort(new Error('pending inbox input'))
+        // The host queues prompts accepted during a standalone compaction bracket and
+        // replays them after it flushes. Aborting here would throw away the summary and
+        // make the queued turn wait for a second compaction attempt; only cancel an
+        // idle pre-expiry timer because the session now has pending work.
+        if (inserted.length > 0) this.clearExpiryTimer(state)
         return
       }
       case 'compaction/start':
@@ -728,15 +725,6 @@ export class CompactAfterTurnController {
     try { return this.deps.pendingInput?.(agent) === true } catch { return false }
   }
 
-  private shouldAbortForInput(item: unknown): boolean {
-    if (!isRecord(item)) return false
-    const message = isRecord(item['message']) ? item['message'] : item
-    const source = isRecord(message['source']) ? message['source'] : undefined
-    const kind = typeof source?.['kind'] === 'string' ? source['kind'] : undefined
-    if (kind === undefined || kind === 'user' || kind === 'webhook' || kind === 'user-question-reply') return true
-    try { return this.deps.abortOnSystemInput?.() !== false } catch { return true }
-  }
-
   private pruneIdleState(id: string, state: SessionState): void {
     if (this.sessions.get(id) === state && state.phase === 'off' && state.last === null
       && state.lastTurnEnd === null && state.autoTurnEnd === null && !state.autoChecking
@@ -806,7 +794,6 @@ export interface CompactAfterTurnOptions {
   ) => IdleExpiryCompactionPlan | Promise<IdleExpiryCompactionPlan | undefined> | undefined
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
-  readonly abortOnSystemInput?: () => boolean
   readonly timer?: CompactAfterTurnTimer
   /**
    * The compaction engine from the caller's `inject(['compaction'])` scope; the entry
@@ -871,7 +858,6 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
     idleExpiryPolicy: options.idleExpiryPolicy,
     taskPolicy: options.taskPolicy,
     pendingInput: options.pendingInput,
-    abortOnSystemInput: options.abortOnSystemInput,
     timer: options.timer,
     logger: host.logger,
   })

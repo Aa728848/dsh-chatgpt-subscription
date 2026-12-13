@@ -484,7 +484,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'completionCheck'
     | 'completionQuestionCheck'
     | 'completionBlockerMarkers'
-    | 'compactAfterTurnAbortOnSystemInput'
     | 'reasoningSeed'
     | 'mediaTools'
     | 'teamPolicyCacheGuard'
@@ -563,7 +562,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const completionCheck = value.completionCheck === true
   const completionQuestionCheck = value.completionQuestionCheck === true
   const completionBlockerMarkers = value.completionBlockerMarkers === true
-  const compactAfterTurnAbortOnSystemInput = value.compactAfterTurnAbortOnSystemInput !== false
   // Missing key = on, matching the registration-time switch, so an upgrade cannot silently lose the media tools.
   const mediaTools = value.mediaTools !== false
   // Echo the two legacy booleans only when `reasoningSeedTargets` is absent; once it exists (even empty), they stop affecting display.
@@ -790,7 +788,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const scaffoldingFailure = failureIn(['scaffoldingMode', 'runtimeMeter', 'pollingLoopGuard'])
   const executionFailure = failureIn([
     'planModePipeline', 'dispatchExecutionGuard', 'toolRunawayGuard', 'completionObservation',
-    'completionCheck', 'completionQuestionCheck', 'completionBlockerMarkers', 'compactAfterTurnAbortOnSystemInput',
+    'completionCheck', 'completionQuestionCheck', 'completionBlockerMarkers',
   ])
   const toolsFailure = failureIn(['teamPolicyCacheGuard', 'mediaTools'])
 
@@ -1310,17 +1308,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
         <button type="button" role="switch" aria-checked={completionBlockerMarkers} aria-label={translate('settingsCompletionBlockerMarkersName')} className="dsh-progress-switch" data-dsh-part="settings-completion-blocker-markers-switch" disabled={!writable} onClick={() => { write('completionBlockerMarkers', 'completionBlockerMarkers', !completionBlockerMarkers) }} />
       </CardRow>
 
-      <CardRow
-        part="settings-row-compact-abort-system-input"
-        brand="#4f7f72"
-        mark={<DispatchGuardMark />}
-        name={translate('settingsCompactAbortSystemInputName')}
-        note={failure?.row === 'compactAfterTurnAbortOnSystemInput' ? failure.text : translate('settingsCompactAbortSystemInputNote')}
-        danger={failure?.row === 'compactAfterTurnAbortOnSystemInput'}
-        enabled={compactAfterTurnAbortOnSystemInput}
-      >
-        <button type="button" role="switch" aria-checked={compactAfterTurnAbortOnSystemInput} aria-label={translate('settingsCompactAbortSystemInputName')} className="dsh-progress-switch" data-dsh-part="settings-compact-abort-system-input-switch" disabled={!writable} onClick={() => { write('compactAfterTurnAbortOnSystemInput', 'compactAfterTurnAbortOnSystemInput', !compactAfterTurnAbortOnSystemInput) }} />
-      </CardRow>
     </>
   )
 

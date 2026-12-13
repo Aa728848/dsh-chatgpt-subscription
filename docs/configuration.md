@@ -66,7 +66,6 @@
     completionCheck: false                # 有未完成待办时提醒继续或说明阻塞，全模型生效（热生效）
     completionQuestionCheck: false        # 询问式结尾检查，按风险分流，全模型生效（热生效）
     completionBlockerMarkers: false       # 机器可读阻塞类别标记，全模型生效（热生效，建议新会话启用）
-    compactAfterTurnAbortOnSystemInput: true # 系统通知进入收件箱时也中止自动压缩（热生效）
     mediaTools: true                      # 注册 17 个图像/音频/视频工具（重载插件或重启后生效）
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
     openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
@@ -120,7 +119,6 @@
 | `completionCheck` | `boolean` | `false` | **热生效（volatile）** | 有未完成待办时提醒继续或说明阻塞（对所有模型生效）；普通提醒每回合同 GOAL 最多三次，DONE-WHEN 交付门禁每个契约只提醒一次；子代理会话和 `hand_back` 等交回报告不再拉起；开启时请关闭 auto-continue 自治循环 |
 | `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 检测末尾段落的文字反问并按全篇风险分流（对所有模型生效）：低风险短问句提醒直接执行或改用正式提问工具，含高风险词或超过 500 字的长汇报绝不催促直接执行，仅提醒改用正式提问工具并可先完成无须授权的独立步骤；开启时请关闭 auto-continue 自治循环 |
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
-| `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Sub2API 生图/编辑、Grok Imagine 生图与视频共 17 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
 | `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「运行增强 → 缓存与上下文」中切换） |
 | `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「运行增强 → 缓存与上下文」中切换） |
@@ -152,7 +150,7 @@
 
 完成度检查和询问式结尾检查默认关闭；等待子代理/后台作业、已有正式提问、声明阻塞或子代理已交回时不会干预。`禁止` / `不得` 等过程约束随 GOAL 保留，不作为需要逐项证明的 DONE-WHEN。本插件发送的提醒会记录发送者、通知 ID 和成功/失败结果，并按会话内目标与回合去重；外部 auto-continue 仍需按设置提示单独关闭。阻塞标记支持 `credential`、`user-decision`、`destructive-confirm`、`safety`、`external-env`、`tool-failure`；关闭 `completionBlockerMarkers` 时提醒不会要求这一标记。
 
-手动或自动回合后压缩在收件箱有待处理输入时延后；运行中收到用户 steer/followup 会中止并保留待执行状态。系统通知默认同样中止，可用 `compactAfterTurnAbortOnSystemInput` 关闭。宿主上下文压力或 `context-overflow` 压缩不在此范围内。
+手动或自动回合后压缩在收件箱有待处理输入时延后启动；压缩进行中到来的用户消息、steer/followup 与系统通知由宿主排队，等本次压缩结束后再处理，不会中止压缩或丢弃摘要。宿主上下文压力或 `context-overflow` 压缩不在此范围内。
 
 #### 顾问（Advisor）
 

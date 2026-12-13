@@ -185,8 +185,6 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsCompletionQuestionCheckNote: 'При текстовом вопросе в конце: для обратимой работы действовать напрямую, для высокорисковых решений или длинных отчётов использовать формальный вопрос (для всех моделей); выключено по умолчанию, при включении отключите auto-continue',
   settingsCompletionBlockerMarkersName: 'Метки препятствий',
   settingsCompletionBlockerMarkersNote: 'Разрешить модели указывать препятствия: учётные данные, решения пользователя, безопасность и другие; метка скрывается из ответа (для всех моделей). Выключено по умолчанию',
-  settingsCompactAbortSystemInputName: 'Откладывать сжатие при уведомлениях',
-  settingsCompactAbortSystemInputNote: 'Прерывать автоматическое сжатие при уведомлении субагента или задания в очереди и повторять в безопасном простое; включено по умолчанию',
   settingsMediaToolsName: 'Медиаинструменты',
   settingsMediaToolsNote: 'Единая регистрация генерации изображений Codex, прикрепления видео Kimi и инструментов изображений, аудио и видео MiniMax; применяется после перезагрузки плагина или DSH. В существующих сессиях Kimi после изменения набора инструментов префиксный кеш один раз пересобирается',
   settingsTeamPolicyCacheGuardName: 'Раздел политики Agent Teams',
