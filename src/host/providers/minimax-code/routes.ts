@@ -175,6 +175,7 @@ export async function getMinimaxCodeWebStatus(
     ),
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
+    imageTools: settings.imageTools === true,
     // Only a plugin-owned file may be signed out and deleted; native auth.json belongs to the desktop app.
     ownedByPlugin: credentials !== null && source === 'file',
     // Read the cached quota without network I/O; the registered route refreshes in the background.
@@ -341,6 +342,7 @@ export function registerMinimaxCodeRoutes(
           const raw = body.checkin as Record<string, unknown>
           if (typeof raw.enabled === 'boolean') patch.checkin = { enabled: raw.enabled }
         }
+        if (typeof body.imageTools === 'boolean') patch.imageTools = body.imageTools
         await settings.update(patch)
         // Emit the picker event only for fields that change which models exist.
         if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {

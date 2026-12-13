@@ -91,6 +91,7 @@ export async function getRelayOneWebStatus(
     defaultReasoningEffort: settings.defaultReasoningEffort,
     imageModel: settings.imageModel,
     videoModel: settings.videoModel,
+    imageTools: settings.imageTools === true,
     catalog: configured ? catalog.dto() : { state: 'idle', fetchedAt: null, error: null, groups: [] },
     quota: configured ? options.quota?.snapshot() ?? idleRelayOneQuota() : idleRelayOneQuota(),
     serving: readOption(options.serving, true),
@@ -116,6 +117,10 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: RelayOneCata
   if (body.videoModel !== undefined) {
     if (body.videoModel !== null && (typeof body.videoModel !== 'string' || !videoIds.has(body.videoModel))) throw new Error('invalid video model')
     patch.videoModel = body.videoModel
+  }
+  if (body.imageTools !== undefined) {
+    if (typeof body.imageTools !== 'boolean') throw new Error('imageTools must be a boolean')
+    patch.imageTools = body.imageTools
   }
   return patch
 }

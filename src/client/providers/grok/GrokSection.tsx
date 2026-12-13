@@ -105,6 +105,12 @@ export function GrokSection(props: GrokSectionProps = {}): React.JSX.Element {
       <p className="dsha-muted">{t.selectionHint}</p>
     </section>
 
+    <section className="dsha-group dshg-media">
+      <div className="dsha-grouphead"><h3>{t.mediaSection}</h3></div>
+      <p className="dsha-muted">{t.mediaHint}</p>
+      <div className="dsha-pref-row"><div><strong>{t.imageTools}</strong><p className="dsha-muted">{t.imageToolsHint}</p></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.imageTools} checked={status?.imageTools === true} disabled={busy !== null || status?.enabled === false} onChange={event => void view.setImageTools(event.currentTarget.checked)} /></div>
+    </section>
+
     <section className="dsha-group dshg-context">
       <div className="dsha-grouphead"><h3>{t.contextSection}</h3></div><p className="dsha-muted">{t.contextHint}</p>
       <ContextWindowEditor rows={enabledModels.map(model => ({ id: model.id, name: model.name, draft: view.contextDrafts[model.id] ?? '', meta: model.contextWindow !== model.defaultContextWindow ? formatCapacity(model.contextWindow) : undefined, inputLabel: model.name + ' ' + t.contextSection, hasOverride: status?.contextWindowOverrides[model.id] !== undefined, saving: view.savingModel === model.id }))} labels={{ tokens: t.tokens, save: t.save, saving: t.saving, reset: t.reset, resetAll: t.resetAll, empty: t.contextEmpty }} busy={busy !== null} overrideCount={Object.keys(status?.contextWindowOverrides ?? {}).length} metaClassName="dshg-model-meta" onDraftChange={view.setContextDraft} onCommit={id => void view.saveContextWindow(id)} onReset={id => void view.resetContextWindow(id)} onResetAll={() => void view.resetAllContextWindows().catch(() => undefined)} />

@@ -57,6 +57,7 @@ export async function getSub2ApiWebStatus(
     rotationStrategy: data.rotationStrategy,
     models,
     imageModel: settings.imageModel,
+    imageTools: settings.imageTools === true,
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
     catalog: catalog.dto(),
@@ -78,6 +79,10 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: Sub2ApiCatal
   if (body.imageModel !== undefined) {
     if (body.imageModel !== null && typeof body.imageModel !== 'string') throw new Error('invalid image model')
     patch.imageModel = typeof body.imageModel === 'string' && body.imageModel.trim() !== '' ? body.imageModel.trim() : null
+  }
+  if (body.imageTools !== undefined) {
+    if (typeof body.imageTools !== 'boolean') throw new Error('imageTools must be a boolean')
+    patch.imageTools = body.imageTools
   }
   return patch
 }

@@ -187,7 +187,7 @@ import { KimiCodeAccountPool } from './host/providers/kimi-code/account-pool.ts'
 import { registerKimiCodeRoutes } from './host/providers/kimi-code/routes.ts'
 import { createKimiVideoTool } from './host/providers/kimi-code/video-tool.ts'
 import { createMinimaxGenerateVideoTool, createMinimaxUnderstandVideoTool } from './host/providers/minimax-code/video-tool.ts'
-import { createMinimaxMediaTools } from './host/providers/minimax-code/media-tool.ts'
+import { MINIMAX_GENERATE_IMAGE_TOOL_NAME, createMinimaxMediaTools } from './host/providers/minimax-code/media-tool.ts'
 import { MAX_VIDEO_FILE_BYTES, readVideoBytes } from './host/providers/kimi-code/video-store.ts'
 import type { VideoAttachmentRef } from './host/providers/kimi-code/modalities.ts'
 import { readNativeVideoFile } from './host/common/native-video.ts'
@@ -196,6 +196,7 @@ import { installNativeAudioAdmission } from './host/common/native-audio-admissio
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
 import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
 import { loadAgentToolRegistry, offerToModels } from './host/common/model-scoped-tool.ts'
+import { registerToolWhenEnabled } from './host/common/tool-gate.ts'
 import { locateFfmpeg } from './host/common/video-read.ts'
 import { codexModelSupportsVideoRead } from './shared/model-catalog.ts'
 
@@ -2380,7 +2381,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       workBuddyFeatures = features
       // Image and video tools also honour the plugin-wide media switch.
       const media = pluginConfig.mediaTools?.get() !== false
-      const wanted = { webTools: features.webTools, imageTool: features.imageTool && media, videoTool: features.videoTool && media }
+      const lineEnabled = workBuddyPreferences.status().enabled !== false
+      const wanted = {
+        webTools: features.webTools && lineEnabled,
+        imageTool: features.imageTool && media && lineEnabled,
+        videoTool: features.videoTool && media && lineEnabled,
+      }
       for (const key of ['webTools', 'imageTool', 'videoTool'] as const) {
         const current = workBuddyToolDisposers.get(key)
         if (wanted[key] && current === undefined) workBuddyToolDisposers.set(key, registerWorkBuddyTools(key))
@@ -2402,7 +2408,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       })
     }
     const workBuddyAutomationTimer = setInterval(workBuddyAutomationTick, WORKBUDDY_CHECKIN_TICK_MS)
-    void workBuddyModelSettings.read().then((settings) => {
+    void Promise.all([workBuddyModelSettings.read(), workBuddyPreferences.ready()]).then(([settings]) => {
       applyWorkBuddyFeatures(settings.features)
       workBuddyAutomationTick()
     }).catch(() => undefined)
@@ -3310,55 +3316,117 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // Read the volatile switch once at registration: the tool table feeds Kimi's prefix
     // cache, so changes require a reload. Default-on keeps existing declarations stable.
     const mediaToolsEnabled = pluginConfig.mediaTools?.get() !== false
-    const disposeImageTool = mediaToolsEnabled
-      ? ctx.tools.register(createCodexImageTool(oauth, ctx.attachments, { fetchFn: proxyFetch }))
-      : () => undefined
+    /**
+     * Media tools are registered only for a line that is both enabled and has its own
+     * image-tool switch on. Registration reads the startup snapshot, like the global
+     * media switch; a later change applies on the next plugin load.
+     */
+    const codexImageGate = mediaToolsEnabled
+      ? preferences.hydrate().then(() => preferences.status().enabled !== false && preferences.status().imageTools === true)
+      : false
+    registerToolWhenEnabled(
+      ctx,
+      createCodexImageTool(oauth, ctx.attachments, { fetchFn: proxyFetch }),
+      codexImageGate,
+      'dsh-chatgpt-subscription: Codex image tool',
+    )
     // Dots starts real work in the user's account, so the tool family is registered
     // but every call re-checks the opt-in switch before it reaches ChatGPT.
     const disposeDotsTools = createCodexDotsTools(oauth, preferences, { fetchFn: proxyFetch })
       .map(tool => ctx.tools.register(tool))
     // Kimi video ingress: needs the calling session's route before attaching.
-    const disposeVideoTool = mediaToolsEnabled
-      ? ctx.tools.register(createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') }))
-      : () => undefined
+    const kimiVideoGate = mediaToolsEnabled
+      ? kimiCodePreferences.ready().then(() => kimiCodePreferences.status().enabled !== false)
+      : false
+    registerToolWhenEnabled(
+      ctx,
+      createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') }),
+      kimiVideoGate,
+      'dsh-chatgpt-subscription: Kimi video tool',
+    )
     /**
-     * MiniMax media tools ride Matrix and use this line's pooled credential; they need the
-     * global media switch and this line enabled. Registration reads the synchronous status
-     * snapshot; changes apply next start.
+     * MiniMax media tools ride Matrix and use this line's pooled credential. The
+     * image generator additionally follows its own switch; video and audio tools
+     * follow only the line switch and the global media switch.
      */
-    const minimaxMediaToolsEnabled = mediaToolsEnabled && minimaxCodePreferences.status().enabled
-    const disposeMinimaxUnderstandVideoTool = minimaxMediaToolsEnabled
-      ? ctx.tools.register(
-        createMinimaxUnderstandVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
-      )
-      : () => undefined
-    const disposeMinimaxGenerateVideoTool = minimaxMediaToolsEnabled
-      ? ctx.tools.register(
-        createMinimaxGenerateVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
-      )
-      : () => undefined
-    const disposeMinimaxMediaTools = minimaxMediaToolsEnabled
-      ? createMinimaxMediaTools(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool })
-        .map(tool => ctx.tools.register(tool))
-      : []
-    // RelayOne media uses the same global mediaTools gate; enabled flag and key are
-    // checked again at execution time.
+    const minimaxMediaState = mediaToolsEnabled
+      ? minimaxCodePreferences.ready().then(() => minimaxCodePreferences.status())
+      : null
+    const minimaxLineGate = minimaxMediaState === null
+      ? false
+      : minimaxMediaState.then(settings => settings.enabled !== false)
+    const minimaxImageGate = minimaxMediaState === null
+      ? false
+      : minimaxMediaState.then(settings => settings.enabled !== false && settings.imageTools === true)
+    registerToolWhenEnabled(
+      ctx,
+      createMinimaxUnderstandVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
+      minimaxLineGate,
+      'dsh-chatgpt-subscription: MiniMax video understanding tool',
+    )
+    registerToolWhenEnabled(
+      ctx,
+      createMinimaxGenerateVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
+      minimaxLineGate,
+      'dsh-chatgpt-subscription: MiniMax video generation tool',
+    )
+    if (mediaToolsEnabled) {
+      for (const tool of createMinimaxMediaTools(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool })) {
+        const gate = tool.name === MINIMAX_GENERATE_IMAGE_TOOL_NAME ? minimaxImageGate : minimaxLineGate
+        registerToolWhenEnabled(ctx, tool, gate, 'dsh-chatgpt-subscription: ' + tool.name)
+      }
+    }
+    // RelayOne media uses the global media switch, the line switch and the image
+    // switch for its image tool; the video tool follows the line switch only.
     const relayOneMediaStores = { store: relayOneStore, settingsStore: relayOneSettings, catalog: relayOneCatalog, pool: relayOnePool }
-    const disposeRelayOneImageTool = mediaToolsEnabled
-      ? ctx.tools.register(createRelayOneImageTool(ctx.attachments, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }))
-      : () => undefined
-    const disposeRelayOneVideoTool = mediaToolsEnabled
-      ? ctx.tools.register(createRelayOneVideoTool(ctx, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }))
-      : () => undefined
-    const disposeSub2ApiImageTool = mediaToolsEnabled
-      ? ctx.tools.register(createSub2ApiImageTool(ctx.attachments, { pool: sub2ApiPool, settingsStore: sub2ApiSettings }, { fetchFn: proxyFetchFor(SUB2API_PROVIDER_ID) }))
-      : () => undefined
-    const disposeGrokImageTool = mediaToolsEnabled
-      ? ctx.tools.register(createGrokImageTool(ctx.attachments, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }))
-      : () => undefined
-    const disposeGrokVideoTool = mediaToolsEnabled
-      ? ctx.tools.register(createGrokVideoTool(ctx, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }))
-      : () => undefined
+    const relayOneMediaState = mediaToolsEnabled ? relayOneSettings.read().catch(() => null) : null
+    const relayOneImageGate = relayOneMediaState === null
+      ? false
+      : relayOneMediaState.then(settings => settings !== null && settings.enabled && settings.imageTools === true)
+    const relayOneVideoGate = relayOneMediaState === null
+      ? false
+      : relayOneMediaState.then(settings => settings !== null && settings.enabled)
+    registerToolWhenEnabled(
+      ctx,
+      createRelayOneImageTool(ctx.attachments, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }),
+      relayOneImageGate,
+      'dsh-chatgpt-subscription: RelayOne image tool',
+    )
+    registerToolWhenEnabled(
+      ctx,
+      createRelayOneVideoTool(ctx, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }),
+      relayOneVideoGate,
+      'dsh-chatgpt-subscription: RelayOne video tool',
+    )
+    const sub2ApiMediaState = mediaToolsEnabled ? sub2ApiSettings.read().catch(() => null) : null
+    const sub2ApiImageGate = sub2ApiMediaState === null
+      ? false
+      : sub2ApiMediaState.then(settings => settings !== null && settings.enabled && settings.imageTools === true)
+    registerToolWhenEnabled(
+      ctx,
+      createSub2ApiImageTool(ctx.attachments, { pool: sub2ApiPool, settingsStore: sub2ApiSettings }, { fetchFn: proxyFetchFor(SUB2API_PROVIDER_ID) }),
+      sub2ApiImageGate,
+      'dsh-chatgpt-subscription: Sub2API image tool',
+    )
+    const grokMediaState = mediaToolsEnabled ? grokSettings.read().catch(() => null) : null
+    const grokImageGate = grokMediaState === null
+      ? false
+      : grokMediaState.then(settings => settings !== null && settings.enabled && settings.imageTools === true)
+    const grokVideoGate = grokMediaState === null
+      ? false
+      : grokMediaState.then(settings => settings !== null && settings.enabled)
+    registerToolWhenEnabled(
+      ctx,
+      createGrokImageTool(ctx.attachments, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }),
+      grokImageGate,
+      'dsh-chatgpt-subscription: Grok image tool',
+    )
+    registerToolWhenEnabled(
+      ctx,
+      createGrokVideoTool(ctx, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }),
+      grokVideoGate,
+      'dsh-chatgpt-subscription: Grok video tool',
+    )
 
     // Rebind providers when web reloads without resetting the saved selection.
     ctx.inject(['web'], ctx => {
@@ -3401,12 +3469,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       disposeProxyWatch()
       disposePreferenceWatch()
       disposeWebProviderReconciler()
-      disposeImageTool()
       for (const dispose of disposeDotsTools.reverse()) dispose()
-      disposeVideoTool()
-      disposeMinimaxUnderstandVideoTool()
-      disposeMinimaxGenerateVideoTool()
-      for (const dispose of disposeMinimaxMediaTools.reverse()) dispose()
       disposeAdapter()
       disposeRoutes()
       disposeHubOverview()
@@ -3450,11 +3513,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       codeartsClaim.dispose()
       disposeRelayOneRoutes()
       relayOneClaim.dispose()
-      disposeRelayOneImageTool()
-      disposeRelayOneVideoTool()
-      disposeSub2ApiImageTool()
-      disposeGrokImageTool()
-      disposeGrokVideoTool()
+
       disposeClaudeApiRoutes()
       claudeApiClaim.dispose()
       stopClaudeApiVersion()

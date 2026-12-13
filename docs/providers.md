@@ -139,7 +139,7 @@
   - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；
   - **音频输入（GPT-6.3 Astra）**：在输入框附上 `.wav` / `.mp3` / `.m4a` / `.webm` / `.ogg` 录音，会在 `agent/pre-step` 放宽为插件 `audio` 块，按官方 Codex 客户端的形状发送：`<audio name=[Audio #N] path="文件名">`、内联 `input_audio`、`</audio>`。只有目录声明 `audio` 的模型会收到录音，目前只有 `gpt-6.3-astra`（与官方客户端随附目录一致）；换成其他模型后，历史里的录音改为可见的省略说明。单段录音的数据 URL 上限 50 MiB（原始文件约 37.5 MB），超出的文件不附上，并告知模型；上游另限每个请求解码后的音频合计 64 MiB，超出时返回 `audio_too_large`；
   - **视频理解（GPT-6.3 Astra）**：订阅后端不接受官方的 `video_read` 工具（实测 400），所以本机装有 ffmpeg / ffprobe（或设置 `DSH_FFMPEG` / `DSH_FFPROBE`）时，插件为 GPT-6.3 Astra 声明视频输入并提供 `video_read` 工具：输入框附上的视频只以带 id 的标签出现，模型先取元数据，再按时间段读取抽帧（JPEG，默认长边 768 px）和音轨（24 kHz 单声道 WAV），行为对应官方 client 模式的 `video_read`。单次最多 64 帧、300 秒音频，超出时返回原因让模型缩小范围；视频本身不离开本机；
-  - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。
+  - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。工具只在本线路启用且设置页“启用生图工具”开启时注册；默认关闭，修改后重载插件生效。
 - **可选 Dots 工具**：设置页的「增强功能」中开启「启用 Dots 工具」后，注册 `chatgpt_dots_list`、`chatgpt_dots_messages`、`chatgpt_dots_send`、`chatgpt_dots_wait` 四个工具；它们复用本线路账号池，访问 `/backend-api/tbo` 与 `/backend-api/messaging/rooms/*`，可列 Dot、发任务、读消息并轮询等待回复。默认关闭，且账号必须已开通 Dots；`/backend-api/tbo` 返回 404/403 时会明确提示当前账号没有该权限。
 - **随包兜底模型表**：
   - GPT-6 家族：`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-sol`、`gpt-6.1-terra`（默认窗口 500K）、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`（默认窗口 272K，最高可覆盖至 **872K**；档位 `low`/`medium`/`high`/`xhigh`/`max`，历史 `none`/`minimal` 自动折算为 `low`）；
@@ -243,7 +243,7 @@
   - **缓存续热**：MiniMax M3 / M3.1 / M4 使用服务端自动前缀缓存（不发送 `cache_control`；M2.7 系保留显式 `ephemeral` 断点），按 Qoder 线路 `MiniMax-M4` 实测约 30 分钟缓存寿命；主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同；
   - 请求体默认上限 **64 MB**，单次请求图片预算 **16 MB**（可通过 `DSH_MINIMAX_CODE_MAX_BODY_BYTES` / `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` 覆盖）；
   - **全套视频工作流**：M3 / M3.1 Flash 支持原生视频块输入，输入框直接添加的视频会自动转为视频块；注册 `minimax_generate_video`（支持 MiniMax-H3 / H3-Max / Hailuo-2.3 文生视频、首尾帧与多模态参考，自动下载至工作区）与 `minimax_understand_video` 工具，客户端配套提供 `/video` 交互式参数弹窗、对话内播放器与右侧栏文档预览器；
-  - **图像与音频媒体工具**：`minimax_generate_image`（H3 Image 生图/参考图编辑）、`minimax_search_images`、`minimax_reverse_image_search`、`minimax_list_voices`、`minimax_generate_speech`、`minimax_generate_music`、`minimax_understand_audio`、`minimax_transcribe_audio`；输入/输出限制在会话工作区，全部受全局 `mediaTools` 与本线路启用开关控制。普通 Web 搜索和模型原生图片理解沿用 DSH 既有能力；
+  - **图像与音频媒体工具**：`minimax_generate_image`（H3 Image 生图/参考图编辑）、`minimax_search_images`、`minimax_reverse_image_search`、`minimax_list_voices`、`minimax_generate_speech`、`minimax_generate_music`、`minimax_understand_audio`、`minimax_transcribe_audio`；输入/输出限制在会话工作区，全部受全局 `mediaTools` 与本线路启用开关控制。生图工具另需设置页“启用生图工具”，默认关闭。普通 Web 搜索和模型原生图片理解沿用 DSH 既有能力；
   - 内置工具参数无损强转与失控连击提醒守卫（`runtime-enhancements`），并支持每日签到与重置卡操作。
 - **额度说明**：`coding_plan/remains` 端点要求第一方客户端标识头；插件默认**不伪造**客户端签名头，如需读取 5 小时 / 每周额度条，需显式设置环境变量 `DSH_MINIMAX_CODE_QUOTA_ATTRIBUTION=1`。
 
@@ -388,7 +388,7 @@
 - **可选功能（默认全部关闭）**：
   - 自动领取：新手礼包 / 国际区试用包、连续登录奖励与抽奖（仅国区）、用账号已有的补签卡补本月漏签（仅国区，从最近一天往回补，遇到拒绝即停）、成长任务奖励、猫猫旅行（仅国区），每账号每天一次；
   - 每日活跃：对话活跃上报（`/v2/report`，国区与国际区）和国际区网页活跃。对话活跃上报发送的是参考客户端的合成事件指纹（固定 Windows / 上海时区，不含真实对话内容）；网页活跃会创建并跑完一条网页 agent 会话，完成后结束并保留历史，失败时删除会话，避免占用活跃名额；
-  - 订阅自带工具：`workbuddy_web_search` / `workbuddy_web_fetch`、`workbuddy_image`（混元生图 / 改图）、`workbuddy_video`；图片与视频工具同时受插件级媒体工具开关约束。
+  - 订阅自带工具：`workbuddy_web_search` / `workbuddy_web_fetch`、`workbuddy_image`（混元生图 / 改图）、`workbuddy_video`；仅在订阅线路启用且对应功能开关开启时注册，图片与视频工具同时受插件级媒体工具开关约束。
   - 协议按参考实现的真机抓包对齐，离线测试覆盖事件形状、网页会话收尾与开关行为。
 
 ### 宿主路由（`/workbuddy/api`）
@@ -463,7 +463,7 @@
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。
 - **会话粘性**：同一 Key、模型和 DSH 会话使用稳定的匿名标识：Responses 及 GPT 的 Chat 回退发送 `prompt_cache_key`，Anthropic Messages 发送 `metadata.user_id`。身份不明或辅助请求不共用主会话键。是否复用渠道取决于网关配置；缓存读取量以实际 `usage` 为准。
 - **GPT 本地策略**：默认上下文 272K，可覆盖 500K；完整推理档位原值透传，覆盖值作为独立元数据显示，不改变模型名。
-- **媒体**：`relayone_generate_image` 支持生图、参考图编辑与异步任务；`relayone_generate_video` 支持提交、轮询、下载和工作区播放。二者受全局 `mediaTools` 控制。
+- **媒体**：`relayone_generate_image` 支持生图、参考图编辑与异步任务；`relayone_generate_video` 支持提交、轮询、下载和工作区播放。二者在线路启用时才注册；生图工具还需设置页“启用生图工具”，与全局 `mediaTools` 共同生效，默认关闭。
 - **路由**：`GET status`、`POST accounts`（`add` / `test` / `use` / `set-primary` / `set-alias` / `delete` / `clear-cooldown`）、`PUT/DELETE credentials`、`GET/PATCH settings`、`POST catalog/refresh`、`POST connection/test`；写操作全部同源校验。`add` 与 `test` 都先向 `/v1/models` 验证 Key，验证不过不会入库；号池存在时旧的 `PUT credentials` 等价于 `add`，不会另存一份轮询看不到的副本。
 - **验证边界**：公开契约与离线 mock 已验证；没有真实 Key 时不声称付费生成成功。详见 [线路设计与证据](archive/relayone-line-plan.md)。
 
@@ -569,7 +569,7 @@
 - **缓存**：xAI 自动做前缀缓存；DSH 会话 id 作为 `x-grok-conv-id` 固定服务器亲和性，命中量读 `cached_tokens`，输入框徽标只在有分母时显示。
 - **目录与额度**：实时 `/v1/models` → 快照 → 随包兜底；订阅额度尽力读取 CLI 代理 `/v1/billing?format=credits`，有 `creditUsagePercent` 才显示，失败或缺失时保持未知，不画假进度条。该 billing 契约非公开，可能随上游变化。
 - **多账号**：复用共享 `AccountPoolCore`，旧单账号凭据自动成为主账号；支持主账号、轮换策略、单账号删除和冷却清理。
-- **Imagine**：注册 `grok_imagine_image` 与 `grok_imagine_video` 工具，使用 xAI 官方 `/v1/images/generations`、`/v1/images/edits`、`/v1/videos/generations` 和异步 `/v1/videos/{id}`；受全局 `mediaTools` 控制。
+- **Imagine**：注册 `grok_imagine_image` 与 `grok_imagine_video` 工具，使用 xAI 官方 `/v1/images/generations`、`/v1/images/edits`、`/v1/videos/generations` 和异步 `/v1/videos/{id}`；仅在线路启用时注册，生图工具还需设置页“启用生图工具”，二者与全局 `mediaTools` 共同生效，默认关闭。
 - **Cookie 与团队额度**：设置页可粘贴 grok.com 的 Cookie 头作为额度回退，Cookie 只进宿主加密存储、不参与推理；团队账号保留 `teamName`，gRPC 返回 `No personal team` 时显示团队额度不可用，不伪造个人数值。
 - **验证边界**：官方常量来自 xai-org/grok-build 源码；设备码/刷新/订阅推理/Imagine/Cookie 计费尚未用真实订阅账号实机验收。详见 [线路设计与证据](grok-line-plan.md)。
 
@@ -581,7 +581,7 @@
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
 - **持续模式**：`gpt-6.3-astra` 的思考档位末尾提供「持续」；Chat 与 Responses 两条映射都会附加持续工作说明，并省略上游不支持的伪档位，用于第三方弱覆盖场景。
 - **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT 与 DeepSeek 等已登记模型同时给出默认思考档；设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。
-- **生图**：`sub2api_generate_image` 使用当前账号的部署 URL 与 Key，支持 `/v1/images/generations`、`/v1/images/edits`、最多 5 张参考图、base64/公网 URL 结果与原生附件展示，受全局 `mediaTools` 控制。设置页可填写默认模型 ID，普通目录只作为候选，不按模型名猜测生图能力；异步与批量任务不在本次范围。
+- **生图**：`sub2api_generate_image` 使用当前账号的部署 URL 与 Key，支持 `/v1/images/generations`、`/v1/images/edits`、最多 5 张参考图、base64/公网 URL 结果与原生附件展示，受全局 `mediaTools`、线路启用与设置页“启用生图工具”三重条件控制，默认关闭。设置页可填写默认模型 ID，普通目录只作为候选，不按模型名猜测生图能力；异步与批量任务不在本次范围。
 - **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
 - **生成中断**：Responses 支持读取顶层与嵌套错误。网关断流或缺少错误详情的失败事件交由宿主按既有策略重试，默认最多 3 次；普通请求错误不会统一重试。
 - **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。

@@ -77,6 +77,8 @@ export const dictionary: Record<MinimaxCodeLocaleKey, string> = {
   resetOutcomeNotFound: 'Такой карты нет или она больше не пригодна; список обновлён.',
   composerLabel: 'Квота',
   enhanced: 'Расширенные',
+  imageTools: 'Включить генерацию изображений',
+  imageToolsHint: 'Инструмент изображений MiniMax доступен только при включённой линии и этом переключателе. После изменения перезагрузите плагин. По умолчанию выключено.',
   defaultReasoningEffortHint: 'Сила рассуждений для моделей с рассуждениями, когда в диалоге уровень не выбран.',
   defaultEffortAuto: 'Авто (по умолчанию у каждой модели)',
   contextWindowSection: 'Контекстные окна моделей',

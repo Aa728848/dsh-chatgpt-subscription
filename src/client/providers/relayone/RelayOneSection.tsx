@@ -131,6 +131,7 @@ export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Ele
     <section className="dsha-group dshro-media">
       <div className="dsha-grouphead"><h3>{t.mediaSection}</h3></div>
       <p className="dsha-muted">{t.mediaHint}</p>
+      <div className="dsha-pref-row"><div><strong>{t.imageTools}</strong><p className="dsha-muted">{t.imageToolsHint}</p></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.imageTools} checked={status?.imageTools === true} disabled={busy !== null || status?.enabled === false} onChange={event => void view.setImageTools(event.currentTarget.checked)} /></div>
       {media.length === 0 ? <div className="dsha-empty">{t.mediaEmpty}</div> : <>
         <div className="dsha-pref-row dshro-media-row"><div><strong>{t.imageModel}</strong></div><select className="dsha-select" aria-label={t.imageModel} value={status?.imageModel ?? ''} disabled={busy !== null || images.length === 0} onChange={event => void view.setImageModel(event.currentTarget.value || null).catch(() => undefined)}>
           <option value="">{t.mediaAuto}</option>{images.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}

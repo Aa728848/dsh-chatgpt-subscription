@@ -149,6 +149,7 @@ export function useGrokSection({ onModelChange }: GrokSectionProps = {}) {
     ...baseView,
     status,
     connection,
+    setImageTools: (imageTools: boolean) => update({ imageTools }, 'media'),
     cookieValue,
     setCookieValue,
     removeCredentials,

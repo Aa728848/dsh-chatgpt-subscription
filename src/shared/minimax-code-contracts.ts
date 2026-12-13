@@ -149,6 +149,8 @@ export interface MinimaxCodeWebStatus {
   contextWindowOverrides: Record<string, number>
   /** 未指定时的全局思考档位；null 表示各模型用自己的默认档位。 */
   defaultReasoningEffort: MinimaxCodeReasoningEffort | null
+  /** 是否启用本线路的生图工具。 */
+  imageTools: boolean
   /** 无可用用量快照时为 undefined，UI 应优雅降级。 */
   quota?: MinimaxCodeQuota
   /**

@@ -25,6 +25,7 @@ export interface RelayOneSettings {
   defaultReasoningEffort: RelayOneReasoningEffort | null
   imageModel: string | null
   videoModel: string | null
+  imageTools?: boolean
 }
 
 export interface RelayOneSettingsPatch {
@@ -34,6 +35,7 @@ export interface RelayOneSettingsPatch {
   defaultReasoningEffort?: RelayOneReasoningEffort | null
   imageModel?: string | null
   videoModel?: string | null
+  imageTools?: boolean
 }
 
 export function parseRelayOneCredentials(value: unknown): RelayOneCredentials {
@@ -66,7 +68,7 @@ export class RelayOneCredentialStore extends VerifiedCredentialStore<RelayOneCre
 }
 
 export function defaultRelayOneSettings(): RelayOneSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null }
+  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false }
 }
 
 export function parseRelayOneSettings(value: unknown): RelayOneSettings {
@@ -77,6 +79,7 @@ export function parseRelayOneSettings(value: unknown): RelayOneSettings {
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000),
     defaultReasoningEffort: isRelayOneReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
     imageModel: typeof value.imageModel === 'string' && value.imageModel.trim() !== '' ? value.imageModel.trim() : null,
+    imageTools: value.imageTools === true,
     videoModel: typeof value.videoModel === 'string' && value.videoModel.trim() !== '' ? value.videoModel.trim() : null,
   }
 }
@@ -91,6 +94,7 @@ export function mergeRelayOneSettings(current: RelayOneSettings, patch: RelayOne
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
     defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
     imageModel: patch.imageModel === undefined ? current.imageModel : patch.imageModel,
+    imageTools: patch.imageTools === undefined ? current.imageTools : patch.imageTools,
     videoModel: patch.videoModel === undefined ? current.videoModel : patch.videoModel,
   })
 }

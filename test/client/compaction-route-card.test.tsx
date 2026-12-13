@@ -44,6 +44,7 @@ function preferences(route: { provider: string; model: string } | null = null): 
     quickQuotaVisible: false,
     fastMode: false,
     dotsEnabled: false,
+    imageTools: false,
     outputVerbosity: null,
     reasoningSummary: null,
     visibleModelIds: [],

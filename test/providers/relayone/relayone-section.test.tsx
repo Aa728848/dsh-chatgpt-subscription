@@ -15,7 +15,7 @@ function status(overrides: Partial<RelayOneStatusDto> = {}): RelayOneStatusDto {
     accounts: [], rotationStrategy: 'sequential',
     models: [{ id: 'gpt-6-astra', name: 'gpt-6-astra', kind: 'chat', hint: 'OpenAI · Responses · openai', enabled: true, groups: ['openai'], endpoints: ['openai'], protocol: 'openai-responses', vendor: 'OpenAI', description: null, contextWindow: 256000, defaultContextWindow: 256000, maxOutputTokens: 32768, reasoningEfforts: ['low', 'medium', 'high'], supportsImages: true }],
     mediaModels: [{ id: 'image-one', name: 'image-one', kind: 'image', hint: 'OpenAI · Media · images', enabled: false, groups: ['images'], endpoints: ['image-generation'], protocol: null, vendor: 'OpenAI', description: null, contextWindow: 128000, defaultContextWindow: 128000, maxOutputTokens: 8192, reasoningEfforts: [], supportsImages: false }],
-    contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null,
+    contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false,
     catalog: { state: 'ready', fetchedAt: 1, error: null, groups: ['openai', 'images'] },
     quota: { state: 'idle', totalGranted: null, totalUsed: null, totalAvailable: null, remainingPercent: null, quotaPerUnit: null, expiresAt: null, fetchedAt: null, error: null },
     serving: true, conflict: null,
@@ -142,6 +142,16 @@ describe('RelayOne settings section', () => {
     // The line-level snapshot belongs only to the key every request uses.
     expect(inactive.querySelector('.dshro-key-quota')).toBeNull()
     expect(container.querySelectorAll('[role="progressbar"]')).toHaveLength(1)
+  })
+
+  it('persists the line image-tool switch through the settings route', async () => {
+    const calls = mockFetch(status())
+    await render()
+    const toggle = container.querySelector<HTMLInputElement>('.dshro-media input[role="switch"]')!
+    expect(toggle.checked).toBe(false)
+    expect(toggle.getAttribute('aria-label')).toBe('启用生图工具')
+    await act(async () => toggle.click())
+    expect(calls.find(call => call.url.endsWith('/relayone/api/settings'))?.body).toMatchObject({ imageTools: true })
   })
 
   it('switches the active key through the pool route', async () => {

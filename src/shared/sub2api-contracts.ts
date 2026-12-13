@@ -96,6 +96,7 @@ export interface Sub2ApiStatusDto {
   rotationStrategy: AccountRotationStrategy
   models: readonly Sub2ApiModelDto[]
   imageModel: string | null
+  imageTools: boolean
   contextWindowOverrides: Readonly<Record<string, number>>
   defaultReasoningEffort: Sub2ApiReasoningEffort | null
   catalog: Sub2ApiCatalogDto
@@ -111,6 +112,7 @@ export interface Sub2ApiSettingsUpdateDto {
   contextWindowOverrides?: Record<string, number | null>
   defaultReasoningEffort?: Sub2ApiReasoningEffort | null
   imageModel?: string | null
+  imageTools?: boolean
 }
 
 export interface Sub2ApiConnectionDto {

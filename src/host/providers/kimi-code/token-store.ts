@@ -93,6 +93,8 @@ export interface KimiCodeModelSettings extends CliModelSettingsBase<KimiCodeCata
 }
 
 export interface KimiCodePreferenceStore {
+  /** Resolve after the fallback document loads; register-backed stores resolve immediately. */
+  ready(): Promise<void>
   status(): KimiCodeModelSettings
   update(patch: CliModelSettingsPatchBase<KimiCodeReasoningEffort> & { autoCompactAfterTasks?: boolean }): Promise<KimiCodeModelSettings>
 }

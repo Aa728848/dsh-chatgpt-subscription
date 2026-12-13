@@ -1,19 +1,49 @@
 /**
- * Which media tools the plugin actually registers. The MiniMax tools are the expensive half of this plugin's
- * tool list, and they are only useful to a deployment that serves the MiniMax Code route.
+ * Which media tools the plugin actually registers. A line must be enabled and, for image
+ * generation, its own image switch must also be on. A disabled line costs no tool schema.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type z from '@deepseek-ai/schemastery'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, Config as PluginConfig, type Config as PluginConfigShape } from '../../../src/index.ts'
+import { preferencesPath } from '../../../src/host/common/file-preferences.ts'
 import * as platformStore from '../../../src/host/infra/storage/platform-token-store.ts'
 import { MemoryTokenStore } from '../../../src/host/infra/storage/token-store.ts'
-import { MINIMAX_CODE_PREFERENCES_NAMESPACE } from '../../../src/host/providers/minimax-code/token-store.ts'
+import { KIMI_CODE_PREFERENCES_NAMESPACE, modelSettingsPath as kimiModelSettingsPath } from '../../../src/host/providers/kimi-code/token-store.ts'
+import { MINIMAX_CODE_PREFERENCES_NAMESPACE, modelSettingsPath as minimaxModelSettingsPath } from '../../../src/host/providers/minimax-code/token-store.ts'
+import { GrokSettingsStore, defaultGrokSettings } from '../../../src/host/providers/grok/token-store.ts'
+import { RelayOneSettingsStore, defaultRelayOneSettings } from '../../../src/host/providers/relayone/token-store.ts'
+import { Sub2ApiSettingsStore, defaultSub2ApiSettings } from '../../../src/host/providers/sub2api/token-store.ts'
 import { PREFERENCES_NAMESPACE } from '../../../src/shared/preferences.ts'
 
 type SettingsValue = Record<string, unknown>
+interface LineSwitches {
+  codex?: boolean
+  codexImage?: boolean
+  kimi?: boolean
+  relayone?: boolean
+  relayoneImage?: boolean
+  sub2api?: boolean
+  sub2apiImage?: boolean
+  grok?: boolean
+  grokImage?: boolean
+}
 
+interface MountOptions {
+  /** False exercises the file-backed preference stores used without a settings service. */
+  settingsRegistered?: boolean
+}
+
+const IMAGE_TOOLS = [
+  'codex_image_generate',
+  'minimax_generate_image',
+  'relayone_generate_image',
+  'sub2api_generate_image',
+  'grok_imagine_image',
+] as const
 const MEDIA_TOOLS = [
   'codex_image_generate',
   'kimi_attach_video',
@@ -30,6 +60,8 @@ const MEDIA_TOOLS = [
   'relayone_generate_image',
   'relayone_generate_video',
   'sub2api_generate_image',
+  'grok_imagine_image',
+  'grok_imagine_video',
 ] as const
 const MINIMAX_MEDIA_TOOLS = MEDIA_TOOLS.filter(name => name.startsWith('minimax_'))
 
@@ -43,10 +75,16 @@ afterEach(() => {
 
 /**
  * Mount the whole plugin against a fake host. @param minimaxSettings - the persisted document the MiniMax
- * settings scope answers with, so a test can start the plugin with the line already off. @param config - core
- * registration-time settings under test. @returns every tool name the plugin registered, in registration order.
+ * settings scope answers with. @param config - core registration-time settings under test. @param lines -
+ * line switches; every switch defaults on so a test can turn off one condition at a time.
+ * @returns every tool name the plugin registered after asynchronous line gates settle.
  */
-function mountPlugin(minimaxSettings: SettingsValue, config: Pick<PluginConfigShape, 'mediaTools'> = {}): string[] {
+async function mountPlugin(
+  minimaxSettings: SettingsValue,
+  config: Pick<PluginConfigShape, 'mediaTools'> = {},
+  lines: LineSwitches = {},
+  options: MountOptions = {},
+): Promise<string[]> {
   const registeredTools: string[] = []
   const adapters = new Map<string, LlmAdapter>()
   const services: Record<string, unknown> = {}
@@ -55,13 +93,15 @@ function mountPlugin(minimaxSettings: SettingsValue, config: Pick<PluginConfigSh
     inject: (_deps: string[], setup: (scope: Context) => void): void => setup(ctx as unknown as Context),
     get: (name: string) => services[name],
     on: () => () => undefined,
-    settings: {
+    settings: options.settingsRegistered === false ? undefined : {
       register(namespace: string, schema: z<SettingsValue>) {
         const value = schema(namespace === PREFERENCES_NAMESPACE
-          ? { proxyMode: 'direct' }
-          : namespace === MINIMAX_CODE_PREFERENCES_NAMESPACE
-            ? minimaxSettings
-            : {})
+          ? { proxyMode: 'direct', enabled: lines.codex ?? true, imageTools: lines.codexImage ?? true }
+          : namespace === KIMI_CODE_PREFERENCES_NAMESPACE
+            ? { enabled: lines.kimi ?? true }
+            : namespace === MINIMAX_CODE_PREFERENCES_NAMESPACE
+              ? minimaxSettings
+              : {})
         return {
           get: () => value,
           update: async () => value,
@@ -99,57 +139,77 @@ function mountPlugin(minimaxSettings: SettingsValue, config: Pick<PluginConfigSh
   const codexStore = new MemoryTokenStore()
   void codexStore.save({ accessToken: 'a', refreshToken: 'r', expiresAt: Date.now() + 3_600_000 })
   vi.spyOn(platformStore, 'createPlatformTokenStore').mockReturnValue(codexStore)
+  vi.spyOn(RelayOneSettingsStore.prototype, 'read').mockResolvedValue({
+    ...defaultRelayOneSettings(),
+    enabled: lines.relayone ?? true,
+    imageTools: lines.relayoneImage ?? true,
+  })
+  vi.spyOn(Sub2ApiSettingsStore.prototype, 'read').mockResolvedValue({
+    ...defaultSub2ApiSettings(),
+    enabled: lines.sub2api ?? true,
+    imageTools: lines.sub2apiImage ?? true,
+  })
+  vi.spyOn(GrokSettingsStore.prototype, 'read').mockResolvedValue({
+    ...defaultGrokSettings(),
+    enabled: lines.grok ?? true,
+    imageTools: lines.grokImage ?? true,
+  })
 
   apply(ctx as unknown as Context, config)
   expect(adapters.size).toBeGreaterThan(0)
+  await new Promise(resolve => setImmediate(resolve))
   return registeredTools
 }
 
-describe('MiniMax media tools follow the line switch', () => {
-  it('registers every MiniMax media tool while the line is enabled', () => {
-    const tools = mountPlugin({ enabled: true })
-    for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).toContain(name)
-    // The other always-on tools are independent of this switch. `progress_update` is NOT among them any more: it moved
-    // to its own component row (`entry-progress-updates.ts`), so this row must not claim it.
+describe('media tools follow the line switches', () => {
+  it('registers every media tool when each line and image switch is on', async () => {
+    const tools = await mountPlugin({ enabled: true, imageTools: true })
+    for (const name of MEDIA_TOOLS) expect(tools).toContain(name)
     expect(tools).not.toContain('progress_update')
-    expect(tools).toContain('codex_image_generate')
-  })
-
-  it('registers no MiniMax media tool when the line is switched off, and keeps the rest', () => {
-    const tools = mountPlugin({ enabled: false })
-    for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).not.toContain(name)
-    // A disabled line must cost nothing, but it must not take the rest with it: The server-side image routes serve
-    // every deployment.
-    expect(tools).not.toContain('progress_update')
-    expect(tools).toContain('codex_image_generate')
-    expect(tools).toContain('kimi_attach_video')
-  })
-
-  it('treats a document with no explicit switch as enabled', () => {
-    const tools = mountPlugin({})
-    for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).toContain(name)
-  })
-
-  it('keeps the media registration order unchanged when mediaTools is explicit', () => {
-    const tools = mountPlugin({ enabled: true }, { mediaTools: { get: () => true } })
-    expect(tools.filter(name => (MEDIA_TOOLS as readonly string[]).includes(name))).toEqual(MEDIA_TOOLS)
     expect(tools).toContain('dispatch_ledger')
   })
 
-  it('registers none of the media tools when the global switch is off', () => {
-    const disabled = mountPlugin({ enabled: true }, { mediaTools: { get: () => false } })
+  it('registers no image tool when the line is enabled but its image switch is off', async () => {
+    const tools = await mountPlugin({ enabled: true, imageTools: false }, {}, {
+      codexImage: false,
+      relayoneImage: false,
+      sub2apiImage: false,
+      grokImage: false,
+    })
+    for (const name of IMAGE_TOOLS) expect(tools).not.toContain(name)
+    // Non-image media from those same enabled lines remains available.
+    for (const name of ['kimi_attach_video', 'minimax_generate_video', 'relayone_generate_video', 'grok_imagine_video']) {
+      expect(tools).toContain(name)
+    }
+  })
+
+  it('registers no media tool from a disabled line, even when its image switch is on', async () => {
+    const tools = await mountPlugin({ enabled: false, imageTools: true }, {}, {
+      codex: false,
+      kimi: false,
+      relayone: false,
+      sub2api: false,
+      grok: false,
+    })
+    for (const name of MEDIA_TOOLS) expect(tools).not.toContain(name)
+    expect(tools).toContain('dispatch_ledger')
+  })
+
+  it('treats MiniMax documents without an explicit image switch as off but keeps its other media', async () => {
+    const tools = await mountPlugin({})
+    expect(tools).not.toContain('minimax_generate_image')
+    for (const name of MINIMAX_MEDIA_TOOLS.filter(name => name !== 'minimax_generate_image')) expect(tools).toContain(name)
+  })
+
+  it('registers none of the media tools when the global switch is off', async () => {
+    const disabled = await mountPlugin({ enabled: true, imageTools: true }, { mediaTools: { get: () => false } })
     for (const name of MEDIA_TOOLS) expect(disabled).not.toContain(name)
     expect(disabled).toContain('dispatch_ledger')
   })
 
-  it('lets the global switch dominate the MiniMax line switch in both directions', () => {
-    const globallyOff = mountPlugin({ enabled: true }, { mediaTools: { get: () => false } })
-    const lineOff = mountPlugin({ enabled: false }, { mediaTools: { get: () => true } })
-    for (const name of MINIMAX_MEDIA_TOOLS) {
-      expect(globallyOff).not.toContain(name)
-      expect(lineOff).not.toContain(name)
-    }
-    expect(lineOff).toContain('kimi_attach_video')
+  it('keeps the global switch authoritative even when every line switch is on', async () => {
+    const disabled = await mountPlugin({ enabled: true, imageTools: true }, { mediaTools: { get: () => false } })
+    for (const name of MEDIA_TOOLS) expect(disabled).not.toContain(name)
   })
 
   it('parses mediaTools as a default-on volatile setting that can be saved', () => {
@@ -158,17 +218,20 @@ describe('MiniMax media tools follow the line switch', () => {
     expect(PluginConfig({ mediaTools: false }).mediaTools?.get()).toBe(false)
   })
 
-  it('reads the volatile setting once at registration and does not mistake it for enabled', () => {
-    let reads = 0
-    const disabled = mountPlugin({ enabled: true }, {
-      mediaTools: {
-        get: () => {
-          reads += 1
-          return false
-        },
-      },
-    })
-    expect(reads).toBe(1)
-    for (const name of MEDIA_TOOLS) expect(disabled).not.toContain(name)
+  it('waits for file-backed line preferences before registering media tools', async () => {
+    await fs.mkdir(path.dirname(preferencesPath()), { recursive: true })
+    await fs.writeFile(preferencesPath(), JSON.stringify({ enabled: true, imageTools: true }))
+    await fs.writeFile(kimiModelSettingsPath(), JSON.stringify({ enabled: false }))
+    await fs.writeFile(minimaxModelSettingsPath(), JSON.stringify({ enabled: false, imageTools: true }))
+
+    const tools = await mountPlugin({}, {}, {}, { settingsRegistered: false })
+    // Codex also registers through an asynchronous gate; once its tool appears,
+    // the file reads that started before it have settled as well.
+    for (let attempt = 0; attempt < 50 && !tools.includes('codex_image_generate'); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    expect(tools).toContain('codex_image_generate')
+    expect(tools).not.toContain('kimi_attach_video')
+    for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).not.toContain(name)
   })
 })

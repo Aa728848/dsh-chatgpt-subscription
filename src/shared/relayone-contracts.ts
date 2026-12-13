@@ -84,6 +84,7 @@ export interface RelayOneStatusDto {
   defaultReasoningEffort: RelayOneReasoningEffort | null
   imageModel: string | null
   videoModel: string | null
+  imageTools: boolean
   catalog: RelayOneCatalogDto
   quota: RelayOneQuotaDto
   serving: boolean
@@ -98,6 +99,7 @@ export interface RelayOneSettingsUpdateDto {
   defaultReasoningEffort?: RelayOneReasoningEffort | null
   imageModel?: string | null
   videoModel?: string | null
+  imageTools?: boolean
 }
 
 export interface RelayOneConnectionDto {

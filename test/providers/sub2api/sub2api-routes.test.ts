@@ -87,10 +87,11 @@ describe('Sub2API routes', () => {
   it('persists a custom image model without requiring catalog media metadata', async () => {
     setup(async () => jsonResponse({ data: [{ id: 'claude-sonnet-5' }] }))
     await call('POST', '/sub2api/api/accounts', { baseUrl: BASE_URL, apiKey: 'sk_secret' })
-    const saved = await call('POST', '/sub2api/api/settings', { imageModel: ' custom-image-route ' })
+    const saved = await call('POST', '/sub2api/api/settings', { imageModel: ' custom-image-route ', imageTools: true })
     expect(saved.status).toBe(200)
     expect(saved.json.value.imageModel).toBe('custom-image-route')
-    expect((await settingsStore.read()).imageModel).toBe('custom-image-route')
+    expect(saved.json.value.imageTools).toBe(true)
+    expect(await settingsStore.read()).toMatchObject({ imageModel: 'custom-image-route', imageTools: true })
     expect((await call('POST', '/sub2api/api/settings', { imageModel: { id: 'bad' } })).status).toBe(400)
   })
 

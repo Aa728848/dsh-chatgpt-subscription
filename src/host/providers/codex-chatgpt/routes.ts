@@ -587,6 +587,10 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
     if (typeof value.enabled !== 'boolean') throw new PreferenceError('enabled must be a boolean.')
     patch.enabled = value.enabled
   }
+  if ('imageTools' in value) {
+    if (typeof value.imageTools !== 'boolean') throw new PreferenceError('imageTools must be a boolean.')
+    patch.imageTools = value.imageTools
+  }
   if ('visibleModelIds' in value) {
     if (!Array.isArray(value.visibleModelIds) || !value.visibleModelIds.every(isCodexModelId)) throw new PreferenceError('visibleModelIds must be an array of supported Codex models.')
     patch.visibleModelIds = [...new Set(value.visibleModelIds)]

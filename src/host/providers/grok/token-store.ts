@@ -39,6 +39,7 @@ export interface GrokSettings {
   enabledModelIds: string[] | null
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: GrokReasoningEffort | null
+  imageTools?: boolean
 }
 
 export interface GrokSettingsPatch {
@@ -46,6 +47,7 @@ export interface GrokSettingsPatch {
   enabledModelIds?: string[]
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: GrokReasoningEffort | null
+  imageTools?: boolean
 }
 
 const text = (value: unknown): string | null => typeof value === 'string' && value.trim() !== '' ? value.trim() : null
@@ -127,7 +129,7 @@ export async function readGrokBuildCredentials(filePath: string = grokBuildAuthP
 }
 
 export function defaultGrokSettings(): GrokSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null }
+  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageTools: false }
 }
 
 export function parseGrokSettings(value: unknown): GrokSettings {
@@ -137,6 +139,7 @@ export function parseGrokSettings(value: unknown): GrokSettings {
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides),
     defaultReasoningEffort: isGrokReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
+    imageTools: value.imageTools === true,
   }
 }
 
@@ -149,6 +152,7 @@ export function mergeGrokSettings(current: GrokSettings, patch: GrokSettingsPatc
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
     defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
+    imageTools: patch.imageTools === undefined ? current.imageTools : patch.imageTools,
   })
 }
 

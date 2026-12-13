@@ -53,7 +53,7 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
   } = derived
   const {
     login, cancelLogin, copyCode, logout, poolAction, setStrategy, toggleModel, setAllModels,
-    setCheckinEnabled, runCheckinNow, updateEffort, saveContextWindow, resetContextWindow,
+    setCheckinEnabled, runCheckinNow, setImageToolsEnabled, updateEffort, saveContextWindow, resetContextWindow,
     resetAllContextWindows, refreshQuota, refreshResetCards, selectResetCard, useResetCard,
     testConnection, updateContextDraft,
   } = actions
@@ -338,6 +338,21 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
               <option key={effort} value={effort}>{effort}</option>
             ))}
           </select>
+        </div>
+        <div className="dsha-pref-row">
+          <div>
+            <strong>{t('imageTools')}</strong>
+            <p className="dsha-muted">{t('imageToolsHint')}</p>
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            className="dsha-switch"
+            aria-label={t('imageTools')}
+            checked={status?.imageTools === true}
+            disabled={busy !== null || status?.enabled === false}
+            onChange={(event) => void setImageToolsEnabled(event.currentTarget.checked)}
+          />
         </div>
       </section>
 

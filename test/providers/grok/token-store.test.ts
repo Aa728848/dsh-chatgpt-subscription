@@ -26,9 +26,12 @@ describe('Grok model settings', () => {
     expect(parseGrokSettings({}).enabledModelIds).toBeNull()
     expect(parseGrokSettings({ enabledModelIds: [] }).enabledModelIds).toEqual([])
     expect(parseGrokSettings({ enabledModelIds: ['grok-4.6'] }).enabledModelIds).toEqual(['grok-4.6'])
+    expect(parseGrokSettings({ imageTools: true }).imageTools).toBe(true)
+    expect(parseGrokSettings({ imageTools: 'yes' }).imageTools).toBe(false)
   })
   it('merges a patch without turning an all-off selection into unset', () => {
     const current = { enabled: true, enabledModelIds: [], contextWindowOverrides: {}, defaultReasoningEffort: null }
     expect(mergeGrokSettings(current, { enabled: false })).toMatchObject({ enabled: false, enabledModelIds: [] })
+    expect(mergeGrokSettings(current, { imageTools: true })).toMatchObject({ imageTools: true })
   })
 })

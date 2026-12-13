@@ -68,6 +68,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     quickQuotaVisible: z.boolean().default(DEFAULT_PREFERENCES.quickQuotaVisible),
     fastMode: z.boolean().default(DEFAULT_PREFERENCES.fastMode),
     dotsEnabled: z.boolean().default(DEFAULT_PREFERENCES.dotsEnabled),
+    imageTools: z.boolean().default(DEFAULT_PREFERENCES.imageTools),
     outputVerbosity: z.union([z.const('low'), z.const('medium'), z.const('high'), z.const(null)]).default(DEFAULT_PREFERENCES.outputVerbosity),
     reasoningSummary: z.union([z.const('auto'), z.const('concise'), z.const('detailed'), z.const('none'), z.const(null)]).default(DEFAULT_PREFERENCES.reasoningSummary),
     visibleModelIds: z.array(z.string()).default(DEFAULT_PREFERENCES.visibleModelIds),
@@ -174,6 +175,7 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
   async update(patch: SubscriptionPreferencesUpdateDto): Promise<SubscriptionPreferencesDto> {
     const normalized: SubscriptionPreferencesUpdateDto = {}
     if (patch.enabled !== undefined) normalized.enabled = patch.enabled
+    if (patch.imageTools !== undefined) normalized.imageTools = patch.imageTools
     if (patch.quickQuotaVisible !== undefined) normalized.quickQuotaVisible = patch.quickQuotaVisible
     if (patch.fastMode !== undefined) normalized.fastMode = patch.fastMode
     if (patch.dotsEnabled !== undefined) normalized.dotsEnabled = patch.dotsEnabled
