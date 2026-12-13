@@ -68,10 +68,8 @@ import { registerHubOverviewRoutes, type HubSummarySource } from './host/infra/h
 import { registerUpdateRoutes } from './host/infra/hub/update-check.ts'
 import { registerRoutes } from './host/providers/codex-chatgpt/routes.ts'
 import {
-  createPostCompactionWarmupMessage,
   installCompactAfterTurn,
   resolveCompactAgentProvider,
-  resolveCompactAgentModel,
   type CompactAfterTurnController,
   type CompactAfterTurnHost,
 } from './host/runtime/compact-after-turn/index.ts'
@@ -1730,7 +1728,16 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         if (delegated) return { kind: 'none' }
         const activity = sessionActivity(provider, sessionId)
         const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
-        const rawAgentModel = resolveCompactAgentModel(agent)
+        const rawAgentModel = (() => {
+          try {
+            const fromCurrent = (agent.model?.current?.() as { model?: unknown; id?: unknown } | undefined)
+            if (typeof fromCurrent?.model === 'string' && fromCurrent.model !== '') return fromCurrent.model
+            if (typeof fromCurrent?.id === 'string' && fromCurrent.id !== '') return fromCurrent.id
+            const fromHeader = (agent.session?.requestHeader?.()?.config as { model?: unknown } | undefined)?.model
+            if (typeof fromHeader === 'string' && fromHeader !== '') return fromHeader
+          } catch { /* ignore unreadable host seam */ }
+          return undefined
+        })()
         const model = meterSnap?.model ?? rawAgentModel
         const modelLimits = readCachedModelLimits(provider, model)
         const liveness = sessionLiveness(sessionId, provider, model)
@@ -1791,23 +1798,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           pendingWork: typeof sessionId === 'string' && (cacheWaitPendingWork?.(sessionId) ?? false),
           eligible,
         }
-      },
-      afterCompact: async (agent, { automatic, taskComplete }) => {
-        // Only the opt-in all-tasks switch promises an idle checkpoint. Without a
-        // following main request the shortened prefix stays cold, so seed it once
-        // while the pre-compaction cache is still alive.
-        if (automatic || !taskComplete) return
-        const sessionId = agent.session?.id
-        const provider = resolveCompactAgentProvider(agent)
-        if (provider === undefined || typeof sessionId !== 'string' || sessionId === '') return
-        if (isDelegatedCaller(agent, ctx) || isDelegatedSession(sessionId, ctx)) return
-        if (cacheWaitPendingWork?.(sessionId) ?? false) return
-        if (!(await autoCompactAfterTasksOf(provider))) return
-        const model = runtimeMeterCollector?.latestSnapshot(sessionId)?.model ?? resolveCompactAgentModel(agent)
-        const liveness = sessionLiveness(sessionId, provider, model)
-        if (liveness.state !== 'warm' && liveness.state !== 'expiring') return
-        if (typeof agent.steer !== 'function') return
-        agent.steer(createPostCompactionWarmupMessage())
       },
       onController: (controller) => {
         compactAfterTurnController = controller

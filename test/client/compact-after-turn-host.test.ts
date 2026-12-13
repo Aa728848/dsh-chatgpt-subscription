@@ -3,15 +3,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CompactAfterTurnController,
-  createPostCompactionWarmupMessage,
   createCompactAfterTurnHandler,
   installCompactAfterTurn,
-  resolveCompactAgentModel,
   resolveCompactAgentProvider,
   type CompactNow,
   type CompactAfterTurnAgent,
 } from '../../src/host/runtime/compact-after-turn/index.ts'
-import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../src/host/common/llm-compat.ts'
 import { COMPACT_AFTER_TURN_PATH } from '../../src/shared/compact-after-turn.ts'
 import type { ArmedTaskFacts } from '../../src/host/runtime/compaction-gate.ts'
 
@@ -20,13 +17,6 @@ const AGENT = { session: SESSION }
 
 function turnEnd(kind: string) {
   return { type: 'turn/end', data: { turn: 1, reason: { kind } } }
-}
-
-async function flushTasks(tasks: Array<() => void>): Promise<void> {
-  for (let round = 0; round < 4; round += 1) {
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  }
 }
 
 /** `null` stands for a Host without a compaction engine. */
@@ -68,139 +58,6 @@ function setupWithPolicy(
 }
 
 describe('CompactAfterTurnController', () => {
-  it('runs the cache follow-up only after a durable compaction and preserves success when it fails', async () => {
-    const tasks: Array<() => void> = []
-    const warnings: string[] = []
-    const afterCompact = vi.fn(async () => { throw new Error('warmup unavailable') })
-    const controller = new CompactAfterTurnController({
-      compactor: () => async () => ({ id: 'c1' }),
-      afterCompact,
-      now: () => 1000,
-      defer: (task) => { tasks.push(task) },
-      logger: { warn: (message) => warnings.push(message) },
-    })
-    controller.setArmed('s1', true)
-    controller.onStatus(AGENT, 'running')
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(AGENT, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(afterCompact).toHaveBeenCalledWith(AGENT, { automatic: false, taskComplete: false })
-    expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted', at: 1000 } })
-    expect(warnings.join('\n')).toContain('cache follow-up failed')
-  })
-
-  it('does not run the cache follow-up when compaction found nothing useful', async () => {
-    const tasks: Array<() => void> = []
-    const afterCompact = vi.fn()
-    const controller = new CompactAfterTurnController({
-      compactor: () => async () => null,
-      afterCompact,
-      defer: (task) => { tasks.push(task) },
-    })
-    controller.setArmed('s1', true)
-    controller.onStatus(AGENT, 'running')
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(AGENT, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(afterCompact).not.toHaveBeenCalled()
-    expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'nothing' } })
-  })
-
-  it('marks only a task-policy compact decision as task-complete', async () => {
-    const tasks: Array<() => void> = []
-    const afterCompact = vi.fn()
-    const controller = new CompactAfterTurnController({
-      compactor: () => async () => ({ id: 'c1' }),
-      taskPolicy: () => ({ enabled: true, pendingWork: false, eligible: true }),
-      afterCompact,
-      defer: (task) => { tasks.push(task) },
-    })
-    controller.setArmed('s1', true)
-    controller.onStatus(AGENT, 'running')
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(AGENT, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    await flushTasks(tasks)
-
-    expect(afterCompact).toHaveBeenCalledWith(AGENT, { automatic: false, taskComplete: true })
-  })
-
-  it('queues the follow-up after releasing compaction state so its own inbox event cannot defer the checkpoint', async () => {
-    const tasks: Array<() => void> = []
-    let controller!: CompactAfterTurnController
-    const agent: CompactAfterTurnAgent = {
-      session: SESSION,
-      steer: (message) => {
-        controller.observe(SESSION, { type: 'agent/inbox/spliced', data: { inserted: [{ message }] } })
-      },
-    }
-    controller = new CompactAfterTurnController({
-      compactor: () => async () => ({ id: 'c1' }),
-      afterCompact: async (target) => { target.steer?.(createPostCompactionWarmupMessage()) },
-      defer: (task) => { tasks.push(task) },
-    })
-    controller.setArmed('s1', true)
-    controller.onStatus(agent, 'running')
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(agent, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
-  })
-
-  it('seeds one compacted prefix once and leaves the next user request as a prefix extension', async () => {
-    const tasks: Array<() => void> = []
-    const requests: unknown[][] = []
-    let history: unknown[] = ['old history']
-    let compactions = 0
-    const agent: CompactAfterTurnAgent = {
-      session: SESSION,
-      steer: (message) => {
-        history = [...history, message, 'brief acknowledgment']
-        requests.push([...history])
-      },
-    }
-    const controller = new CompactAfterTurnController({
-      compactor: () => async () => {
-        compactions += 1
-        history = ['compacted summary']
-        return { id: 'c1' }
-      },
-      taskPolicy: () => ({ enabled: true, pendingWork: false, eligible: true }),
-      afterCompact: async (target) => { target.steer?.(createPostCompactionWarmupMessage()) },
-      defer: (task) => { tasks.push(task) },
-    })
-    controller.setArmed('s1', true)
-    controller.onStatus(agent, 'running')
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(agent, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    await flushTasks(tasks)
-
-    expect(compactions).toBe(1)
-    expect(requests).toHaveLength(1)
-    expect(requests[0]?.[0]).toBe('compacted summary')
-
-    // The maintenance turn cannot re-arm the one-shot; the next real request only
-    // extends the prefix that maintenance request already sent.
-    history = [...history, 'next user request']
-    requests.push([...history])
-    controller.observe(SESSION, turnEnd('completed'))
-    controller.onStatus(agent, 'idle')
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(compactions).toBe(1)
-    expect(requests[1]?.slice(0, requests[0]?.length)).toEqual(requests[0])
-  })
-
   it('compacts once when an armed turn ends, then turns itself off', async () => {
     const { controller, compactNow, flush } = setup()
     controller.setArmed('s1', true)
@@ -714,32 +571,6 @@ it('rechecks the switch after a busy automatic attempt instead of becoming a one
     expect(resolveCompactAgentProvider({
       options: { provider: 'claude-subscription' },
     })).toBe('claude-subscription')
-  })
-
-  it('resolves the active model across agent.model and the durable request header', () => {
-    expect(resolveCompactAgentModel({
-      model: { current: () => ({ provider: 'kimi-code', model: 'k3.1-pro' }) },
-      session: { id: 's1', requestHeader: () => ({ config: { provider: 'kimi-code', model: 'k3' } }) },
-    })).toBe('k3.1-pro')
-    expect(resolveCompactAgentModel({
-      model: { current: () => ({ provider: 'kimi-code', id: 'k3.1-pro' }) },
-    })).toBe('k3.1-pro')
-    expect(resolveCompactAgentModel({
-      session: { id: 's1', requestHeader: () => ({ config: { provider: 'kimi-code', model: 'k3' } }) },
-    })).toBe('k3')
-    expect(resolveCompactAgentModel({ model: { current: () => { throw new Error('unreadable') } } })).toBeUndefined()
-  })
-
-  it('builds a plugin notice that can seed the compacted prefix without becoming a real user turn', () => {
-    const message = createPostCompactionWarmupMessage() as {
-      role?: string
-      content?: Array<{ type?: string; text?: string }>
-      source?: { kind?: string; form?: string }
-    }
-    expect(message.role).toBe('user')
-    expect(message.source).toMatchObject({ kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice' })
-    expect(message.content?.[0]?.text).toContain('Automatic cache maintenance after context compaction')
-    expect(message.content?.[0]?.text).toContain("wait for the user's next request")
   })
 
   it('compacts immediately when a drained delegation batch arrives on an idle agent', async () => {

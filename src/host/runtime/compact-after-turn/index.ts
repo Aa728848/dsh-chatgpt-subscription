@@ -3,7 +3,6 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import {
   COMPACT_AFTER_TURN_PATH,
   type CompactAfterTurnErrorCode,
@@ -12,7 +11,6 @@ import {
   type CompactAfterTurnStateDto,
 } from '../../../shared/compact-after-turn.ts'
 import { COMPACT_HANDOFF_NOTES_MAX_CHARS } from '../../../shared/runtime-meter.ts'
-import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import {
   armedTaskDecision,
@@ -34,25 +32,6 @@ function normalizeHandoffNotes(raw: unknown): string | undefined {
     : trimmed
 }
 
-/**
- * Build the notice for one ordinary main request after an idle compaction so the shortened
- * conversation becomes the provider's next warm prefix. The notice is appended
- * at the tail, leaving the compacted history byte-identical for the next user turn.
- */
-export function createPostCompactionWarmupMessage(): unknown {
-  return createUserMessage({
-    content: [{
-      type: 'text',
-      text: "Automatic cache maintenance after context compaction. This is not a new task and must not change priorities or cause tool calls. Reply with one brief acknowledgment, then wait for the user's next request. Do not request or manufacture progress from any subagent.",
-    }],
-    source: {
-      kind: PLUGIN_MESSAGE_SOURCE_KIND,
-      form: 'notice',
-      summary: boundContextSummary("Cache maintenance only; wait for the user's next request."),
-    },
-  })
-}
-
 export interface CompactAfterTurnSession {
   readonly id?: unknown
   readonly header?: { readonly origin?: unknown } | undefined
@@ -61,8 +40,6 @@ export interface CompactAfterTurnSession {
 
 export interface CompactAfterTurnAgent {
   readonly id?: unknown
-  /** Queue one normal Agent turn without treating it as a real user message. */
-  readonly steer?: (message: unknown) => unknown
   readonly inbox?: { readonly nextStep?: readonly unknown[]; readonly nextTurn?: readonly unknown[] } | undefined
   readonly session?: CompactAfterTurnSession | undefined
   /** Agent model accessor across harness generations: current() first, then options. */
@@ -88,21 +65,6 @@ export function resolveCompactAgentProvider(agent: CompactAfterTurnAgent | undef
   } catch {  }
   const optionProvider = agent.options?.provider
   return typeof optionProvider === 'string' && optionProvider !== '' ? optionProvider : undefined
-}
-
-/** Active model id: `agent.model.current()`, then the durable request header. */
-export function resolveCompactAgentModel(agent: CompactAfterTurnAgent | undefined): string | undefined {
-  if (agent === undefined) return undefined
-  try {
-    const current = agent.model?.current?.() as { model?: unknown; id?: unknown } | undefined
-    if (typeof current?.model === 'string' && current.model !== '') return current.model
-    if (typeof current?.id === 'string' && current.id !== '') return current.id
-    const headerModel = (agent.session?.requestHeader?.()?.config as { model?: unknown } | undefined)?.model
-    if (typeof headerModel === 'string' && headerModel !== '') return headerModel
-  } catch {
-    // An unreadable host seam leaves the caller on its meter snapshot fallback.
-  }
-  return undefined
 }
 
 export interface CompactAfterTurnEvent {
@@ -132,14 +94,6 @@ export interface CompactAfterTurnDeps {
    * compact now, or switch off. The one-shot switch remains the compaction intent.
    */
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
-  /**
-   * Best-effort follow-up after a durable compaction. It must not turn a committed
-   * checkpoint into a failed one; the controller contains every rejection.
-   */
-  readonly afterCompact?: (
-    agent: CompactAfterTurnAgent,
-    context: { readonly automatic: boolean; readonly taskComplete: boolean },
-  ) => void | Promise<void>
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
   readonly abortOnSystemInput?: () => boolean
   readonly now?: () => number
@@ -369,7 +323,7 @@ export class CompactAfterTurnController {
       }
       if (this.deps.taskPolicy === undefined) {
         state.pendingTaskComplete = false
-        this.startArmedCompaction(id, state, agent, false)
+        this.startArmedCompaction(id, state, agent)
         return
       }
       this.scheduleArmedCheck(id, state, agent)
@@ -427,7 +381,7 @@ export class CompactAfterTurnController {
       }
       if (this.deps.taskPolicy === undefined) {
         state.pendingTaskComplete = false
-        this.startArmedCompaction(sessionId, state, agent, false)
+        this.startArmedCompaction(sessionId, state, agent)
         return
       }
       this.scheduleArmedCheck(sessionId, state, agent)
@@ -470,12 +424,7 @@ export class CompactAfterTurnController {
     this.statusById.clear()
   }
 
-  private startArmedCompaction(
-    id: string,
-    state: SessionState,
-    agent: CompactAfterTurnAgent,
-    taskComplete: boolean,
-  ): void {
+  private startArmedCompaction(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
     this.clearExpiryTimer(state)
     if (this.hasPendingInput(agent)) {
       state.lastTurnEnd = 'completed'
@@ -499,7 +448,7 @@ export class CompactAfterTurnController {
     state.contended = false
     const abort = new AbortController()
     state.abort = abort
-    this.defer(() => { void this.run(id, state, agent, compactNow, abort, false, taskComplete) })
+    this.defer(() => { void this.run(id, state, agent, compactNow, abort, false) })
   }
 
   private scheduleArmedCheck(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
@@ -544,7 +493,7 @@ export class CompactAfterTurnController {
         state.pendingTaskComplete = false
         return
       }
-      this.startArmedCompaction(id, state, agent, decision === 'compact')
+      this.startArmedCompaction(id, state, agent)
     } finally {
       state.autoChecking = false
       const again = state.phase === 'armed' && state.pendingTaskComplete
@@ -634,7 +583,7 @@ export class CompactAfterTurnController {
     const abort = new AbortController()
     state.abort = abort
     state.autoChecking = false
-    await this.run(id, state, agent, compactNow, abort, true, false)
+    await this.run(id, state, agent, compactNow, abort, true)
   }
 
   private armExpiryTimer(
@@ -737,10 +686,8 @@ export class CompactAfterTurnController {
     compactNow: CompactNow,
     abort: AbortController,
     automatic: boolean,
-    taskComplete: boolean,
   ): Promise<void> {
     let rearm = false
-    let compacted = false
     // Our own attempt has not appended its marker yet, so an open one is foreign.
     // The session reopened before the engine got to it; retry at the next idle.
     const lockedBefore = state.compactionOpen
@@ -749,7 +696,6 @@ export class CompactAfterTurnController {
       const result = await compactNow(agent, abort.signal)
       state.autoDeferred = false
       state.last = { kind: result === null || result === undefined ? 'nothing' : 'compacted', at: this.now() }
-      compacted = result !== null && result !== undefined
       this.deps.logger?.info?.(`compact-after-turn: session ${id} ${state.last.kind}`)
     } catch (error) {
       if (state.autoDeferred || (!abort.signal.aborted && (errorCode(error) === 'busy' || state.contended || lockedBefore))) {
@@ -772,21 +718,6 @@ export class CompactAfterTurnController {
         // A busy refusal means a turn is open; its own turn/end re-establishes the trigger.
         if (!rearm || automatic) state.lastTurnEnd = null
         state.autoTurnEnd = null
-      }
-    }
-    // Queue the follow-up only after this attempt released its own abort handle and
-    // public phase. Otherwise the notice's inbox event would look like contention
-    // and could reclassify an already durable checkpoint as deferred.
-    const afterCompact = this.deps.afterCompact
-    if (afterCompact !== undefined && compacted && this.sessions.get(id) === state
-      && state.last?.kind === 'compacted' && !state.autoDeferred && !abort.signal.aborted
-      && !this.hasPendingInput(agent)) {
-      try {
-        await afterCompact(agent, { automatic, taskComplete })
-      } catch (error) {
-        // The checkpoint is already durable. A failed cache follow-up may only
-        // leave the next request cold; it must never rewrite the outcome.
-        this.deps.logger?.warn(`compact-after-turn: session ${id} cache follow-up failed: ${errorMessage(error)}`)
       }
     }
   }
@@ -874,7 +805,6 @@ export interface CompactAfterTurnOptions {
     agent: CompactAfterTurnAgent,
   ) => IdleExpiryCompactionPlan | Promise<IdleExpiryCompactionPlan | undefined> | undefined
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
-  readonly afterCompact?: CompactAfterTurnDeps['afterCompact']
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
   readonly abortOnSystemInput?: () => boolean
   readonly timer?: CompactAfterTurnTimer
@@ -940,7 +870,6 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
     autoCompact: options.autoCompact,
     idleExpiryPolicy: options.idleExpiryPolicy,
     taskPolicy: options.taskPolicy,
-    afterCompact: options.afterCompact,
     pendingInput: options.pendingInput,
     abortOnSystemInput: options.abortOnSystemInput,
     timer: options.timer,
