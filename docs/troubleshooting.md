@@ -1,6 +1,6 @@
 # 故障排查手册
 
-本文档汇总 `@eddyskywalker/dsh-chatgpt-subscription` 在登录鉴权、模型显示、请求报错、上下文压缩、网络代理及调度模式下的常见问题与定位方法。
+本文档汇总 `@eddyskywalker/dsh-chatgpt-subscription` 在登录鉴权、模型显示、请求报错、上下文压缩、网络代理、调度模式及第三方 shell 工具兼容下的常见问题与定位方法。
 
 ---
 
@@ -13,6 +13,7 @@
 5. [网络代理与 `web_fetch` 抓取异常](#5-网络代理与-web_fetch-抓取异常)
 6. [子代理授权与调度模式（`dispatch`）](#6-子代理授权与调度模式dispatch)
 7. [MOSBRIDGE（`relayone`）](#7-mosbridgerelayone)
+8. [Code Mode 与第三方 PTC shell 插件](#8-code-mode-与第三方-ptc-shell-插件)
 
 ---
 
@@ -107,3 +108,15 @@ Kimi 的 `/compact` 即使紧接上一轮，也可能产生新的输入费用。
 | Responses 明确不被支持 | 当前上游分组只提供 Chat | 插件会在流输出前自动回退并缓存；普通工具参数 400 不会触发回退 |
 | 图像/视频任务超时 | 上游任务超出本地预算 | 稍后重试或使用其他模型；插件不会重复提交原任务 |
 | 媒体工具不存在 | 全局 `mediaTools` 关闭或 MOSBRIDGE 未配置 | 开启媒体工具后重载插件，并检查当前 Key 是否有媒体模型 |
+
+---
+
+## 8. Code Mode 与第三方 PTC shell 插件
+
+`direct` / `dispatch` / `explore` / `reverse` 使用本插件自带的 Code Mode 根工具 `code_run`，不是内核 PTC 的 `run_code`。这是有意设计：自定义根工具同时承载 native 白名单与程序内工具发现，改名会破坏既有会话、工具卡片和缓存前缀。第三方 PTC 插件应按“工具面中出现 `run_code` 或 `code_run`”识别根工具，而不是要求工具面只能有一个 `run_code`。
+
+| 现象 | 原因分析 | 解决方法 |
+| --- | --- | --- |
+| **Git Bash Shell 已加载，但会话里没有它注入的 `bash`** | `dsh-gitbash-shell` 0.59.0 及更早只接受唯一的 `run_code` 根工具，因此不识别 `code_run` 加 native 白名单的工具面 | 升级到 **0.59.1 或更高版本**；该版本会识别 `code_run` 并读取预设组成，无需修改预设或插件设置 |
+| **`win_bash` 已加载，但 `pwsh` 仍被保留，或没有形成 `win_bash` 优先** | `dsh-win-bash` 0.4.26 及更早版本只用 `tools.get('run_code')` 判断是否处于 PTC 根；本插件的自定义根工具名是 `code_run`。该项目的源码已加入 `code_run` 识别，但需等新版本发布并升级后才会在运行环境生效 | 升级到包含该修复的 `dsh-win-bash` 版本；在此之前，在 `code_run` 程序内直接调用 `await tools.win_bash({...})`。本插件不注册隐藏的 `run_code` 别名，以免改变插件撤下 `pwsh` 的行为 |
+| **自研 PTC 插件或预设无法识别本插件四个预设** | 只匹配唯一的 `run_code`，或把 native 白名单中的其他工具误判成非 PTC 根 | 用 `getAll(agent)` / `get(name, agent)` 检查工具面中是否存在 `run_code` 或 `code_run`；发现已有 `bash` / `pwsh` / `win_bash` 等原生 Shell 时不要重复注入 |
