@@ -5,12 +5,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type z from '@deepseek-ai/schemastery'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, Config as PluginConfig, type Config as PluginConfigShape } from '../../../src/index.ts'
+import { preferencesPath } from '../../../src/host/common/file-preferences.ts'
 import * as platformStore from '../../../src/host/infra/storage/platform-token-store.ts'
 import { MemoryTokenStore } from '../../../src/host/infra/storage/token-store.ts'
-import { KIMI_CODE_PREFERENCES_NAMESPACE } from '../../../src/host/providers/kimi-code/token-store.ts'
-import { MINIMAX_CODE_PREFERENCES_NAMESPACE } from '../../../src/host/providers/minimax-code/token-store.ts'
+import { KIMI_CODE_PREFERENCES_NAMESPACE, modelSettingsPath as kimiModelSettingsPath } from '../../../src/host/providers/kimi-code/token-store.ts'
+import { MINIMAX_CODE_PREFERENCES_NAMESPACE, modelSettingsPath as minimaxModelSettingsPath } from '../../../src/host/providers/minimax-code/token-store.ts'
 import { GrokSettingsStore, defaultGrokSettings } from '../../../src/host/providers/grok/token-store.ts'
 import { RelayOneSettingsStore, defaultRelayOneSettings } from '../../../src/host/providers/relayone/token-store.ts'
 import { Sub2ApiSettingsStore, defaultSub2ApiSettings } from '../../../src/host/providers/sub2api/token-store.ts'
@@ -27,6 +30,11 @@ interface LineSwitches {
   sub2apiImage?: boolean
   grok?: boolean
   grokImage?: boolean
+}
+
+interface MountOptions {
+  /** False exercises the file-backed preference stores used without a settings service. */
+  settingsRegistered?: boolean
 }
 
 const IMAGE_TOOLS = [
@@ -75,6 +83,7 @@ async function mountPlugin(
   minimaxSettings: SettingsValue,
   config: Pick<PluginConfigShape, 'mediaTools'> = {},
   lines: LineSwitches = {},
+  options: MountOptions = {},
 ): Promise<string[]> {
   const registeredTools: string[] = []
   const adapters = new Map<string, LlmAdapter>()
@@ -84,7 +93,7 @@ async function mountPlugin(
     inject: (_deps: string[], setup: (scope: Context) => void): void => setup(ctx as unknown as Context),
     get: (name: string) => services[name],
     on: () => () => undefined,
-    settings: {
+    settings: options.settingsRegistered === false ? undefined : {
       register(namespace: string, schema: z<SettingsValue>) {
         const value = schema(namespace === PREFERENCES_NAMESPACE
           ? { proxyMode: 'direct', enabled: lines.codex ?? true, imageTools: lines.codexImage ?? true }
@@ -207,5 +216,22 @@ describe('media tools follow the line switches', () => {
     expect(PluginConfig({}).mediaTools?.get()).toBe(true)
     expect(PluginConfig({ mediaTools: true }).mediaTools?.get()).toBe(true)
     expect(PluginConfig({ mediaTools: false }).mediaTools?.get()).toBe(false)
+  })
+
+  it('waits for file-backed line preferences before registering media tools', async () => {
+    await fs.mkdir(path.dirname(preferencesPath()), { recursive: true })
+    await fs.writeFile(preferencesPath(), JSON.stringify({ enabled: true, imageTools: true }))
+    await fs.writeFile(kimiModelSettingsPath(), JSON.stringify({ enabled: false }))
+    await fs.writeFile(minimaxModelSettingsPath(), JSON.stringify({ enabled: false, imageTools: true }))
+
+    const tools = await mountPlugin({}, {}, {}, { settingsRegistered: false })
+    // Codex also registers through an asynchronous gate; once its tool appears,
+    // the file reads that started before it have settled as well.
+    for (let attempt = 0; attempt < 50 && !tools.includes('codex_image_generate'); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    expect(tools).toContain('codex_image_generate')
+    expect(tools).not.toContain('kimi_attach_video')
+    for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).not.toContain(name)
   })
 })

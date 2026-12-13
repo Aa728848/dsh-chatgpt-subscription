@@ -2408,7 +2408,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       })
     }
     const workBuddyAutomationTimer = setInterval(workBuddyAutomationTick, WORKBUDDY_CHECKIN_TICK_MS)
-    void workBuddyModelSettings.read().then((settings) => {
+    void Promise.all([workBuddyModelSettings.read(), workBuddyPreferences.ready()]).then(([settings]) => {
       applyWorkBuddyFeatures(settings.features)
       workBuddyAutomationTick()
     }).catch(() => undefined)
@@ -3335,7 +3335,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const disposeDotsTools = createCodexDotsTools(oauth, preferences, { fetchFn: proxyFetch })
       .map(tool => ctx.tools.register(tool))
     // Kimi video ingress: needs the calling session's route before attaching.
-    const kimiVideoGate = mediaToolsEnabled && kimiCodePreferences.status().enabled !== false
+    const kimiVideoGate = mediaToolsEnabled
+      ? kimiCodePreferences.ready().then(() => kimiCodePreferences.status().enabled !== false)
+      : false
     registerToolWhenEnabled(
       ctx,
       createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') }),
@@ -3347,24 +3349,31 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
      * image generator additionally follows its own switch; video and audio tools
      * follow only the line switch and the global media switch.
      */
-    const minimaxLineEnabled = mediaToolsEnabled && minimaxCodePreferences.status().enabled !== false
-    const minimaxImageToolsEnabled = minimaxLineEnabled && minimaxCodePreferences.status().imageTools === true
+    const minimaxMediaState = mediaToolsEnabled
+      ? minimaxCodePreferences.ready().then(() => minimaxCodePreferences.status())
+      : null
+    const minimaxLineGate = minimaxMediaState === null
+      ? false
+      : minimaxMediaState.then(settings => settings.enabled !== false)
+    const minimaxImageGate = minimaxMediaState === null
+      ? false
+      : minimaxMediaState.then(settings => settings.enabled !== false && settings.imageTools === true)
     registerToolWhenEnabled(
       ctx,
       createMinimaxUnderstandVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
-      minimaxLineEnabled,
+      minimaxLineGate,
       'dsh-chatgpt-subscription: MiniMax video understanding tool',
     )
     registerToolWhenEnabled(
       ctx,
       createMinimaxGenerateVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
-      minimaxLineEnabled,
+      minimaxLineGate,
       'dsh-chatgpt-subscription: MiniMax video generation tool',
     )
-    if (minimaxLineEnabled) {
+    if (mediaToolsEnabled) {
       for (const tool of createMinimaxMediaTools(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool })) {
-        if (tool.name === MINIMAX_GENERATE_IMAGE_TOOL_NAME && !minimaxImageToolsEnabled) continue
-        registerToolWhenEnabled(ctx, tool, true, 'dsh-chatgpt-subscription: ' + tool.name)
+        const gate = tool.name === MINIMAX_GENERATE_IMAGE_TOOL_NAME ? minimaxImageGate : minimaxLineGate
+        registerToolWhenEnabled(ctx, tool, gate, 'dsh-chatgpt-subscription: ' + tool.name)
       }
     }
     // RelayOne media uses the global media switch, the line switch and the image
