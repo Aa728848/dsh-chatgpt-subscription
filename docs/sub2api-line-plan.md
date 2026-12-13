@@ -9,11 +9,12 @@
 - 目录：读取当前 Key 的 `/v1/models`，兼容 OpenAI `data[].id`、Anthropic `data[].id/display_name`、Gemini `models[].name` 三种形态；上游显式声明的上下文、输出和图片能力优先，缺失时用常见模型的内置元数据补全，未知模型仍回退到保守的 128K / 8K 预算。
 - 额度：Sub2API 的公开推理网关不提供套餐用量接口；本线路不显示额度条，也不把未知写成 0。
 - 默认思考档位：设置页「增强功能」可在已启用模型支持的档位中选择全局默认；模型不支持所选档位时回退该模型目录默认。账号池已支持多部署/多 Key、主备、轮询、粘性与失败换号，本次不改变其边界。
+- 生图：`sub2api_generate_image` 使用当前账号的部署 URL 与 Key，支持同步生图、参考图编辑、base64/公网 URL 结果与原生附件展示。默认模型由用户明确填写，普通目录仅提供候选，不按名称推断能力。
 
 ## 官方依据
 
 - 项目与协议说明：https://github.com/Wei-Shaw/sub2api
-- 路由表：`backend/internal/server/routes/gateway.go` —— `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/messages`、Gemini 兼容入口和 `/v1/sub2api/billing`。
+- 路由表：`backend/internal/server/routes/gateway.go` —— `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/messages`、Gemini 兼容入口、`/v1/images/generations`、`/v1/images/edits` 和 `/v1/sub2api/billing`。本次已核对上游 main 的同步 Images 路由。
 - 模型列表：`backend/internal/handler/gateway_handler.go` 的 `Models` 与 `writeModelsList`；不同平台返回 OpenAI、Anthropic 或 Gemini 形状，模型能力并不总是附带。
 - Anthropic 缓存断点：`backend/internal/service/gateway_messages_cache.go`。该功能是可选的网关设置，本线路不依赖它重写历史。
 - 官方标记：`assets/logo.svg`，2026-12-01 获取，HTTP 200，2010 字节，SHA-256 `ce1f2ac07efcfff80904a9582578b5db8fdd14a3118a5c7b58f408ed06df18e1`。
@@ -21,7 +22,7 @@
 ## 实现接缝
 
 - `src/shared/sub2api-contracts.ts`：公开 DTO、URL 规范化、provider id 与路由前缀；不含 Key。
-- `src/host/providers/sub2api/`：账号池、设置、目录快照、目录客户端、Chat/Responses/Messages/Gemini mapper、remote-v2 压缩、adapter、同源路由、进程内缓存统计。
+- `src/host/providers/sub2api/`：账号池、设置、目录快照、目录客户端、Chat/Responses/Messages/Gemini mapper、remote-v2 压缩、生图工具、adapter、同源路由、进程内缓存统计。
 - `src/client/providers/sub2api/`：共享 `AccountPoolSection`、`ModelChecklist`、`ContextWindowEditor`、`LineProxySection` 与简洁的部署/模型/缓存分区。
 - 共享注册：`LINE_PROXY_PROVIDER_IDS`、`CONTROLLED_PROVIDERS`、`DIAGNOSTIC_PROVIDERS`、`PROMPT_CACHE_POLICIES`、PTC/Timeline 缓存守卫、工具结果修剪跳过名单、Hub 卡片与三语字典。
 
@@ -44,6 +45,7 @@
 - 自动入口按模型协议生效；同一账号内 GPT、Claude 与其他模型可以分别走 Responses、Anthropic Messages 与 Chat，同一池也可混用显式协议。模型目录仍来自稳定账号。协议端点返回 404/405/415 或不支持字样时回退 Chat，不会把普通参数错误伪装成协议回退。
 - 账号池的模型目录来自当前稳定账号。新增 Key 不做全量覆盖校验；某账号缺少当前模型时会被排除并尝试下一个，若没有账号能服务该模型则返回明确的 NOT_FOUND，而不是静默换模型。
 - 未对真实 Sub2API 部署做线上探测；Responses 压缩、Messages SSE 和 Gemini SSE 目前由离线夹具验证，若某部署的转换层拒绝这些原生入口，运行时会回退 Chat。
+- 普通 `/v1/models` 不提供可靠的生图类型，独立 `/v1/images/batches/models` 又受批量功能、定价和分组权限限制，因此默认生图模型由用户填写，目录候选不代表能力确认。异步与批量生图任务未接入。
 - 未验证真实缓存命中率、网关对 `max_tokens`/`max_completion_tokens` 的接受差异，以及自托管服务的限流头；这些都不在 UI 中宣称。
 
 ## 验证

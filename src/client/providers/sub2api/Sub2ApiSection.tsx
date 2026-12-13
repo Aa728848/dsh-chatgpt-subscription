@@ -53,9 +53,11 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
   const [savingModel, setSavingModel] = useState<string | null>(null)
+  const [imageModelDraft, setImageModelDraft] = useState('')
 
   const applyStatus = useCallback((next: Sub2ApiStatusDto) => {
     setStatus(next)
+    setImageModelDraft(next.imageModel ?? '')
     setContextDrafts(contextDraftsFor(next))
   }, [])
   const load = useCallback(async () => {
@@ -87,7 +89,7 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
     const next = await commit('settings', () => api.post<Sub2ApiStatusDto>('/settings', patch))
     if (next !== undefined) {
       applyStatus(next)
-      onModelChange?.()
+      if (patch.imageModel === undefined) onModelChange?.()
     }
   }, [applyStatus, commit, onModelChange])
 
@@ -254,6 +256,17 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
           {offeredEfforts.map(effort => <option key={effort} value={effort}>{effortLabel(effort)}</option>)}
         </select>
       </div>
+    </section>
+
+    <section className="dsha-group dshs2-media">
+      <div className="dsha-grouphead"><h3>{t.mediaSection}</h3></div>
+      <p className="dsha-muted">{t.mediaHint}</p>
+      <div className="dsha-pref-row dshs2-media-row"><div><strong>{t.imageModel}</strong></div><input id="dshs2-image-model" className="dsha-select" list="dshs2-image-model-list" aria-label={t.imageModel} placeholder={t.imageModelPlaceholder} value={imageModelDraft} disabled={busy !== null} onChange={event => setImageModelDraft(event.currentTarget.value)} onBlur={event => {
+        const value = event.currentTarget.value.trim()
+        if (value !== (status?.imageModel ?? '')) void saveSettings({ imageModel: value || null })
+      }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+      </div>
+      <datalist id="dshs2-image-model-list">{models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
     </section>
 
     <section className="dsha-group">

@@ -29,6 +29,7 @@ const MEDIA_TOOLS = [
   'minimax_transcribe_audio',
   'relayone_generate_image',
   'relayone_generate_video',
+  'sub2api_generate_image',
 ] as const
 const MINIMAX_MEDIA_TOOLS = MEDIA_TOOLS.filter(name => name.startsWith('minimax_'))
 

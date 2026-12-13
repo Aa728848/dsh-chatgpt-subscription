@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[Sub2API] 新增生图工具**：可使用部署支持的模型生成或参考本地图片编辑图片，并在设置页保存默认模型；生成结果会直接显示在会话中。
 - **[Code Mode] 程序调用按同类子步骤分组展示**：`code_run` 现在像原生 PTC 程序调用一样，把「加载技能 ×2」「运行命令 ×3」等归成一条可展开的记录；折叠时内部子调用一起收起，完全展开时只展开子步骤而不自动摊开程序源码。
 - **[Sub2API] 精简思考示范可在 Chat 通道启用**：在设置里勾选 Sub2API 模型后，DeepSeek V4.1 Flash 等模型会参考更短的思考笔记；该功能只在 Chat Completions 通道生效，账号固定到 Responses、Anthropic Messages 或 Gemini 时不会注入。默认仍只开启 CodeArts 的 DeepSeek V4.1 Flash。
 - **[Sub2API] DeepSeek 不再被网关的 OpenAI 标签误送到 Responses**：自动协议现在优先使用内置模型事实和明确的 DeepSeek 身份，DeepSeek V4.1 Flash 会正确走 Chat Completions，精简思考示范也能正常启用。

@@ -56,6 +56,7 @@ export async function getSub2ApiWebStatus(
     ...(activeId === undefined ? {} : { activeAccountId: activeId }),
     rotationStrategy: data.rotationStrategy,
     models,
+    imageModel: settings.imageModel,
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
     catalog: catalog.dto(),
@@ -67,13 +68,18 @@ export async function getSub2ApiWebStatus(
 
 function parseSettingsPatch(body: Record<string, unknown>, catalog: Sub2ApiCatalogManager): Sub2ApiSettingsPatch {
   const ids = new Set(catalog.snapshot().entries.map(entry => entry.id))
-  return parseCommonSettingsPatch<Sub2ApiReasoningEffort>(body, {
+  const patch = parseCommonSettingsPatch<Sub2ApiReasoningEffort>(body, {
     knownModelIds: () => ids,
     skipUnknownWhenEmpty: true,
     unknownModelError: 'enabledModelIds contains a model outside the current catalog',
     isReasoningEffort: isSub2ApiReasoningEffort,
     invalidReasoningError: 'defaultReasoningEffort is invalid',
   }) as Sub2ApiSettingsPatch
+  if (body.imageModel !== undefined) {
+    if (body.imageModel !== null && typeof body.imageModel !== 'string') throw new Error('invalid image model')
+    patch.imageModel = typeof body.imageModel === 'string' && body.imageModel.trim() !== '' ? body.imageModel.trim() : null
+  }
+  return patch
 }
 
 export function registerSub2ApiRoutes(

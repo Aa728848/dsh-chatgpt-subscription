@@ -125,6 +125,7 @@ import { OpenCodeGoSettingsStore } from './host/providers/opencode-go/token-stor
 import { registerOpenCodeGoRoutes } from './host/providers/opencode-go/routes.ts'
 import { OPENCODE_GO_PROVIDER_ID, OPENCODE_GO_PROVIDER_NAME } from './shared/opencode-go-contracts.ts'
 import { Sub2ApiAdapter } from './host/providers/sub2api/adapter.ts'
+import { createSub2ApiImageTool } from './host/providers/sub2api/image-tool.ts'
 import { Sub2ApiAccountPool } from './host/providers/sub2api/account-pool.ts'
 import { Sub2ApiCatalogManager, sub2ApiModelOptions } from './host/providers/sub2api/model-catalog.ts'
 import { Sub2ApiSettingsStore } from './host/providers/sub2api/token-store.ts'
@@ -3310,6 +3311,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const disposeRelayOneVideoTool = mediaToolsEnabled
       ? ctx.tools.register(createRelayOneVideoTool(ctx, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }))
       : () => undefined
+    const disposeSub2ApiImageTool = mediaToolsEnabled
+      ? ctx.tools.register(createSub2ApiImageTool(ctx.attachments, { pool: sub2ApiPool, settingsStore: sub2ApiSettings }, { fetchFn: proxyFetchFor(SUB2API_PROVIDER_ID) }))
+      : () => undefined
     const disposeGrokImageTool = mediaToolsEnabled
       ? ctx.tools.register(createGrokImageTool(ctx.attachments, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }))
       : () => undefined
@@ -3409,6 +3413,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       relayOneClaim.dispose()
       disposeRelayOneImageTool()
       disposeRelayOneVideoTool()
+      disposeSub2ApiImageTool()
       disposeGrokImageTool()
       disposeGrokVideoTool()
       disposeClaudeApiRoutes()
@@ -4425,6 +4430,7 @@ export { OpenCodeGoSettingsStore } from './host/providers/opencode-go/token-stor
 export { registerOpenCodeGoRoutes, getOpenCodeGoWebStatus } from './host/providers/opencode-go/routes.ts'
 export * from './shared/opencode-go-contracts.ts'
 export { Sub2ApiAdapter, classifySub2ApiResponse } from './host/providers/sub2api/adapter.ts'
+export { createSub2ApiImageTool } from './host/providers/sub2api/image-tool.ts'
 export { Sub2ApiAccountPool, parseSub2ApiPoolData, sub2ApiPoolPath } from './host/providers/sub2api/account-pool.ts'
 export { Sub2ApiCatalogManager, parseSub2ApiModelListing, parsePersistedSub2ApiModelEntries } from './host/providers/sub2api/model-catalog.ts'
 export { Sub2ApiSettingsStore, parseSub2ApiSettings } from './host/providers/sub2api/token-store.ts'

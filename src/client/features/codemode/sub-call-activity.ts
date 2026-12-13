@@ -117,6 +117,7 @@ const TOOL_ACTIVITY_MAP: Readonly<Record<string, CodeRunSubCallActivity>> = {
   grok_generate_video: 'media',
   relayone_generate_image: 'media',
   relayone_generate_video: 'media',
+  sub2api_generate_image: 'media',
   minimax_generate_image: 'media',
   minimax_search_images: 'media',
   minimax_reverse_image_search: 'media',

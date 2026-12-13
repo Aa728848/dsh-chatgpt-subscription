@@ -6,6 +6,7 @@ export const SUB2API_PROVIDER_NAME = 'Sub2API'
 export const SUB2API_ROUTE_PREFIX = '/sub2api/api'
 /** Sub2API's documented local default; every deployment can point elsewhere. */
 export const SUB2API_DEFAULT_BASE_URL = 'http://127.0.0.1:8080'
+export const SUB2API_IMAGE_TOOL_NAME = 'sub2api_generate_image'
 
 /** How one deployment serves its model group. `auto` resolves from the model listing at save time. */
 export type Sub2ApiProtocol = 'auto' | 'responses' | 'chat' | 'messages' | 'gemini'
@@ -94,6 +95,7 @@ export interface Sub2ApiStatusDto {
   activeAccountId?: string
   rotationStrategy: AccountRotationStrategy
   models: readonly Sub2ApiModelDto[]
+  imageModel: string | null
   contextWindowOverrides: Readonly<Record<string, number>>
   defaultReasoningEffort: Sub2ApiReasoningEffort | null
   catalog: Sub2ApiCatalogDto
@@ -108,6 +110,7 @@ export interface Sub2ApiSettingsUpdateDto {
   enabledModelIds?: string[]
   contextWindowOverrides?: Record<string, number | null>
   defaultReasoningEffort?: Sub2ApiReasoningEffort | null
+  imageModel?: string | null
 }
 
 export interface Sub2ApiConnectionDto {
