@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import { buildResponsesPayload } from '../../../src/host/providers/codex-chatgpt/responses-mapper.ts'
+import { DEFAULT_PREFERENCES } from '../../../src/shared/preferences.ts'
 import { CODEX_MODEL_CATALOG, codexDefaultOutputVerbosity, codexModelUsesResponsesLite } from '../../../src/shared/model-catalog.ts'
 
 const unusedAttachments = () => ({
@@ -12,14 +13,17 @@ const payloadFor = (options: Record<string, unknown>) => buildResponsesPayload(
   unusedAttachments(),
 )
 
-// Both defaults below are read from the official catalog, and the official
-// client's own behaviour, rather than chosen here. The catalog in question is
-// `codex-rs/models-manager/models.json` (also served as the account-scoped
-// `GET /backend-api/codex/models` listing): every model it lists declares
-// `default_reasoning_summary: "none"` and `default_verbosity: "low"`.
-describe('official Codex request defaults', () => {
-  it('omits the reasoning summary the provider default does not ask for', async () => {
-    // `summary` is omitted, not sent as "none"/"auto".
+// The plugin opts in to summaries; choosing the provider default still omits the field.
+describe('Codex request defaults', () => {
+  it.each(['gpt-5.4', 'gpt-6-sol'])('requests automatic summaries with plugin defaults on %s', async model => {
+    const payload = await buildResponsesPayload(
+      { provider: 'codex-chatgpt', model, reasoningEffort: 'high', messages: [] } as unknown as GenerateOptions,
+      unusedAttachments(), {}, null, false, DEFAULT_PREFERENCES.reasoningSummary,
+    )
+    expect(payload.reasoning).toMatchObject({ effort: 'high', summary: 'auto' })
+  })
+
+  it('omits a summary when following the provider default', async () => {
     const payload = await payloadFor({ reasoningEffort: 'high' })
 
     // The model is a Lite one, so the block also asks for the whole
@@ -28,7 +32,6 @@ describe('official Codex request defaults', () => {
   })
 
   it('still sends a summary the user explicitly chose', async () => {
-    // Only the default is aligned; an explicit choice keeps its meaning.
     const payload = await buildResponsesPayload(
       { provider: 'codex-chatgpt', model: 'gpt-6-sol', reasoningEffort: 'high', messages: [] } as unknown as GenerateOptions,
       unusedAttachments(),

@@ -12,6 +12,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
+import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as NormalizedGenerateOptions } from '../../common/llm-compat.ts'
@@ -40,7 +41,7 @@ import { createOpenCodeZenLineDriver, isOpenCodeZenProtocolUnsupported, openCode
 import { openCodeZenPromptTokens, recordOpenCodeZenCacheUsage } from './cache-stats.ts'
 
 const RETRY_POLICY = resolveRetryPolicy({
-  mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'SERVER_ERROR', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
   backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 },
 }, 'dsh-chatgpt-subscription.opencode-zen.retry')
 const prefixRequests = new PrefixRequestCoordinator({ waitMs: 2500 })
@@ -59,6 +60,7 @@ export interface OpenCodeZenAdapterOptions {
 }
 
 export class OpenCodeZenAdapter extends LlmAdapter {
+  private readonly summaries = new GatewaySummaryRequests()
   private readonly store: OpenCodeZenCredentialStore
   private readonly settingsStore: OpenCodeZenSettingsStore
   private readonly catalog: OpenCodeZenCatalogManager | undefined
@@ -144,12 +146,13 @@ export class OpenCodeZenAdapter extends LlmAdapter {
     try {
       for (;;) {
         const target = openCodeZenProtocolTarget(protocol, requestOptions, images, entry, settings)
-        response = await fetchWithPrefixCoordination(
-          fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
-          prefixRequests, sharedPrefixGroupKey(PROVIDER_ID, requestOptions, protocol, tier), undefined,
-          target.url,
-          { method: 'POST', headers, body: JSON.stringify(target.body), signal },
-        )
+        response = await this.summaries.send(target.body, target.url, credentials?.apiKey ?? '', signal, body =>
+          fetchWithPrefixCoordination(
+            fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
+            prefixRequests, sharedPrefixGroupKey(PROVIDER_ID, requestOptions, protocol, tier), undefined,
+            target.url,
+            { method: 'POST', headers, body, signal },
+          ))
         if (protocol !== 'chat-completions' && !response.ok) {
           const detail = await response.clone().text().catch(() => '')
           if (isOpenCodeZenProtocolUnsupported(response.status, detail)) { protocol = 'chat-completions'; continue }

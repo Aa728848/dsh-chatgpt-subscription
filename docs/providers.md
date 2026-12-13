@@ -132,7 +132,7 @@
 - **协议与参数对齐官方 Codex CLI**：
   - 支持标准 Responses 与 `Responses Lite`（按模型目录声明自动切换 `additional_tools` 等请求形状）；
   - 多轮会话携带稳定的 `prompt_cache_key`，并在上游下发 `x-codex-turn-state` 时回传续接；基础指令是 `input` 内的 developer 消息，标准和 Lite 请求均按实际基础指令与工具声明协调并发冷前缀；
-  - 推理摘要默认省略（避免无感消耗计费生成 token），显式选择 `auto` / `concise` / `detailed` 时才发送；
+  - 推理摘要默认选择「自动」，在支持的模型上请求摘要，不改变思考深度。生成摘要可能消耗额外额度；选择「无」可关闭，选择跟随服务商时不指定摘要。已保存的选择保持不变；
   - 输出详细程度默认按目录声明发 `low`（仅对声明 `supportsOutputVerbosity` 的模型发送）；
   - **原生 remote-v2 上下文压缩**：按模型目录的 `auto_compact_token_limit`（缺省为窗口 90%）在正常回合前发送 `compaction_trigger`，将不透明 checkpoint 随助手消息 `replayState` 持久化并用于后续线上投影；原生路径可用时跳过 DSH 的压力压缩与工具结果剪裁，明确 400/404 拒绝后恢复完整历史和宿主回退。设 `DSH_CODEX_REMOTE_COMPACTION=0` 可整体关闭；
   - **不发送 `max_output_tokens`**（订阅端点在多款模型上对显式 `max_output_tokens` 返回 400）；模型最大输出（GPT-6 系列 128K，其余 32,768）只作为目录事实，DSH 上下文压缩对 GPT-5/6 统一按 32,768 规划输出预留（`defaultMaxTokens`）；
@@ -577,12 +577,13 @@
 
 - **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度；不同模型组的 Key 可以共存，请求会跳过不支持当前模型的账号。
 - **协议**：默认自动按模型选择：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions；账号也可显式固定 Chat、Anthropic Messages、Gemini 或 Responses。原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
+- **GPT 推理摘要**：主对话使用 Responses 且已启用推理时，Sub2API、MOSBRIDGE、OpenCode Go / Zen 和 Command Code 为已确认支持的 GPT 型号请求摘要。摘要可能计入输出费用；网关明确拒绝该参数时，保留推理档位并去掉摘要重试一次。只有用量或加密内容时不会显示思考文本。
 - **精简思考示范**：设置页可对 Sub2API 模型手动开启；仅 Chat Completions 通道回放 `reasoning_content`，账号固定到 Responses、Anthropic Messages 或 Gemini 时不注入。默认仍只对 CodeArts 的 DeepSeek V4.1 Flash 开启。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
 - **持续模式**：`gpt-6.3-astra` 的思考档位末尾提供「持续」；Chat 与 Responses 两条映射都会附加持续工作说明，并省略上游不支持的伪档位，用于第三方弱覆盖场景。
 - **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT 与 DeepSeek 等已登记模型同时给出默认思考档；设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。
 - **生图**：`sub2api_generate_image` 使用当前账号的部署 URL 与 Key，支持 `/v1/images/generations`、`/v1/images/edits`、最多 5 张参考图、base64/公网 URL 结果与原生附件展示，受全局 `mediaTools`、线路启用与设置页“启用生图工具”三重条件控制，默认关闭。设置页可填写默认模型 ID，普通目录只作为候选，不按模型名猜测生图能力；异步与批量任务不在本次范围。
-- **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
+- **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。 卡片是当前进程内整条线路的累计数据，不是单次请求的命中率。
 - **生成中断**：Responses 支持读取顶层与嵌套错误。网关断流或缺少错误详情的失败事件交由宿主按既有策略重试，默认最多 3 次；普通请求错误不会统一重试。
 - **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。
 - **验证边界**：目录、模型级协议分流、四种协议 mapper、remote-v2 压缩、协议回退、账号池、生图工具、参考图编辑和设置卡有离线测试；尚未对真实 Sub2API 部署做线上探测，原生入口是否被某部署的转换层完整支持以实际部署为准。详见 [线路设计与证据](sub2api-line-plan.md)。

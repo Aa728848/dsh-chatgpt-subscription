@@ -1097,6 +1097,14 @@ describe('CommandCodeAdapter in-band stream errors on the other two wires', () =
     }
   })
 
+  it('recognizes the gateway read failure on a top-level Responses frame', async () => {
+    const { failure, calls } = await failureOf(RESPONSES_MODEL, [
+      { type: 'error', code: 'upstream_stream_read_error', message: 'Upstream response stream was interrupted' },
+    ])
+    expect(failure).toMatchObject({ code: 'SERVER' })
+    expect(calls).toHaveLength(1)
+  })
+
   it('reclassifies a failed response.completed before any output', async () => {
     const policy = buildAdapter().adapter.providerRetryPolicy()
     const retryable = policy.mode === 'normal' ? policy.retryableCodes : []

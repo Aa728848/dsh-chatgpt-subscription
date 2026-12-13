@@ -45,7 +45,7 @@ export function fetchWithContextBudgetRecovery(
 }
 
 /** Read a bounded clone so the owner can still read a non-recoverable refusal. */
-async function boundedDiagnostic(response: Response): Promise<string> {
+export async function boundedDiagnostic(response: Response): Promise<string> {
   const reader = response.clone().body?.getReader()
   if (reader === undefined) return ''
   const decoder = new TextDecoder()

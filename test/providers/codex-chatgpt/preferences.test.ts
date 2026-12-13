@@ -51,6 +51,15 @@ function createPreferenceStore(initial: unknown = {}) {
 }
 
 describe('subscription preferences', () => {
+  it('requests an automatic summary for an untouched profile and respects saved choices', async () => {
+    const store = createPreferenceStore({ fastMode: true })
+    expect(store.status().reasoningSummary).toBe('auto')
+    for (const choice of ['none', 'concise', 'detailed', null] as const) {
+      expect(createPreferenceStore({ reasoningSummary: choice }).status().reasoningSummary).toBe(choice)
+      expect((await store.update({ reasoningSummary: choice })).reasoningSummary).toBe(choice)
+    }
+  })
+
   it('keeps the saved model choices and context overrides without seeding new keys', async () => {
     const store = createPreferenceStore({
       visibleModelIds: ['gpt-5.6-sol'],

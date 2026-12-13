@@ -60,7 +60,7 @@ describe('command code responses request', () => {
 
     expect(body.messages).toBeUndefined()
     expect(body.instructions).toBe('be terse')
-    expect(body.reasoning).toEqual({ effort: 'high' })
+    expect(body.reasoning).toEqual({ effort: 'high', summary: 'auto' })
     const input = body.input as Array<Record<string, unknown>>
     expect(input.map(item => item.type ?? item.role)).toEqual(['user', 'function_call', 'function_call_output'])
   })
@@ -150,6 +150,19 @@ describe('command code responses request', () => {
 });
 
 describe('command code responses stream', () => {
+  it('adopts only missing visible summary text from terminal Responses items', () => {
+    const state = createStreamState('responses')
+    const send = (event: unknown) => processResponsesStreamLine('data: ' + JSON.stringify(event), state)
+    const item = { type: 'reasoning', id: 'rs', summary: [{ type: 'summary_text', text: 'summary' }] }
+    const chunks = [
+      ...send({ type: 'response.reasoning_summary_text.delta', item_id: 'rs', delta: 'sum' }),
+      ...send({ type: 'response.output_item.done', item }),
+      ...send({ type: 'response.completed', response: { output: [item] } }),
+      ...closeStream(state),
+    ]
+    expect(chunks.filter(c => c.type === 'reasoning-delta').map(c => c.text).join('')).toBe('summary')
+  })
+
   it('assembles text and usage', () => {
     const state = createStreamState('responses')
     const send = (event: unknown) => processResponsesStreamLine('data: ' + JSON.stringify(event), state)

@@ -274,8 +274,7 @@ describe('Responses payload mapping', () => {
     const payloadDetailed = await buildResponsesPayload(options, unusedAttachments(), {}, null, false, 'detailed')
     expect(payloadDetailed.reasoning).toEqual({ effort: 'high', summary: 'detailed', context: 'all_turns' })
 
-    // Unset means the provider default, and the provider's own catalog default
-    // is `none` — so it is omitted too, not sent as "auto".
+    // Explicit null follows the provider, independently of the plugin's automatic default.
     const payloadDefault = await buildResponsesPayload(options, unusedAttachments(), {}, null, false, null)
     expect(payloadDefault.reasoning).toEqual({ effort: 'high', context: 'all_turns' })
   })

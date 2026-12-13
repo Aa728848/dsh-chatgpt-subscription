@@ -70,7 +70,8 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     dotsEnabled: z.boolean().default(DEFAULT_PREFERENCES.dotsEnabled),
     imageTools: z.boolean().default(DEFAULT_PREFERENCES.imageTools),
     outputVerbosity: z.union([z.const('low'), z.const('medium'), z.const('high'), z.const(null)]).default(DEFAULT_PREFERENCES.outputVerbosity),
-    reasoningSummary: z.union([z.const('auto'), z.const('concise'), z.const('detailed'), z.const('none'), z.const(null)]).default(DEFAULT_PREFERENCES.reasoningSummary),
+    // A schema default also replaces explicit null, which means follow the provider.
+    reasoningSummary: z.union([z.const('auto'), z.const('concise'), z.const('detailed'), z.const('none'), z.const(null)]),
     visibleModelIds: z.array(z.string()).default(DEFAULT_PREFERENCES.visibleModelIds),
     searchProvider: z.union([
       z.const(SEARCH_PROVIDER_DSH),
@@ -284,5 +285,6 @@ export class PreferenceError extends Error {
 }
 
 function withWritable(value: PreferenceSettings): SubscriptionPreferencesDto {
-  return { ...value, writable: true }
+  const { reasoningSummary = DEFAULT_PREFERENCES.reasoningSummary } = value
+  return { ...value, reasoningSummary, writable: true }
 }

@@ -1,4 +1,5 @@
 import type { GenerateOptions, Message } from '../../common/llm-compat.ts'
+import { gatewayGptId, gatewayReasoning } from '../_shared/gateway-responses.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
@@ -29,7 +30,7 @@ function gptSystemText(options: GenerateOptions, entry: Sub2ApiModelEntry): stri
 }
 
 function usesCacheableDeveloperPrefix(id: string): boolean {
-  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(id)
+  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(gatewayGptId(id))
   const major = Number(version?.[1])
   return major > 6 || (major === 6 && Number(version?.[2] ?? 0) >= 2)
 }
@@ -150,7 +151,7 @@ export function buildSub2ApiResponsesRequest(
     input,
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
-    ...(effort === undefined ? {} : { reasoning: { effort } }),
+    ...gatewayReasoning(options, effort),
     ...(sessionKey === undefined ? {} : { prompt_cache_key: sessionKey }),
     store: false,
   }

@@ -26,7 +26,7 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   dotsEnabled: false,
   imageTools: false,
   outputVerbosity: null,
-  reasoningSummary: null,
+  reasoningSummary: 'auto',
   visibleModelIds: [...DEFAULT_VISIBLE_CODEX_MODEL_IDS],
   searchProvider: 'dsh',
   // An absent key means the catalog default, so restoring a default stores nothing.

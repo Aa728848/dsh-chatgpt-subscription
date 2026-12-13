@@ -29,6 +29,8 @@
 ## 缓存与优化保护
 
 - `PROMPT_CACHE_POLICIES.sub2api` 声明 `mode: automatic`、`scope: account`、`staticPrefix: true`、`affinity: true`。所有主请求发送稳定、匿名的 `X-Session-Affinity`；Responses 与 OpenAI Chat 发送 `prompt_cache_key`，Messages 发送 `metadata.user_id`。这些标识来自 DSH 会话、Key+部署与模型，不包含原始会话名。
+- GPT-6.2+ 主请求把稳定指令放在首条 `developer` 输入，`openai/` 命名空间和裸型号采用同一布局，不改实际模型 ID。模型和账号不变时可跨轮保留相同的输入前缀。
+- 支持推理摘要的已知 GPT 型号在启用推理的主请求中带 `reasoning.summary: auto`。辅助与压缩请求省略摘要。400/422 明确指出摘要参数时只移除该字段重试一次，按部署、凭据和模型记忆拒绝结果。
 - Sub2API 明确读取 `session_id` / `conversation_id` / `X-Session-Affinity` 作为会话信号；Sub2API 的账号粘性 TTL 由部署侧的 `sticky_session_ttl_seconds` 管理，插件不伪造 TTL。
 - `prompt_cache_retention` 与 request-side `prompt_cache_options` 在部分模型会直接返回 400，`cache_control` 又由部署侧按策略剥离并重写，因此本线路不发送客户端 TTL 或预热字段；`DSH_SUB2API_REMOTE_COMPACTION` 只控制 Responses 的服务端压缩，不是缓存 TTL。
 - Responses 在 GPT/Codex 模型上启用 remote compaction v2：请求带 `x-codex-beta-features: remote_compaction_v2`，正文追加 `compaction_trigger`，只接受恰好一个 `encrypted_content` 检查点。检查点按 Key+部署作用域写入 assistant replay，下一轮用加密项替换更早的 wire 输入；DSH 继续保留完整本地记录用于展示和编辑。
@@ -37,7 +39,7 @@
 - 同一个 DSH 会话优先回到上次服务它的账号；这保住了该账号上的前缀缓存，也避免轮换在会话中途把前缀搬到冷账号。
 - 新 Key 不要求覆盖当前账号池目录的全部模型；不同模型组的 Key 可以共存。运行期按账号解析请求模型，不支持的账号会在未产出前排除并尝试下一个。
 - 缓存读取与缓存写入分开统计；没有分母时 UI 显示占位，不把未知命中率写成 `0%`。
-- mapper 使用上游显式返回的 `prompt_tokens_details.cached_tokens`、`cache_write_tokens`/`cache_creation_input_tokens`；不根据响应 ID 或 HTTP 200 推断命中。
+- Responses 按 `input_tokens_details.cached_tokens` 统计读取，Chat 使用 `prompt_tokens_details.cached_tokens`，显式写入计数单独统计；不根据响应 ID 或 HTTP 200 推断命中。
 - 401/403/429 只在尚未产生输出时换号；上下文溢出和普通请求错误不会跨账号重试。
 
 ## 已知边界

@@ -10,6 +10,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
+import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as NormalizedGenerateOptions, type TokenUsage } from '../../common/llm-compat.ts'
@@ -115,6 +116,7 @@ function withSub2ApiProvider(chunk: StreamChunk): StreamChunk {
 }
 
 export class Sub2ApiAdapter extends LlmAdapter {
+  private readonly summaries = new GatewaySummaryRequests()
   private readonly fetchFn: typeof fetch
   private readonly pool: Sub2ApiAccountPool
   private readonly settingsStore: Sub2ApiSettingsStore
@@ -272,12 +274,12 @@ export class Sub2ApiAdapter extends LlmAdapter {
     affinity?: string,
   ): Promise<Response> {
     try {
-      return await this.fetchFn(this.target(credentials, protocol, model), {
+      const url = this.target(credentials, protocol, model)
+      return await this.summaries.send(body, url, credentials.apiKey, signal, serialized => this.fetchFn(url, {
         method: 'POST',
         headers: this.headers(credentials, protocol, remoteCompaction, affinity),
-        body: JSON.stringify(body),
-        signal,
-      })
+        body: serialized, signal,
+      }), remoteCompaction)
     } catch (error) {
       if (signal.aborted) throw new LlmError('Sub2API request was aborted.', 'ABORTED', { cause: error })
       throw new LlmError('Sub2API request failed: ' + sub2ApiSafeDetail(error, credentials.apiKey), 'TRANSPORT', { cause: error })
@@ -327,9 +329,8 @@ export class Sub2ApiAdapter extends LlmAdapter {
       }
     } catch (error) {
       if (error instanceof LlmError) {
-        const code = ['UPSTREAM_ERROR', 'UPSTREAM', 'STREAM_ERROR'].includes(error.code) ? 'SERVER_ERROR' : error.code
         const message = error.message.replace(/Codex|ChatGPT/g, 'Sub2API')
-        if (code !== error.code || message !== error.message) throw new LlmError(message, code, { cause: error })
+        if (message !== error.message) throw new LlmError(message, error.code, { cause: error })
       }
       throw error
     } finally {

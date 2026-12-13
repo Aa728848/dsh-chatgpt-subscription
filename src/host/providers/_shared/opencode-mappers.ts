@@ -7,6 +7,7 @@ import { formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
 import type { StreamActivity } from '../../common/idle-watchdog.ts'
 import { asString, isRecord } from '../../common/json-utils.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
+import { gatewayReasoning } from './gateway-responses.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
@@ -256,7 +257,7 @@ export function buildSharedOpenCodeResponsesRequest(
     ...(system === '' ? {} : { instructions: system }),
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
-    ...(effort === undefined ? {} : { reasoning: { effort } }),
+    ...gatewayReasoning(options, effort),
   }
 }
 
@@ -271,33 +272,18 @@ export async function* streamSharedOpenCodeResponses<TMeta>(
     onMetadata?: (metadata: TMeta | null) => void
   },
 ): AsyncIterable<StreamChunk> {
-  const pendingMeta = (async (): Promise<TMeta | null> => {
-    const text = await response.clone().text()
-    let meta: TMeta | null = null
-    for (const line of text.split('\n')) {
-      if (!line.startsWith('data:')) continue
-      try {
-        const event = JSON.parse(line.slice(5).trim()) as { type?: string; response?: { usage?: unknown } }
-        if (event.type !== 'response.completed' && event.type !== 'response.incomplete') continue
-        const next = hooks.readMetadata(event.response?.usage)
-        if (next !== null) meta = next
-      } catch { /* primary parser owns malformed-event errors */ }
-    }
-    return meta
-  })().catch(() => null)
   let metadata: TMeta | null = null
+  const onUsage = (raw: unknown): void => {
+    try { metadata = hooks.readMetadata(raw) } catch { /* optional billing metadata */ }
+  }
   try {
-    for await (const chunk of parseResponsesStream(response, signal, undefined, hooks.activity)) {
-      if (chunk.type === 'finish') {
-        metadata = await pendingMeta
-        hooks.onMetadata?.(metadata)
-      }
+    for await (const chunk of parseResponsesStream(response, signal, undefined, hooks.activity, undefined, { onUsage })) {
+      if (chunk.type === 'finish') hooks.onMetadata?.(metadata)
       yield hooks.finishChunk(chunk, metadata)
     }
   } catch (error) {
     throw hooks.protocolError(error)
   } finally {
-    await pendingMeta
     await response.body?.cancel().catch(() => undefined)
   }
 }

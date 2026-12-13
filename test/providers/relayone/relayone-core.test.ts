@@ -226,7 +226,7 @@ describe('RelayOne OpenAI request mapping', () => {
   it('builds standard Responses without Codex private fields', () => {
     const tools = [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>
     const body = buildRelayOneResponsesRequest(options({ system: 'system', tools, reasoningEffort: effort('high') }), NO_RESOLVED_IMAGES, entry('gpt-6-astra'), defaultRelayOneSettings())
-    expect(body).toMatchObject({ model: 'gpt-6-astra', stream: true, store: false, reasoning: { effort: 'high' } })
+    expect(body).toMatchObject({ model: 'gpt-6-astra', stream: true, store: false, reasoning: { effort: 'high', summary: 'auto' } })
     expect(body.instructions).toContain('system\n\n' + GPT_TOOL_GUIDANCE)
     expect(body.instructions).toContain('send one short, user-visible assistant text update before the next batch')
     expect(JSON.stringify(body)).not.toMatch(/responses-lite|originator|x-codex|additional_tools|reasoning.encrypted_content/)
@@ -275,7 +275,7 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(buildRelayOneResponsesRequest(options(), NO_RESOLVED_IMAGES, entry('gpt-6-astra'), defaultRelayOneSettings())).not.toHaveProperty('reasoning')
     for (const value of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {
       const body = buildRelayOneResponsesRequest(options({ reasoningEffort: effort(value) }), NO_RESOLVED_IMAGES, entry('gpt-6-astra'), defaultRelayOneSettings())
-      expect(body.reasoning).toEqual({ effort: value })
+      expect(body.reasoning).toEqual(value === 'none' ? { effort: value } : { effort: value, summary: 'auto' })
     }
     expect(entry('gpt-6-astra').contextWindow).toBe(272000)
   })

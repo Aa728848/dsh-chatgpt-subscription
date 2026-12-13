@@ -23,9 +23,9 @@ describe('Sub2API Chat mapper', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
     }
     const defaults = buildSub2ApiResponsesRequest(base as never, new Map(), entry, settings())
-    expect(defaults.reasoning).toEqual({ effort: 'medium' })
+    expect(defaults.reasoning).toEqual({ effort: 'medium', summary: 'auto' })
     const explicit = buildSub2ApiResponsesRequest({ ...base, reasoningEffort: 'high' } as never, new Map(), entry, settings())
-    expect(explicit.reasoning).toEqual({ effort: 'high' })
+    expect(explicit.reasoning).toEqual({ effort: 'high', summary: 'auto' })
   })
 
   it('applies the configured default effort only when the model offers it', () => {
@@ -39,10 +39,38 @@ describe('Sub2API Chat mapper', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
     }
     const configured = settings({ defaultReasoningEffort: 'high' })
-    expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, configured).reasoning).toEqual({ effort: 'high' })
+    expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, configured).reasoning).toEqual({ effort: 'high', summary: 'auto' })
     expect(buildSub2ApiChatRequest(options as never, new Map(), entry, configured).reasoning_effort).toBe('high')
     // A global level the serving model does not expose falls back to that model's own default.
-    expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, settings({ defaultReasoningEffort: 'max' })).reasoning).toEqual({ effort: 'medium' })
+    expect(buildSub2ApiResponsesRequest(options as never, new Map(), entry, settings({ defaultReasoningEffort: 'max' })).reasoning).toEqual({ effort: 'medium', summary: 'auto' })
+  })
+
+  it.each(['gpt-6.2-astra', 'openai/gpt-6.2-astra'])('keeps the developer prefix cacheable on %s across turns', id => {
+    const entry = modelEntry({ id, vendor: 'openai', protocol: 'responses', reasoningEfforts: ['high'], defaultReasoningEffort: 'high' })
+    const messages = [{ role: 'user', content: [{ type: 'text', text: 'question' }] }]
+    const build = (history: typeof messages) => buildSub2ApiResponsesRequest({
+      provider: 'sub2api', model: id, system: 'stable', messages: history,
+    } as never, new Map(), entry, settings())
+    const first = build(messages)
+    const next = build([...messages, { role: 'developer', content: [{ type: 'text', text: 'current' }] }])
+    expect(first.model).toBe(id)
+    expect(first.reasoning).toEqual({ effort: 'high', summary: 'auto' })
+    expect(first.instructions).toBeUndefined()
+    expect(first.input).toMatchObject([{ role: 'developer', content: [{ text: 'stable' }] }, { role: 'user' }])
+    expect(next.input).toEqual(first.input)
+    expect(next.instructions).toBe('current')
+  })
+
+  it.each(['gpt-5.3-codex-spark', 'gpt-6.3-astra:free', 'gpt-6.9-private', 'deepseek-v4-pro', 'custom/gpt-6.3-astra'])('does not infer summary support for %s', id => {
+    const body = buildSub2ApiResponsesRequest({ model: id, reasoningEffort: 'high', messages: [] } as never, new Map(), modelEntry({ id }), settings())
+    expect(body.reasoning).toEqual({ effort: 'high' })
+  })
+
+  it('does not ask for a summary on auxiliary or non-reasoning requests', () => {
+    const entry = modelEntry({ id: 'gpt-5.4', reasoningEfforts: ['medium'], defaultReasoningEffort: 'medium' })
+    const build = (extra: object) => buildSub2ApiResponsesRequest({ model: entry.id, messages: [], ...extra } as never, new Map(), entry, settings())
+    expect(build({ purpose: 'title' }).reasoning).toEqual({ effort: 'medium' })
+    expect(build({ reasoningEffort: 'none' }).reasoning).toBeUndefined()
   })
 
   it('replays only seed reasoning as reasoning_content on the Chat wire', () => {

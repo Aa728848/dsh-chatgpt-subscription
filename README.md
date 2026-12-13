@@ -31,7 +31,7 @@
 | WorkBuddy | `workbuddy-subscription` | 浏览器授权 / 复用桌面端登录 |
 | Qwen Token Plan | `qianwen-token-plan` | API Key |
 | MOSBRIDGE | `relayone` | API Key |
-| Sub2API | `sub2api` | 自托管部署地址 + API Key（多账号池、自动协议、可配置生图工具） |
+| Sub2API | `sub2api` | 自托管部署地址 + API Key（多账号池、自动协议、GPT 推理摘要、可配置生图工具） |
 | Ollama Cloud | `ollama` | API Key |
 | Google Antigravity | `antigravity-acp` | 复用本机官方 `agy` 登录态 |
 | AWS Quick | `aws-quick` | 复用本机 Quick Desktop 登录态 |

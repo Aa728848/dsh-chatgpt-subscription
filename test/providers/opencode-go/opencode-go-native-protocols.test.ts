@@ -29,7 +29,7 @@ describe('OpenCode Go native protocols', () => {
 
   it('maps Responses tools, reasoning, stream completion and provider replay', async () => {
     const body = buildOpenCodeGoResponsesRequest(options(), new Map(), modelEntry({ protocol: 'responses' }), settings())
-    expect(body).toMatchObject({ model: 'gpt-6.1-sol', stream: true, instructions: 'Be precise', max_output_tokens: 123, reasoning: { effort: 'high' } })
+    expect(body).toMatchObject({ model: 'gpt-6.1-sol', stream: true, instructions: 'Be precise', max_output_tokens: 123, reasoning: { effort: 'high', summary: 'auto' } })
     expect(body.prompt_cache_key).toBeUndefined()
     expect(body.store).toBeUndefined()
     const response = new Response([

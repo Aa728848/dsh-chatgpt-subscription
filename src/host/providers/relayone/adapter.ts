@@ -27,6 +27,7 @@ import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prom
 import { isAuxiliaryRequest } from '../../common/prefix-request-coordinator.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { stableSessionId } from '../../infra/network/wire-auth.ts'
+import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import type { RelayOneProtocol } from '../../../shared/relayone-contracts.ts'
@@ -136,6 +137,7 @@ export async function classifyRelayOneResponse(response: Response, apiKey?: stri
 }
 
 export class RelayOneAdapter extends LlmAdapter {
+  private readonly summaries = new GatewaySummaryRequests()
   private readonly fetchFn: typeof fetch
   private readonly fallbacks = new Map<string, RelayOneProtocol>()
   /** Endpoint/model pairs that definitively refused remote compaction. */
@@ -275,7 +277,8 @@ export class RelayOneAdapter extends LlmAdapter {
   ): Promise<Response> {
     let response: Response
     try {
-      response = await this.fetchFn(protocolUrl(protocol), {
+      const url = protocolUrl(protocol)
+      response = await this.summaries.send(body, url, apiKey, signal, serialized => this.fetchFn(url, {
         method: 'POST',
         headers: {
           ...relayOneHeaders(apiKey),
@@ -283,9 +286,8 @@ export class RelayOneAdapter extends LlmAdapter {
           ...(protocol === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {}),
           ...(remoteCompaction ? { 'x-codex-beta-features': 'remote_compaction_v2' } : {}),
         },
-        body: JSON.stringify(body),
-        signal,
-      })
+        body: serialized, signal,
+      }), remoteCompaction)
     } catch (error) {
       if (signal.aborted) throw new LlmError('MOSBRIDGE request was aborted.', 'ABORTED')
       throw new LlmError('MOSBRIDGE request failed: ' + relayOneSafeDetail(error, apiKey), 'TRANSPORT')
@@ -493,14 +495,6 @@ export class RelayOneAdapter extends LlmAdapter {
     } catch (error) {
       if (error instanceof LlmError && /Codex|ChatGPT/.test(error.message)) {
         throw new LlmError(error.message.replace(/Codex|ChatGPT/g, 'MOSBRIDGE'), error.code, { cause: error })
-      }
-      // The shared Responses parser keeps an unrecognized wire code as-is, so a
-      // gateway's in-band `upstream_error` arrives here as UPSTREAM_ERROR. It is
-      // the same transient upstream condition this line files as SERVER_ERROR on
-      // an HTTP 5xx; leaving it raw puts it outside retryableCodes and ends the
-      // whole step on the first blip.
-      if (error instanceof LlmError && (error.code === 'UPSTREAM_ERROR' || error.code === 'UPSTREAM')) {
-        throw new LlmError(error.message, 'SERVER_ERROR', { cause: error })
       }
       throw error
     } finally {

@@ -1,4 +1,5 @@
 import { readStreamLines } from '../../common/sse-reader.ts'
+import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
@@ -229,6 +230,7 @@ export function classifyCommandCodeFailure(
 const POOL_COOLDOWN_MS = 15 * 60_000
 
 export class CommandCodeAdapter extends LlmAdapter {
+  private readonly summaries = new GatewaySummaryRequests()
   /** Rotation pool, or null for the single stored key. The pool is only ever installed by the
    * plugin entry, which owns its storage. An adapter built without one must keep reading the one
    * credential file and must not create pool state on its own: that state outlives the process
@@ -407,7 +409,7 @@ export class CommandCodeAdapter extends LlmAdapter {
     const normalizedOptions = normalizeGenerateOptions(options)
     const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal)
     const requestOptions = offloadResolvedRequestImages(normalizedOptions, MAX_REQUEST_IMAGE_BYTES, images)
-    const body = JSON.stringify(buildRequest(requestOptions, wire, images))
+    const payload = buildRequest(requestOptions, wire, images)
 
     // Account rotation. The payload is key-independent, so it is built once and
     // replayed unchanged while another key in the pool can still serve it: a
@@ -454,7 +456,8 @@ export class CommandCodeAdapter extends LlmAdapter {
         : baseHeaders
 
       try {
-        response = await fetchWithContextBudgetRecovery(fetchFn)(endpoint, { method: 'POST', headers, body, signal })
+        const send = fetchWithContextBudgetRecovery(fetchFn)
+        response = await this.summaries.send(payload, endpoint, apiKey, signal, body => send(endpoint, { method: 'POST', headers, body, signal }))
         // Headers are transport activity: the streaming idle budget starts at
         // the hand-off, so a slow prefill is not spent from it.
         activity?.pulse()

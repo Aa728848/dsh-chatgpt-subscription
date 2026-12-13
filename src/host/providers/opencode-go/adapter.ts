@@ -4,6 +4,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
+import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
@@ -21,7 +22,7 @@ import { streamOpenCodeGoResponses } from './mapper-responses.ts'
 import { streamOpenCodeGoGeminiResponse } from './mapper-gemini.ts'
 import { createOpenCodeGoLineDriver, isOpenCodeGoProtocolUnsupported, openCodeGoProtocolTarget } from './protocol.ts'
 
-const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.opencode-go.retry')
+const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'SERVER_ERROR', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.opencode-go.retry')
 
 export interface OpenCodeGoAdapterOptions {
   fetchFn?: typeof fetch
@@ -55,6 +56,7 @@ export function classifyOpenCodeGoFailure(status: number, detail: string): LlmEr
 }
 
 export class OpenCodeGoAdapter extends LlmAdapter {
+  private readonly summaries = new GatewaySummaryRequests()
   private readonly pool: OpenCodeGoAccountPool | null
   private readonly settingsStore: OpenCodeGoSettingsStore
   private readonly catalog: OpenCodeGoCatalogManager
@@ -141,11 +143,12 @@ export class OpenCodeGoAdapter extends LlmAdapter {
       try {
         for (;;) {
           const target = openCodeGoProtocolTarget(protocol, requestOptions, images, entry, settings)
-          response = await fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch)(target.url, {
+          const send = fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch)
+          response = await this.summaries.send(target.body, target.url, picked.credentials.apiKey, signal, body => send(target.url, {
             method: 'POST',
             headers: { ...opencodeGoHeaders(picked.credentials, sessionId), accept: 'text/event-stream' },
-            body: JSON.stringify(target.body), signal,
-          })
+            body, signal,
+          }))
           if (protocol !== 'chat-completions' && !response.ok) {
             const detail = await response.clone().text().catch(() => '')
             if (isOpenCodeGoProtocolUnsupported(response.status, detail)) { protocol = 'chat-completions'; continue }

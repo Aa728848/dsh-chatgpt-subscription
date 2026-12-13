@@ -41,6 +41,38 @@ describe('Sub2ApiAdapter native protocols', () => {
     resetSub2ApiRemoteCompaction()
   })
 
+  it('retries a summary rejection once, keeping the same Responses route and cache key for later requests', async () => {
+    const entry = modelEntry({ id: 'gpt-5.4', vendor: 'openai', protocol: 'responses', reasoningEfforts: ['high'], defaultReasoningEffort: 'high' })
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('auto'), 'GPT')
+    const requests: Array<{ path: string; reasoning: unknown; key: string }> = []
+    const fetchFn: typeof fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body))
+      requests.push({ path: new URL(String(url)).pathname, reasoning: body.reasoning, key: body.prompt_cache_key })
+      if (body.reasoning?.summary) return jsonResponse({ error: { message: 'reasoning.summary is not supported' } }, 400)
+      return sse([JSON.stringify({ type: 'response.completed', response: { output: [
+        { type: 'reasoning', summary: [{ type: 'summary_text', text: 'visible' }] },
+        { type: 'message', content: [{ type: 'output_text', text: 'ok' }] },
+      ], usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 80 }, output_tokens: 3 } } })])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([entry]), { accountPool: pool, fetchFn })
+    const turn = {
+      provider: 'sub2api', model: entry.id, sessionId: 'test' as GenerateOptions['sessionId'],
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    } as GenerateOptions
+    for (let i = 0; i < 2; ++i) {
+      expect(await collect(adapter.stream(turn))).toContainEqual({ type: 'reasoning-delta', index: 0, text: 'visible' })
+    }
+    const key = requests[0]!.key
+    expect(key).toBeTypeOf('string')
+    expect(requests).toEqual([
+      { path: '/v1/responses', reasoning: { effort: 'high', summary: 'auto' }, key },
+      { path: '/v1/responses', reasoning: { effort: 'high' }, key },
+      { path: '/v1/responses', reasoning: { effort: 'high' }, key },
+    ])
+    expect(readSub2ApiCacheStats()).toMatchObject({ requests: 2, inputTokens: 40, cacheReadTokens: 160 })
+  })
+
   it('uses Responses with remote-v2 compaction and replays the scoped checkpoint', async () => {
     const entry = modelEntry({ id: 'gpt-6-astra', name: 'GPT 6 Astra', vendor: 'openai', protocol: 'responses' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
@@ -171,6 +203,8 @@ describe('Sub2ApiAdapter native protocols', () => {
     { event: { type: 'error', code: 'server_error', message: 'upstream interrupted' }, partial: true },
     { event: { type: 'error', code: 'upstream_error', message: 'Codex interrupted' }, partial: true },
     { event: { type: 'error', code: 'stream_error', message: 'stream interrupted' }, partial: true },
+    { event: { type: 'error', code: 'upstream_stream_read_error', message: 'Upstream response stream was interrupted' }, partial: true },
+    { event: { type: 'response.failed', response: { error: { code: 'UPSTREAM_STREAM_READ_ERROR' } } }, partial: false },
   ])('allows bounded retries for interrupted Responses attempts: %j', async ({ event, partial }) => {
     const entry = modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })

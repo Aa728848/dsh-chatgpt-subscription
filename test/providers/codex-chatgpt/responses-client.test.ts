@@ -51,6 +51,8 @@ describe('user-agent version', () => {
 describe('Responses streaming', () => {
   it.each([
     ['server_error', 'SERVER_ERROR'],
+    ['upstream_stream_read_error', 'SERVER_ERROR'],
+    ['UPSTREAM_STREAM_READ_ERROR', 'SERVER_ERROR'],
     ['rate_limit_exceeded', 'RATE_LIMIT'],
     ['context_length_exceeded', 'CONTEXT_WINDOW_EXCEEDED'],
     ['invalid_request_error', 'INVALID_REQUEST_ERROR'],
@@ -59,6 +61,18 @@ describe('Responses streaming', () => {
     await expect(collect(parseResponsesStream(sse([
       { type: 'error', code, message: 'service detail' },
     ])))).rejects.toMatchObject({ code: expected, message: 'service detail' })
+  })
+
+  it('does not settle a pending tool call after an upstream read interruption', async () => {
+    const chunks: StreamChunk[] = []
+    const run = async () => {
+      for await (const chunk of parseResponsesStream(sse([
+        { type: 'response.output_item.added', item: { type: 'function_call', id: 'fc', call_id: 'call', name: 'lookup', arguments: '{}' } },
+        { type: 'response.failed', response: { error: { code: 'upstream_stream_read_error', message: 'Upstream response stream was interrupted' } } },
+      ]))) chunks.push(chunk)
+    }
+    await expect(run()).rejects.toMatchObject({ code: 'SERVER_ERROR' })
+    expect(chunks.some(c => c.type === 'block-end' || c.type === 'finish')).toBe(false)
   })
 
   it('prioritizes explicit nested rejection and does not retry unknown message-only errors', async () => {
@@ -175,6 +189,54 @@ describe('Responses streaming', () => {
     }))
     const chunks = await collect(parseResponsesStream(response))
     expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'split' })
+  })
+
+  it('publishes the first visible summary before ordinary text without waiting for the batch threshold', async () => {
+    const chunks = await collect(parseResponsesStream(sse([
+      { type: 'response.reasoning_summary_text.delta', delta: '' },
+      { type: 'response.reasoning_summary_text.delta', delta: 'first' },
+      { type: 'response.output_text.delta', delta: 'answer' },
+      { type: 'response.completed', response: {} },
+    ])))
+    expect(chunks.filter(c => c.type === 'reasoning-delta' || c.type === 'text-delta').map(c => c.text)).toEqual(['first', 'answer'])
+  })
+
+  it('adopts summary text from any completion layer, once per part, even after a partial delta', async () => {
+    const part = { type: 'summary_text', text: 'first' }
+    const item = { type: 'reasoning', id: 'rs_1', summary: [part], encrypted_content: 'opaque' }
+    const events = [
+      { type: 'response.reasoning_summary_text.delta', item_id: item.id, delta: 'fir' },
+      { type: 'response.reasoning_summary_text.done', item_id: item.id, text: part.text },
+      { type: 'response.reasoning_summary_part.done', item_id: item.id, part },
+      { type: 'response.output_item.done', item },
+      { type: 'response.completed', response: { output: [item] } },
+    ]
+    for (let mask = 0; mask < 32; mask++) {
+      const frames = events.filter((_, index) => mask & (1 << index))
+      if (!(mask & 16)) frames.push({ type: 'response.completed', response: { output: [] } })
+      const chunks = await collect(parseResponsesStream(sse(frames)))
+      const expected = mask === 0 ? '' : mask === 1 ? 'fir' : 'first'
+      expect(chunks.filter(c => c.type === 'reasoning-delta').map(c => c.text).join(''), String(mask)).toBe(expected)
+      expect(chunks.filter(c => c.type === 'block-end').map(c => c.block)).toEqual(expected ? [{ type: 'reasoning', text: expected }] : [])
+    }
+  })
+
+  it('keeps distinct summary parts, ignores private content, and caps terminal-only summaries', async () => {
+    const item = { type: 'reasoning', id: 'rs_2', summary: [{ type: 'summary_text', text: 'two' }, { type: 'summary_text', text: 'three' }] }
+    const chunks = await collect(parseResponsesStream(sse([
+      { type: 'response.reasoning_summary_text.delta', item_id: 'rs_1', output_index: 0, delta: 'one' },
+      { type: 'response.reasoning_summary_text.done', item_id: 'rs_2', output_index: 1, summary_index: 0, text: 'two' },
+      { type: 'response.output_item.done', output_index: 1, item },
+      { type: 'response.completed', response: { output: [
+        { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'one' }] }, item,
+        { type: 'reasoning', encrypted_content: 'opaque', content: [{ type: 'reasoning_text', text: 'private' }], summary: [{ type: 'summary_text', text: 'z'.repeat(20_000) }] },
+      ] } },
+    ])))
+    const text = chunks.filter(c => c.type === 'reasoning-delta').map(c => c.text).join('')
+    expect(text.replace(/\s/g, '')).toMatch(/^onetwothreezz/)
+    expect(text).not.toMatch(/opaque|private/)
+    expect(text).toContain('Reasoning summary truncated')
+    expect(text.length).toBeLessThan(12_100)
   })
 
   it('throttles and truncates large reasoning streams before they reach the UI', async () => {
@@ -608,6 +670,18 @@ describe('Codex stream failure classification', () => {
       },
     }), { headers: { 'content-type': 'text/event-stream' } })
   }
+
+  it('classifies severed shared streams and never reopens a settled response', async () => {
+    await expect(collect(parseResponsesStream(severedStream('socket')))).rejects.toMatchObject({ code: 'TRANSPORT' })
+    const chunks = await collect(parseResponsesStream(severedStream('socket', [
+      { type: 'response.output_text.delta', delta: 'ok' },
+      { type: 'response.completed', response: {} },
+    ])))
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    await expect(collect(parseResponsesStream(sse([
+      { type: 'response.completed', response: { status: 'failed', error: { code: 'upstream_stream_read_error' } } },
+    ])))).rejects.toMatchObject({ code: 'SERVER_ERROR' })
+  })
 
   async function codexClient(response: Response): Promise<ResponsesClient> {
     const store = new MemoryTokenStore()

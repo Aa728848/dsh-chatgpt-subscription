@@ -1,6 +1,7 @@
 import type { GenerateOptions, Message, OutboundContentBlock, StreamChunk, TokenUsage } from '../../common/llm-compat.ts'
 import { LlmError, formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
+import { gatewayGptId, gatewayReasoning } from '../_shared/gateway-responses.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
@@ -39,7 +40,7 @@ function relayOneGptSystemText(options: GenerateOptions, entry: RelayOneModelEnt
 // GPT 6.2+ places top-level instructions AFTER the cacheable input, even on hits.
 // https://developers.openai.com/api/docs/guides/prompt-caching#how-prefix-matching-works
 function usesCacheableDeveloperPrefix(id: string): boolean {
-  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(id)
+  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(gatewayGptId(id))
   const major = Number(version?.[1])
   return major > 6 || (major === 6 && Number(version?.[2] ?? 0) >= 2)
 }
@@ -162,7 +163,7 @@ export function buildRelayOneResponsesRequest(
     input,
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
-    ...(effort === undefined ? {} : { reasoning: { effort } }),
+    ...gatewayReasoning(options, effort),
     store: false,
   }
 }

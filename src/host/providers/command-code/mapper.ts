@@ -1,4 +1,6 @@
 
+import { gatewayReasoning } from '../_shared/gateway-responses.ts'
+import { ResponsesSummary } from '../_shared/responses-summary.ts'
 import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -833,7 +835,7 @@ export function buildResponsesRequest(
           tool_choice: 'auto',
         }
       : {}),
-    ...(effort === undefined || effort === '' ? {} : { reasoning: { effort } }),
+    ...gatewayReasoning(options, effort),
   }
 }
 
@@ -872,6 +874,7 @@ export interface InBandStreamError {
 
 export interface CommandCodeStreamState {
   wire: CommandCodeWire
+  summary?: ResponsesSummary
   blocks: OutboundContentBlock[]
   current: { index: number; type: 'text' | 'reasoning'; text: string } | null
   /** wire tool index -> accumulating call (OpenAI route). */
@@ -1320,13 +1323,14 @@ export function processResponsesStreamLine(line: string, state: CommandCodeStrea
     state.current!.text += delta
     return [...opened, { type: 'text-delta', index: state.current!.index, text: delta }]
   }
-  if (type === 'response.reasoning_summary_text.delta') {
-    const delta = typeof parsed.delta === 'string' ? parsed.delta : ''
-    if (delta === '') return []
+  const summary = (state.summary ??= new ResponsesSummary()).consume(parsed)
+  const summaryChunks: StreamChunk[] = []
+  if (summary !== '') {
     state.hasContent = true
-    const opened = openBlock(state, 'reasoning')
-    state.current!.text += delta
-    return [...opened, { type: 'reasoning-delta', index: state.current!.index, text: delta }]
+    summaryChunks.push(...openBlock(state, 'reasoning'))
+    state.current!.text += summary
+    summaryChunks.push({ type: 'reasoning-delta', index: state.current!.index, text: summary })
+    if (type !== 'response.completed' && type !== 'response.incomplete') return summaryChunks
   }
   if (type === 'response.output_item.added') {
     const item = isRecord(parsed.item) ? parsed.item : null
@@ -1380,13 +1384,13 @@ export function processResponsesStreamLine(line: string, state: CommandCodeStrea
     } else {
       state.finishReason = 'stop'
     }
-    return []
+    return summaryChunks
   }
   if (type === 'response.failed' || type === 'error') {
     state.done = true
     const errorObj = isRecord(parsed.error)
       ? parsed.error
-      : (isRecord(parsed.response) && isRecord(parsed.response.error) ? parsed.response.error : null)
+      : (isRecord(parsed.response) && isRecord(parsed.response.error) ? parsed.response.error : typeof parsed.code === 'string' ? { code: parsed.code } : null)
     const detail = (typeof parsed.message === 'string' ? parsed.message : '')
       || (errorObj && typeof errorObj.message === 'string' ? errorObj.message : '')
       || (isRecord(parsed.response) && typeof parsed.response.error === 'string'

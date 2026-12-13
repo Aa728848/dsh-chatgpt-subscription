@@ -60,7 +60,7 @@ describe('OpenCode Zen wire shapes', () => {
     const body = buildOpenCodeZenResponsesRequest(options(), new Map(), entry(), settings())
     expect(body).toMatchObject({
       model: 'gpt-5.6-terra', stream: true, instructions: 'Be precise',
-      max_output_tokens: 123, reasoning: { effort: 'high' },
+      max_output_tokens: 123, reasoning: { effort: 'high', summary: 'auto' },
     })
     expect(body.tools).toMatchObject([{ type: 'function', name: 'probe', strict: false }])
     expect(body).not.toHaveProperty('prompt_cache_key')
