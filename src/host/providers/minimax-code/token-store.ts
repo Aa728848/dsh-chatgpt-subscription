@@ -677,6 +677,8 @@ export interface MinimaxCodeModelSettings {
   defaultReasoningEffort: MinimaxCodeReasoningEffort | null
   /** Daily check-in scheduler switch. Absent means enabled. */
   checkin?: { enabled: boolean }
+  /** Opt-in gate for this line's image generation tool. Default off. */
+  imageTools?: boolean
 }
 
 /**
@@ -688,6 +690,7 @@ export interface MinimaxCodeSettingsPatch {
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: MinimaxCodeReasoningEffort | null
   checkin?: { enabled: boolean }
+  imageTools?: boolean
 }
 
 /**
@@ -712,6 +715,7 @@ function defaultMinimaxCodeSettings(): MinimaxCodeModelSettings {
     enabledModelIds: [...DEFAULT_ENABLED_MODEL_IDS],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    imageTools: false,
   }
 }
 
@@ -747,6 +751,7 @@ function parseMinimaxCodeModelSettings(value: unknown): MinimaxCodeModelSettings
     contextWindowOverrides,
     defaultReasoningEffort: isReasoningEffort(record.defaultReasoningEffort) ? record.defaultReasoningEffort : null,
     checkin: parseCheckinSettings(record.checkin),
+    imageTools: record.imageTools === true,
   }
 }
 
@@ -778,6 +783,7 @@ export function mergeMinimaxCodeSettings(
     checkin: patch.checkin !== undefined
       ? { enabled: patch.checkin.enabled !== false }
       : current.checkin ?? { enabled: true },
+    imageTools: patch.imageTools === undefined ? current.imageTools : patch.imageTools,
   }
 }
 
@@ -850,6 +856,7 @@ export function registerMinimaxCodePreferenceStore(
       contextWindowOverrides: z.dict(z.number()).default({}),
       defaultReasoningEffort: z.union([...MINIMAX_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)]).default(null),
       checkin: z.object({ enabled: z.boolean().default(true) }).default({ enabled: true }),
+      imageTools: z.boolean().default(false),
     }),
     readStatus: (raw) => {
       const value = raw as {
@@ -858,6 +865,7 @@ export function registerMinimaxCodePreferenceStore(
         contextWindowOverrides: Record<string, number>
         defaultReasoningEffort: MinimaxCodeReasoningEffort | null
         checkin?: { enabled: boolean }
+        imageTools: boolean
       }
       return {
         enabled: value.enabled !== false,
@@ -865,6 +873,7 @@ export function registerMinimaxCodePreferenceStore(
         contextWindowOverrides: value.contextWindowOverrides,
         defaultReasoningEffort: isReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
         checkin: { enabled: value.checkin?.enabled !== false },
+        imageTools: value.imageTools === true,
       }
     },
     parseCurrent: (raw) => {
@@ -874,6 +883,7 @@ export function registerMinimaxCodePreferenceStore(
         contextWindowOverrides: Record<string, number>
         defaultReasoningEffort: MinimaxCodeReasoningEffort | null
         checkin?: { enabled: boolean }
+        imageTools: boolean
       }
       return {
         enabled: value.enabled !== false,
@@ -881,6 +891,7 @@ export function registerMinimaxCodePreferenceStore(
         contextWindowOverrides: value.contextWindowOverrides,
         defaultReasoningEffort: value.defaultReasoningEffort,
         checkin: { enabled: value.checkin?.enabled !== false },
+        imageTools: value.imageTools === true,
       }
     },
     merge: mergeMinimaxCodeSettings,

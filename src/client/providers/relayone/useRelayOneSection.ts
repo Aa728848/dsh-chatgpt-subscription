@@ -81,6 +81,7 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     refreshCatalog,
     setDefaultEffort: (defaultReasoningEffort: RelayOneReasoningEffort | null) => update({ defaultReasoningEffort }, 'effort'),
     setImageModel: (imageModel: string | null) => update({ imageModel }, 'media'),
+    setImageTools: (imageTools: boolean) => update({ imageTools }, 'media'),
     setVideoModel: (videoModel: string | null) => update({ videoModel }, 'media'),
   }
 }

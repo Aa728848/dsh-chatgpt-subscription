@@ -102,6 +102,7 @@ export interface MinimaxCodeSectionView {
     toggleModel(modelId: string, checked: boolean): void
     setAllModels(selectAll: boolean): void
     setCheckinEnabled(enabled: boolean): Promise<void>
+    setImageToolsEnabled(enabled: boolean): Promise<void>
     runCheckinNow(): Promise<void>
     updateEffort(effort: MinimaxCodeReasoningEffort | null): Promise<void>
     saveContextWindow(modelId: string): Promise<void>
@@ -339,6 +340,7 @@ export function useMinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps
       toggleModel: shared.actions.toggleModel,
       setAllModels: shared.actions.setAllModels,
       setCheckinEnabled: (enabled) => postStatus('checkin', '/settings', { checkin: { enabled } }),
+      setImageToolsEnabled: (enabled) => postStatus('image-tools', '/settings', { imageTools: enabled }),
       runCheckinNow: () => postStatus('checkin', '/checkin/now', {}),
       updateEffort,
       saveContextWindow: shared.actions.saveContextWindow,

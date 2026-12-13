@@ -261,6 +261,7 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
     <section className="dsha-group dshs2-media">
       <div className="dsha-grouphead"><h3>{t.mediaSection}</h3></div>
       <p className="dsha-muted">{t.mediaHint}</p>
+      <div className="dsha-pref-row"><div><strong>{t.imageTools}</strong><p className="dsha-muted">{t.imageToolsHint}</p></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.imageTools} checked={status?.imageTools === true} disabled={busy !== null || status?.enabled === false} onChange={event => void saveSettings({ imageTools: event.currentTarget.checked })} /></div>
       <div className="dsha-pref-row dshs2-media-row"><div><strong>{t.imageModel}</strong></div><input id="dshs2-image-model" className="dsha-select" list="dshs2-image-model-list" aria-label={t.imageModel} placeholder={t.imageModelPlaceholder} value={imageModelDraft} disabled={busy !== null} onChange={event => setImageModelDraft(event.currentTarget.value)} onBlur={event => {
         const value = event.currentTarget.value.trim()
         if (value !== (status?.imageModel ?? '')) void saveSettings({ imageModel: value || null })

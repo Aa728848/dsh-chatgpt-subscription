@@ -80,6 +80,8 @@ export const zh = {
   defaultReasoningEffort: '默认思考深度',
   defaultReasoningEffortHint: '控制支持推理的模型在未单独指定时的思考强度。',
   defaultEffortAuto: '自动（各模型默认）',
+  imageTools: '启用生图工具',
+  imageToolsHint: '仅当本线路已启用且此开关开启时才提供 MiniMax 生图工具；修改后重载插件生效。默认关闭。',
   contextWindowHint: '默认取网关目录上限；可覆盖 DSH 用于压缩和溢出的容量。',
   contextWindowNoneEnabled: '尚未勾选任何模型，先在上方「模型」中勾选。',
 
@@ -253,6 +255,8 @@ export const en: Record<keyof typeof zh, string> = {
   unselectAll: 'Unselect all',
   defaultReasoningEffortHint: 'Thinking strength for reasoning models when the conversation does not pick one.',
   defaultEffortAuto: 'Auto (each model default)',
+  imageTools: 'Enable image generation',
+  imageToolsHint: 'Offer the MiniMax image tool only while this line is enabled and this switch is on. Reload the plugin after changing it. Off by default.',
   contextWindowHint: 'Uses the gateway catalog limit; override the capacity DSH uses for compaction and overflow.',
   contextWindowNoneEnabled: 'No model is checked yet — pick one in "Models" above.',
   thinkingAlwaysOn: 'Always on (no level)',

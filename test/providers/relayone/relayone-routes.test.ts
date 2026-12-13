@@ -97,9 +97,11 @@ describe('RelayOne HTTP routes', () => {
   it('accepts an explicit all-off selection and rejects unknown model ids', async () => {
     const f = await fixture()
     await f.invoke('PUT', '/credentials', { apiKey: 'sk-route-test' })
-    const off = await f.invoke('PATCH', '/settings', { enabledModelIds: [] })
+    const off = await f.invoke('PATCH', '/settings', { enabledModelIds: [], imageTools: true })
     expect(off.status).toBe(200)
     expect(off.json.value.models[0].enabled).toBe(false)
+    expect(off.json.value.imageTools).toBe(true)
+    expect((await f.settings.read()).imageTools).toBe(true)
     const unknown = await f.invoke('PATCH', '/settings', { enabledModelIds: ['public-only'] })
     expect(unknown.status).toBe(400)
     f.dispose()

@@ -106,6 +106,7 @@ describe('MiniMax Code settings surface', () => {
     expect(captured.body.value.models[0]).toHaveProperty('enabled')
     expect(captured.body.value.contextWindowOverrides).toEqual({})
     expect(captured.body.value.defaultReasoningEffort).toBeNull()
+    expect(captured.body.value.imageTools).toBe(false)
     // No credential may cross this boundary.
     expect(JSON.stringify(captured.body)).not.toMatch(/accessToken|refreshToken/)
   })
@@ -123,6 +124,18 @@ describe('MiniMax Code settings surface', () => {
     await handler(request({ url: '/minimax-code/api/status' }), response)
     expect(captured.status).toBe(200)
     expect(captured.body.value.defaultReasoningEffort).toBeNull()
+  })
+
+  it('persists the image-tool switch on /settings', async () => {
+    const { handler, settings } = harness()
+    const on = exchange()
+    await handler(request({ url: '/minimax-code/api/settings', method: 'POST', body: { imageTools: true } }), on.response)
+    expect(on.captured.body.value.imageTools).toBe(true)
+    expect((await settings.read()).imageTools).toBe(true)
+    const off = exchange()
+    await handler(request({ url: '/minimax-code/api/settings', method: 'POST', body: { imageTools: false } }), off.response)
+    expect(off.captured.body.value.imageTools).toBe(false)
+    expect((await settings.read()).imageTools).toBe(false)
   })
 
   it('narrows the selection through /models', async () => {

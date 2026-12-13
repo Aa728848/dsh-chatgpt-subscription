@@ -21,6 +21,7 @@ const RELAYONE_SETTINGS: RelayOneSettings = {
   defaultReasoningEffort: null,
   imageModel: null,
   videoModel: null,
+  imageTools: false,
 }
 
 function relayEntry(entry: Sub2ApiModelEntry): RelayOneModelEntry {

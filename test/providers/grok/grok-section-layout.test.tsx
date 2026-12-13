@@ -23,6 +23,7 @@ const status: GrokStatusDto = {
   models: [],
   contextWindowOverrides: {},
   defaultReasoningEffort: null,
+  imageTools: false,
   catalog: { source: 'bundled', fetchedAt: null, count: 0 },
   quotaSupported: false,
   serving: true,
@@ -56,6 +57,11 @@ describe('Grok settings layout', () => {
       root.render(<GrokSection />)
       await new Promise(resolve => setTimeout(resolve, 0))
     })
+
+    const mediaSwitch = container.querySelector<HTMLInputElement>('.dshg-media input[role="switch"]')
+    expect(mediaSwitch).not.toBeNull()
+    expect(mediaSwitch?.checked).toBe(false)
+    expect(mediaSwitch?.getAttribute('aria-label')).toBe('启用生图工具')
 
     const tools = container.querySelector('.dshg-account-tools')
     expect(tools).not.toBeNull()

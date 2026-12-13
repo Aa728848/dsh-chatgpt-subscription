@@ -41,6 +41,7 @@ export interface GrokSettingsUpdateDto {
   enabledModelIds?: string[]
   contextWindowOverrides?: Record<string, number | null>
   defaultReasoningEffort?: GrokReasoningEffort | null
+  imageTools?: boolean
 }
 
 export interface GrokCacheStatsDto {
@@ -99,6 +100,8 @@ export interface GrokStatusDto {
   models: GrokModelOption[]
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: GrokReasoningEffort | null
+  /** Whether this line's image generation tool is enabled. */
+  imageTools: boolean
   catalog: GrokCatalogDto
   /** True when this auth mode has a best-effort usage surface. */
   quotaSupported: boolean

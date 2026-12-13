@@ -52,6 +52,7 @@ export async function getGrokWebStatus(settingsStore: GrokSettingsStore, catalog
     models: grokModelOptions(snapshot.entries, settings, snapshot.source),
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
+    imageTools: settings.imageTools === true,
     catalog: catalogDto(catalog),
     quotaSupported: credentials?.mode === 'subscription',
     ...(quota === undefined ? {} : { quota }),
@@ -63,11 +64,16 @@ export async function getGrokWebStatus(settingsStore: GrokSettingsStore, catalog
 }
 
 function parseSettingsPatch(body: Record<string, unknown>, catalog: GrokCatalogManager): GrokSettingsPatch {
-  return parseCommonSettingsPatch(body, {
+  const patch = parseCommonSettingsPatch(body, {
     knownModelIds: () => knownModelIds(catalog),
     isReasoningEffort: isGrokReasoningEffort,
     invalidReasoningError: 'defaultReasoningEffort must be low, medium, high, xhigh or null',
   }) as GrokSettingsPatch
+  if (body.imageTools !== undefined) {
+    if (typeof body.imageTools !== 'boolean') throw new Error('imageTools must be a boolean')
+    patch.imageTools = body.imageTools
+  }
+  return patch
 }
 
 /** Route table mirrored by src/client/providers/grok/api.ts. */

@@ -75,7 +75,7 @@ describe('Sub2ApiSection', () => {
       return response(status)
     }))
     await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
-    const input = container.querySelector<HTMLInputElement>('.dshs2-media input')
+    const input = container.querySelector<HTMLInputElement>('#dshs2-image-model')
     expect(input).not.toBeNull()
     expect([...container.querySelectorAll<HTMLOptionElement>('#dshs2-image-model-list option')].map(option => option.value)).toEqual(['claude-sonnet-5'])
     await act(async () => {
@@ -88,12 +88,19 @@ describe('Sub2ApiSection', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
     expect(bodies.some(body => body.includes('"imageModel":"custom-image-route"'))).toBe(true)
+    const toggle = container.querySelector<HTMLInputElement>('.dshs2-media input[role="switch"]')!
+    expect(toggle.checked).toBe(false)
+    await act(async () => {
+      toggle.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(bodies.some(body => body.includes('"imageTools":true'))).toBe(true)
   })
 
   it('keeps the image model editable when the catalog is empty', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response(webStatus({ models: [] }))))
     await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
-    const input = container.querySelector<HTMLInputElement>('.dshs2-media input')
+    const input = container.querySelector<HTMLInputElement>('#dshs2-image-model')
     expect(input).not.toBeNull()
     expect(input?.disabled).toBe(false)
     expect(container.querySelectorAll('#dshs2-image-model-list option')).toHaveLength(0)

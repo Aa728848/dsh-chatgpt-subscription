@@ -204,6 +204,8 @@ export interface SubscriptionPreferencesDto {
   fastMode: boolean
   /** Opt-in gate for the ChatGPT Dots tool family. Default off: the tools start real work in the user's account. */
   dotsEnabled: boolean
+  /** Opt-in gate for this line's image generation tool. Default off. */
+  imageTools: boolean
   outputVerbosity: CodexOutputVerbosity | null
   reasoningSummary: CodexReasoningSummary | null
   visibleModelIds: string[]
@@ -232,6 +234,7 @@ export interface SubscriptionPreferencesUpdateDto {
   quickQuotaVisible?: boolean
   fastMode?: boolean
   dotsEnabled?: boolean
+  imageTools?: boolean
   outputVerbosity?: CodexOutputVerbosity | null
   reasoningSummary?: CodexReasoningSummary | null
   visibleModelIds?: string[]

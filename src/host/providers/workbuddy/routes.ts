@@ -600,7 +600,7 @@ export function registerWorkBuddyRoutes(
           if (preferences) await preferences.update(patch)
           else await modelSettings.updateSettings(patch)
           if (patch.enabledModelIds !== undefined || patch.enabled !== undefined || patch.selectedAccountId !== undefined) ctx.emit?.('llm/adapters-updated')
-          if (patch.features !== undefined) {
+          if (patch.features !== undefined || patch.enabled !== undefined) {
             const saved = preferences ? preferences.status() : await modelSettings.read()
             options.onFeaturesChanged?.(normalizeWorkBuddyFeatures(saved.features))
           }
