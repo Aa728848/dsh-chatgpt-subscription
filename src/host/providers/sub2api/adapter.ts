@@ -326,11 +326,10 @@ export class Sub2ApiAdapter extends LlmAdapter {
         yield mapped
       }
     } catch (error) {
-      if (error instanceof LlmError && /Codex|ChatGPT/.test(error.message)) {
-        throw new LlmError(error.message.replace(/Codex|ChatGPT/g, 'Sub2API'), error.code, { cause: error })
-      }
-      if (error instanceof LlmError && (error.code === 'UPSTREAM_ERROR' || error.code === 'UPSTREAM')) {
-        throw new LlmError(error.message, 'SERVER_ERROR', { cause: error })
+      if (error instanceof LlmError) {
+        const code = ['UPSTREAM_ERROR', 'UPSTREAM', 'STREAM_ERROR'].includes(error.code) ? 'SERVER_ERROR' : error.code
+        const message = error.message.replace(/Codex|ChatGPT/g, 'Sub2API')
+        if (code !== error.code || message !== error.message) throw new LlmError(message, code, { cause: error })
       }
       throw error
     } finally {

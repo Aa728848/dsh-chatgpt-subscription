@@ -165,6 +165,37 @@ describe('Sub2ApiAdapter native protocols', () => {
     ])
   })
 
+  it.each([
+    { event: { type: 'error' }, partial: false },
+    { event: { type: 'response.failed', response: {} }, partial: true },
+    { event: { type: 'error', code: 'server_error', message: 'upstream interrupted' }, partial: true },
+    { event: { type: 'error', code: 'upstream_error', message: 'Codex interrupted' }, partial: true },
+    { event: { type: 'error', code: 'stream_error', message: 'stream interrupted' }, partial: true },
+  ])('allows bounded retries for interrupted Responses attempts: %j', async ({ event, partial }) => {
+    const entry = modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' })
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('responses'), 'Responses')
+    const fetchFn: typeof fetch = async () => sse([
+      ...(partial ? [JSON.stringify({ type: 'response.output_text.delta', delta: 'partial' })] : []),
+      JSON.stringify(event),
+    ])
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([entry]), { accountPool: pool, fetchFn })
+    const chunks: string[] = []
+    const run = async () => {
+      for await (const chunk of adapter.stream({ provider: 'sub2api', model: entry.id,
+        sessionId: 'retry-responses' as GenerateOptions['sessionId'],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as GenerateOptions)) chunks.push(chunk.type)
+    }
+    await expect(run()).rejects.toMatchObject({ code: 'SERVER_ERROR' })
+    expect(chunks).toEqual(partial ? ['block-start', 'text-delta'] : [])
+    const policy = adapter.providerRetryPolicy()
+    if (policy.mode !== 'normal') throw new Error('expected a bounded Sub2API retry policy')
+    expect(policy.maxRetries).toBe(3)
+    expect(policy.retryableCodes).toContain('SERVER_ERROR')
+    expect(policy.retryableCodes).not.toContain('PROVIDER_ERROR')
+  })
+
   it('classifies a Messages stream closed before message_stop as a retryable incomplete response', async () => {
     const entry = modelEntry()
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })

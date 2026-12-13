@@ -816,18 +816,25 @@ export async function* parseResponsesStream(
       return
     }
     if (type === 'response.failed' || type === 'error') {
-      const error = record(event.error) ?? record(record(event.response)?.error)
-      const message = string(error?.message) ?? 'Codex generation failed.'
-      const rawCode = string(error?.code)?.toLowerCase()
-      const isOverload = message.toLowerCase().includes('overload')
-        || message.toLowerCase().includes('server error')
-        || rawCode === 'server_error'
-        || rawCode === 'service_unavailable'
-        || rawCode === 'internal_error'
-      const isRateLimit = message.toLowerCase().includes('rate limit') || rawCode === 'rate_limit'
-      const code = isRateLimit ? 'RATE_LIMIT' : (isOverload ? 'SERVER_ERROR'
-        : isContextOverflow(error) ? CONTEXT_OVERFLOW_CODE : (string(error?.code)?.toUpperCase() ?? 'PROVIDER_ERROR'))
-      throw new LlmError(message, code)
+      // Responses errors can carry code/message directly; gateways also wrap them in response.error.
+      const failed = record(event.response)
+      const error = record(event.error) ?? record(failed?.error)
+      const detail = string(error?.message)?.trim() || string(event.message)?.trim()
+        || string(event.error)?.trim() || string(failed?.error)?.trim()
+      const rawCode = (string(error?.code)?.trim() || string(event.code)?.trim() || string(error?.type)?.trim())?.toLowerCase()
+      const message = detail || 'Codex generation failed.'
+      const lower = message.toLowerCase()
+      // A bare failure frame is an interrupted attempt, not a permanent input rejection.
+      if (!detail && !rawCode) throw new LlmError(message, 'SERVER_ERROR')
+      if (isContextOverflow({ code: rawCode, message })) throw new LlmError(message, CONTEXT_OVERFLOW_CODE)
+      if (rawCode === 'rate_limit' || rawCode === 'rate_limit_exceeded' || lower.includes('rate limit')) {
+        throw new LlmError(message, 'RATE_LIMIT')
+      }
+      if (rawCode === 'server_error' || rawCode === 'service_unavailable' || rawCode === 'internal_error'
+        || lower.includes('overload') || lower.includes('server error')) {
+        throw new LlmError(message, 'SERVER_ERROR')
+      }
+      throw new LlmError(message, rawCode?.toUpperCase() || 'PROVIDER_ERROR')
     }
   }
 

@@ -49,6 +49,27 @@ describe('user-agent version', () => {
 })
 
 describe('Responses streaming', () => {
+  it.each([
+    ['server_error', 'SERVER_ERROR'],
+    ['rate_limit_exceeded', 'RATE_LIMIT'],
+    ['context_length_exceeded', 'CONTEXT_WINDOW_EXCEEDED'],
+    ['invalid_request_error', 'INVALID_REQUEST_ERROR'],
+    ['invalid_api_key', 'INVALID_API_KEY'],
+  ])('preserves a top-level %s error instead of replacing it with a generic failure', async (code, expected) => {
+    await expect(collect(parseResponsesStream(sse([
+      { type: 'error', code, message: 'service detail' },
+    ])))).rejects.toMatchObject({ code: expected, message: 'service detail' })
+  })
+
+  it('prioritizes explicit nested rejection and does not retry unknown message-only errors', async () => {
+    await expect(collect(parseResponsesStream(sse([
+      { type: 'response.failed', code: 'server_error', response: { error: { code: 'invalid_request', message: 'invalid input' } } },
+    ])))).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'invalid input' })
+    await expect(collect(parseResponsesStream(sse([
+      { type: 'error', message: 'bad request' },
+    ])))).rejects.toMatchObject({ code: 'PROVIDER_ERROR', message: 'bad request' })
+  })
+
   it.each(['response.failed', 'error'])('normalizes context overflow in %s', async type => {
     const error = { code: 'context_length_exceeded', message: 'input rejected' }
     await expect(collect(parseResponsesStream(sse([
