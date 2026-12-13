@@ -35,6 +35,7 @@ export interface Sub2ApiSettings {
   contextWindowOverrides: Record<string, number>
   /** Global preference; a model that does not offer it keeps its own default. */
   defaultReasoningEffort: Sub2ApiReasoningEffort | null
+  imageModel: string | null
 }
 
 export interface Sub2ApiSettingsPatch {
@@ -42,6 +43,7 @@ export interface Sub2ApiSettingsPatch {
   enabledModelIds?: string[]
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: Sub2ApiReasoningEffort | null
+  imageModel?: string | null
 }
 
 export function parseSub2ApiCredentials(value: unknown): Sub2ApiCredentials {
@@ -72,7 +74,7 @@ export function sub2ApiCredentialFingerprint(credentials: Sub2ApiPoolCredentials
 }
 
 export function defaultSub2ApiSettings(): Sub2ApiSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null }
+  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null }
 }
 
 export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
@@ -82,6 +84,7 @@ export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000),
     defaultReasoningEffort: isSub2ApiReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
+    imageModel: typeof value.imageModel === 'string' && value.imageModel.trim() !== '' ? value.imageModel.trim() : null,
   }
 }
 
@@ -94,6 +97,7 @@ export function mergeSub2ApiSettings(current: Sub2ApiSettings, patch: Sub2ApiSet
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
     defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
+    imageModel: patch.imageModel === undefined ? current.imageModel : patch.imageModel,
   })
 }
 

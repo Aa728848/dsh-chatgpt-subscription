@@ -134,6 +134,7 @@ import { installSessionQuotaPanel } from './features/session-quota/index.ts'
 import { dictionaries as sessionQuotaDicts, NS_SESSION_QUOTA, type SessionQuotaLocaleKey } from './features/session-quota/locales.ts'
 import { installSessionQuotaStyles } from './features/session-quota/styles.ts'
 import { RELAYONE_IMAGE_TOOL_NAME, RELAYONE_VIDEO_TOOL_NAME } from '../shared/relayone-contracts.ts'
+import { SUB2API_IMAGE_TOOL_NAME } from '../shared/sub2api-contracts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   /** Every registered namespace, typed by its own dictionary, so a renamed key is a compile error instead of rendering the key name. */
@@ -515,6 +516,10 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'tool.call.toolview', key: RELAYONE_VIDEO_TOOL_NAME, locale: NS_MINIMAX_CODE,
     inject: (sessionId) => ({ sessionId, readVideo: videoBytesLoader(ctx) }),
   }, MinimaxVideoToolView))
+  ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+    name: 'tool.call.toolview', key: SUB2API_IMAGE_TOOL_NAME, locale: NS,
+    inject: (sessionId) => ({ loadImage: imageLoader(ctx, sessionId) }),
+  }, CodexImageToolView))
   // Code Mode `code_run`: collapsible row aligned with the host's `run_code`, syntax-highlighted source and separate output.
   const useProgramCallsOpen = createUseProgramCallsOpen(ctx as unknown as { get?(name: string): unknown })
   const sessionsService = (ctx as unknown as { sessions?: SessionsServiceLike }).sessions

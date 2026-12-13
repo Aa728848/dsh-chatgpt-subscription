@@ -67,6 +67,38 @@ describe('Sub2ApiSection', () => {
     expect(bodies.some(body => body.includes('"defaultReasoningEffort":"low"'))).toBe(true)
   })
 
+  it('saves a custom image model and offers catalog ids only as suggestions', async () => {
+    const bodies: string[] = []
+    const status = webStatus()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/sub2api/api/settings')) bodies.push(String(init?.body))
+      return response(status)
+    }))
+    await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
+    const input = container.querySelector<HTMLInputElement>('.dshs2-media input')
+    expect(input).not.toBeNull()
+    expect([...container.querySelectorAll<HTMLOptionElement>('#dshs2-image-model-list option')].map(option => option.value)).toEqual(['claude-sonnet-5'])
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, 'custom-image-route')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      input!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(bodies.some(body => body.includes('"imageModel":"custom-image-route"'))).toBe(true)
+  })
+
+  it('keeps the image model editable when the catalog is empty', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(webStatus({ models: [] }))))
+    await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
+    const input = container.querySelector<HTMLInputElement>('.dshs2-media input')
+    expect(input).not.toBeNull()
+    expect(input?.disabled).toBe(false)
+    expect(container.querySelectorAll('#dshs2-image-model-list option')).toHaveLength(0)
+  })
+
   it('opens the Base URL and password fields from the single heading action', async () => {
     await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
     const add = [...container.querySelectorAll('button')].find(button => button.textContent === '添加账号')

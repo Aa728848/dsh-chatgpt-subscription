@@ -11,6 +11,8 @@ export const SUB2API_DEFAULT_ORIGIN = SUB2API_DEFAULT_BASE_URL
 /** Paths documented by the Sub2API gateway; `/v1` is part of each path, not the account URL. */
 export const SUB2API_MODELS_PATH = '/v1/models'
 export const SUB2API_CHAT_PATH = '/v1/chat/completions'
+export const SUB2API_IMAGES_PATH = '/v1/images/generations'
+export const SUB2API_IMAGE_EDITS_PATH = '/v1/images/edits'
 
 export const SUB2API_USER_AGENT = 'dsh-sub2api/1.0.0'
 export const SUB2API_CATALOG_TTL_MS = 5 * 60_000

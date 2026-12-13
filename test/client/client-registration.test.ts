@@ -347,6 +347,7 @@ describe('client registration', () => {
       'tool.call.toolview',
       'tool.call.toolview',
       'tool.call.toolview',
+      'tool.call.toolview',
       'sidebar.right.tab.document',
       'tool.call.toolview',
       'sidebar.right.pane.tab',
@@ -410,6 +411,7 @@ describe('client registration', () => {
       expect.objectContaining({ key: 'minimax_generate_video' }),
       expect.objectContaining({ key: 'relayone_generate_image' }),
       expect.objectContaining({ key: 'relayone_generate_video' }),
+      expect.objectContaining({ key: 'sub2api_generate_image' }),
       expect.objectContaining({ key: CODE_RUN_TOOL_NAME }),
       // The mandate card takes the whole row and keeps the rejection code.
       expect.objectContaining({ key: 'subagent' }),

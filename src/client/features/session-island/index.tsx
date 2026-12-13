@@ -20,6 +20,7 @@ const MEDIA_TOOLS: ReadonlySet<string> = new Set([
   'grok_generate_video',
   'relayone_generate_image',
   'relayone_generate_video',
+  'sub2api_generate_image',
   'minimax_generate_image',
   'minimax_search_images',
   'minimax_reverse_image_search',
