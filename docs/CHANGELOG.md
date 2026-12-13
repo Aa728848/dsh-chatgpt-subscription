@@ -4,11 +4,16 @@
 
 ## Unreleased
 
-- **[Code Mode] 程序调用按同类子步骤分组展示**：`code_run` 现在像原生 PTC 程序调用一样，把「加载技能 ×2」「运行命令 ×3」等归成一条可展开的记录；折叠时内部子调用一起收起，完全展开时只展开子步骤而不自动摊开程序源码。
-- **[Sub2API] 精简思考示范可在 Chat 通道启用**：在设置里勾选 Sub2API 模型后，DeepSeek V4.1 Flash 等模型会参考更短的思考笔记；该功能只在 Chat Completions 通道生效，账号固定到 Responses、Anthropic Messages 或 Gemini 时不会注入。默认仍只开启 CodeArts 的 DeepSeek V4.1 Flash。
-- **[Sub2API] DeepSeek 不再被网关的 OpenAI 标签误送到 Responses**：自动协议现在优先使用内置模型事实和明确的 DeepSeek 身份，DeepSeek V4.1 Flash 会正确走 Chat Completions，精简思考示范也能正常启用。
-- **[Codex / ChatGPT API] `video_read` 只提供给 GPT-6.3 Astra**：之前装有 ffmpeg 时，其他模型的会话也会在工具列表里看到它；在 DSH 0.2.2 上调用会报 unknown tool，在 DSH 0.3 上则白白占用上下文。现在只有选用 GPT-6.3 Astra 的会话能看到和调用它。
-- **[Qoder / Copilot / Sub2API / OpenCode Zen] 工具增删时保留缓存前缀**：会话中途新增或移除工具时，不再重建顶部工具表；模型会收到明确的工具变更提示，避免继续调用已经移除的工具。
+## 1.37.0 - 2026-12-13
+
+- **[Sub2API] 减少会话突然中断**：网关临时失败或没有返回错误详情时，会按现有策略有限重试。网关给出具体原因时，插件会保留错误信息。
+- **[Kimi Code] 压缩用量单独显示**：现在能查看最近一次压缩的新输入、缓存读取及账号变化，不影响主会话命中率。
+- **[Kimi Code] 新增可选的空闲续热**：默认关闭，可限制次数、时长和最低缓存命中量。开启可能产生额外请求费用。
+- **[Codex] 修复连续截图后过早压缩**：图片按清晰度估算占用，传输体积不再被当成大段文本。
+- **[Code Mode] 调用记录更紧凑**：同类子步骤可分组展开，收起后不再显示内部调用，查看详情时也不会自动展开程序源码。
+- **[Sub2API] 修正 DeepSeek 模型的自动线路选择**：使用聊天接口时，也可以为支持的模型手动开启精简思考示范。
+- **[Codex / ChatGPT API] 视频读取工具仅对 GPT-6.3 Astra 开放**：其他模型不再看到无法使用的工具。
+- **[Qoder / Copilot / Sub2API / OpenCode Zen] 增删工具时保留缓存**：工具变化不再导致整段提示词缓存重建。
 
 ## 1.36.1 - 2026-12-12
 
