@@ -123,12 +123,12 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'MiniMax-M3.1-Flash', contextWindow: 1000000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'qwen4-max', contextWindow: 1000000, maxOutputTokens: 262144, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
     { id: 'qwen-3.8-flash', contextWindow: 1000000, maxOutputTokens: 131072, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
-    { id: 'free/deepseek-v4.1-flash-1017', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'free/deepseek-v4.1-flash-1017', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'DeepSeek-V4-Pro', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
-    { id: 'deepseek-v4-flash-0731', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4-flash-0731', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'deepseek-v4-pro-0813', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
-    { id: 'deepseek-v4.1-flash-pj', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
-    { id: 'deepseek-v4.1-flash-abliterated', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4.1-flash-pj', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4.1-flash-abliterated', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'glm-5.3-flash', contextWindow: 1048576, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
     { id: 'step-5', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'step-5-preview', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
@@ -150,21 +150,21 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'claude-opus-5-5[1m] (0.1x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'claude-opus-5-5 (1.2x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'claude-opus-4-8[1m] (0.1x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-    { id: 'deepseek-v4.1-flash (0.35x)', contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4.1-flash (0.35x)', contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
   ])('resolves proven gateway decorations on $id without rewriting the wire id', ({ id, endpoint, ...expected }) => {
     const resolved = liveEntry(id, endpoint)
     expect(resolved).toMatchObject({ id, ...expected })
   })
 
   it.each([
-    { id: 'claude-opus-5-5[1m]-fast', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
-    { id: 'claude-opus-5-5 [1m]', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
-    { id: 'claude-opus-5-5[2m] (0.1x)', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
-    { id: 'claude-opus-5-5 (beta)', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
-    { id: 'deepseek-v4.1-flash (0.35x)-fast', contextWindow: 256_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5[1m]-fast', contextWindow: 200_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5 [1m]', contextWindow: 200_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5[2m] (0.1x)', contextWindow: 200_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5 (beta)', contextWindow: 200_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'deepseek-v4.1-flash (0.35x)-fast', contextWindow: 256_000, maxOutputTokens: 32_768, supportsImages: false, reasoningEfforts: ['low', 'medium', 'high'] },
   ])('does not inherit capabilities through an unrecognized suffix: $id', ({ id, ...expected }) => {
     expect(liveEntry(id, id.startsWith('claude-') ? 'anthropic' : 'openai')).toMatchObject({
-      id, supportsImages: true, ...expected,
+      id, ...expected,
     })
   })
 
@@ -205,6 +205,12 @@ describe('RelayOne live catalog and protocol policy', () => {
     const old = { ...persistedRelayOneModelRecord(entry('claude-opus-5-5')), reasoningEfforts: ['low', 'medium', 'high'] }
     expect(parsePersistedRelayOneModelEntries([old])?.[0]).toMatchObject({
       id: 'claude-opus-5-5', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    })
+  })
+  it('drops image input from old DeepSeek snapshots without changing the wire id', () => {
+    const old = { ...persistedRelayOneModelRecord(entry('deepseek-v4.1-flash-1017')), supportsImages: true }
+    expect(parsePersistedRelayOneModelEntries([old])?.[0]).toMatchObject({
+      id: 'deepseek-v4.1-flash-1017', supportsImages: false,
     })
   })
   it('round-trips the production snapshot writer and parser as a pair', async () => {
@@ -346,7 +352,7 @@ describe('RelayOne OpenAI request mapping', () => {
       expect(liveEntry(model)).toMatchObject({
         contextWindow: 1_000_000,
         maxOutputTokens: 393_216,
-        supportsImages: true,
+        supportsImages: false,
         reasoningEfforts: ['none', 'low', 'high', 'max'],
       })
       const body = buildRelayOneChatRequest(options({ model, maxTokens: 131_072 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())

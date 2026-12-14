@@ -48,10 +48,11 @@ describe('model fact records', () => {
       expect(confirmedValue(fields.contextWindowTokens)).toBe(1_000_000)
       expect(confirmedValue(fields.maxOutputTokens)).toBe(393_216)
       expect(confirmedValue(fields.reasoningEfforts)).toEqual(['none', 'low', 'high', 'max'])
-      expect(confirmedValue(fields.inputModalities)).toEqual(['text', 'image'])
+      expect(fields.inputModalities?.status).toBe('conflicting')
+      expect(fields.inputModalities?.value).toEqual(['text'])
       expect(fields.defaultMaxOutputTokens?.status).toBe('not-disclosed')
     }
-    expect(confirmedValue(requireRecord('relayone', 'deepseek-v4-pro').fields.inputModalities)).toEqual(['text'])
+    expect(requireRecord('relayone', 'deepseek-v4-pro').fields.inputModalities?.value).toEqual(['text'])
     expect(resolveModelFacts('relayone', 'deepseek-v4.1-flash-1017-fast')).toBeUndefined()
     expect(resolveModelFacts('qoder', 'deepseek-flash')).toBeUndefined()
   })
