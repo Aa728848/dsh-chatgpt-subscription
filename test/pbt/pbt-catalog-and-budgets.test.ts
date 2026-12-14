@@ -2,8 +2,9 @@
  * Property-based & structural tests for model-facts invariants, conservative
  * catalog resolution (no suffix stripping for :free / dates / highspeed),
  * context-overflow classification, image budget monotonicity, sticky image
- * budget persistence, output-reservation, ACP usage normalization, and
- * prompt-cache-policy override validation.
+ * budget persistence, output-reservation, ACP usage normalization,
+ * prompt-cache-policy override validation, and Codex native compaction
+ * scheduling.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -47,6 +48,9 @@ import { CODEARTS_FALLBACK_MODELS, resolveCodeartsModelFrom } from '../../src/ho
 import { QODER_DEFAULT_CONTEXT_WINDOW_CAP, capQoderContextWindow, toQoderModelId } from '../../src/host/providers/qoder/model-catalog.ts'
 import { FALLBACK_MODELS as WORKBUDDY_MODELS, resolveWorkBuddyModel } from '../../src/host/providers/workbuddy/model-catalog.ts'
 import { OPEN_MODEL_PROFILES, matchOpenModelProfile } from '../../src/host/runtime/open-models/profiles.ts'
+import { CODEX_MODEL_CATALOG } from '../../src/shared/model-catalog.ts'
+import { DEFAULT_PREFERENCES } from '../../src/shared/preferences.ts'
+import { resolveCodexModel, resolveCodexWireCapabilities } from '../../src/host/providers/codex-chatgpt/model-catalog.ts'
 
 const ADVERSARIAL_SUFFIXES = [':free', ':beta', '-highspeed', '-fast', '-20991231', '-20260101', '@latest', '-preview'] as const
 
@@ -331,6 +335,24 @@ describe('Model Catalog, Model Facts, Budgets & Prompt Cache Policies (PBT)', ()
     )
     expect(outputReservation(200_000, Number.NaN)).toEqual({})
     expect(outputReservation(200_000, 1.5)).toEqual({})
+  })
+
+  it('PROVES the Codex line schedules native compaction against the window it reports to DSH', () => {
+    assertProperty(
+      arb.tuple(
+        arb.constantFrom(...CODEX_MODEL_CATALOG.map(entry => entry.id)),
+        arb.option(arb.integer({ min: 1, max: 872_000 }), 0.4),
+      ),
+      ([model, override]) => {
+        const overrides: Record<string, number> = override === undefined ? {} : { [model]: override }
+        const preferences = { status: () => ({ ...DEFAULT_PREFERENCES, contextWindowOverrides: overrides }) }
+        const reported = resolveCodexModel(model, preferences as never).context?.contextWindow
+        const scheduled = resolveCodexWireCapabilities(model, undefined, overrides).contextWindow
+        expect(scheduled).toBe(reported)
+        if (override !== undefined) expect(scheduled).toBe(override)
+      },
+      { numRuns: 120, seed: 4013 },
+    )
   })
 
   it('PROVES context-overflow classification recognizes canonical overflow signals only on 400/413/422 and rejects arbitrary status codes', () => {
