@@ -30,6 +30,7 @@ import { stableSessionId } from '../../infra/network/wire-auth.ts'
 import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
+import { latestCodexContextAnchor } from '../codex-chatgpt/codex-remote-compaction.ts'
 import type { RelayOneProtocol } from '../../../shared/relayone-contracts.ts'
 import { RelayOneCatalogManager } from './catalog-manager.ts'
 import {
@@ -76,11 +77,12 @@ import {
 import { outputReservation } from '../../common/output-reservation.ts'
 import {
   isDefiniteRelayOneCompactionFailure,
+  estimateRelayOnePayloadTokens,
   latestRelayOneCompaction,
   noteRelayOneRemoteCompactionResult,
   projectFreshRelayOneCompaction,
   relayOneCheckpointFromOutputItems,
-  shouldCompactRelayOnePayload,
+  shouldCompactRelayOneTokens,
   withRelayOneCompactionMetadata,
   withRelayOneCompactionTrigger,
   type RelayOneRemoteCompactionCheckpoint,
@@ -395,10 +397,19 @@ export class RelayOneAdapter extends LlmAdapter {
       noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
     }
     let body = this.buildRequest(protocol, requestOptions, images, entry, settings, scope, sessionKey, forcedAdaptive)
+    const payloadTokens = protocol === 'openai-responses' && requestOptions.purpose === undefined
+      ? estimateRelayOnePayloadTokens(body) : undefined
     if (protocol === 'openai-responses'
       && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
       && requestOptions.purpose === undefined && !this.unsupportedRemoteCompaction.has(remotePair)
-      && shouldCompactRelayOnePayload(body, settings.contextWindowOverrides[entry.id] ?? entry.contextWindow, sessionId, entry.id)) {
+      && payloadTokens !== undefined
+      && shouldCompactRelayOneTokens(
+        payloadTokens,
+        settings.contextWindowOverrides[entry.id] ?? entry.contextWindow,
+        sessionId,
+        entry.id,
+        latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
+      )) {
       try {
         nativeCompaction = await this.remoteCompact(body, entry.id, scope, key, signal, activity)
         freshCompaction = nativeCompaction
@@ -465,7 +476,7 @@ export class RelayOneAdapter extends LlmAdapter {
     if (accountId !== null && this.pool !== null) await this.pool.recordModel(accountId, entry.id).catch(() => undefined)
     activity?.pulse()
     if (protocol === 'openai-responses') {
-      yield* this.pumpResponses(response, freshCompaction, signal, activity)
+      yield* this.pumpResponses(response, freshCompaction, signal, activity, entry.id, freshCompaction === null ? payloadTokens : undefined)
       return
     }
     if (response.body === null) throw new LlmError('MOSBRIDGE returned no response stream.', 'PROVIDER_ERROR')
@@ -486,10 +497,16 @@ export class RelayOneAdapter extends LlmAdapter {
     response: Response,
     freshCompaction: RelayOneRemoteCompactionCheckpoint | null,
     signal: AbortSignal,
-    activity?: StreamActivity,
+    activity: StreamActivity | undefined,
+    model: string,
+    payloadTokens?: number,
   ): AsyncGenerator<StreamChunk> {
     try {
-      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, freshCompaction ?? undefined)) {
+      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, freshCompaction ?? undefined, {
+        provider: PROVIDER_ID,
+        model,
+        ...(payloadTokens === undefined ? {} : { payloadTokens }),
+      })) {
         yield freshCompaction === null ? chunk : withRelayOneCompactionMetadata(chunk, freshCompaction)
       }
     } catch (error) {

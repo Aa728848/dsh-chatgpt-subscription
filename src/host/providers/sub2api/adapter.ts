@@ -23,6 +23,7 @@ import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveReques
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { stableSessionId } from '../../infra/network/wire-auth.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
+import { latestCodexContextAnchor } from '../codex-chatgpt/codex-remote-compaction.ts'
 import { SUB2API_CHAT_PATH, SUB2API_COOLDOWN_MS, SUB2API_MAX_REQUEST_IMAGE_BYTES, PROVIDER_ID, PROVIDER_NAME, sub2ApiHeaders, sub2ApiSafeDetail } from './types.ts'
 import { sub2ApiUrl, type Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
@@ -38,10 +39,11 @@ import {
   isDefiniteSub2ApiCompactionFailure,
   latestSub2ApiCompaction,
   noteSub2ApiModelProtocol,
+  estimateSub2ApiPayloadTokens,
   noteSub2ApiRemoteCompactionResult,
   noteSub2ApiSessionProtocol,
   projectFreshSub2ApiCompaction,
-  shouldCompactSub2ApiPayload,
+  shouldCompactSub2ApiTokens,
   sub2ApiCheckpointFromOutputItems,
   withSub2ApiCompactionMetadata,
   withSub2ApiCompactionTrigger,
@@ -318,11 +320,17 @@ export class Sub2ApiAdapter extends LlmAdapter {
     response: Response,
     freshCompaction: Sub2ApiRemoteCompactionCheckpoint | null,
     signal: AbortSignal,
-    activity?: StreamActivity,
+    activity: StreamActivity | undefined,
+    model: string,
+    payloadTokens?: number,
   ): AsyncGenerator<StreamChunk> {
     let usage: TokenUsage | null = null
     try {
-      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, freshCompaction ?? undefined)) {
+      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, freshCompaction ?? undefined, {
+        provider: PROVIDER_ID,
+        model,
+        ...(payloadTokens === undefined ? {} : { payloadTokens }),
+      })) {
         if (chunk.type === 'usage') usage = chunk.usage
         const mapped = freshCompaction === null ? withSub2ApiProvider(chunk) : withSub2ApiCompactionMetadata(chunk, freshCompaction)
         yield mapped
@@ -451,10 +459,19 @@ export class Sub2ApiAdapter extends LlmAdapter {
         noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
       }
       let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey)
+      const payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
+        ? estimateSub2ApiPayloadTokens(body) : undefined
       if (protocol === 'responses' && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
         && requestOptions.purpose === undefined
         && !this.unsupportedRemoteCompaction.has(remotePair)
-        && shouldCompactSub2ApiPayload(body, settings.contextWindowOverrides[entry.id] ?? entry.contextWindow, sessionId, entry.id)) {
+        && payloadTokens !== undefined
+        && shouldCompactSub2ApiTokens(
+          payloadTokens,
+          settings.contextWindowOverrides[entry.id] ?? entry.contextWindow,
+          sessionId,
+          entry.id,
+          latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
+        )) {
         try {
           checkpoint = await this.remoteCompact(credentials, body, entry.id, scope, signal, activity, sessionKey)
           freshCompaction = checkpoint
@@ -517,7 +534,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
         throw lastError instanceof Error ? lastError : new LlmError('Sub2API request did not produce a response.', 'PROVIDER_ERROR')
       }
       if (protocol === 'responses') {
-        yield* this.pumpResponses(response, freshCompaction, signal, activity)
+        yield* this.pumpResponses(response, freshCompaction, signal, activity, entry.id, freshCompaction === null ? payloadTokens : undefined)
         return
       }
       if (protocol === 'messages') {

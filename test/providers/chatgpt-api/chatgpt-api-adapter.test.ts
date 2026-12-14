@@ -81,6 +81,17 @@ describe('ChatGPT API adapter', () => {
     expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 450_000 }])
   })
 
+  it('uses the same overridden window for DSH and the server compaction threshold', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
+    await settingsStore.write({ ...defaultChatGptApiSettings(), contextWindowOverrides: { [MODEL]: 872_000 } })
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sse('hello'))
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
+    expect((await adapter.resolveModel('chatgpt-api', MODEL)).context?.contextWindow).toBe(872_000)
+    await collect(adapter.stream(options()))
+    const body = JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body)) as Record<string, unknown>
+    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 784_800 }])
+  })
+
   it('answers a role-tool result with function_call_output instead of forwarding the role', async () => {
     await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
     const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sse('ok'))

@@ -29,6 +29,14 @@ export interface ChatGptApiModelEntry {
   supportsServerCompaction: boolean
 }
 
+/** The one effective window reported to DSH and sent to the server compaction control. */
+export function chatGptApiContextWindow(
+  entry: ChatGptApiModelEntry,
+  overrides?: Readonly<Record<string, number>>,
+): number {
+  return overrides?.[entry.id] ?? openAiGptContextWindow(entry.id) ?? entry.contextWindow
+}
+
 const FALLBACK_CONTEXT_WINDOW = 128_000
 const FALLBACK_MAX_OUTPUT_TOKENS = 16_384
 function hintFor(entry: { supportsImages: boolean; supportsAudio?: boolean; supportsVideo?: boolean; supportsVerbosity: boolean }): string {
@@ -69,7 +77,7 @@ function defaultLiveEntry(id: string, name?: string): ChatGptApiModelEntry {
     id,
     name: name?.trim() || id,
     hint: 'Responses · live model',
-    contextWindow: FALLBACK_CONTEXT_WINDOW,
+    contextWindow: openAiGptContextWindow(id) ?? FALLBACK_CONTEXT_WINDOW,
     maxOutputTokens: FALLBACK_MAX_OUTPUT_TOKENS,
     reasoningEfforts: [...CHATGPT_API_REASONING_EFFORTS],
     supportsImages: family,
@@ -181,14 +189,14 @@ export function chatGptApiModelOptions(
 ): ChatGptApiModelDto[] {
   const allowed = convergeChatGptApiSelection(entries, settings, live)
   return entries.map(entry => {
-    const configured = settings.contextWindowOverrides[entry.id]
+    const contextWindow = chatGptApiContextWindow(entry, settings.contextWindowOverrides)
     return {
       id: entry.id,
       name: entry.name,
       hint: entry.hint,
       enabled: allowed.has(entry.id),
-      contextWindow: configured ?? entry.contextWindow,
-      defaultContextWindow: entry.contextWindow,
+      contextWindow,
+      defaultContextWindow: chatGptApiContextWindow(entry),
       maxOutputTokens: entry.maxOutputTokens,
       reasoningEfforts: [...entry.reasoningEfforts],
       supportsImages: entry.supportsImages,
