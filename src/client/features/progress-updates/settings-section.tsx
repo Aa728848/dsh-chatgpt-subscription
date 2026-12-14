@@ -471,6 +471,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'deferredBatchPruning'
     | 'compactionRouteSkipWarmCache'
     | 'cacheAffinity'
+    | 'kimiSpeedAffinity'
     | 'deepseekV41FlashOptimization'
     | 'openModelsOptimization'
     | 'openModelsStateAnchor'
@@ -544,6 +545,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const compactionRouteSkipWarmCache = value.compactionRouteSkipWarmCache !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while affinity still runs.
   const cacheAffinity = value.cacheAffinity !== false
+  const kimiSpeedAffinity = value.kimiSpeedAffinity === true
   // Missing keys = host defaults (both optimizations on, state anchor auto).
   const deepseekV41FlashOptimization = value.deepseekV41FlashOptimization !== false
   const openModelsOptimization = value.openModelsOptimization !== false
@@ -783,7 +785,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const cacheFailure = failureIn([
     'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'idleCacheWarmup', 'compactThreshold',
     'compactSoftRatio', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache',
-    'cacheAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
+    'cacheAffinity', 'kimiSpeedAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
   const scaffoldingFailure = failureIn(['scaffoldingMode', 'runtimeMeter', 'pollingLoopGuard'])
   const executionFailure = failureIn([
@@ -1118,6 +1120,27 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           data-dsh-part="settings-cache-affinity-switch"
           disabled={!writable}
           onClick={() => { write('cacheAffinity', 'cacheAffinity', !cacheAffinity) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-kimi-speed-affinity"
+        brand="#1f7a52"
+        mark={<CacheAffinityMark />}
+        name={translate('settingsKimiSpeedAffinityName')}
+        note={failure?.row === 'kimiSpeedAffinity' ? failure.text : translate('settingsKimiSpeedAffinityNote')}
+        danger={failure?.row === 'kimiSpeedAffinity'}
+        enabled={kimiSpeedAffinity}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={kimiSpeedAffinity}
+          aria-label={translate('settingsKimiSpeedAffinityName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-kimi-speed-affinity-switch"
+          disabled={!writable}
+          onClick={() => { write('kimiSpeedAffinity', 'kimiSpeedAffinity', !kimiSpeedAffinity) }}
         />
       </CardRow>
 

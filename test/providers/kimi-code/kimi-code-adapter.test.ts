@@ -28,6 +28,7 @@ import {
 import { resetSessionActivity, sessionLastActiveAt } from '../../../src/host/providers/kimi-code/cache-hint.ts'
 import { FileCredentialStore, FileModelSettingsStore } from '../../../src/host/providers/kimi-code/token-store.ts'
 import type { KimiCodeAccountPool } from '../../../src/host/providers/kimi-code/account-pool.ts'
+import { KimiSpeedAffinity } from '../../../src/host/providers/kimi-code/speed-affinity.ts'
 import type { KimiCodeWire } from '../../../src/shared/kimi-code-contracts.ts'
 import type { KimiCodeCatalogModel } from '../../../src/host/providers/kimi-code/token-store.ts'
 import { clearCachedCatalog } from '../../../src/host/providers/kimi-code/client.ts'
@@ -71,6 +72,7 @@ async function buildAdapter(options: {
   idleWarmup?: KimiIdleWarmup
   /** Override of the cache-affinity switch (default: enabled, as in production). */
   cacheAffinity?: () => boolean
+  speedAffinity?: KimiSpeedAffinity
 } = {}) {
   const store = new FileCredentialStore(tmp('kc-cred'))
   vi.spyOn(store, 'read').mockResolvedValue(options.creds ?? credentials())
@@ -88,6 +90,7 @@ async function buildAdapter(options: {
     loadCatalog: async () => options.catalog ?? CATALOG,
     fetchFn: options.fetchFn,
     idleWarmup: options.idleWarmup,
+    speedAffinity: options.speedAffinity,
     attachments: options.attachments,
     ...(options.cacheAffinity === undefined ? {} : { cacheAffinity: options.cacheAffinity }),
   }, options.pool)
@@ -1602,6 +1605,80 @@ describe('KimiCodeAdapter cache affinity', () => {
     read.mockResolvedValueOnce(undefined)
     expect(await adapter.sendIdleWarmup(snapshot, signal, () => true)).toBe('account')
     expect(sent).toHaveLength(2)
+  })
+
+  it.each([true, false])('rebuilds the measured request on quota failover (stay enabled: %s)', async stayEnabled => {
+    let enabled = true
+    const speedAffinity = new KimiSpeedAffinity(() => enabled)
+    const id = `speed-retry-${stayEnabled}`
+    const source = speedAffinity.select({
+      accountId: 'one', region: 'mainland-cn', endpoint: 'https://api.kimi.com/coding/v1/chat/completions',
+      model: 'k3.1-pro', original: 'dsh-quick', auxiliary: false, fresh: false,
+    })!
+    for (let i = 0; i < 3; i++) source.record!(500, 5000)
+    const { pool, setDefault } = fakePool({ ids: ['one', 'two'], defaultId: 'one' })
+    vi.spyOn(pool, 'hasAnotherAvailableAccount').mockResolvedValueOnce(true)
+    const sent: string[] = []
+    const { adapter } = await buildAdapter({ pool, speedAffinity, fetchFn: async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)).prompt_cache_key)
+      if (sent.length === 1) {
+        setDefault('two')
+        enabled = stayEnabled
+        return new Response(JSON.stringify({ error: { message: "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends." } }), { status: 403 })
+      }
+      return sseResponse([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }])
+    } })
+    await drain(adapter.stream(generateOptions('k3.1-pro', { sessionId: id as never })))
+    expect(sent).toEqual(['dsh-quick', `dsh-${id}`])
+  })
+
+  it('learns only from normal streaming output and keeps warm, auxiliary and rotated requests scoped', async () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let enabled = false
+    const speedAffinity = new KimiSpeedAffinity(() => enabled)
+    const { pool, setDefault } = fakePool({ ids: ['one', 'two'], defaultId: 'one' })
+    pool.idleCredential = vi.fn(async () => credentials())
+    const remember = vi.fn()
+    const sent: string[] = []
+    const { adapter } = await buildAdapter({ pool, speedAffinity, cacheAffinity: () => false,
+      enabledModelIds: ['k3.1-pro'],
+      idleWarmup: { begin: () => remember } as unknown as KimiIdleWarmup,
+      fetchFn: async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)).prompt_cache_key)
+        now += 20000
+        return sseResponse([
+          { choices: [{ delta: { reasoning_content: 'first' } }] },
+          { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 2000, completion_tokens: 500 } },
+        ])
+      },
+    })
+    async function send(id: string, patch: Partial<GenerateOptions> = {}) {
+      const options = generateOptions('k3.1-pro', { sessionId: id as never, ...patch })
+      for await (const part of adapter.stream(options)) {
+        if (part.type === 'reasoning-delta') now += 5000
+      }
+      return sent.at(-1)
+    }
+    expect(await send('speed-old')).toBe('dsh-speed-old')
+    enabled = true
+    for (let i = 0; i < 3; i++) expect(await send('speed-source')).toBe('dsh-speed-source')
+    expect(await send('speed-old')).toBe('dsh-speed-old')
+    expect(await send('speed-history', { messages: [{ role: 'assistant', content: 'prior' }] as never })).toBe('dsh-speed-history')
+    expect(await send('speed-next')).toBe('dsh-speed-source')
+    const warm = remember.mock.calls.at(-1)![0]
+    expect(JSON.parse(warm.body).prompt_cache_key).toBe('dsh-speed-source')
+    expect(await send('speed-next', { purpose: 'compaction' } as Partial<GenerateOptions>)).toBe('dsh-speed-source')
+    expect(sessionCacheState.read('speed-next')?.requests).toBe(1)
+    setDefault('two')
+    expect(await send('speed-next')).toBe('dsh-speed-next')
+    setDefault('one')
+    expect(await send('speed-next')).toBe('dsh-speed-source')
+    enabled = false
+    expect(warm.sharedSpeedKey).toBe(true)
+    expect(await adapter.sendIdleWarmup(warm, new AbortController().signal, () => true)).toBe('failed')
+    expect(await send('speed-next')).toBe('dsh-speed-next')
+    expect(sent).toHaveLength(11)
   })
 
   it('preserves the complete warm wire prefix and keeps compaction usage separate', async () => {

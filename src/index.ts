@@ -182,6 +182,7 @@ import { OpenCodeZenCatalogManager, OPENCODE_ZEN_MODEL_CATALOG, openCodeZenModel
 import { registerOpenCodeZenRoutes } from './host/providers/opencode-zen/routes.ts'
 import { OPENCODE_ZEN_PROVIDER_ID, OPENCODE_ZEN_PROVIDER_NAME } from './shared/opencode-zen-contracts.ts'
 import { KimiCodeAdapter } from './host/providers/kimi-code/adapter.ts'
+import { KimiSpeedAffinity } from './host/providers/kimi-code/speed-affinity.ts'
 import { resolvedKimiContextWindow } from './host/providers/kimi-code/client.ts'
 import { KimiCodeAccountPool } from './host/providers/kimi-code/account-pool.ts'
 import { registerKimiCodeRoutes } from './host/providers/kimi-code/routes.ts'
@@ -621,6 +622,7 @@ export interface Config {
   idleCacheWarmupMinTokens?: Volatile<number>
   /** 账号缓存亲和：轮换优先选前缀缓存仍热且余额不低于 20% 的账号。 */
   cacheAffinity?: Volatile<boolean>
+  kimiSpeedAffinity?: Volatile<boolean>
   /** 全部任务完成后压缩的上下文阈值；0 不限，同时门控子代理完成后的自动压缩。 */
   compactAfterTasksThreshold?: Volatile<number>
   /** 软水位压缩比例（占上下文窗口比例，默认 0.6；0 表示关闭比例软水位）。 */
@@ -726,6 +728,7 @@ export interface ConfigInput {
   idleCacheWarmupMaxMinutes?: number
   idleCacheWarmupMinTokens?: number
   cacheAffinity?: boolean
+  kimiSpeedAffinity?: boolean
   promptCacheOverrides?: Record<string, PromptCacheOverride>
   codexStreamIdleTimeoutMs?: number
   /** 号池存储后端：keyring（平台密钥环）或 credentials（DSH 凭据库，服务器推荐）。没有 auto，不可用选择照实报错。 */
@@ -858,6 +861,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     .default(IDLE_WARMUP_DEFAULTS.idleCacheWarmupMinTokens).volatile().description('允许续热的最低缓存命中量。'),
   cacheAffinity: z.boolean().default(true).volatile()
     .description(CACHE_AFFINITY_SETTING_DESCRIPTION),
+  kimiSpeedAffinity: z.boolean().default(false).volatile()
+    .description('Kimi K3.1 Pro 新会话优先尝试历史表现较快的线路。重启后保留记录，不额外发送测速请求。'),
   compactAfterTasksThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1)
     .default(COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT).volatile()
     .description('会话完成后上下文不足该 token 数就不压缩；0 表示不限制。'),
@@ -1998,12 +2003,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         return { data: await readVideoBytes(ref), mediaType: ref.mediaType }
       },
     }
+    const kimiSpeedAffinity = new KimiSpeedAffinity(() => pluginConfig.kimiSpeedAffinity?.get() === true)
     const kimiCodeAdapter = new KimiCodeAdapter(
       kimiCodeStore,
       kimiCodeModelSettings,
       kimiCodePreferences,
       {
         fetchFn: modelFetch['kimi-code'],
+        speedAffinity: kimiSpeedAffinity,
         idleWarmup,
         attachments: ctx.attachments,
         videos: kimiVideos,
@@ -3479,6 +3486,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       commandCodeClaim.dispose()
       disposeKimiCodeRoutes()
       kimiCodeClaim.dispose()
+      kimiSpeedAffinity.flush()
       disposeMinimaxCodeRoutes()
       minimaxCodeClaim.dispose()
       clearInterval(minimaxCodeCheckinTimer)

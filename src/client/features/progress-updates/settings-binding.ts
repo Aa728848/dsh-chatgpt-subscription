@@ -45,6 +45,7 @@ export interface ProgressUpdatesSettingsValues {
   compactionRouteSkipWarmCache?: boolean
   /** Missing key reads as on, matching the host; rotation then prefers warm-cache accounts above 20% quota. */
   cacheAffinity?: boolean
+  kimiSpeedAffinity?: boolean
   /** Missing key reads as on, matching the host default. */
   deepseekV41FlashOptimization?: boolean
   /** Missing key reads as on, matching the host default. */
@@ -109,6 +110,7 @@ export type ProgressUpdatesField =
   | 'deferredBatchPruning'
   | 'compactionRouteSkipWarmCache'
   | 'cacheAffinity'
+  | 'kimiSpeedAffinity'
   | 'deepseekV41FlashOptimization'
   | 'openModelsOptimization'
   | 'openModelsStateAnchor'

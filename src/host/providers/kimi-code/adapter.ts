@@ -78,6 +78,7 @@ import {
   MAX_REQUEST_VIDEO_BYTES,
   offloadOldestRequestVideos,
   prefixFingerprints,
+  promptCacheKey,
   processAnthropicStreamLine,
   processOpenAIStreamLine,
   getCacheStats,
@@ -85,6 +86,7 @@ import {
   getSessionDroppedImageKeys,
   getSessionImageBudgetStats,
   isSideChannelTitleRequest,
+  isToolResultMessage,
   markPendingImageOffload,
   recordSessionImageBudget,
   recordThinkingCoercion,
@@ -100,6 +102,7 @@ import {
 } from './mapper.ts'
 import { isKimiToolArgumentGuardCode } from './tool-argument-guard.ts'
 import { MAX_REQUEST_DIAGNOSTICS, sessionCacheState } from './session-cache-state.ts'
+import type { KimiSpeedAffinity, SpeedRoute } from './speed-affinity.ts'
 import {
   createMediaFilesUploader,
   type KimiMediaFilesUploader,
@@ -721,6 +724,7 @@ export interface KimiCodeAdapterOptions {
    * nothing turns it off.
    */
   cacheAffinity?: () => boolean
+  speedAffinity?: KimiSpeedAffinity
   idleWarmup?: KimiIdleWarmup
 }
 
@@ -1338,6 +1342,7 @@ export class KimiCodeAdapter extends LlmAdapter {
     if (prefix.endpoint !== `${base.replace(/\/+$/, '')}/v1/chat/completions`) return 'account'
     const headers = await modelRequestHeaders(credentials.accessToken, 'openai')
     if (!valid() || signal.aborted) return 'failed'
+    if (prefix.sharedSpeedKey && !this.options.speedAffinity?.isEnabled()) return 'failed'
     const response = await (this.options.fetchFn ?? fetch)(prefix.endpoint, {
       method: 'POST', headers, body: prefix.body, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
     })
@@ -1411,6 +1416,9 @@ export class KimiCodeAdapter extends LlmAdapter {
       attempts: [],
     }
     let diagnosticState: KimiCodeStreamState | undefined
+    let speedRoute: SpeedRoute | undefined
+    let firstDeltaAt: number | undefined
+    let usageAt: number | undefined
     let requestError: unknown
     const mainHeaderRelease = !sideChannel && sessionKey !== ''
       ? registerInFlightMainSessionHeader(sessionKey)
@@ -1569,7 +1577,7 @@ export class KimiCodeAdapter extends LlmAdapter {
     ): KimiRequestBuild => {
       let buildOptions = baseline
       for (let attempt = 0; ; attempt++) {
-        const built = buildRequest(buildOptions, wire, images, undefined, media)
+        const built = buildRequest(buildOptions, wire, images, undefined, media, speedRoute?.key)
         // The guard returns the serialized body it measured, so the multi-megabyte
         // string is built once instead of twice.
         const body = JSON.stringify(built)
@@ -1604,12 +1612,7 @@ export class KimiCodeAdapter extends LlmAdapter {
       }
     }
 
-    /**
-     * The measured build for the reference path, done at most once. Held across rotation attempts because
-     * it is account-independent: it decides whether this request can be sent at all, and that answer
-     * cannot change because a different account answered. The OPTIONS travel with the body because they,
-     * not the plan, name the media this request still carries: see {@link mediaAttachmentIdsIn}.
-     */
+    // Reuse the measured body while the wire key is unchanged. Its options identify surviving media.
     let measured: KimiRequestBuild | undefined
     let sentBuild: KimiRequestBuild | undefined
     // Actual hosted image references in the build that reached the service.
@@ -1708,6 +1711,17 @@ export class KimiCodeAdapter extends LlmAdapter {
        * never used, here or anywhere a cache key is built.
        */
       const accountScope = accountId ?? legacyAccountScope(apiCredentials)
+      const route = wire === 'openai' && options.model === 'k3.1-pro' && !titleSideChannel && sessionKey
+        && this.options.speedAffinity?.isEnabled()
+        ? this.options.speedAffinity.select({
+            accountId, region, endpoint, model: options.model, original: promptCacheKey(normalized),
+            auxiliary: sideChannel,
+            fresh: !previous && !normalized.messages.some(m => m.role === 'assistant' || isToolResultMessage(m)),
+          })
+        : undefined
+      // Rotation or disabling the feature can invalidate the measured key and its byte length.
+      if (route?.key !== speedRoute?.key) measured = undefined
+      speedRoute = route
 
       // Measure the reference body with placeholders before uploading: it has the real shape and length
       // without network access, and avoids paying for media a body that can never fit would cite.
@@ -1892,6 +1906,7 @@ export class KimiCodeAdapter extends LlmAdapter {
         if (idle && wire === 'openai' && accountId && body.length <= 4 * 1024 * 1024) {
           idlePrefix = {
             model: options.model, accountId, endpoint, cached: 0,
+            ...(speedRoute && speedRoute.key !== promptCacheKey(requestOptions) ? { sharedSpeedKey: true } : {}),
             body: JSON.stringify({ ...finalBuild.payload, max_completion_tokens: 1 }),
           }
         }
@@ -1985,6 +2000,12 @@ export class KimiCodeAdapter extends LlmAdapter {
       try {
         for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
           for (const chunk of processLine(line, state, wire)) {
+            if (speedRoute?.record) {
+              if (firstDeltaAt === undefined && (chunk.type === 'reasoning-delta' || chunk.type === 'text-delta' || chunk.type === 'tool-call-delta')) {
+                firstDeltaAt = Date.now()
+              }
+              if (chunk.type === 'usage') usageAt = Date.now()
+            }
             outputStarted = true
             yield chunk
           }
@@ -1996,6 +2017,7 @@ export class KimiCodeAdapter extends LlmAdapter {
         // not a completed answer; the watchdog turns a stalled one into an abort.
         assertStreamComplete(state)
         for (const chunk of closeStream(state, servedByAccountId)) {
+          if (speedRoute?.record && chunk.type === 'usage') usageAt = Date.now()
           outputStarted = true
           yield chunk
         }
@@ -2055,6 +2077,10 @@ export class KimiCodeAdapter extends LlmAdapter {
           outputTokens: diagnosticState.outputTokens,
           reasoningTokens: diagnosticState.reasoningReported ? diagnosticState.reasoningTokens : null,
         }
+      }
+      if (requestDiagnostic.outcome === 'success' && firstDeltaAt !== undefined && usageAt !== undefined
+        && diagnosticState?.sawUsage && !diagnosticState.toolGuard) {
+        speedRoute?.record?.(diagnosticState.outputTokens, usageAt - firstDeltaAt)
       }
       if (diagnosticState?.toolGuard !== undefined) requestDiagnostic.toolGuard = diagnosticState.toolGuard
       if (!sideChannel && sessionKey !== '') {

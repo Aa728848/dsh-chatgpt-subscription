@@ -161,6 +161,8 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsReasoningSeedRouteUnlisted: 'Нет в текущем каталоге',
   settingsCacheAffinityName: 'Сродство кеша учётных записей',
   settingsCacheAffinityNote: 'Предпочитать учётную запись с ещё тёплой сессией или префиксом, уступая при низкой квоте; по умолчанию для Kimi, Qoder, ChatGPT API, Grok, Sub2API и CodeArts',
+  settingsKimiSpeedAffinityName: 'Быстрые маршруты Kimi (экспериментально)',
+  settingsKimiSpeedAffinityNote: 'Только для обычной K3.1 Pro. Новые сессии предпочитают быстрые маршруты даже после перезапуска. Скорость оценивается по обычным ответам без дополнительных запросов. Ускорение не гарантировано.',
   settingsDeepSeekV41FlashOptimizationName: 'Оптимизация DeepSeek V4.1 Flash',
   settingsDeepSeekV41FlashOptimizationNote: 'Поддерживает стабильность контекста DeepSeek V4.1 Flash с якорями состояния по доле окна и защитой от повторов; действует только для этой модели',
   settingsOpenModelsOptimizationName: 'Оптимизация открытых моделей',
