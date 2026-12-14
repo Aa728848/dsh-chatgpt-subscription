@@ -119,7 +119,8 @@ async function mount(
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.includes('/kimi-code/api')) return Response.json({ ok: true, value: payload })
-    return Response.json({ ok: true, value: { preferences: { compactionRoute: route } } })
+    if (url.endsWith('/compaction/routes')) return Response.json({ ok: true, value: { compactionRoute: route, writable: true } })
+    return Response.json({ ok: true, value: {} })
   }) as unknown as typeof fetch
   container = document.createElement('div')
   document.body.appendChild(container)

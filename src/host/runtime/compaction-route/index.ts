@@ -1,11 +1,13 @@
 /**
- * Route an automatic compaction summary to another model; only the provider whose
- * settings page owns the switch is eligible.
+ * Route a local summary once, using only the originating line’s own selection.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   compactionRoutesImages,
   compactionSkipReason,
+  isLocalCompactionProvider,
+  type LocalCompactionProvider,
   type CompactionPayloadNeeds,
   type CompactionRouteTarget,
   type CompactionSkipReason,
@@ -72,12 +74,7 @@ export type CompactionRouteOutcome =
 
 export interface CompactionRouteDeps {
   readonly stream: (options: CompactionStreamOptions) => AsyncIterable<CompactionChunk>
-  /**
-   * Only this provider's sessions may be re-routed. Another line's session is released
-   * untouched, so this setting can never spend that line's quota or credentials.
-   */
-  readonly scopeProvider: string
-  readonly readTarget: () => CompactionRouteTarget | null
+  readonly readTarget: (provider: LocalCompactionProvider) => CompactionRouteTarget | null
   readonly listModels?: ((provider: string) => Promise<readonly CompactionModelInfo[]>) | undefined
   /** Optional warm-cache probe for the origin session; when warm, rerouting pays a cold cache write. */
   readonly isOriginCacheWarm?: ((options: CompactionStreamOptions) => boolean) | undefined
@@ -114,9 +111,8 @@ export function installCompactionRoute(
   const on = ctx.on
   if (typeof on !== 'function') return undefined
   let outcome: CompactionRouteOutcome | null = null
-  // Marks a request this listener already re-routed, so its nested call does not
-  // route itself again.
-  const rerouted = new WeakSet<object>()
+  // Frozen requests can be cloned by another listener. A → B must never chain into B → C or B → A.
+  const rerouted = new AsyncLocalStorage<boolean>()
   const directory = new Map<string, { at: number; models: readonly CompactionModelInfo[] }>()
 
   const clock = deps.now ?? Date.now
@@ -136,13 +132,10 @@ export function installCompactionRoute(
   }
 
   const listener: CompactionStreamListener = async function* routeByStream(options, next) {
-    if (options.purpose !== 'compaction' || rerouted.has(options)) return yield* next()
-    const target = deps.readTarget()
+    if (options.purpose !== 'compaction' || rerouted.getStore() || !isLocalCompactionProvider(options.provider)) return yield* next()
+    const target = deps.readTarget(options.provider)
     if (target === null) return yield* next()
     if (target.provider === options.provider && target.model === options.model) return yield* next()
-    // Scope gate: release another line's session before reading its directory, so the
-    // setting costs that line nothing.
-    if (options.provider !== deps.scopeProvider) return yield* next()
     // When the origin session's prefix cache is still warm, keeping compaction on the
     // origin model reads the cached prefix at discounted rates instead of cold-writing
     // the entire transcript to a different model.
@@ -166,8 +159,7 @@ export function installCompactionRoute(
       return yield* next()
     }
     const reroutedOptions = withoutOutputCap(options, target)
-    rerouted.add(reroutedOptions)
-    const attempt = await collect(() => deps.stream(reroutedOptions))
+    const attempt = await rerouted.run(true, () => collect(() => deps.stream(reroutedOptions)))
     if (attempt.ok) {
       outcome = {
         kind: 'routed',
@@ -196,7 +188,10 @@ export function installCompactionRoute(
   const dispose = on('llm/stream', listener, { global: true })
   return {
     status: () => outcome,
-    dispose: () => { if (typeof dispose === 'function') dispose() },
+    dispose: () => {
+      rerouted.disable()
+      if (typeof dispose === 'function') dispose()
+    },
   }
 }
 

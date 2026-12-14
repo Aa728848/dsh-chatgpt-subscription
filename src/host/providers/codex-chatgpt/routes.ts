@@ -17,6 +17,8 @@ import type {
 } from '../../../shared/contracts.ts'
 import { contextWindowLimitForModel, isCodexModelId } from '../../../shared/model-catalog.ts'
 import { LINE_PROXY_PROVIDER_IDS } from '../../../shared/contracts.ts'
+import { isCompactionRoutesPatch } from '../../../shared/compaction-route.ts'
+import { isCodexImageByteBudget } from '../../../shared/codex-image-budget.ts'
 import {
   isCodexReasoningSummary,
   isCompactionRouteTarget,
@@ -110,6 +112,11 @@ export function registerRoutes(
         switcher: searchSwitcher?.status() ?? null,
         fetchConfiguration,
       } })
+      return
+    }
+    if (request.method === 'GET' && url.pathname === `${ROUTE_PREFIX}/compaction/routes`) {
+      const { compactionRoute, compactionRoutes, writable } = preferences.status()
+      json(response, { ok: true, value: { compactionRoute, compactionRoutes, writable } })
       return
     }
     // The proxy card every provider page renders asks for this instead of the
@@ -591,6 +598,12 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
     if (typeof value.imageTools !== 'boolean') throw new PreferenceError('imageTools must be a boolean.')
     patch.imageTools = value.imageTools
   }
+  if ('maxImageBytes' in value) {
+    if (value.maxImageBytes !== null && !isCodexImageByteBudget(value.maxImageBytes)) {
+      throw new PreferenceError('maxImageBytes must be a positive integer, or null to restore the default.')
+    }
+    patch.maxImageBytes = value.maxImageBytes
+  }
   if ('visibleModelIds' in value) {
     if (!Array.isArray(value.visibleModelIds) || !value.visibleModelIds.every(isCodexModelId)) throw new PreferenceError('visibleModelIds must be an array of supported Codex models.')
     patch.visibleModelIds = [...new Set(value.visibleModelIds)]
@@ -622,6 +635,10 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
     patch.compactionRoute = value.compactionRoute === null
       ? null
       : { provider: value.compactionRoute.provider.trim(), model: value.compactionRoute.model.trim() }
+  }
+  if ('compactionRoutes' in value) {
+    if (!isCompactionRoutesPatch(value.compactionRoutes)) throw new PreferenceError('Unsupported compaction routes.')
+    patch.compactionRoutes = value.compactionRoutes
   }
   if ('subagentDefaultModels' in value) {
     const routes = normalizeSubagentModelRoutes(value.subagentDefaultModels)

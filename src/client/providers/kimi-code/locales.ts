@@ -159,10 +159,10 @@ export const zh = {
   authMethod: '登录方式',
   authMethodApiKey: '套餐 API Key',
   requests: '次请求',
-  // Compaction model — offered on this tab only, and scoped to this line's
-  // sessions. The candidate directory still spans every line on purpose.
   compactionRoute: '压缩模型',
-  compactionRouteHint: '压缩摘要由哪个模型生成；留空则跟随会话模型与本线路额度。',
+  compactionRouteHint: '默认由会话模型生成摘要。选择其他线路后，待压缩的历史会发送到该线路并消耗其额度。',
+  compactionRouteLoadFailed: '无法读取压缩模型设置。',
+  compactionRouteRetry: '重试',
   compactionRouteProvider: '线路',
   compactionRouteModel: '模型',
   compactionRouteSave: '保存',
@@ -334,9 +334,10 @@ export const en: Record<keyof typeof zh, string> = {
   authMethod: 'Sign-in',
   authMethodApiKey: 'Plan API key',
   requests: 'requests',
-  // Compaction model — this tab only, this line's sessions only.
   compactionRoute: 'Compaction model',
-  compactionRouteHint: 'Model that writes compaction summaries; leave unset to follow the conversation model.',
+  compactionRouteHint: 'The conversation model summarizes by default. Selecting another line sends the history being summarized to that line and uses its quota.',
+  compactionRouteLoadFailed: 'Could not load the compaction model setting.',
+  compactionRouteRetry: 'Retry',
   compactionRouteProvider: 'Line',
   compactionRouteModel: 'Model',
   compactionRouteSave: 'Save',

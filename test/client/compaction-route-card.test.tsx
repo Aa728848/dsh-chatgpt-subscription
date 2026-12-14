@@ -4,8 +4,8 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CompactionRouteCard, type CompactionRouteCardLabels } from '../../src/client/features/CompactionRouteCard.tsx'
-// The card is on the Kimi Code tab, so its labels come from that tab's dictionary.
 import { zh } from '../../src/client/providers/kimi-code/locales.ts'
+import type { LocalCompactionProvider } from '../../src/shared/compaction-route.ts'
 import type {
   CompactionCandidatesDto,
   SubscriptionPreferencesDto,
@@ -61,6 +61,8 @@ let root: Root | null = null
 let container: HTMLDivElement | null = null
 
 async function mount(options: {
+  source?: LocalCompactionProvider
+  routes?: SubscriptionPreferencesDto['compactionRoutes']
   route?: { provider: string; model: string } | null
   candidates?: CompactionCandidatesDto
 } = {}): Promise<{
@@ -72,6 +74,7 @@ async function mount(options: {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const saved: SubscriptionPreferencesDto[] = []
   let current = preferences(options.route ?? null)
+  if (options.routes) current.compactionRoutes = options.routes
   const candidates = vi.fn(async () => options.candidates ?? CANDIDATES)
   const updatePreferences = vi.fn(async (patch: SubscriptionPreferencesUpdateDto) => {
     current = { ...current, compactionRoute: patch.compactionRoute ?? null }
@@ -81,6 +84,7 @@ async function mount(options: {
   document.body.appendChild(container)
   root = createRoot(container)
   await act(async () => root!.render(createElement(CompactionRouteCard, {
+    source: options.source ?? 'kimi-code',
     api: { compactionCandidates: candidates, updatePreferences } as never,
     preferences: current,
     labels: LABELS,
@@ -149,6 +153,25 @@ describe('compaction route card', () => {
     })
     expect(saved).toHaveLength(1)
     expect(node.textContent).toContain(LABELS.saved)
+  })
+
+  it('edits a local source independently of Kimi and sends only the changed key', async () => {
+    const { node, updatePreferences } = await mount({ source: 'glm-coding-plan', route: { provider: 'other', model: 'kimi-only' } })
+    expect(node.textContent).toContain(LABELS.follow)
+    expect(node.textContent).not.toContain('kimi-only')
+    await click(node, LABELS.change)
+    await choose(node, LABELS.provider, 'opendesign')
+    await choose(node, LABELS.model, 'k3')
+    await click(node, LABELS.save)
+    expect(updatePreferences).toHaveBeenCalledWith({ compactionRoutes: { 'glm-coding-plan': { provider: 'opendesign', model: 'k3' } } })
+  })
+
+  it('removes only this source when restoring its conversation model', async () => {
+    const { node, updatePreferences } = await mount({ source: 'minimax-code', routes: { 'minimax-code': { provider: 'ollama', model: 'small' } } })
+    expect(node.textContent).toContain('ollama / small')
+    await click(node, LABELS.change)
+    await click(node, LABELS.clear)
+    expect(updatePreferences).toHaveBeenCalledWith({ compactionRoutes: { 'minimax-code': null } })
   })
 
   it('clears back to the conversation model', async () => {

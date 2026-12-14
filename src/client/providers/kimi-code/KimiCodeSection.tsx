@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react'
-import type { SubscriptionPreferencesDto } from '../../../shared/contracts.ts'
 import type {
   KimiCodeLoginFlowStatus,
   KimiCodeModelOption,
@@ -19,8 +18,7 @@ import { createLineApi } from '../../common/line-api.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
-import { CompactionRouteCard } from '../../features/CompactionRouteCard.tsx'
-import { SubscriptionApi } from '../codex-chatgpt/api.ts'
+import { LineCompactionRoute } from '../../features/CompactionRouteCard.tsx'
 import { KimiModelCapabilities } from './KimiModelCapabilities.tsx'
 import { KimiQuotaCard } from './KimiQuotaCard.tsx'
 import { effortLabel, effortOptions, thinkingOnlyModels, wireLabel } from './labels.ts'
@@ -134,9 +132,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
   // Row id replaced by a submitted key, or null when adding a new API-key account.
   const [apiKeyTarget, setApiKeyTarget] = useState<string | null>(null)
   const [connectionNotice, setConnectionNotice] = useState<string | null>(null)
-  // Compaction routing lives in plugin-level preferences rather than this line's status document.
-  const [subscriptionApi] = useState(() => new SubscriptionApi())
-  const [compactionPreferences, setCompactionPreferences] = useState<SubscriptionPreferencesDto | null>(null)
 
   const t = useLineDict(NS_KIMI_CODE, zh)
   const line = useDeviceOAuthSection<KimiCodeWebStatus, KimiCodeModelOption>({
@@ -148,17 +143,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     onAccountActionSuccess: () => setFlow({ status: 'idle' }),
   })
   const { status, loading, busy, error, setError, loadStatus, notifyChange, runBusy, mutateStatus } = line
-
-  useEffect(() => {
-    let live = true
-    void subscriptionApi.status()
-      .then((answer) => {
-        const preferences = answer?.preferences
-        if (live && preferences !== undefined && preferences !== null) setCompactionPreferences(preferences)
-      })
-      .catch(() => undefined)
-    return () => { live = false }
-  }, [subscriptionApi])
 
   useEffect(() => {
     if (flow?.status !== 'pending') return
@@ -548,26 +532,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
         )}
       </section>
 
-      <CompactionRouteCard
-        api={subscriptionApi}
-        preferences={compactionPreferences}
-        labels={{
-          title: t.compactionRoute,
-          hint: t.compactionRouteHint,
-          provider: t.compactionRouteProvider,
-          model: t.compactionRouteModel,
-          save: t.compactionRouteSave,
-          clear: t.compactionRouteClear,
-          change: t.compactionRouteChange,
-          follow: t.compactionRouteFollow,
-          saved: t.compactionRouteSaved,
-          failed: t.compactionRouteFailed,
-          noVideo: t.compactionRouteNoVideo,
-          noImage: t.compactionRouteNoImage,
-          empty: t.compactionRouteEmpty,
-        }}
-        onSaved={setCompactionPreferences}
-      />
+      <LineCompactionRoute source="kimi-code" />
 
       <section className="dsha-group">
         <div className="dsha-grouphead">

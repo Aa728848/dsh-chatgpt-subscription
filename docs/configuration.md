@@ -141,7 +141,7 @@
 | `compactSoftRatio` | `number`（`0` 或 `0.3..0.8`） | `0.6` | **热生效（volatile）** | 软水位压缩比例（亦可在「运行增强 → 缓存与上下文」中切换）：以 DSH 扣除最大输出预留与 65.5K headroom 后的真实可用压缩上限为分母，达到该比例后标记里程碑压缩时机，前沿旗舰放宽 5%、轻量模型提前 10%；设为 `0` 关闭比例水位 |
 | `compactBeforeCacheExpiry` | `boolean` | `true` | **热生效（volatile）** | 闲置临期看门狗：主会话已过软水位且无子任务时，回合结束先不打扰连续追问；当真正闲置至前缀缓存到期前 1–5 分钟时（最近仍有未验证的修改或失败的操作则推迟至最后一分钟），由一次性轻量定时器趁热顺手压缩（期间有新消息或新回合立即取消；亦可在「运行增强 → 缓存与上下文」中切换） |
 | `deferredBatchPruning` | `boolean` | `false` | **热生效（volatile）** | 缓存失效批量延迟瘦身（亦可在「运行增强 → 缓存与上下文」中切换）：仅在前缀缓存过期或切换路由重建前缀时，保留最近 2 轮工具结果，将其余较早的大型工具结果无损落盘为 `ref://` 句柄；自动排除带思考签名约束的 Claude/Anthropic 线路 |
-| `compactionRouteSkipWarmCache` | `boolean` | `true` | **热生效（volatile）** | 原会话前缀缓存仍热时跳过异构模型压缩路由改派，由原模型以低价缓存读直接完成压缩；待缓存过期后再改派目标模型（亦可在「运行增强 → 缓存与上下文」中切换） |
+| `compactionRouteSkipWarmCache` | `boolean` | `true` | **热生效（volatile）** | 适用于所有已配置压缩模型的本地压缩线路。原会话前缀缓存仍热时跳过异构模型压缩路由改派，由原模型以低价缓存读直接完成压缩；待缓存过期后再改派目标模型（亦可在「运行增强 → 缓存与上下文」中切换） |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `kimiSpeedAffinity` | `boolean` | `true` | **热生效（volatile）** | 实验性。仅 Kimi Code 标准版 `k3.1-pro`。本地长期保留测速记录，新会话优先复用已学到的高速键，利用正常回复复验；关闭后下一次请求恢复默认会话键。独立于账号缓存亲和。 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、续热时间点（`warmupMs`）、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
@@ -312,7 +312,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | 线路 | 变量名 | 说明 |
 | --- | --- | --- |
 | **Codex** | `CODEX_HOME` | 本机 Codex CLI 配置目录（默认 `~/.codex`，用于探测 `auth.json`） |
-| | `DSH_CODEX_MAX_IMAGE_BYTES` | 单次请求图片负载字节上限（默认 `2097152`，即 2 MiB） |
+| | `DSH_CODEX_MAX_IMAGE_BYTES` | 单次请求图片负载字节上限的部署覆盖（优先于设置页的线路设置；默认 `2097152`，即 2 MiB） |
 | | `DSH_CODEX_REMOTE_COMPACTION` | 默认开启 Codex remote-v2 原生压缩；设为 `0` 恢复 DSH 压缩与工具结果剪裁 |
 | **Claude** | `CLAUDE_CONFIG_DIR` | 本机 Claude Code 配置目录（默认 `~/.claude`） |
 | | `DSH_CLAUDE_CLI_VERSION` | 覆盖两条 Claude 线路共享的客户端版本；与 API 专用别名同时设置时必须一致。未知版本需同时给 `DSH_CLAUDE_CCH_SEED` |

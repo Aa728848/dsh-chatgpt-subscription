@@ -89,12 +89,14 @@ describe('host routes', () => {
     // The real store keeps the patched document; this double remembers the one
     // field the assertions below read back.
     let storedLineProxies: Record<string, unknown> = {}
+    let storedMaxImageBytes: number | null = null
     const preferences: SubscriptionPreferenceStore = {
       status: () => ({
         quickQuotaVisible: false,
         fastMode: false,
         dotsEnabled: false,
         imageTools: false,
+        maxImageBytes: storedMaxImageBytes,
         outputVerbosity: null,
         reasoningSummary: null,
         visibleModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
@@ -110,6 +112,7 @@ describe('host routes', () => {
         if (patch.lineProxies !== undefined) {
           storedLineProxies = mergeLineProxies(storedLineProxies, patch.lineProxies) ?? storedLineProxies
         }
+        if (patch.maxImageBytes !== undefined) storedMaxImageBytes = patch.maxImageBytes
         if (patch.contextWindowOverrides !== undefined) {
           for (const [model, value] of Object.entries(patch.contextWindowOverrides)) {
             if (value === null) delete overrides[model]
@@ -121,6 +124,7 @@ describe('host routes', () => {
           fastMode: patch.fastMode ?? false,
           dotsEnabled: patch.dotsEnabled ?? false,
           imageTools: patch.imageTools ?? false,
+          maxImageBytes: storedMaxImageBytes,
           outputVerbosity: patch.outputVerbosity ?? null,
           reasoningSummary: patch.reasoningSummary !== undefined ? patch.reasoningSummary : null,
           visibleModelIds: patch.visibleModelIds ?? ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
@@ -205,6 +209,14 @@ describe('host routes', () => {
     expect(unrelatedPreferences.status).toBe(200)
     expect(emit).not.toHaveBeenCalled()
 
+    const compactionRead = await fetch(`${origin}${ROUTE_PREFIX}/compaction/routes`)
+    expect(await compactionRead.json()).toEqual({ ok: true, value: { writable: true } })
+    const rejectedSource = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ compactionRoutes: { 'claude-api': { provider: 'ollama', model: 'small' } } }),
+    })
+    expect(rejectedSource.status).toBe(400)
+
     const lineProxyPatch = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin },
@@ -227,6 +239,27 @@ describe('host routes', () => {
     const statusAgain = await fetch(`${origin}${ROUTE_PREFIX}/status`)
     const statusValue = (await statusAgain.json()).value
     expect(statusValue.preferences.lineProxies).toEqual({ 'kimi-code': { mode: 'custom', customProxyUrl: 'http://127.0.0.1:7002' } })
+
+    const updatedImageBudget = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ maxImageBytes: 8 * 1024 * 1024 }),
+    })
+    expect(updatedImageBudget.status).toBe(200)
+    expect((await updatedImageBudget.json()).value.maxImageBytes).toBe(8 * 1024 * 1024)
+    const rejectedImageBudget = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ maxImageBytes: 1.5 }),
+    })
+    expect(rejectedImageBudget.status).toBe(400)
+    const clearedImageBudget = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ maxImageBytes: null }),
+    })
+    expect(clearedImageBudget.status).toBe(200)
+    expect((await clearedImageBudget.json()).value.maxImageBytes).toBeNull()
 
     const rejectedReasoningSummary = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
       method: 'POST',

@@ -1,5 +1,5 @@
 import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-pool-contracts.ts'
-import type { CompactionRouteTarget } from './compaction-route.ts'
+import type { CompactionRoutes, CompactionRoutesPatch, CompactionRouteTarget } from './compaction-route.ts'
 
 export interface SanitizedAccountDto {
   email: string | null
@@ -206,6 +206,8 @@ export interface SubscriptionPreferencesDto {
   dotsEnabled: boolean
   /** Opt-in gate for this line's image generation tool. Default off. */
   imageTools: boolean
+  /** Codex request image budget in bytes; null uses the shipped default. */
+  maxImageBytes?: number | null
   outputVerbosity: CodexOutputVerbosity | null
   reasoningSummary: CodexReasoningSummary | null
   visibleModelIds: string[]
@@ -220,8 +222,9 @@ export interface SubscriptionPreferencesDto {
   noProxy?: string | null
   /** Per-line choice; absent means `auto`, so untouched lines follow the machine. */
   lineProxies?: LineProxiesDto
-  /** Automatic compaction target; null uses the conversation model and its quota. */
+  /** Kimi Code only; other local sources have their own entries. */
   compactionRoute?: CompactionRouteTarget | null
+  compactionRoutes?: CompactionRoutes
   subagentDefaultModels?: SubagentModelRouteDto[]
   subagentModelsByMainModel?: SubagentModelsByMainModelDto
   subagentDefaultAllowParentFork?: boolean
@@ -229,12 +232,16 @@ export interface SubscriptionPreferencesDto {
   writable: boolean
 }
 
+export type CompactionPreferencesDto = Pick<SubscriptionPreferencesDto, 'compactionRoute' | 'compactionRoutes' | 'writable'>
+
 export interface SubscriptionPreferencesUpdateDto {
   enabled?: boolean
   quickQuotaVisible?: boolean
   fastMode?: boolean
   dotsEnabled?: boolean
   imageTools?: boolean
+  /** Set the Codex request image budget; null restores the shipped default. */
+  maxImageBytes?: number | null
   outputVerbosity?: CodexOutputVerbosity | null
   reasoningSummary?: CodexReasoningSummary | null
   visibleModelIds?: string[]
@@ -249,8 +256,10 @@ export interface SubscriptionPreferencesUpdateDto {
    * rewrites the others.
    */
   lineProxies?: Partial<Record<LineProxyProviderId, Partial<LineProxyConfigDto> | null>>
-  /** Set a target; null routes compaction back to the conversation model. */
+  /** Set or clear the Kimi target without changing other lines. */
   compactionRoute?: CompactionRouteTarget | null
+  /** Patch only the specified sources. Null removes one override. */
+  compactionRoutes?: CompactionRoutesPatch
   subagentDefaultModels?: SubagentModelRouteDto[]
   subagentModelsByMainModel?: SubagentModelsByMainModelUpdateDto
   subagentDefaultAllowParentFork?: boolean

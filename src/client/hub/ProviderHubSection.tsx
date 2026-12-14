@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS } from '../providers/codex-chatgpt/locales.ts'
+import { isLocalCompactionProvider } from '../../shared/compaction-route.ts'
+import { LineCompactionRoute } from '../features/CompactionRouteCard.tsx'
 import { HubOverview, type HubToolbarMeta } from './HubOverview.tsx'
 import { hubCardName, hubProviderDescriptor, HUB_PROVIDERS } from './providers.tsx'
 import { UpdateCheck } from './UpdateCheck.tsx'
@@ -111,6 +113,7 @@ export function ProviderHubSection({ t, onModelChange, ...runtime }: Props): Rea
   }
 
   const descriptor = hubProviderDescriptor(view.id) ?? HUB_PROVIDERS[0]
+  const source = descriptor.proxyLine ?? descriptor.id
   return <section className="dsh-codex-page" aria-labelledby="dsh-hub-detail-name">
     <nav className="dsh-hub-backbar">
       <button type="button" className="dsh-hub-back" onClick={back} aria-label={t('hubBack')}>
@@ -121,6 +124,10 @@ export function ProviderHubSection({ t, onModelChange, ...runtime }: Props): Rea
     </nav>
     <div className="dsh-hub-detail">
       {descriptor.renderDetail({ t, onModelChange, runtime })}
+      {/* Kimi keeps its original inline placement above the model list. */}
+      {source !== 'kimi-code' && isLocalCompactionProvider(source) && <div className="dsha-page">
+        <LineCompactionRoute key={source} source={source} />
+      </div>}
     </div>
   </section>
 }

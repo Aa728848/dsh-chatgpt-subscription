@@ -396,6 +396,7 @@ import {
   type OpenModelsStateAnchorSetting,
 } from './host/runtime/open-models/index.ts'
 import { installGoalSummary } from './host/runtime/goal-summary/index.ts'
+import { compactionTargetFor } from './shared/compaction-route.ts'
 import {
   installCompactionRoute,
   type CompactionChunk,
@@ -1037,6 +1038,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   // 压缩默认用会话自身模型；预设不属于本插件，改在 llm/stream 处重路由即可覆盖所有预设，
   // 未配置目标时保持惰性。原会话缓存仍热时可跳过异构冷写，节省重算成本。
+  const readCompactionTarget = (source: string) => compactionTargetFor(preferences.status(), source)
   ctx.effect(() => {
     const llm = ctx.llm as unknown as {
       stream(options: CompactionStreamOptions): AsyncIterable<CompactionChunk>
@@ -1050,9 +1052,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       {
         stream: (options) => llm.stream(options),
         listModels: (provider) => llm.listModels(provider),
-        // 仅限提供该卡片的线路；其它线路仍用自己的模型压缩，互不影响。
-        scopeProvider: KIMI_CODE_PROVIDER_ID,
-        readTarget: () => preferences.status().compactionRoute ?? null,
+        readTarget: readCompactionTarget,
         skipWhenOriginCacheWarm: () => resolveCompactionRouteSkipWarmCache(pluginConfig),
         isOriginCacheWarm: (options) => {
           if (typeof options.provider !== 'string' || typeof options.sessionId !== 'string') return false
@@ -1070,8 +1070,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   const handoff = new CompactionHandoff(() => resolveCacheWarmupSettings(pluginConfig).retrievalEnabled === true)
   const rolling = new RollingCompaction((sessionId, provider, model) => {
-    if (provider === KIMI_CODE_PROVIDER_ID && !resolveCompactionRouteSkipWarmCache(pluginConfig)) {
-      const target = preferences.status().compactionRoute
+    if (!resolveCompactionRouteSkipWarmCache(pluginConfig)) {
+      const target = readCompactionTarget(provider)
       if (target && (target.provider !== provider || target.model !== model)) return undefined
     }
     const override = promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)]
@@ -2856,6 +2856,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       outputVerbosity: () => preferences.status().outputVerbosity,
       fastMode: () => preferences.status().fastMode,
       reasoningSummary: () => preferences.status().reasoningSummary,
+      maxImageBytes: () => preferences.status().maxImageBytes ?? null,
       codexStreamIdleTimeoutMs: pluginConfig.codexStreamIdleTimeoutMs,
       promptCache: promptCacheOverrides['codex-chatgpt'],
     })

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { CONTROLLED_ROUTE_PROVIDERS } from '../../src/host/common/model-request-control.ts'
 import {
+  compactionTargetFor,
+  LOCAL_COMPACTION_PROVIDERS,
   compactionRoutesImages,
   compactionSkipReason,
 } from '../../src/shared/compaction-route.ts'
@@ -72,7 +75,7 @@ function install(options: {
   target?: { provider: string; model: string } | null
   models?: readonly CompactionModelInfo[]
   attempt?: () => AsyncIterable<CompactionChunk>
-  scope?: string
+  readTarget?: (provider: string) => typeof TARGET | null
 }) {
   const probe = harness()
   const issued: CompactionStreamOptions[] = []
@@ -84,8 +87,7 @@ function install(options: {
         : options.attempt()
     },
     listModels: async () => options.models ?? [],
-    scopeProvider: options.scope ?? SESSION.provider,
-    readTarget: () => options.target ?? null,
+    readTarget: options.readTarget ?? (source => source === SESSION.provider ? options.target ?? null : null),
   })
   return { probe, handle, issued }
 }
@@ -128,6 +130,40 @@ describe('compaction capability rules', () => {
 })
 
 describe('compaction routing listener', () => {
+  const native = ['codex-chatgpt', 'chatgpt-api', 'claude-api', 'relayone', 'sub2api']
+  it('covers all registered local sources and excludes every native compaction line', () => {
+    expect([...LOCAL_COMPACTION_PROVIDERS].sort()).toEqual(CONTROLLED_ROUTE_PROVIDERS.filter(id => !native.includes(id)).sort())
+  })
+  it.each([...native, 'unknown', ''])('does not read any setting or send a second request for %s', async provider => {
+    const reads: string[] = []
+    const { probe, issued } = install({ readTarget: id => { reads.push(id); return TARGET } })
+    await collect(probe.listener()!(compactionOptions({ provider }), () => chunks(OK_FINISH)))
+    expect(reads).toEqual([])
+    expect(issued).toEqual([])
+  })
+  it.each(LOCAL_COMPACTION_PROVIDERS)('resolves only the selected local source %s', async provider => {
+    const prefs = { compactionRoute: SESSION, compactionRoutes: { [provider]: TARGET } }
+    const { probe, issued } = install({ readTarget: id => compactionTargetFor(prefs, id) })
+    await collect(probe.listener()!(compactionOptions({ provider, model: 'origin' }), () => chunks(OK_FINISH)))
+    expect(issued.map(({ provider, model }) => ({ provider, model }))).toEqual([provider === SESSION.provider ? SESSION : TARGET])
+  })
+  it('does not follow a reverse mapping when an inner stream is cloned', async () => {
+    const probe = harness()
+    const calls: string[] = []
+    const handle = installCompactionRoute(probe.ctx, {
+      readTarget: id => id === 'kimi-code' ? { provider: 'minimax-code', model: 'secondary' } : SESSION,
+      stream: req => {
+        calls.push(req.provider!)
+        if (calls.length > 1) throw new Error('reroute loop')
+        return probe.listener()!({ ...req }, () => chunks(TEXT_CHUNK, OK_FINISH))
+      },
+    })
+    const seen = await collect(probe.listener()!(compactionOptions(), () => chunks(OK_FINISH)))
+    expect(calls).toEqual(['minimax-code'])
+    expect(seen).toEqual([TEXT_CHUNK, OK_FINISH])
+    handle?.dispose()
+  })
+
   it('leaves a conversation turn alone', async () => {
     const { probe, issued } = install({ target: TARGET })
     const seen = await collect(probe.listener()!(compactionOptions({ purpose: undefined }), () => chunks(OK_FINISH)))
@@ -189,12 +225,9 @@ describe('compaction routing listener', () => {
   })
 
   it('leaves a compaction on another line alone even when a target is configured', async () => {
-    // The setting is offered on the kimi-code tab only, so a session on another
-    // line must keep its own model: re-routing it would spend a quota its owner
-    // never configured anything for.
     const { probe, issued, handle } = install({ target: TARGET })
     const seen = await collect(probe.listener()!(
-      compactionOptions({ provider: 'other-line', model: 'other-model' }),
+      compactionOptions({ provider: 'minimax-code', model: 'other-model' }),
       () => chunks(OK_FINISH),
     ))
     expect(seen).toEqual([OK_FINISH])

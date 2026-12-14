@@ -80,6 +80,44 @@ describe('subscription preferences', () => {
     })
   })
 
+  it('merges concurrent local selections, survives restart and clears only one source', async () => {
+    const store = registerPreferenceStore()
+    const kimi = { provider: 'opendesign', model: 'kimi-target' }
+    const glm = { provider: 'ollama', model: 'local' }
+    await store.hydrate()
+    await store.update({ compactionRoute: kimi })
+    await Promise.all([
+      store.update({ compactionRoutes: { 'minimax-code': { provider: ' ollama ', model: ' small ' } } }),
+      store.update({ compactionRoutes: { 'glm-coding-plan': glm } }),
+    ])
+    const restarted = registerPreferenceStore()
+    await restarted.hydrate()
+    expect(restarted.status().compactionRoutes).toEqual({ 'minimax-code': { provider: 'ollama', model: 'small' }, 'glm-coding-plan': glm })
+    await restarted.update({ compactionRoutes: { 'minimax-code': null } })
+    expect(restarted.status().compactionRoutes).toEqual({ 'glm-coding-plan': glm })
+    expect(restarted.status().compactionRoute).toEqual(kimi)
+  })
+
+  it('refuses unsupported sources and malformed targets without persisting a partial update', async () => {
+    const store = createPreferenceStore()
+    const target = { provider: 'step-code', model: 'step' }
+    for (const invalid of [{ 'claude-api': target }, { 'chatgpt-api': null }, { 'codex-chatgpt': target },
+      { relayone: target }, { sub2api: target }, { unknown: target }, { ollama: { provider: 'x', model: ' ' } }]) {
+      await expect(store.update({ compactionRoutes: { 'minimax-code': target, ...invalid } as never })).rejects.toThrow('Unsupported compaction routes')
+    }
+    expect(store.status().compactionRoutes).toEqual({})
+  })
+
+  it('stores and clears the request image budget, and rejects invalid values', async () => {
+    const store = createPreferenceStore({})
+    expect(store.status().maxImageBytes ?? null).toBeNull()
+    expect(await store.update({ maxImageBytes: 8 * 1024 * 1024 })).toMatchObject({ maxImageBytes: 8 * 1024 * 1024 })
+    expect(await store.update({ maxImageBytes: null })).toMatchObject({ maxImageBytes: null })
+    for (const invalid of [0, -1, 1.5, Number.NaN]) {
+      await expect(store.update({ maxImageBytes: invalid })).rejects.toThrow('maxImageBytes')
+    }
+  })
+
   it('stores and clears the compaction route, and rejects a half-written one', async () => {
     const store = createPreferenceStore({})
     // Absent means "summarize on the conversation's own model".

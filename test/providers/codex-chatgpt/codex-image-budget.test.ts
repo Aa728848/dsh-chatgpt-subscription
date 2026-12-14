@@ -4,10 +4,11 @@ import type { GenerateOptions as MapperGenerateOptions } from '../../../src/host
 import { OAuthService } from '../../../src/host/providers/codex-chatgpt/oauth-service.ts'
 import { MemoryTokenStore } from '../../../src/host/infra/storage/token-store.ts'
 import {
+  CODEX_IMAGE_TARGET_LIMIT,
   DEFAULT_MAX_REQUEST_IMAGE_BYTES,
   buildResponsesPayload,
   maxRequestImageBytes,
-  offloadOldestInputImages,
+  offloadWireInputImages,
 } from '../../../src/host/providers/codex-chatgpt/responses-mapper.ts'
 import { ResponsesClient } from '../../../src/host/providers/codex-chatgpt/responses-client.ts'
 
@@ -42,46 +43,64 @@ function omittedImages(input: Array<Record<string, unknown>>): number {
   return omitted
 }
 
-describe('offloadOldestInputImages', () => {
+function wireImages(count: number, bytes: number, prefix = 'img') {
+  const input: Array<Record<string, unknown>> = []
+  const ids = new Map<Record<string, unknown>, string>()
+  for (let index = 0; index < count; index += 1) {
+    const block: Record<string, unknown> = { type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(bytes) }
+    ids.set(block, `${prefix}${index}`)
+    input.push({ role: 'user', content: [block] })
+  }
+  return { input, ids }
+}
+
+describe('offloadWireInputImages', () => {
   it('leaves a request that fits untouched', () => {
-    const input = [imageItem(100), imageItem(100)]
-    expect(offloadOldestInputImages(input, 1000)).toBe(0)
+    const { input, ids } = wireImages(2, 100)
+    const result = offloadWireInputImages(input, ids, 1000)
+    expect(result.newlyDroppedKeys).toEqual([])
     expect(omittedImages(input)).toBe(0)
   })
 
-  it('replaces oldest-first until the request fits its budget', () => {
-    // Three 400-byte images against a 1000-byte budget: dropping the oldest one
-    // alone leaves 800, which fits — so exactly one goes.
-    const input = [imageItem(400), imageItem(400), imageItem(400)]
-    expect(offloadOldestInputImages(input, 1000)).toBe(1)
-
-    const kept = input.flatMap((item) => item.content as Array<Record<string, unknown>>)
-      .filter((block) => block.type === 'input_image')
-    expect(kept).toHaveLength(2)
-    // The two NEWEST survive: the placeholder lands on the first occurrence.
+  it('drops oldest-first down to the low mark so retention is stable across turns', () => {
+    const { input, ids } = wireImages(3, 400)
+    const result = offloadWireInputImages(input, ids, 1000)
+    // 1200 goes below 1000; the low mark is half the budget, so two images go.
+    expect(result.newlyDroppedKeys).toEqual(['attachment:img0', 'attachment:img1'])
+    expect(imageBytes(input)).toBe(422)
+    expect(omittedImages(input)).toBe(2)
     const first = (input[0]!.content as Array<Record<string, unknown>>)[0]!
     expect(first.type).toBe('input_text')
     expect(String(first.text)).toContain('[image omitted')
   })
 
-  it('keeps dropping while the total is still over budget', () => {
-    const input = [imageItem(600), imageItem(600), imageItem(600)]
-    expect(offloadOldestInputImages(input, 700)).toBe(2)
-    expect(imageBytes(input)).toBeLessThanOrEqual(700)
-    expect(omittedImages(input)).toBe(2)
+  it('keeps a picture omitted after earlier turns recorded its identity', () => {
+    const first = wireImages(3, 400)
+    const firstResult = offloadWireInputImages(first.input, first.ids, 1000)
+    const second = wireImages(2, 400)
+    // Same stable ids, but the second request carries only img0 and img2 (img1 left history).
+    const secondBlock = (second.input[1]!.content as Array<Record<string, unknown>>)[0]!
+    second.ids.delete(secondBlock)
+    second.ids.set(secondBlock, 'img2')
+    const secondResult = offloadWireInputImages(second.input, second.ids, 10_000, firstResult.allDroppedKeys)
+    expect(secondResult.newlyDroppedKeys).toEqual([])
+    expect(omittedImages(second.input)).toBe(1)
+    expect(imageBytes(second.input)).toBe(422)
+    expect(secondResult.allDroppedKeys).toEqual(firstResult.allDroppedKeys)
   })
 
-  it('bounds every image form, including ones the message-level pass cannot see', () => {
-    // The reporter's tool-read images become top-level input_image items while
-    // the payload is built, so the message-level shared offload never sees them.
-    // This asserts the budget applies to the BUILT input for that reason.
-    const input = [
-      { role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,' + 'B'.repeat(300) }] },
-      { role: 'user', content: [{ type: 'input_text', text: '![图片](/describe-image/raw/sha256:abc)' }] },
-      { role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,' + 'C'.repeat(300) }] },
-    ]
-    expect(offloadOldestInputImages(input, 500)).toBe(1)
-    expect(imageBytes(input)).toBeLessThanOrEqual(500)
+  it('counts images from every form in built input', () => {
+    const { input, ids } = wireImages(2, 300)
+    const extra: Record<string, unknown> = { type: 'input_image', image_url: 'data:image/png;base64,' + 'B'.repeat(300) }
+    ids.set(extra, 'raw:/describe-image/raw/sha256:abc')
+    input.push({ role: 'user', content: [extra] })
+    const result = offloadWireInputImages(input, ids, 500)
+    expect(result.newlyDroppedKeys).toEqual([
+      'attachment:img0',
+      'attachment:img1',
+      'attachment:raw:/describe-image/raw/sha256:abc',
+    ])
+    expect(imageBytes(input)).toBe(0)
   })
 })
 
@@ -98,6 +117,15 @@ describe('maxRequestImageBytes', () => {
     for (const raw of ['', 'abc', '0', '-1', 'NaN']) {
       expect(maxRequestImageBytes({ DSH_CODEX_MAX_IMAGE_BYTES: raw } as NodeJS.ProcessEnv))
         .toBe(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
+    }
+  })
+
+  it('uses the line setting unless a deployment override is present', () => {
+    expect(maxRequestImageBytes({} as NodeJS.ProcessEnv, 8 * 1024 * 1024)).toBe(8 * 1024 * 1024)
+    expect(maxRequestImageBytes({ DSH_CODEX_MAX_IMAGE_BYTES: '3000000' } as NodeJS.ProcessEnv, 8 * 1024 * 1024))
+      .toBe(3_000_000)
+    for (const configured of [0, -1, 1.5, Number.NaN]) {
+      expect(maxRequestImageBytes({} as NodeJS.ProcessEnv, configured)).toBe(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
     }
   })
 })
@@ -146,6 +174,38 @@ describe('Codex request image budget is enforced on the built payload', () => {
       role: 'user',
       content: [{ type: 'input_image', image_url: 'data:image/png;base64,AQID' }],
     })
+  })
+
+  it('keeps a previously omitted identity omitted when the request shrinks', async () => {
+    const image = (id: string) => ({
+      id,
+      role: 'user' as const,
+      source: { kind: 'user' },
+      content: [{
+        type: 'image' as const,
+        attachment: { attachmentId: id, mediaType: 'image/png', bytes: 300, width: 1, height: 1 },
+      }],
+    })
+    const attachments = {
+      readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array(300) }),
+    }
+    let dropped: ReadonlySet<string> = new Set()
+    const first = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [image('a'), image('b'), image('c')],
+    } as unknown as MapperGenerateOptions, attachments as never, {}, null, false, null, undefined, {
+      imageBudget: 900,
+      onImageKeysDropped: (keys) => { dropped = keys },
+    })
+    expect(omittedImages(first.input)).toBe(2)
+    expect([...dropped]).toEqual(['attachment:a', 'attachment:b'])
+    const second = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-5.4', messages: [image('a'), image('c')],
+    } as unknown as MapperGenerateOptions, attachments as never, {}, null, false, null, undefined, {
+      imageBudget: 10_000,
+      priorDroppedImageKeys: dropped,
+    })
+    expect(omittedImages(second.input)).toBe(1)
+    expect(imageBytes(second.input)).toBeGreaterThan(0)
   })
 })
 
@@ -219,6 +279,22 @@ describe('An image that alone exceeds the request budget', () => {
     expect(targets).toEqual([expect.objectContaining({ width: 2048, height: 512 })])
   })
 
+  it('keeps the square high-detail target inside the 2500-patch limit', async () => {
+    const targets: Array<Record<string, number>> = []
+    await buildResponsesPayload(options(4096, 4096), {
+      readImage,
+      readImageRequest: async (_ref: unknown, target: Record<string, number>) => {
+        targets.push(target)
+        return { mediaType: 'image/webp', data: new Uint8Array(1_000), width: target.width, height: target.height }
+      },
+    } as never)
+    expect(targets).toEqual([expect.objectContaining({ width: 1600, height: 1600 })])
+    const tileSize = CODEX_IMAGE_TARGET_LIMIT.patchSize!
+    const maxPatches = CODEX_IMAGE_TARGET_LIMIT.maxPatches!
+    const target = targets[0]!
+    expect(Math.ceil(target.width! / tileSize) * Math.ceil(target.height! / tileSize)).toBeLessThanOrEqual(maxPatches)
+  })
+
   it('keeps the previous behaviour when the store cannot derive a version', async () => {
     const withoutVersions = await buildResponsesPayload(options(), { readImage } as never)
     expect(omittedImages(withoutVersions.input)).toBe(1)
@@ -242,6 +318,54 @@ describe('An image that alone exceeds the request budget', () => {
     } as never)
     expect(readImageRequest).not.toHaveBeenCalled()
     expect(imageBytes(payload.input)).toBe('data:image/png;base64,AQID'.length)
+  })
+})
+
+describe('ResponsesClient sticky request image budget', () => {
+  it('remembers omitted identities across turns and keeps them when the request shrinks', async () => {
+    const tokenStore = new MemoryTokenStore()
+    await tokenStore.save({
+      accessToken: 'access-1',
+      refreshToken: 'refresh-1',
+      expiresAt: Date.now() + 3_600_000,
+    })
+    const bodies: Array<Record<string, unknown>> = []
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return new Response(
+        `data: ${JSON.stringify({ type: 'response.completed', response: {} })}\n\n`,
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      )
+    })
+    const client = new ResponsesClient(
+      new OAuthService(tokenStore),
+      { readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array(300) }) } as never,
+      { fetchFn: fetchFn as unknown as typeof fetch, maxImageBytes: () => 900 },
+    )
+    const message = (id: string) => ({
+      id,
+      role: 'user' as const,
+      source: { kind: 'user' },
+      content: [{
+        type: 'image' as const,
+        attachment: { attachmentId: id, mediaType: 'image/png', bytes: 300, width: 1, height: 1 },
+      }],
+    })
+    const run = async (ids: string[]) => {
+      for await (const _chunk of client.stream({
+        provider: 'codex-chatgpt',
+        model: 'gpt-6-sol',
+        sessionId: 'codex-sticky-budget-test',
+        messages: ids.map(message),
+      } as unknown as GenerateOptions)) { /* consume */ }
+    }
+    await run(['a', 'b', 'c'])
+    await run(['a', 'c'])
+    const first = bodies[0]!.input as Array<Record<string, unknown>>
+    const second = bodies[1]!.input as Array<Record<string, unknown>>
+    expect(omittedImages(first)).toBe(2)
+    expect(omittedImages(second)).toBe(1)
+    expect(imageBytes(second)).toBeGreaterThan(0)
   })
 })
 

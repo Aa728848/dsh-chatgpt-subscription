@@ -19,7 +19,8 @@ import { codexModelUsesResponsesLite, resolveCodexCatalogEntry, resolveCodexFall
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { chatGPTConcurrency, type CodexAccountPool } from './codex-account-pool.ts'
 import { OAuthService } from './oauth-service.ts'
-import { buildResponsesPayload, CODEX_BASE_INSTRUCTIONS_KIND, withoutCodexToolChanges, type LocalRawImageOptions } from './responses-mapper.ts'
+import { buildResponsesPayload, CODEX_BASE_INSTRUCTIONS_KIND, maxRequestImageBytes, withoutCodexToolChanges, type LocalRawImageOptions } from './responses-mapper.ts'
+import { StickyImageBudgetStore } from '../../common/sticky-image-budget.ts'
 import { disableCodexToolUpdate } from './model-catalog.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
@@ -83,6 +84,8 @@ export interface ResponsesClientOptions {
   capabilities?: CodexWireCapabilityResolver
   /** Optional deployment override for cache-prefix behaviour. */
   promptCache?: PromptCacheOverride
+  /** Saved line setting for the request image budget; the deployment env override still wins. */
+  maxImageBytes?: () => number | null
 }
 
 /**
@@ -93,6 +96,17 @@ export interface ResponsesClientOptions {
 export type CodexWireCapabilityResolver = (model: string) => CodexWireCapabilities
 
 const codexPrefixRequests = new PrefixRequestCoordinator()
+
+// One durable drop set per budget: raising the setting lets previously omitted images return.
+const codexStickyImages = new Map<number, StickyImageBudgetStore>()
+function stickyImagesForBudget(maxBytes: number): StickyImageBudgetStore {
+  let store = codexStickyImages.get(maxBytes)
+  if (store === undefined) {
+    store = new StickyImageBudgetStore(`codex-${maxBytes}`)
+    codexStickyImages.set(maxBytes, store)
+  }
+  return store
+}
 
 function codexColdGroupKey(
   payload: Record<string, unknown>,
@@ -122,6 +136,7 @@ export class ResponsesClient {
   private readonly accountPool: CodexAccountPool | null
   private readonly codexStreamIdleTimeoutMs: number
   private readonly capabilities: CodexWireCapabilityResolver | undefined
+  private readonly maxImageBytes: () => number | null
   /** Opaque backend routing state, keyed by a unique model-request nonce. The host does not
    * expose a reliable human-turn identity, so this is the conservative no-cross-request-reuse
    * fallback, not full turn continuity. It is a client/server contract with a one-turn scope:
@@ -142,6 +157,7 @@ export class ResponsesClient {
     this.accountPool = options.accountPool ?? null
     this.codexStreamIdleTimeoutMs = options.codexStreamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
     this.capabilities = options.capabilities
+    this.maxImageBytes = options.maxImageBytes ?? (() => null)
   }
 
   private readonly localRawImages: LocalRawImageOptions
@@ -152,6 +168,8 @@ export class ResponsesClient {
   ): AsyncIterable<StreamChunk> {
     const options = withStaticPrefixOrdering('codex-chatgpt', normalizeGenerateOptions(rawOptions), this.options.promptCache)
     const sessionId = stableSessionId(options.sessionId)
+    const imageBudget = maxRequestImageBytes(process.env, this.maxImageBytes())
+    const stickyImages = stickyImagesForBudget(imageBudget)
     const resolveCapabilities = capabilities ?? this.capabilities ?? defaultWireCapabilities
     // No reliable host turn identity is available: do not infer it from history.
     // This conservative fallback never replays state across model requests.
@@ -195,6 +213,9 @@ export class ResponsesClient {
           useResponsesLite,
           idNamespace: sessionId,
           ...(wireCapabilities.compHash == null ? {} : { compHash: wireCapabilities.compHash }),
+          imageBudget,
+          priorDroppedImageKeys: stickyImages.priorDroppedKeys(sessionId),
+          onImageKeysDropped: (keys) => stickyImages.record(sessionId, keys),
         },
       )
       // Only main-turn requests schedule native compaction, so only they pay for the estimate.

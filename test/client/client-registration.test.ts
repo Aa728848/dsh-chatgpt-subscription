@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { CODEX_IMAGE_TOOL_NAME } from '../../src/compat.ts'
 import { CODEX_MODEL_CATALOG } from '../../src/shared/model-catalog.ts'
-import { CodexSubscriptionSection, parseCapacity } from '../../src/client/providers/codex-chatgpt/CodexSubscriptionSection.tsx'
+import { CodexSubscriptionSection, formatImageBudgetMb, parseCapacity, parseImageBudgetMb } from '../../src/client/providers/codex-chatgpt/CodexSubscriptionSection.tsx'
 import { ProviderHubSection } from '../../src/client/hub/ProviderHubSection.tsx'
 import { PROVIDER_BRANDS } from '../../src/client/hub/brand-icons.tsx'
 import { apply, inject } from '../../src/client/index.tsx'
@@ -31,6 +31,15 @@ describe('client registration', () => {
     expect(parseCapacity('872K', 872_000)).toBe(872_000)
     expect(parseCapacity('872001', 872_000)).toBeNull()
     expect(parseCapacity('1M', 872_000)).toBeNull()
+  })
+
+  it('parses and formats the request image budget in MiB', () => {
+    expect(parseImageBudgetMb('8')).toBe(8 * 1024 * 1024)
+    expect(parseImageBudgetMb('2.5')).toBe(Math.round(2.5 * 1024 * 1024))
+    expect(parseImageBudgetMb('0')).toBeNull()
+    expect(parseImageBudgetMb('abc')).toBeNull()
+    expect(formatImageBudgetMb(2 * 1024 * 1024)).toBe('2')
+    expect(formatImageBudgetMb(1.5 * 1024 * 1024)).toBe('1.5')
   })
 
   /** Fake host applies preference patches like the real route: a `null` override deletes that model's key. */

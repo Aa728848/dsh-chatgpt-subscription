@@ -3,6 +3,8 @@ import { FilePreferencesStore, preferencesPath } from '../../common/file-prefere
 import { readLegacyPreferences } from '../../common/legacy-preferences.ts'
 import { mergeContextWindowOverrides } from '../../common/context-window-overrides.ts'
 import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { isCompactionRoutesPatch, type CompactionRoutes } from '../../../shared/compaction-route.ts'
+import { isCodexImageByteBudget } from '../../../shared/codex-image-budget.ts'
 import { CODEX_MODEL_CATALOG, contextWindowLimitForModel, isCodexModelId } from '../../../shared/model-catalog.ts'
 import {
   DEFAULT_LINE_PROXY,
@@ -69,6 +71,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     fastMode: z.boolean().default(DEFAULT_PREFERENCES.fastMode),
     dotsEnabled: z.boolean().default(DEFAULT_PREFERENCES.dotsEnabled),
     imageTools: z.boolean().default(DEFAULT_PREFERENCES.imageTools),
+    maxImageBytes: z.union([z.number().step(1).min(1), z.const(null)]).default(DEFAULT_PREFERENCES.maxImageBytes ?? null),
     outputVerbosity: z.union([z.const('low'), z.const('medium'), z.const('high'), z.const(null)]).default(DEFAULT_PREFERENCES.outputVerbosity),
     // A schema default also replaces explicit null, which means follow the provider.
     reasoningSummary: z.union([z.const('auto'), z.const('concise'), z.const('detailed'), z.const('none'), z.const(null)]),
@@ -95,6 +98,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
       z.object({ provider: z.string(), model: z.string() }),
       z.const(null),
     ]).default(DEFAULT_PREFERENCES.compactionRoute ?? null),
+    compactionRoutes: z.dict(z.object({ provider: z.string(), model: z.string() })).default({}),
     // Child-route authorization, keyed by the MAIN agent's route: a deployment
     // can let a GPT main agent delegate to one set of models and a DeepSeek main
     // agent to another, with one fallback list for every other main model.
@@ -120,6 +124,8 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
 }
 
 class SettingsPreferenceStore implements PreferenceStoreHandle {
+  private routeWrites: Promise<void> = Promise.resolve()
+
   /** One-shot load plus the one-time per-line proxy migration it triggers. */
   private hydrated: Promise<void> | undefined
   /** True while the one-time migration writes. That write is bookkeeping, not a user change:
@@ -174,12 +180,29 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
   }
 
   async update(patch: SubscriptionPreferencesUpdateDto): Promise<SubscriptionPreferencesDto> {
-    const normalized: SubscriptionPreferencesUpdateDto = {}
+    if (patch.compactionRoutes === undefined) return this.applyUpdate(patch)
+    // Serialize the read/merge as well as the write when two line cards save concurrently.
+    const operation = this.routeWrites.then(async () => {
+      await this.hydrate()
+      return this.applyUpdate(patch)
+    })
+    this.routeWrites = operation.then(() => undefined, () => undefined)
+    return operation
+  }
+
+  private async applyUpdate(patch: SubscriptionPreferencesUpdateDto): Promise<SubscriptionPreferencesDto> {
+    const normalized: Partial<PreferenceSettings> = {}
     if (patch.enabled !== undefined) normalized.enabled = patch.enabled
     if (patch.imageTools !== undefined) normalized.imageTools = patch.imageTools
     if (patch.quickQuotaVisible !== undefined) normalized.quickQuotaVisible = patch.quickQuotaVisible
     if (patch.fastMode !== undefined) normalized.fastMode = patch.fastMode
     if (patch.dotsEnabled !== undefined) normalized.dotsEnabled = patch.dotsEnabled
+    if (patch.maxImageBytes !== undefined) {
+      if (patch.maxImageBytes !== null && !isCodexImageByteBudget(patch.maxImageBytes)) {
+        throw new PreferenceError('maxImageBytes must be a positive integer, or null to restore the default.')
+      }
+      normalized.maxImageBytes = patch.maxImageBytes
+    }
     if (patch.outputVerbosity !== undefined) {
       if (patch.outputVerbosity !== null && !isCodexOutputVerbosity(patch.outputVerbosity)) throw new PreferenceError('Unsupported output verbosity preference.')
       normalized.outputVerbosity = patch.outputVerbosity
@@ -213,6 +236,16 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
       normalized.compactionRoute = patch.compactionRoute === null
         ? null
         : { provider: patch.compactionRoute.provider.trim(), model: patch.compactionRoute.model.trim() }
+    }
+    if (patch.compactionRoutes !== undefined) {
+      if (!isCompactionRoutesPatch(patch.compactionRoutes)) throw new PreferenceError('Unsupported compaction routes.')
+      const merged: CompactionRoutes = { ...this.scope.get().compactionRoutes }
+      for (const source of Object.keys(patch.compactionRoutes) as (keyof CompactionRoutes)[]) {
+        const target = patch.compactionRoutes[source]
+        if (target == null) delete merged[source]
+        else merged[source] = { provider: target.provider.trim(), model: target.model.trim() }
+      }
+      normalized.compactionRoutes = merged
     }
     if (patch.subagentDefaultModels !== undefined) {
       const routes = normalizeSubagentModelRoutes(patch.subagentDefaultModels)

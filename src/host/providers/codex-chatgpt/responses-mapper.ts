@@ -17,7 +17,22 @@ import {
   type AudioWireState,
 } from '../../common/audio-request.ts'
 import { createVideoLabelState, videoLabelText, type VideoLabelState } from '../../common/video-label.ts'
-import { requestImageByteTarget } from '../../common/request-images.ts'
+import {
+  NO_RESOLVED_IMAGES,
+  offloadRequestImagesWithStickyBudget,
+  resolveRequestImages,
+  unavailableImageText,
+  type ImageTargetLimit,
+  type ResolvedRequestImages,
+} from '../../common/request-images.ts'
+import { isRecord } from '../../common/json-utils.ts'
+import {
+  CODEX_IMAGE_MAX_EDGE,
+  CODEX_IMAGE_MAX_PATCHES,
+  CODEX_IMAGE_PATCH_SIZE,
+  DEFAULT_CODEX_MAX_IMAGE_BYTES,
+  isCodexImageByteBudget,
+} from '../../../shared/codex-image-budget.ts'
 import { VIDEO_READ_TOOL_NAME, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { createHash } from 'node:crypto'
 import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsVideoRead, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
@@ -71,6 +86,12 @@ export interface ResponsesWireOptions {
   compHash?: string
   /** A just-created checkpoint to put before the latest user turn. */
   freshCompaction?: CodexRemoteCompactionCheckpoint
+  /** Effective request image budget in bytes; absent reads the deployment/default resolution. */
+  imageBudget?: number
+  /** Images omitted in earlier turns of this session remain omitted to keep the cached prefix stable. */
+  priorDroppedImageKeys?: ReadonlySet<string>
+  /** Reports the full omitted set when this request added new omissions. */
+  onImageKeysDropped?: (allDroppedKeys: ReadonlySet<string>) => void
 }
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
@@ -88,63 +109,126 @@ interface LocalRawImageStats {
 
 /**
  * Base64 image budget for one Codex request. 2 MiB keeps the whole request inside the measured
- * passing band. It is a transport limit, not an API limit, and `DSH_CODEX_MAX_IMAGE_BYTES`
- * overrides it. Only the image contribution is bounded.
+ * passing band. It is a transport limit, not an API limit; the saved line setting can raise or
+ * lower it, and `DSH_CODEX_MAX_IMAGE_BYTES` overrides both. Only the image contribution is bounded.
  */
-export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 2 * 1024 * 1024
+export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = DEFAULT_CODEX_MAX_IMAGE_BYTES
 
-/**
- * Image budget this process enforces, honouring the deployment override. Parsed as bytes and
- * ignored when it is not a positive finite number, so a typo cannot silently disable the guard
- * by producing `NaN`.
- */
-export function maxRequestImageBytes(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = (env.DSH_CODEX_MAX_IMAGE_BYTES ?? '').trim()
-  if (raw === '') return DEFAULT_MAX_REQUEST_IMAGE_BYTES
-  const parsed = Number(raw)
-  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_MAX_REQUEST_IMAGE_BYTES
-  return Math.floor(parsed)
+/** GPT high-detail targets: long edge 2048 and at most 2500 32 px patches. */
+export const CODEX_IMAGE_TARGET_LIMIT: ImageTargetLimit = {
+  patchSize: CODEX_IMAGE_PATCH_SIZE,
+  maxPatches: CODEX_IMAGE_MAX_PATCHES,
 }
 
 /**
- * Placeholder left where an over-budget image was removed. It says the picture
- * is gone rather than leaving a blank the model would answer about anyway.
+ * Image budget this process enforces. A deployment override wins so an operator can
+ * force a smaller budget for a constrained link; otherwise the saved line setting
+ * wins, then the shipped default. Parsed as bytes and ignored when it is not a
+ * positive finite number, so a typo cannot silently disable the guard via NaN.
  */
-const OMITTED_IMAGE_TEXT =
-  '[image omitted to keep the request within its size limit; older images are omitted first. '
-  + 'If this image is still needed, read its file again when a path is available; otherwise ask the user to attach it again.]'
-
-/**
- * Replace the oldest images with a placeholder once the built request exceeds
- * `maxBytes`. Tool-read images become `input_image` items only during mapping,
- * so only the outgoing request changes; durable history is untouched.
- */
-export function offloadOldestInputImages(
-  input: Array<Record<string, unknown>>,
-  maxBytes: number = maxRequestImageBytes(),
-): number {
-  const retained: Array<{ content: Array<Record<string, unknown>>; index: number; bytes: number }> = []
-  for (const item of input) {
-    if (!Array.isArray(item.content)) continue
-    for (const [index, block] of item.content.entries()) {
-      if (record(block) === null || (block as Record<string, unknown>).type !== 'input_image') continue
-      const url = (block as Record<string, unknown>).image_url
-      if (typeof url !== 'string') continue
-      retained.push({ content: item.content as Array<Record<string, unknown>>, index, bytes: url.length })
+export function maxRequestImageBytes(env: NodeJS.ProcessEnv = process.env, configured?: number | null): number {
+  const raw = (env.DSH_CODEX_MAX_IMAGE_BYTES ?? '').trim()
+  if (raw !== '') {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const bytes = Math.floor(parsed)
+      if (Number.isSafeInteger(bytes)) return bytes
     }
   }
-  let total = retained.reduce((sum, entry) => sum + entry.bytes, 0)
-  if (total <= maxBytes) return 0
-
-  let omitted = 0
-  for (const entry of retained) {
-    if (total <= maxBytes) break
-    entry.content[entry.index] = { type: 'input_text', text: OMITTED_IMAGE_TEXT }
-    total -= entry.bytes
-    omitted += 1
-  }
-  return omitted
+  if (isCodexImageByteBudget(configured)) return configured
+  return DEFAULT_MAX_REQUEST_IMAGE_BYTES
 }
+
+/** One outgoing image block, plus the stable identity the sticky budget remembers. */
+interface WireImageOccurrence {
+  readonly item: Record<string, unknown>
+  readonly index: number
+  readonly id: string
+  readonly imageUrl: string
+}
+
+/** Register a wire image and its stable session identity at the same moment. */
+function wireInputImage(
+  imageUrl: string,
+  id: string,
+  imageIds: Map<Record<string, unknown>, string>,
+): Record<string, unknown> {
+  const block: Record<string, unknown> = { type: 'input_image', image_url: imageUrl }
+  imageIds.set(block, id)
+  return block
+}
+
+/** The local raw reference is already unique and stable across turns, so it is its own identity. */
+function localRawImageKey(url: string): string {
+  return `raw:${url}`
+}
+
+/**
+ * Bound the built wire input with the shared high/low-water sticky budget. Every image
+ * form is present here, including local raw markdown links, and the identity registry
+ * keeps an omitted picture omitted on later turns so the cached prefix stops changing.
+ * The shared helper works on GenerateOptions, so each wire occurrence is wrapped as one
+ * synthetic attachment block and its resolved text is mapped back onto the wire block.
+ */
+export function offloadWireInputImages(
+  input: Array<Record<string, unknown>>,
+  imageIds: ReadonlyMap<Record<string, unknown>, string>,
+  maxBytes: number,
+  priorDroppedKeys?: ReadonlySet<string>,
+): { newlyDroppedKeys: string[]; allDroppedKeys: Set<string> } {
+  const occurrences: WireImageOccurrence[] = []
+  for (const item of input) {
+    if (!Array.isArray(item.content)) continue
+    for (const [index, value] of (item.content as unknown[]).entries()) {
+      if (!isRecord(value)) continue
+      const block = value as Record<string, unknown>
+      if (block.type !== 'input_image' || typeof block.image_url !== 'string') continue
+      const id = imageIds.get(block)
+      if (id === undefined) continue
+      occurrences.push({ item, index, id, imageUrl: block.image_url })
+    }
+  }
+  if (occurrences.length === 0) {
+    return { newlyDroppedKeys: [], allDroppedKeys: new Set(priorDroppedKeys ?? []) }
+  }
+  const syntheticOptions = {
+    messages: occurrences.map((occurrence, index) => ({
+      id: `wire-image-${index}`,
+      role: 'user' as const,
+      source: { kind: 'user' },
+      content: [{
+        type: 'image' as const,
+        attachment: {
+          attachmentId: occurrence.id,
+          mediaType: 'image/png',
+          bytes: occurrence.imageUrl.length,
+          width: 1,
+          height: 1,
+        },
+      }],
+    })),
+  } as unknown as GenerateOptions
+  const syntheticImages: ResolvedRequestImages = new Map(occurrences.map((occurrence) => [
+    occurrence.id,
+    { kind: 'inline', mediaType: 'image/png', data: occurrence.imageUrl },
+  ]))
+  const result = offloadRequestImagesWithStickyBudget(
+    syntheticOptions,
+    maxBytes,
+    Math.max(1, Math.floor(maxBytes / 2)),
+    syntheticImages,
+    priorDroppedKeys,
+  )
+  result.options.messages.forEach((message, index) => {
+    const replacement = message.content[0]
+    if (replacement?.type !== 'text') return
+    const occurrence = occurrences[index]!
+    const content = occurrence.item.content as Array<Record<string, unknown>>
+    content[occurrence.index] = { type: 'input_text', text: replacement.text }
+  })
+  return { newlyDroppedKeys: result.newlyDroppedKeys, allDroppedKeys: result.allDroppedKeys }
+}
+
 
 function createCallIdNormalizer(): (value: unknown) => string {
   const normalizedByOriginal = new Map<string, string>()
@@ -198,6 +282,18 @@ export async function buildResponsesPayload(
   const persistent = isPersistentReasoningRequest(options)
   const supportsImages = supportsImageInput(options)
   const resolveLocalRawImages = supportsImages
+  const imageBudget = wire.imageBudget ?? maxRequestImageBytes()
+  const resolvedImages = supportsImages
+    ? await resolveRequestImages(
+        options,
+        attachments,
+        options.signal,
+        CODEX_IMAGE_MAX_EDGE,
+        imageBudget,
+        CODEX_IMAGE_TARGET_LIMIT,
+      )
+    : NO_RESOLVED_IMAGES
+  const wireImageIds = new Map<Record<string, unknown>, string>()
   // Recordings are read once per request; a model without audio input gets a
   // stated omission instead, so a model switch never silently drops a clip.
   const supportsAudio = supportsAudioInput(options)
@@ -255,7 +351,17 @@ export async function buildResponsesPayload(
         }
       }
       if (!replayItems.some((item) => item.type === 'message')) {
-        const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, media)
+        const content = await mapContent(
+          message,
+          attachments,
+          options.signal,
+          localRawImages,
+          localImageStats,
+          resolveLocalRawImages,
+          media,
+          resolvedImages,
+          wireImageIds,
+        )
         if (content.length > 0) input.push({ role: message.role, content })
       }
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -285,7 +391,7 @@ export async function buildResponsesPayload(
       if (supportsImages) {
         const imageRefs = toolResultImageRefs(toolResult.content)
         if (imageRefs.length > 0) {
-          pendingToolImages.push(...await toolResultImageParts(imageRefs, attachments, options.signal))
+          pendingToolImages.push(...toolResultImageParts(imageRefs, resolvedImages, wireImageIds))
         }
       }
       // A function_call_output carries text only, so a tool's audio (a video read's
@@ -307,12 +413,24 @@ export async function buildResponsesPayload(
           localImageStats,
           resolveLocalRawImages,
           media,
+          resolvedImages,
+          wireImageIds,
         )
         if (content.length > 0) input.push({ role: 'developer', content })
       }
       continue
     }
-    const content = await mapContent(message, attachments, options.signal, localRawImages, localImageStats, resolveLocalRawImages, media)
+    const content = await mapContent(
+      message,
+      attachments,
+      options.signal,
+      localRawImages,
+      localImageStats,
+      resolveLocalRawImages,
+      media,
+      resolvedImages,
+      wireImageIds,
+    )
     if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)
@@ -323,8 +441,9 @@ export async function buildResponsesPayload(
   // Bound the image payload HERE, on the built input, because this is the only
   // point where every image form is visible: pasted attachments, tool-read
   // images inlined from local markdown links, and tool-result images have all
-  // become `input_image` items by now. See offloadOldestInputImages.
-  offloadOldestInputImages(input)
+  // become `input_image` items by now.
+  const imageOffload = offloadWireInputImages(input, wireImageIds, imageBudget, wire.priorDroppedImageKeys)
+  if (imageOffload.newlyDroppedKeys.length > 0) wire.onImageKeysDropped?.(imageOffload.allDroppedKeys)
 
   const instructions = [
     ...instructionParts,
@@ -716,18 +835,37 @@ async function mapContent(
   localImageStats: LocalRawImageStats,
   resolveLocalRawImages: boolean,
   media: MediaWireState,
+  images: ResolvedRequestImages,
+  imageIds: Map<Record<string, unknown>, string>,
 ): Promise<Array<Record<string, unknown>>> {
   const result: Array<Record<string, unknown>> = []
   for (const block of message.content) {
     if (block.type === 'text') {
       if (message.role === 'user') {
-        result.push(...await mapUserText(block.text, attachments, signal, localRawImages, localImageStats, resolveLocalRawImages))
+        result.push(...await mapUserText(block.text, attachments, signal, localRawImages, localImageStats, resolveLocalRawImages, imageIds))
       } else {
         result.push({ type: 'output_text', text: block.text })
       }
     } else if (block.type === 'image') {
       if (message.role !== 'user') continue
-      result.push({ type: 'input_image', image_url: await imageDataUrl(block.attachment, attachments, signal) })
+      if (resolveLocalRawImages) {
+        const resolved = images.get(block.attachment.attachmentId)
+        if (resolved?.kind !== 'inline') {
+          result.push({ type: 'input_text', text: unavailableImageText(block as unknown as Record<string, unknown>) })
+        } else {
+          result.push(wireInputImage(
+            `data:${resolved.mediaType};base64,${resolved.data}`,
+            block.attachment.attachmentId,
+            imageIds,
+          ))
+        }
+      } else {
+        result.push(wireInputImage(
+          await storedImageDataUrl(block.attachment, attachments, signal),
+          block.attachment.attachmentId,
+          imageIds,
+        ))
+      }
     } else if (block.type === 'audio') {
       if (message.role !== 'user') continue
       result.push(...audioInputParts(block as unknown as Record<string, unknown>, media.audio))
@@ -746,6 +884,7 @@ async function mapUserText(
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
   resolveLocalRawImages: boolean,
+  imageIds: Map<Record<string, unknown>, string>,
 ): Promise<Array<Record<string, unknown>>> {
   const links = markdownImageLinks(text)
   if (links.length === 0) return [{ type: 'input_text', text }]
@@ -771,7 +910,7 @@ async function mapUserText(
       pushInputText(result, text.slice(match.start, match.end))
     } else {
       localImageStats.resolved++
-      result.push({ type: 'input_image', image_url: image })
+      result.push(wireInputImage(image, localRawImageKey(match.url), imageIds))
     }
     cursor = match.end
   }
@@ -879,32 +1018,15 @@ function ascii(bytes: Uint8Array, start: number, end: number): string {
   return String.fromCharCode(...bytes.slice(start, end))
 }
 
-async function imageDataUrl(
+/** The fallback for a model that does not accept images; a supported model uses the resolved map. */
+async function storedImageDataUrl(
   ref: ImageAttachmentRef,
-  attachments: CodexImageReader,
+  attachments: Pick<AttachmentStore, 'readImage'>,
   signal?: AbortSignal,
 ): Promise<string> {
   const stored = await attachments.readImage(ref, signal)
-  const url = bytesToDataUrl(stored.ref.mediaType, stored.data)
-  const budget = maxRequestImageBytes()
-  if (url.length <= budget || attachments.readImageRequest === undefined) return url
-  // Alone over the request's image budget, the stored image would be omitted on every request.
-  // A byte-bounded request version is sent instead: scale, not drop. The attachment store
-  // derives it deterministically, so later requests resend the same bytes.
-  const target = requestImageByteTarget(stored.ref, budget, 2048)
-  if (target === undefined) return url
-  try {
-    const version = await attachments.readImageRequest(stored.ref, target, signal)
-    const scaled = bytesToDataUrl(version.mediaType, version.data)
-    return scaled.length < url.length ? scaled : url
-  } catch (error) {
-    if (isAbortError(error, signal)) throw error
-    return url
-  }
+  return bytesToDataUrl(stored.ref.mediaType, stored.data)
 }
-
-/** Reads stored images, and request versions where the store can derive them. */
-type CodexImageReader = Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'readImageRequest'>>
 
 function bytesToDataUrl(mediaType: ImageMediaType, data: Uint8Array): string {
   return `data:${mediaType};base64,${Buffer.from(data).toString('base64')}`
@@ -932,29 +1054,24 @@ function toolResultImageRefs(blocks: readonly ContentBlock[], depth = 0): ImageA
   return refs
 }
 
-function isAbortError(error: unknown, signal: AbortSignal | undefined): boolean {
-  if (signal?.aborted === true) return true
-  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
-}
-
-async function toolResultImageParts(
+function toolResultImageParts(
   refs: readonly ImageAttachmentRef[],
-  attachments: CodexImageReader,
-  signal: AbortSignal | undefined,
-): Promise<Array<Record<string, unknown>>> {
+  images: ResolvedRequestImages,
+  imageIds: Map<Record<string, unknown>, string>,
+): Array<Record<string, unknown>> {
   const parts: Array<Record<string, unknown>> = []
   for (const ref of refs) {
-    try {
-      parts.push({ type: 'input_image', image_url: await imageDataUrl(ref, attachments, signal) })
-    } catch (error) {
-      if (isAbortError(error, signal)) throw error
+    const resolved = images.get(ref.attachmentId)
+    if (resolved?.kind !== 'inline') {
       // Do not silently drop the image: tell the model the tool result could
       // not be read instead of leaving it to infer from filename text.
       parts.push({
         type: 'input_text',
-        text: `[image unavailable: ${ref.name ?? ref.attachmentId} could not be read; ask the user to attach it again if the image is needed]`,
+        text: unavailableImageText({ attachment: ref } as unknown as Record<string, unknown>),
       })
+      continue
     }
+    parts.push(wireInputImage(`data:${resolved.mediaType};base64,${resolved.data}`, ref.attachmentId, imageIds))
   }
   return parts
 }

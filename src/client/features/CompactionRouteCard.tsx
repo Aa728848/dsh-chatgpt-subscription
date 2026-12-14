@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
   CompactionCandidatesDto,
+  CompactionPreferencesDto,
   SubscriptionPreferencesDto,
 } from '../../shared/contracts.ts'
-import type { SubscriptionApi } from '../providers/codex-chatgpt/api.ts'
+import { compactionTargetFor, type LocalCompactionProvider } from '../../shared/compaction-route.ts'
+import { SubscriptionApi } from '../providers/codex-chatgpt/api.ts'
+import { useLineDict } from '../common/line-locale.ts'
+import { NS_KIMI_CODE, zh } from '../providers/kimi-code/locales.ts'
 
 export interface CompactionRouteCardLabels {
   title: string
@@ -24,20 +28,71 @@ export interface CompactionRouteCardLabels {
 }
 
 export interface CompactionRouteCardProps {
+  readonly source: LocalCompactionProvider
   readonly api: SubscriptionApi
-  readonly preferences: SubscriptionPreferencesDto | null
+  readonly preferences: CompactionPreferencesDto
   readonly disabled?: boolean
   readonly labels: CompactionRouteCardLabels
   readonly onSaved: (preferences: SubscriptionPreferencesDto) => void
 }
 
+export function LineCompactionRoute({ source }: { source: LocalCompactionProvider }): React.JSX.Element | null {
+  const t = useLineDict(NS_KIMI_CODE, zh)
+  const [api] = useState(() => new SubscriptionApi())
+  const [preferences, setPreferences] = useState<CompactionPreferencesDto | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    let live = true
+    void api.compactionPreferences().then(
+      value => { if (live) setPreferences(value) },
+      () => { if (live) setFailed(true) },
+    )
+    return () => { live = false }
+  }, [api, failed])
+
+  if (failed) return <section className="dsha-group">
+    <div className="dsha-grouphead"><h3>{t.compactionRoute}</h3></div>
+    <div className="dsha-pref-row">
+      <span role="alert">{t.compactionRouteLoadFailed}</span>
+      <button type="button" className="dsha-btn" onClick={() => setFailed(false)}>{t.compactionRouteRetry}</button>
+    </div>
+  </section>
+  if (!preferences) return null
+  return <CompactionRouteCard
+    source={source}
+    api={api}
+    preferences={preferences}
+    disabled={!preferences.writable}
+    labels={{
+      title: t.compactionRoute,
+      hint: t.compactionRouteHint,
+      provider: t.compactionRouteProvider,
+      model: t.compactionRouteModel,
+      save: t.compactionRouteSave,
+      clear: t.compactionRouteClear,
+      change: t.compactionRouteChange,
+      follow: t.compactionRouteFollow,
+      saved: t.compactionRouteSaved,
+      failed: t.compactionRouteFailed,
+      noVideo: t.compactionRouteNoVideo,
+      noImage: t.compactionRouteNoImage,
+      empty: t.compactionRouteEmpty,
+    }}
+    onSaved={setPreferences}
+  />
+}
+
 /** Picks the model automatic compaction summarizes on; a model id alone belongs to no route, so both selects are needed. The directory loads on open, not on mount: the settings page is opened for unrelated reasons. */
-export function CompactionRouteCard({ api, preferences, disabled = false, labels, onSaved }: CompactionRouteCardProps): React.JSX.Element {
+export function CompactionRouteCard({ source, api, preferences, disabled = false, labels, onSaved }: CompactionRouteCardProps): React.JSX.Element {
+  const saved = compactionTargetFor(preferences, source)
+  const savedProvider = saved?.provider ?? ''
+  const savedModel = saved?.model ?? ''
   const [picking, setPicking] = useState(false)
   const [candidates, setCandidates] = useState<CompactionCandidatesDto | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [provider, setProvider] = useState('')
-  const [model, setModel] = useState('')
+  const [provider, setProvider] = useState(savedProvider)
+  const [model, setModel] = useState(savedModel)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -56,19 +111,14 @@ export function CompactionRouteCard({ api, preferences, disabled = false, labels
     if (picking && candidates === null) void load()
   }, [picking, candidates, load])
 
-  // Seed from the saved route so the card still states it when the directory cannot be read.
   useEffect(() => {
-    const saved = preferences?.compactionRoute ?? null
-    if (saved === null) return
-    setProvider((current) => current === '' ? saved.provider : current)
-    setModel((current) => current === '' ? saved.model : current)
-  }, [preferences?.compactionRoute])
+    setProvider(savedProvider)
+    setModel(savedModel)
+  }, [savedProvider, savedModel])
 
   const providers = candidates?.providers ?? []
   const models = providers.find((entry) => entry.id === provider)?.models ?? []
   const selected = models.find((entry) => entry.id === model)
-  const savedProvider = preferences?.compactionRoute?.provider ?? ''
-  const savedModel = preferences?.compactionRoute?.model ?? ''
   const dirty = provider !== savedProvider || model !== savedModel
   const canSave = provider !== '' && model !== '' && dirty && !busy && !disabled
   // A saved route the directory no longer offers stays visible; a blank select would read as "nothing configured".
@@ -85,7 +135,9 @@ export function CompactionRouteCard({ api, preferences, disabled = false, labels
     setError(null)
     setNotice(null)
     try {
-      const next = await api.updatePreferences({ compactionRoute: target })
+      const next = await api.updatePreferences(source === 'kimi-code'
+        ? { compactionRoute: target }
+        : { compactionRoutes: { [source]: target } })
       onSaved(next)
       setNotice(labels.saved)
       setPicking(false)

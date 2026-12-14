@@ -126,7 +126,7 @@ import {
 import { createCodexSearchProvider } from '../../src/host/providers/codex-chatgpt/codex-search.ts'
 import {
   buildResponsesPayload,
-  offloadOldestInputImages,
+  offloadWireInputImages,
 } from '../../src/host/providers/codex-chatgpt/responses-mapper.ts'
 import { ResponsesClient } from '../../src/host/providers/codex-chatgpt/responses-client.ts'
 import {
@@ -1215,25 +1215,25 @@ describe('Remaining Historical Fixes & Hardened Invariants (Wave-3 PBT)', () => 
     expect((payload.reasoning as { summary?: unknown } | undefined)?.summary).not.toBe('auto')
     expect(JSON.stringify(payload.tools)).toContain('sandbox_permissions')
 
-    // 4. offloadOldestInputImages strictly bounds total input_image bytes and drops oldest first
+    // 4. offloadWireInputImages strictly bounds total input_image bytes and drops oldest first
     assertProperty(
       arb.tuple(
         arb.array(arb.integer({ min: 10, max: 300 }), { minLength: 1, maxLength: 10 }),
         arb.integer({ min: 0, max: 1200 }),
       ),
       ([sizes, cap]) => {
-        const input = sizes.map((n, i) => ({
-          role: 'user',
-          content: [{ type: 'input_image', image_url: `data:i${i};` + 'A'.repeat(n) }],
-        }))
-        const omitted = offloadOldestInputImages(input, cap)
-        const remaining = input.flatMap((m) => m.content).filter((b) => b.type === 'input_image')
-        const remainingBytes = remaining.reduce((sum, b) => sum + String((b as { image_url: string }).image_url).length, 0)
+        const blocks = sizes.map((n, i) => ({ type: 'input_image', image_url: `data:i${i};` + 'A'.repeat(n) }))
+        const ids = new Map(blocks.map((block, i) => [block, `img${i}`]))
+        const input = blocks.map((block) => ({ role: 'user', content: [block] }))
+        const result = offloadWireInputImages(input, ids, cap)
+        const remaining = input.flatMap((m) => m.content as Array<Record<string, unknown>>)
+          .filter((b) => b.type === 'input_image')
+        const remainingBytes = remaining.reduce((sum, b) => sum + String(b.image_url).length, 0)
         expect(remainingBytes).toBeLessThanOrEqual(cap)
-        expect(omitted + remaining.length).toBe(sizes.length)
+        expect(result.newlyDroppedKeys.length + remaining.length).toBe(sizes.length)
         // Dropped entries are strictly a prefix (oldest first)
-        for (let i = 0; i < omitted; i++) {
-          expect(input[i]!.content[0]!.type).toBe('input_text')
+        for (let i = 0; i < result.newlyDroppedKeys.length; i++) {
+          expect((input[i]!.content as Array<Record<string, unknown>>)[0]!.type).toBe('input_text')
         }
       },
       { numRuns: 100, seed: 10013 },

@@ -25,6 +25,7 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   fastMode: false,
   dotsEnabled: false,
   imageTools: false,
+  maxImageBytes: null,
   outputVerbosity: null,
   reasoningSummary: 'auto',
   visibleModelIds: [...DEFAULT_VISIBLE_CODEX_MODEL_IDS],
@@ -39,6 +40,7 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   lineProxies: {},
   // Default keeps compaction on the conversation's own model.
   compactionRoute: null,
+  compactionRoutes: {},
   subagentDefaultModels: [],
   subagentModelsByMainModel: {},
   subagentDefaultAllowParentFork: false,

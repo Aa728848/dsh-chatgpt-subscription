@@ -171,7 +171,7 @@
    - `ptc-sdk-cache-guard.ts`：冻结前缀敏感线路在 PTC 模式下的 `tools:sdk` 声明段。
    - Code Mode 的说明段本身是**恒定文本**（`src/host/runtime/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单），所以挂载或卸载 MCP 服务端不会改写系统提示；请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。
    - `tool-result-pruner-guard.ts` & `src/entries/tool-result-pruner.ts`：覆盖插件及 DSH 原生官方前缀缓存线路，默认跳过热态历史工具结果中部修剪；对未跳过线路及冷前缀批量延迟瘦身场景提供基于 `ref://` 句柄的无损降级（替代不可逆头尾硬切）。
-   - `src/host/runtime/compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，支持把上下文摘要改派给更轻量/便宜的模型，具备热缓存跳过保护（避免打碎原会话热缓存去冷写）、视频安全回退、图片占位替换与完整摘要缓冲保护。
+   - `src/host/runtime/compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，按本地压缩来源线路独立读取目标，同一个摘要最多改派一次，服务端压缩线路不改派，具备热缓存跳过保护（避免打碎原会话热缓存去冷写）、视频安全回退、图片占位替换与完整摘要缓冲保护。
    - `src/host/runtime/guards/rolling-compaction.ts`：仅在普通自动压力压缩首次选区时，针对自动缓存、固定前缀、有明确 TTL 且最近一次请求命中率至少 50% 的热缓存线路启用。复用同轮 `resolveModelInfo` 和请求头，按有效模型策略计算 `T = floor(min(窗口 × thresholdRatio, 窗口 − 输出预留 − headroomTokens))`；输出预留优先用本次 `maxTokens`，其次模型默认上限，未声明则为 0。
      保留宿主选定的近期消息，额外保留的早期原文不超过 `T` 的 25%（连续保留时依次降到 20%、15%、10%，第五次恢复完整选区，再重新计数）、原压缩区的一半及实际缓存读取预算；扣除区间外开销和摘要输出上限后，距 `T` 还需至少 8,192 token。仅同会话、同线路与同模型的摘要请求会补回保留区，不拆分配对工具调用。无法取得本轮窗口、显式模型策略、指定宿主摘要线路、模型切换、手动或闲置压缩、超窗恢复及后续重试仍走原路径。
    - `src/host/runtime/compaction/`：对本地文本摘要按实际选区提取最近的用户要求、工具结果和可确认的退出状态；嵌套调用只按同会话的根调用 ID 关联。待办和进度不作为完成证据。证据块按预算写进宿主检查点，续接时只合并必要状态。历史回读验证同会话压缩开始、摘要、检查点和成功结束记录，按需从会话日志重建可见文本，不重复存盘。

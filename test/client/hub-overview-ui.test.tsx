@@ -11,6 +11,7 @@ import {
 import { ProviderHubSection } from '../../src/client/hub/ProviderHubSection.tsx'
 import { BrandTile, PROVIDER_BRANDS } from '../../src/client/hub/brand-icons.tsx'
 import { HUB_PROVIDERS } from '../../src/client/hub/providers.tsx'
+import { zh as lineLabels } from '../../src/client/providers/kimi-code/locales.ts'
 import { zh } from '../../src/client/providers/codex-chatgpt/locales.ts'
 import type { HubOverviewDto, HubProviderSummaryDto } from '../../src/shared/hub-contracts.ts'
 
@@ -344,6 +345,24 @@ describe('HubOverview (Magpie-style)', () => {
     expect(checks.length).toBeGreaterThanOrEqual(2)
     await act(async () => checks[0]!.click())
     expect(container.querySelector('.dsh-hub-sel-count')?.textContent).toContain('1')
+  })
+
+  it.each(HUB_PROVIDERS)('only appends a compaction card for local sources without an inline one: $id', async descriptor => {
+    const source = descriptor.proxyLine ?? descriptor.id
+    const appendCard = !['kimi-code', 'chatgpt', 'chatgpt-api', 'claude-api', 'relayone', 'sub2api'].includes(descriptor.id)
+    const target = { provider: 'ollama', model: source + '-summary' }
+    const prefs = { compactionRoutes: { [source]: target } }
+    const fetchSettings = vi.fn(async () => Response.json({ ok: true, value: { ...prefs, writable: true } }))
+    globalThis.fetch = fetchSettings
+    vi.spyOn(descriptor, 'renderDetail').mockReturnValue(createElement('div'))
+    sessionStorage.setItem('dsh-chatgpt-subscription:hub-view', JSON.stringify({ view: 'detail', id: descriptor.id }))
+    await act(async () => root.render(createElement(ProviderHubSection, { t, close: () => undefined } as never)))
+    expect(fetchSettings).toHaveBeenCalledTimes(appendCard ? 1 : 0)
+    expect(container.textContent?.includes(lineLabels.compactionRoute)).toBe(appendCard)
+    if (appendCard) {
+      expect(fetchSettings).toHaveBeenCalledWith(expect.stringMatching(/\/compaction\/routes$/), expect.anything())
+      expect(container.textContent).toContain(`ollama / ${target.model}`)
+    }
   })
 
   it('places search, select, and update refresh on the same header row in ProviderHubSection', async () => {

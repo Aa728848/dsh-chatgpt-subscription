@@ -172,9 +172,10 @@ export const dictionary: Record<KimiCodeLocaleKey, string> = {
   authMethod: 'Вход',
   authMethodApiKey: 'API-ключ тарифа',
   requests: 'запросов',
-  // Compression model: this tab only, and only its own conversations.
   compactionRoute: 'Модель сжатия',
-  compactionRouteHint: 'Модель для сводок сжатия; пусто — модель диалога и лимит линии.',
+  compactionRouteHint: 'По умолчанию сводку создаёт модель диалога. При выборе другой линии история для сжатия передаётся ей и расходует её квоту.',
+  compactionRouteLoadFailed: 'Не удалось загрузить настройки модели сжатия.',
+  compactionRouteRetry: 'Повторить',
   compactionRouteProvider: 'Линия',
   compactionRouteModel: 'Модель',
   compactionRouteSave: 'Сохранить',

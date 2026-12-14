@@ -9,6 +9,39 @@ export interface CompactionRouteTarget {
   readonly model: string
 }
 
+/** Only local summary sources opt in. Native compaction and third-party lines never inherit a target. */
+export const LOCAL_COMPACTION_PROVIDERS = [
+  'kimi-code', 'claude-subscription', 'minimax-code', 'command-code', 'ollama', 'glm-coding-plan',
+  'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp',
+  'qianwen-token-plan', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan',
+  'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts',
+] as const
+
+export type LocalCompactionProvider = typeof LOCAL_COMPACTION_PROVIDERS[number]
+type AdditionalSource = Exclude<LocalCompactionProvider, 'kimi-code'>
+export type CompactionRoutes = Partial<Record<AdditionalSource, CompactionRouteTarget>>
+export type CompactionRoutesPatch = Partial<Record<AdditionalSource, CompactionRouteTarget | null>>
+
+export function isLocalCompactionProvider(provider: unknown): provider is LocalCompactionProvider {
+  return typeof provider === 'string' && (LOCAL_COMPACTION_PROVIDERS as readonly string[]).includes(provider)
+}
+
+/** Keep the existing Kimi field as its sole source of truth, including for older clients. */
+export function compactionTargetFor(
+  preferences: { compactionRoute?: CompactionRouteTarget | null; compactionRoutes?: CompactionRoutes } | null,
+  provider: string,
+): CompactionRouteTarget | null {
+  if (!isLocalCompactionProvider(provider)) return null
+  const target = provider === 'kimi-code' ? preferences?.compactionRoute : preferences?.compactionRoutes?.[provider]
+  return isCompactionRouteTarget(target) ? target : null
+}
+
+export function isCompactionRoutesPatch(value: unknown): value is CompactionRoutesPatch {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  return Object.entries(value).every(([source, target]) =>
+    isLocalCompactionProvider(source) && source !== 'kimi-code' && (target === null || isCompactionRouteTarget(target)))
+}
+
 export function isCompactionRouteTarget(value: unknown): value is CompactionRouteTarget {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const record = value as Record<string, unknown>

@@ -10,6 +10,7 @@ import type {
   SubscriptionPreferencesDto,
   SubscriptionPreferencesUpdateDto,
   CompactionCandidatesDto,
+  CompactionPreferencesDto,
   CodexCredentialImportResultDto,
 } from '../../../shared/contracts.ts'
 
@@ -96,6 +97,10 @@ export class SubscriptionApi {
 
   updatePreferences(patch: SubscriptionPreferencesUpdateDto): Promise<SubscriptionPreferencesDto> {
     return post(`${ROUTE_PREFIX}/preferences/update`, patch)
+  }
+
+  compactionPreferences(): Promise<CompactionPreferencesDto> {
+    return request(`${ROUTE_PREFIX}/compaction/routes`)
   }
 
   /** Every route a compaction summary may be pointed at, read per call. */

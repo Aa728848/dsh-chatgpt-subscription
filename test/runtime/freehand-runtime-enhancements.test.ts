@@ -691,7 +691,6 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
         },
       },
       {
-        scopeProvider: 'kimi-code',
         readTarget: () => ({ provider: 'deepseek-account', model: 'deepseek-v4.1-flash' }),
         skipWhenOriginCacheWarm: () => true,
         isOriginCacheWarm: () => warm,
