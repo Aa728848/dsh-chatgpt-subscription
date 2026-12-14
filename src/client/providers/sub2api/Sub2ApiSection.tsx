@@ -54,6 +54,9 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
   const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
   const [savingModel, setSavingModel] = useState<string | null>(null)
   const [imageModelDraft, setImageModelDraft] = useState('')
+  const [imageModelOpen, setImageModelOpen] = useState(false)
+  const [imageModelQuery, setImageModelQuery] = useState('')
+  const [imageModelActive, setImageModelActive] = useState(-1)
 
   const applyStatus = useCallback((next: Sub2ApiStatusDto) => {
     setStatus(next)
@@ -95,6 +98,19 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
 
   const models = status?.models ?? []
   const enabledModels = models.filter(model => model.enabled)
+  const imageModelCandidates = useMemo(() => {
+    const query = imageModelQuery.trim().toLowerCase()
+    if (query === '') return models
+    return models.filter(model => model.id.toLowerCase().includes(query) || model.name.toLowerCase().includes(query))
+  }, [imageModelQuery, models])
+  const imageModelOptions = useMemo(() => [
+    { id: '', name: t.imageModelUnset },
+    ...imageModelCandidates.map(model => ({ id: model.id, name: model.name })),
+  ], [imageModelCandidates, t.imageModelUnset])
+  useEffect(() => {
+    if (!imageModelOpen || imageModelActive < 0) return
+    document.getElementById(`dshs2-image-model-option-${imageModelActive}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [imageModelActive, imageModelOpen])
   const cacheRatio = status === null ? null : cacheHitRatio(status.cacheStats)
   const catalog = status?.catalog
   const catalogState = catalog === undefined || catalog.fetchedAt === null
@@ -106,6 +122,25 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
     none: t.effortNone, minimal: t.effortMinimal, low: t.effortLow, medium: t.effortMedium,
     high: t.effortHigh, xhigh: t.effortXhigh, max: t.effortMax,
   })[effort]
+
+  const commitImageModel = useCallback((value: string): void => {
+    const next = value.trim()
+    if (next !== (status?.imageModel ?? '')) void saveSettings({ imageModel: next || null })
+  }, [saveSettings, status?.imageModel])
+
+  const selectImageModel = (id: string): void => {
+    setImageModelDraft(id)
+    setImageModelQuery('')
+    setImageModelOpen(false)
+    setImageModelActive(-1)
+    commitImageModel(id)
+  }
+
+  const closeImageModel = (): void => {
+    setImageModelOpen(false)
+    setImageModelQuery('')
+    setImageModelActive(-1)
+  }
 
   const openAdd = (): void => setEditor({ baseUrl: status?.accounts[0]?.baseUrl ?? '', alias: '', apiKey: '', protocol: 'auto' })
   const openEdit = (accountId: string): void => {
@@ -262,12 +297,97 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
       <div className="dsha-grouphead"><h3>{t.mediaSection}</h3></div>
       <p className="dsha-muted">{t.mediaHint}</p>
       <div className="dsha-pref-row"><div><strong>{t.imageTools}</strong><p className="dsha-muted">{t.imageToolsHint}</p></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.imageTools} checked={status?.imageTools === true} disabled={busy !== null || status?.enabled === false} onChange={event => void saveSettings({ imageTools: event.currentTarget.checked })} /></div>
-      <div className="dsha-pref-row dshs2-media-row"><div><strong>{t.imageModel}</strong></div><input id="dshs2-image-model" className="dsha-select" list="dshs2-image-model-list" aria-label={t.imageModel} placeholder={t.imageModelPlaceholder} value={imageModelDraft} disabled={busy !== null} onChange={event => setImageModelDraft(event.currentTarget.value)} onBlur={event => {
-        const value = event.currentTarget.value.trim()
-        if (value !== (status?.imageModel ?? '')) void saveSettings({ imageModel: value || null })
-      }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+      <div className="dsha-pref-row dshs2-media-row"><div><strong>{t.imageModel}</strong></div><div className="dshs2-model-field">
+        <input
+          id="dshs2-image-model"
+          className="dsha-select"
+          role="combobox"
+          aria-label={t.imageModel}
+          aria-autocomplete="list"
+          aria-expanded={imageModelOpen}
+          aria-controls="dshs2-image-model-options"
+          aria-activedescendant={imageModelOpen && imageModelActive >= 0 ? `dshs2-image-model-option-${imageModelActive}` : undefined}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t.imageModelPlaceholder}
+          value={imageModelDraft}
+          disabled={busy !== null}
+          onFocus={() => {
+            setImageModelOpen(true)
+            setImageModelQuery('')
+            setImageModelActive(-1)
+          }}
+          onClick={() => {
+            if (!imageModelOpen) {
+              setImageModelOpen(true)
+              setImageModelQuery('')
+              setImageModelActive(-1)
+            }
+          }}
+          onChange={event => {
+            const value = event.currentTarget.value
+            setImageModelDraft(value)
+            setImageModelQuery(value)
+            setImageModelOpen(true)
+            setImageModelActive(-1)
+          }}
+          onBlur={event => {
+            closeImageModel()
+            commitImageModel(event.currentTarget.value)
+          }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setImageModelOpen(true)
+              setImageModelActive(current => {
+                const count = imageModelOptions.length
+                if (count === 0) return -1
+                if (current < 0) return event.key === 'ArrowDown' ? 0 : count - 1
+                return (current + (event.key === 'ArrowDown' ? 1 : -1) + count) % count
+              })
+              return
+            }
+            if (event.key === 'Enter' && imageModelOpen && imageModelActive >= 0) {
+              const option = imageModelOptions[imageModelActive]
+              if (option !== undefined) {
+                event.preventDefault()
+                selectImageModel(option.id)
+              }
+              return
+            }
+            if (event.key === 'Enter') {
+              event.currentTarget.blur()
+              return
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setImageModelDraft(status?.imageModel ?? '')
+              closeImageModel()
+            }
+          }}
+        />
+        <span className="dshs2-model-chevron" aria-hidden="true" />
+        {imageModelOpen && <ul id="dshs2-image-model-options" className="dshs2-model-options" role="listbox" aria-label={t.imageModel}>
+          {imageModelOptions.map((option, index) => <li
+            key={option.id === '' ? '__unset__' : option.id}
+            id={`dshs2-image-model-option-${index}`}
+            className="dshs2-model-option"
+            role="option"
+            aria-selected={imageModelDraft === option.id}
+            data-active={imageModelActive === index ? 'true' : undefined}
+            onMouseDown={event => { event.preventDefault() }}
+            onMouseEnter={() => setImageModelActive(index)}
+            onClick={() => selectImageModel(option.id)}
+          >
+            <span className="dshs2-model-option-name">{option.name}</span>
+            {option.id !== '' && option.id !== option.name && <span className="dshs2-model-option-id">{option.id}</span>}
+          </li>)}
+          {imageModelOptions.length === 1 && imageModelQuery.trim() !== '' && <li className="dshs2-model-empty">{t.imageModelNoMatch}</li>}
+        </ul>}
       </div>
-      <datalist id="dshs2-image-model-list">{models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
+      </div>
     </section>
 
     <section className="dsha-group">

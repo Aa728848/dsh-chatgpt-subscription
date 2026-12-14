@@ -67,7 +67,7 @@ describe('Sub2ApiSection', () => {
     expect(bodies.some(body => body.includes('"defaultReasoningEffort":"low"'))).toBe(true)
   })
 
-  it('saves a custom image model and offers catalog ids only as suggestions', async () => {
+  it('renders the image model as a themed combobox and keeps custom ids editable', async () => {
     const bodies: string[] = []
     const status = webStatus()
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -77,7 +77,15 @@ describe('Sub2ApiSection', () => {
     await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
     const input = container.querySelector<HTMLInputElement>('#dshs2-image-model')
     expect(input).not.toBeNull()
-    expect([...container.querySelectorAll<HTMLOptionElement>('#dshs2-image-model-list option')].map(option => option.value)).toEqual(['claude-sonnet-5'])
+    expect(input?.getAttribute('role')).toBe('combobox')
+    expect(container.querySelector('datalist')).toBeNull()
+    await act(async () => { input!.focus() })
+    const options = [...container.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(options.map(option => option.querySelector('.dshs2-model-option-name')?.textContent)).toEqual([
+      '不设置默认模型（调用时指定）',
+      'Claude Sonnet 5',
+    ])
+    expect(options[1]?.textContent).toContain('claude-sonnet-5')
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
       setter.call(input, 'custom-image-route')
@@ -97,13 +105,64 @@ describe('Sub2ApiSection', () => {
     expect(bodies.some(body => body.includes('"imageTools":true'))).toBe(true)
   })
 
+  it('selects a catalog suggestion with the keyboard and saves it immediately', async () => {
+    const bodies: string[] = []
+    let status = webStatus()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/sub2api/api/settings')) {
+        const body = String(init?.body)
+        bodies.push(body)
+        status = { ...status, ...JSON.parse(body) }
+      }
+      return response(status)
+    }))
+    await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
+    const input = container.querySelector<HTMLInputElement>('#dshs2-image-model')!
+    await act(async () => { input.focus() })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    expect(input.getAttribute('aria-activedescendant')).toBe('dshs2-image-model-option-1')
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(input.value).toBe('claude-sonnet-5')
+    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(bodies.some(body => body.includes('"imageModel":"claude-sonnet-5"'))).toBe(true)
+    await act(async () => { input.click() })
+    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(2)
+  })
+
+  it('does not commit or select while an IME composition is active', async () => {
+    const bodies: string[] = []
+    const status = webStatus()
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/sub2api/api/settings')) bodies.push(String(init?.body))
+      return response(status)
+    }))
+    await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
+    const input = container.querySelector<HTMLInputElement>('#dshs2-image-model')!
+    await act(async () => { input.focus() })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(bodies).toHaveLength(0)
+    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+  })
+
   it('keeps the image model editable when the catalog is empty', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response(webStatus({ models: [] }))))
     await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
     const input = container.querySelector<HTMLInputElement>('#dshs2-image-model')
     expect(input).not.toBeNull()
     expect(input?.disabled).toBe(false)
-    expect(container.querySelectorAll('#dshs2-image-model-list option')).toHaveLength(0)
+    await act(async () => { input!.focus() })
+    const options = [...container.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(options.map(option => option.querySelector('.dshs2-model-option-name')?.textContent)).toEqual(['不设置默认模型（调用时指定）'])
   })
 
   it('opens the Base URL and password fields from the single heading action', async () => {
