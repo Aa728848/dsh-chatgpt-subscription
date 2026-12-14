@@ -4,10 +4,12 @@ import { asRecord } from '../../common/json-utils.ts'
 import {
   checkpointFromMetadata,
   checkpointFromOutputItems,
+  codexCompactionPressure,
   codexRemoteCompactionThreshold,
   estimateCodexPayloadTokens,
   projectFreshCodexCompaction,
   withCodexCompactionTrigger,
+  type CodexContextAnchor,
   type CodexRemoteCompactionCheckpoint,
 } from '../codex-chatgpt/codex-remote-compaction.ts'
 
@@ -93,10 +95,24 @@ export function createScopedRemoteCompaction(config: {
     sessionId: string | undefined,
     model: string,
     env: NodeJS.ProcessEnv = process.env,
+    anchor: CodexContextAnchor | null = null,
+  ): boolean => {
+    return shouldCompactTokens(estimateCodexPayloadTokens(payload), contextWindow, sessionId, model, anchor, env)
+  }
+
+  /** Token form lets the caller persist the exact body estimate beside the server's count.
+   * A freshly compacted answer must omit it because its projected request has a different tail. */
+  const shouldCompactTokens = (
+    payloadTokens: number,
+    contextWindow: number,
+    sessionId: string | undefined,
+    model: string,
+    anchor: CodexContextAnchor | null = null,
+    env: NodeJS.ProcessEnv = process.env,
   ): boolean => {
     if (!owns(sessionId, model, env)) return false
     const threshold = codexRemoteCompactionThreshold({ contextWindow })
-    return threshold !== null && estimateCodexPayloadTokens(payload) >= threshold
+    return threshold !== null && codexCompactionPressure(payloadTokens, anchor) >= threshold
   }
 
   const checkpointFromItems = (
@@ -174,7 +190,9 @@ export function createScopedRemoteCompaction(config: {
     owns,
     noteResult,
     reset,
+    estimatePayloadTokens: estimateCodexPayloadTokens,
     shouldCompactPayload,
+    shouldCompactTokens,
     withTrigger: withCodexCompactionTrigger,
     projectFresh: <T extends Record<string, unknown>>(payload: T, checkpoint: ScopedRemoteCompactionCheckpoint): T =>
       projectFreshCodexCompaction(payload, checkpoint),

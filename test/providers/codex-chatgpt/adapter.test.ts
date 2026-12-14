@@ -200,6 +200,35 @@ describe('CodexChatGptAdapter', () => {
     // A model the listing says nothing about still falls back to the shipped table.
     expect(resolve?.('gpt-5.5')).toMatchObject({ useResponsesLite: false })
   })
+
+  it('schedules native compaction against the window the user set', async () => {
+    let resolve: ((model: string) => { contextWindow?: number | null }) | undefined
+    const client = {
+      stream: (_options: unknown, capabilities?: (model: string) => { contextWindow?: number | null }) => {
+        resolve = capabilities
+        return (async function* noChunks() {   })()
+      },
+    } as never
+    const preferences = {
+      ...structuredClone(DEFAULT_PREFERENCES),
+      writable: true,
+      contextWindowOverrides: { 'gpt-6.3-astra': 872_000 } as Record<string, number>,
+    }
+    const adapter = new CodexChatGptAdapter(client, { status: () => preferences } as never)
+
+    const prepared = await adapter.prepareCall(PROVIDER_ID, 'gpt-6.3-astra')
+    expect(prepared.model.context?.contextWindow).toBe(872_000)
+    for await (const _chunk of prepared.stream({} as never)) {   }
+    expect(resolve?.('gpt-6.3-astra')).toMatchObject({ contextWindow: 872_000 })
+    // A model without an override keeps the shared default on both sides.
+    expect(resolve?.('gpt-6.2-astra')).toMatchObject({ contextWindow: 500_000 })
+
+    // The prepared call keeps the window it reported; the direct path reads the current one.
+    preferences.contextWindowOverrides['gpt-6.3-astra'] = 300_000
+    expect(resolve?.('gpt-6.3-astra')).toMatchObject({ contextWindow: 872_000 })
+    for await (const _chunk of adapter.stream({} as never)) {   }
+    expect(resolve?.('gpt-6.3-astra')).toMatchObject({ contextWindow: 300_000 })
+  })
   it('returns empty model list when disabled or visibleModelIds is empty', async () => {
     const disabledPrefs = {
       status: () => ({ ...DEFAULT_PREFERENCES, enabled: false, writable: true }),

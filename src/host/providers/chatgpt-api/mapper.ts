@@ -11,7 +11,7 @@ import {
 } from '../../common/request-images.ts'
 import type { ChatGptApiReasoningEffort } from '../../../shared/chatgpt-api-contracts.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_DEADLINE, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
-import type { ChatGptApiModelEntry } from './model-catalog.ts'
+import { chatGptApiContextWindow, type ChatGptApiModelEntry } from './model-catalog.ts'
 import { audioInputParts, createAudioWireState, resolvedAudioUrl, type AudioWireState, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { rememberVideo } from '../../common/video-ids.ts'
 import { nativeVideoRefOf } from '../../common/video-label.ts'
@@ -354,7 +354,7 @@ export function buildChatGptApiRequest(
     ...(supportsPromptCacheOptions(entry.id) || context.promptCacheKey === undefined
       ? {} : { prompt_cache_key: context.promptCacheKey }),
     ...cacheControls(settings, entry.id),
-    ...(compaction ? { context_management: [{ type: 'compaction', compact_threshold: chatGptApiCompactionThreshold(entry.contextWindow) }] } : {}),
+    ...(compaction ? { context_management: [{ type: 'compaction', compact_threshold: chatGptApiCompactionThreshold(chatGptApiContextWindow(entry, settings.contextWindowOverrides)) }] } : {}),
   }
   return request
 }

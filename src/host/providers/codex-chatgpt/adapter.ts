@@ -75,12 +75,18 @@ export class CodexChatGptAdapter extends LlmAdapter {
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     // ONE listing for this call, bound to it.
     const catalog = await this.catalog(signal)
+    // The window overrides read with that listing, so native compaction schedules against the
+    // same window this call reports to DSH.
+    const overrides = { ...this.contextWindowOverrides() }
     return {
       model: resolveCodexModel(model, this.preferences, catalog),
       // The resolver takes the model, because a 404 fallback moves the request
       // to another one that may speak another protocol.
       // Follow the session's effort here, before the mapper builds the body.
-      stream: (options) => this.client.stream(this.effortMemory.follow(options), (id) => resolveCodexWireCapabilities(id, catalog)),
+      stream: (options) => this.client.stream(
+        this.effortMemory.follow(options),
+        (id) => resolveCodexWireCapabilities(id, catalog, overrides),
+      ),
     }
   }
 
@@ -88,7 +94,14 @@ export class CodexChatGptAdapter extends LlmAdapter {
     // The direct path cannot bind a listing to the call, so it uses the one
     // already held: no network call on the hot path, and the live listing
     // still outranks the shipped table.
-    return this.client.stream(this.effortMemory.follow(options), (id) => resolveCodexWireCapabilities(id, getCachedCatalog()))
+    return this.client.stream(
+      this.effortMemory.follow(options),
+      (id) => resolveCodexWireCapabilities(id, getCachedCatalog(), this.contextWindowOverrides()),
+    )
+  }
+
+  private contextWindowOverrides(): Readonly<Record<string, number>> | undefined {
+    return this.preferences?.status().contextWindowOverrides
   }
 }
 
