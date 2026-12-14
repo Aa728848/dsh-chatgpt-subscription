@@ -99,10 +99,13 @@ const codexPrefixRequests = new PrefixRequestCoordinator()
 
 // One durable drop set per budget: raising the setting lets previously omitted images return.
 const codexStickyImages = new Map<number, StickyImageBudgetStore>()
+// Retire drop sets written before the newest-image retention rule; otherwise a
+// session that already lost every screenshot would keep that loss forever.
+const CODEX_IMAGE_BUDGET_POLICY_VERSION = 2
 function stickyImagesForBudget(maxBytes: number): StickyImageBudgetStore {
   let store = codexStickyImages.get(maxBytes)
   if (store === undefined) {
-    store = new StickyImageBudgetStore(`codex-${maxBytes}`)
+    store = new StickyImageBudgetStore(`codex-${maxBytes}-v${CODEX_IMAGE_BUDGET_POLICY_VERSION}`)
     codexStickyImages.set(maxBytes, store)
   }
   return store

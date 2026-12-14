@@ -16,8 +16,10 @@ import { resolveModelFacts, type ModelFact } from '../../src/host/common/model-f
 import { MODEL_FACT_RECORDS } from '../../src/host/common/model-facts-data.ts'
 import { isContextOverflow, isHttpContextOverflow } from '../../src/host/common/context-overflow.ts'
 import {
+  collectRemainingImageKeys,
   imagesToOffloadCount,
   offloadOldestRequestImages,
+  offloadRequestImagesWithStickyBudget,
   requestImagePayloadLengths,
 } from '../../src/host/common/request-images.ts'
 import { StickyImageBudgetStore } from '../../src/host/common/sticky-image-budget.ts'
@@ -285,6 +287,79 @@ describe('Model Catalog, Model Facts, Budgets & Prompt Cache Policies (PBT)', ()
         expect(requestImagePayloadLengths(twice)).toEqual(keptLo)
       },
       { numRuns: 200, seed: 4006 },
+    )
+  })
+
+  it('PROVES sticky image trimming never erases the newest image when it fits the high mark', () => {
+    assertProperty(
+      arb.tuple(
+        arb.array(arb.integer({ min: 1, max: 1500 }), { minLength: 1, maxLength: 10 }),
+        arb.integer({ min: 2, max: 6000 }),
+      ),
+      ([sizes, maxBytes]) => {
+        const options = {
+          model: 'm',
+          messages: sizes.map((size, index) => ({
+            role: 'user',
+            content: [{ type: 'image', data: String.fromCharCode(65 + index).repeat(size) }],
+          })),
+        } as unknown as GenerateOptions
+        const result = offloadRequestImagesWithStickyBudget(options, maxBytes)
+        const remaining = requestImagePayloadLengths(result.options)
+        const total = sizes.reduce((sum, size) => sum + size, 0)
+        const newest = sizes[sizes.length - 1]!
+
+        // The high mark is still the hard ceiling, but a fitting newest image may
+        // leave the request above the low mark instead of being erased.
+        expect(remaining.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(maxBytes)
+        if (total > maxBytes && newest <= maxBytes) {
+          expect(remaining[remaining.length - 1]).toBe(newest)
+        }
+      },
+      { numRuns: 200, seed: 4007 },
+    )
+  })
+
+  it('PROVES sticky trimming protects a reused newest identity without exceeding the high mark', () => {
+    assertProperty(
+      arb.tuple(
+        arb.array(
+          arb.tuple(
+            arb.integer({ min: 1, max: 1000 }),
+            arb.integer({ min: 0, max: 3 }),
+          ),
+          { minLength: 1, maxLength: 10 },
+        ),
+        arb.integer({ min: 2, max: 6000 }),
+      ),
+      ([images, maxBytes]) => {
+        const options = {
+          model: 'm',
+          messages: images.map(([size, key], index) => ({
+            role: 'user',
+            content: [{
+              type: 'image',
+              attachment: { attachmentId: `image-${key}`, mediaType: 'image/png', bytes: size, width: 1, height: 1 },
+              data: `${String.fromCharCode(65 + index)}`.repeat(size),
+            }],
+          })),
+        } as unknown as GenerateOptions
+        const result = offloadRequestImagesWithStickyBudget(options, maxBytes)
+        const remaining = requestImagePayloadLengths(result.options)
+        const total = images.reduce((sum, [size]) => sum + size, 0)
+        const bytesByKey = new Map<string, number>()
+        for (const [size, key] of images) {
+          const id = `attachment:image-${key}`
+          bytesByKey.set(id, (bytesByKey.get(id) ?? 0) + size)
+        }
+        const newestKey = `attachment:image-${images[images.length - 1]![1]}`
+
+        expect(remaining.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(maxBytes)
+        if (total > maxBytes && (bytesByKey.get(newestKey) ?? 0) <= maxBytes) {
+          expect(collectRemainingImageKeys(result.options)).toContain(newestKey)
+        }
+      },
+      { numRuns: 200, seed: 4008 },
     )
   })
 

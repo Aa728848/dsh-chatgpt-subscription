@@ -295,6 +295,41 @@ describe('offloadRequestImagesWithStickyBudget', () => {
     expect(imageBlocksOf(result.options)).toEqual({ images: 1, omitted: 2 })
   })
 
+  it('keeps the newest image when it alone fits the high mark but not the low one', () => {
+    const perImage = 1_068_000
+    const request = options({
+      messages: [inlineImage('A'.repeat(perImage)), inlineImage('B'.repeat(perImage))],
+    })
+    const result = offloadRequestImagesWithStickyBudget(request, 2 * 1024 * 1024, 1024 * 1024)
+    expect(result.newlyDroppedKeys).toHaveLength(1)
+    expect(result.remainingBytes).toBe(perImage)
+    expect(imageBlocksOf(result.options)).toEqual({ images: 1, omitted: 1 })
+  })
+
+  it('still drops a repeated image whose occurrences together exceed the high mark', () => {
+    const request = options({
+      messages: [inlineImage('A'.repeat(600)), inlineImage('A'.repeat(600))],
+    })
+    const result = offloadRequestImagesWithStickyBudget(request, 1_000, 500)
+    expect(result.newlyDroppedKeys).toHaveLength(1)
+    expect(result.remainingBytes).toBe(0)
+  })
+
+  it('protects a reused newest identity and drops an older distinct identity first', () => {
+    const request = options({
+      messages: [
+        inlineImage('A'.repeat(300)),
+        inlineImage('B'.repeat(500)),
+        inlineImage('A'.repeat(300)),
+      ],
+    })
+    const olderKey = requestImageKey({ type: 'image', data: 'B'.repeat(500) })!
+    const result = offloadRequestImagesWithStickyBudget(request, 1_000, 500)
+    expect(result.newlyDroppedKeys).toEqual([olderKey])
+    expect(result.remainingBytes).toBe(600)
+    expect(imageBlocksOf(result.options)).toEqual({ images: 2, omitted: 1 })
+  })
+
   it('keeps an image an earlier turn dropped dropped, even under the high mark', () => {
     const request = options({
       messages: [inlineImage('A'.repeat(400)), inlineImage('B'.repeat(400)), inlineImage('C'.repeat(400))],

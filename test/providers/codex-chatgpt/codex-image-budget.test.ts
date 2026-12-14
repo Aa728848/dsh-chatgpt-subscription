@@ -74,6 +74,30 @@ describe('offloadWireInputImages', () => {
     expect(String(first.text)).toContain('[image omitted')
   })
 
+  it('keeps the newest image when each image fits alone but both exceed the low mark', () => {
+    const perImage = 1_068_000
+    const first = wireImages(2, perImage)
+    const result = offloadWireInputImages(first.input, first.ids, DEFAULT_MAX_REQUEST_IMAGE_BYTES)
+
+    expect(result.newlyDroppedKeys).toEqual(['attachment:img0'])
+    expect(omittedImages(first.input)).toBe(1)
+    const newest = (first.input[1]!.content as Array<Record<string, unknown>>)[0]!
+    expect(newest.type).toBe('input_image')
+
+    // The old image stays omitted, but the newest one still travels because it
+    // alone fits the high mark.
+    const second = wireImages(2, perImage)
+    const secondResult = offloadWireInputImages(
+      second.input,
+      second.ids,
+      DEFAULT_MAX_REQUEST_IMAGE_BYTES,
+      result.allDroppedKeys,
+    )
+    expect(secondResult.newlyDroppedKeys).toEqual([])
+    expect(omittedImages(second.input)).toBe(1)
+    expect((second.input[1]!.content as Array<Record<string, unknown>>)[0]!.type).toBe('input_image')
+  })
+
   it('keeps a picture omitted after earlier turns recorded its identity', () => {
     const first = wireImages(3, 400)
     const firstResult = offloadWireInputImages(first.input, first.ids, 1000)
@@ -91,7 +115,8 @@ describe('offloadWireInputImages', () => {
 
   it('counts images from every form in built input', () => {
     const { input, ids } = wireImages(2, 300)
-    const extra: Record<string, unknown> = { type: 'input_image', image_url: 'data:image/png;base64,' + 'B'.repeat(300) }
+    // This raw image alone exceeds the high mark, so every form must be found and dropped.
+    const extra: Record<string, unknown> = { type: 'input_image', image_url: 'data:image/png;base64,' + 'B'.repeat(700) }
     ids.set(extra, 'raw:/describe-image/raw/sha256:abc')
     input.push({ role: 'user', content: [extra] })
     const result = offloadWireInputImages(input, ids, 500)

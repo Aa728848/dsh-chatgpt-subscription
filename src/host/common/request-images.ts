@@ -544,20 +544,30 @@ export function offloadRequestImagesWithStickyBudget(
   // Earlier drops carry no bytes; hosted refs stay as zero-byte entries to
   // preserve the order of surrounding inline images.
   const pending = new Map<string, number>()
+  let newestInlineKey: string | undefined
   for (const occurrence of collectImageOccurrences(options, images, maxImageBytes)) {
     if (allDroppedKeys.has(occurrence.key)) continue
     const bytes = inlineExcludedKeys?.has(occurrence.key) ? 0 : occurrence.bytes
     pending.set(occurrence.key, (pending.get(occurrence.key) ?? 0) + bytes)
+    // Occurrence order, not map order: a reused identity first seen early can
+    // still be the newest picture on the wire.
+    if (bytes > 0) newestInlineKey = occurrence.key
   }
   let total = 0
   for (const bytes of pending.values()) total += bytes
 
   const newlyDroppedKeys: string[] = []
   if (total > maxBytes) {
+    const newestInlineBytes = newestInlineKey === undefined ? 0 : pending.get(newestInlineKey) ?? 0
+    const keepNewest = newestInlineKey !== undefined && newestInlineBytes <= maxBytes
     // Oldest first, only as many as the low mark asks for; the gap keeps retention stable.
     for (const [key, bytes] of pending) {
       if (total <= effectiveLow) break
       if (bytes === 0) continue
+      // The low mark is a trim target, not licence to erase the newest picture: one
+      // image can exceed the low mark yet fit the high one. A reused identity can
+      // also be both old and newest, so protect its key and drop older keys first.
+      if (keepNewest && key === newestInlineKey) continue
       allDroppedKeys.add(key)
       newlyDroppedKeys.push(key)
       total -= bytes
