@@ -1947,8 +1947,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       const settings = await antigravityAcpSettings.read()
       return resolveAcpBinary(settings.binaryPath, { download: options.download !== false })
     })
-    const resolveAntigravityLaunch = async () => {
-      const resolved = await antigravityAcpBinary.read({ download: true })
+    const resolveAntigravityLaunch = async (options: { download?: boolean } = {}) => {
+      const resolved = await antigravityAcpBinary.read({ download: options.download !== false })
       if (resolved.binary === undefined) {
         throw new Error(resolved.diagnostics.error ?? 'No usable Antigravity CLI (agy) was found.')
       }

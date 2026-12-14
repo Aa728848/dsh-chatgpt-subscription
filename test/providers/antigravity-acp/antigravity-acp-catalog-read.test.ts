@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AcpCatalog, readCatalogFrom } from '../../../src/host/providers/antigravity-acp/catalog.ts'
+import { AcpCatalog, CATALOG_TIMEOUT_MS, readCatalogFrom } from '../../../src/host/providers/antigravity-acp/catalog.ts'
 import { AcpClient } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
 
 const SERVER = `
@@ -96,6 +96,7 @@ describe('readCatalogFrom', () => {
     )
 
     await expect(catalog.read()).resolves.toBeUndefined()
+    expect(resolveLaunch).toHaveBeenNthCalledWith(1, { download: false })
     now += 1_000
     await expect(catalog.read()).resolves.toBeUndefined()
     expect(resolveLaunch).toHaveBeenCalledTimes(1)
@@ -103,7 +104,33 @@ describe('readCatalogFrom', () => {
     now += 300_001
     await catalog.read()
     expect(resolveLaunch).toHaveBeenCalledTimes(2)
+    expect(resolveLaunch).toHaveBeenNthCalledWith(2, { download: false })
     await catalog.read({ force: true })
     expect(resolveLaunch).toHaveBeenCalledTimes(3)
+    expect(resolveLaunch).toHaveBeenNthCalledWith(3, { download: true })
+  })
+
+  it('times out passive executable resolution before it can block model aggregation', async () => {
+    vi.useFakeTimers()
+    try {
+      const resolveLaunch = vi.fn(() => new Promise<never>(() => {}))
+      const catalog = new AcpCatalog(
+        resolveLaunch,
+        () => { throw new Error('a client must not spawn after launch resolution hangs') },
+        `hung-launch-${Date.now()}-${Math.random()}`,
+      )
+      let settled = false
+      const reading = catalog.read().finally(() => {
+        settled = true
+      })
+
+      await vi.waitFor(() => expect(resolveLaunch).toHaveBeenCalledTimes(1))
+      await vi.advanceTimersByTimeAsync(CATALOG_TIMEOUT_MS)
+
+      expect(settled).toBe(true)
+      await expect(reading).resolves.toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

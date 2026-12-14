@@ -26,7 +26,7 @@ export const CATALOG_TTL_MS = 15 * 60_000
 /** A failed cold read is retried at most once per window unless explicitly forced. */
 export const CATALOG_FAILURE_TTL_MS = 5 * 60_000
 
-/** Budget for one catalogue read; a hung agent must not hold the picker. */
+/** Budget for passive launch resolution and one ACP session read; explicit CLI downloads are outside it. */
 export const CATALOG_TIMEOUT_MS = 20_000
 
 export interface AcpCatalogRead {
@@ -47,7 +47,7 @@ export class AcpCatalog {
   private readonly snapshotName: string
 
   constructor(
-    private readonly resolveLaunch: () => Promise<AcpLaunch>,
+    private readonly resolveLaunch: (options: { download: boolean }) => Promise<AcpLaunch>,
     private readonly spawnClient: (launch: AcpLaunch) => AcpClient,
     private readonly scope: string = 'default',
     private readonly now: () => number = Date.now,
@@ -74,7 +74,7 @@ export class AcpCatalog {
       if (this.failedAt !== undefined && this.now() - this.failedAt < CATALOG_FAILURE_TTL_MS) return current
     }
     if (this.inflight !== undefined) return this.inflight
-    this.inflight = this.refresh(options.signal)
+    this.inflight = this.refresh(options.signal, options.force === true)
       .catch(() => {
         this.failedAt = this.now()
         return current
@@ -91,8 +91,10 @@ export class AcpCatalog {
     this.failedAt = undefined
   }
 
-  private async refresh(signal?: AbortSignal): Promise<AcpCatalogRead | undefined> {
-    const launch = await this.resolveLaunch()
+  private async refresh(signal: AbortSignal | undefined, download: boolean): Promise<AcpCatalogRead | undefined> {
+    const resolving = this.resolveLaunch({ download })
+    // A deliberate refresh may install a large CLI archive; passive model aggregation must stay bounded.
+    const launch = download ? await resolving : await withTimeout(resolving, CATALOG_TIMEOUT_MS)
     const client = this.spawnClient(launch)
     try {
       const result = await withTimeout(readCatalogFrom(client, signal), CATALOG_TIMEOUT_MS)
