@@ -87,7 +87,7 @@
     deferredBatchPruning: false           # 仅在缓存过期或切模型重建前缀时批量无损瘦身旧大结果（热生效）
     compactionRouteSkipWarmCache: true    # 原会话缓存仍热时跳过异构模型压缩改派（热生效）
     cacheAffinity: true                   # 轮换优先选前缀缓存仍热的账号（剩余额度 ≥20%，热生效）
-    kimiSpeedAffinity: false             # Kimi K3.1 Pro 新会话优先复用已记住的高速键（实验性，热生效）
+    kimiSpeedAffinity: true              # Kimi K3.1 Pro 新会话优先复用已记住的高速键（实验性，热生效）
     promptCacheOverrides: {}              # 部署级缓存语义覆盖；修改后重载插件
 ```
 
@@ -143,7 +143,7 @@
 | `deferredBatchPruning` | `boolean` | `false` | **热生效（volatile）** | 缓存失效批量延迟瘦身（亦可在「运行增强 → 缓存与上下文」中切换）：仅在前缀缓存过期或切换路由重建前缀时，保留最近 2 轮工具结果，将其余较早的大型工具结果无损落盘为 `ref://` 句柄；自动排除带思考签名约束的 Claude/Anthropic 线路 |
 | `compactionRouteSkipWarmCache` | `boolean` | `true` | **热生效（volatile）** | 原会话前缀缓存仍热时跳过异构模型压缩路由改派，由原模型以低价缓存读直接完成压缩；待缓存过期后再改派目标模型（亦可在「运行增强 → 缓存与上下文」中切换） |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
-| `kimiSpeedAffinity` | `boolean` | `false` | **热生效（volatile）** | 实验性。仅 Kimi Code 标准版 `k3.1-pro`。本地长期保留测速记录，新会话优先复用已学到的高速键，利用正常回复复验；关闭后下一次请求恢复默认会话键。独立于账号缓存亲和。 |
+| `kimiSpeedAffinity` | `boolean` | `true` | **热生效（volatile）** | 实验性。仅 Kimi Code 标准版 `k3.1-pro`。本地长期保留测速记录，新会话优先复用已学到的高速键，利用正常回复复验；关闭后下一次请求恢复默认会话键。独立于账号缓存亲和。 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、续热时间点（`warmupMs`）、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
 
 #### 收尾观测与自动压缩延后

@@ -940,16 +940,19 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(input.value).toBe('2M')
   })
 
-  it('Kimi 高速亲和默认关闭，独立写入且不改账号缓存亲和', async () => {
+  it('Kimi 高速亲和默认开启，可独立关闭和恢复，不改账号缓存亲和', async () => {
     const form = fakeForm({ cacheAffinity: true })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
     await openSettingsGroup('cache')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-kimi-speed-affinity-switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toEqual([['kimiSpeedAffinity', false]])
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     await act(async () => { toggle.click() })
-    expect(form.writes).toEqual([['kimiSpeedAffinity', true]])
+    expect(form.writes).toEqual([['kimiSpeedAffinity', false], ['kimiSpeedAffinity', true]])
     expect(toggle.getAttribute('aria-checked')).toBe('true')
   })
 

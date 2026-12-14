@@ -861,7 +861,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     .default(IDLE_WARMUP_DEFAULTS.idleCacheWarmupMinTokens).volatile().description('允许续热的最低缓存命中量。'),
   cacheAffinity: z.boolean().default(true).volatile()
     .description(CACHE_AFFINITY_SETTING_DESCRIPTION),
-  kimiSpeedAffinity: z.boolean().default(false).volatile()
+  kimiSpeedAffinity: z.boolean().default(true).volatile()
     .description('Kimi K3.1 Pro 新会话优先尝试历史表现较快的线路。重启后保留记录，不额外发送测速请求。'),
   compactAfterTasksThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1)
     .default(COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT).volatile()
@@ -2003,7 +2003,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         return { data: await readVideoBytes(ref), mediaType: ref.mediaType }
       },
     }
-    const kimiSpeedAffinity = new KimiSpeedAffinity(() => pluginConfig.kimiSpeedAffinity?.get() === true)
+    const kimiSpeedAffinity = new KimiSpeedAffinity(() => pluginConfig.kimiSpeedAffinity?.get() !== false)
     const kimiCodeAdapter = new KimiCodeAdapter(
       kimiCodeStore,
       kimiCodeModelSettings,

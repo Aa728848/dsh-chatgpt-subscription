@@ -45,6 +45,7 @@ export interface ProgressUpdatesSettingsValues {
   compactionRouteSkipWarmCache?: boolean
   /** Missing key reads as on, matching the host; rotation then prefers warm-cache accounts above 20% quota. */
   cacheAffinity?: boolean
+  /** Opt out explicitly; older profiles omit this field. */
   kimiSpeedAffinity?: boolean
   /** Missing key reads as on, matching the host default. */
   deepseekV41FlashOptimization?: boolean

@@ -545,7 +545,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const compactionRouteSkipWarmCache = value.compactionRouteSkipWarmCache !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while affinity still runs.
   const cacheAffinity = value.cacheAffinity !== false
-  const kimiSpeedAffinity = value.kimiSpeedAffinity === true
+  const kimiSpeedAffinity = value.kimiSpeedAffinity !== false
   // Missing keys = host defaults (both optimizations on, state anchor auto).
   const deepseekV41FlashOptimization = value.deepseekV41FlashOptimization !== false
   const openModelsOptimization = value.openModelsOptimization !== false
