@@ -20,9 +20,11 @@ import { createVideoLabelState, videoLabelText, type VideoLabelState } from '../
 import {
   NO_RESOLVED_IMAGES,
   offloadRequestImagesWithStickyBudget,
-  resolveRequestImages,
+  requestImageTarget,
   unavailableImageText,
+  type CompatImageRequestTarget,
   type ImageTargetLimit,
+  type ResolvedRequestImage,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
 import { isRecord } from '../../common/json-utils.ts'
@@ -30,6 +32,9 @@ import {
   CODEX_IMAGE_MAX_EDGE,
   CODEX_IMAGE_MAX_PATCHES,
   CODEX_IMAGE_PATCH_SIZE,
+  CODEX_ORIGINAL_IMAGE_MAX_EDGE,
+  CODEX_ORIGINAL_IMAGE_MAX_PATCHES,
+  CODEX_REQUEST_IMAGE_SHARE,
   DEFAULT_CODEX_MAX_IMAGE_BYTES,
   isCodexImageByteBudget,
 } from '../../../shared/codex-image-budget.ts'
@@ -119,6 +124,160 @@ export const CODEX_IMAGE_TARGET_LIMIT: ImageTargetLimit = {
   patchSize: CODEX_IMAGE_PATCH_SIZE,
   maxPatches: CODEX_IMAGE_MAX_PATCHES,
 }
+
+/**
+ * Original-detail targets: long edge 6000 and at most 10,000 32 px patches. The official client's
+ * unified image budget prepares every image a Responses Lite model receives to these limits.
+ */
+export const CODEX_ORIGINAL_IMAGE_TARGET_LIMIT: ImageTargetLimit = {
+  patchSize: CODEX_IMAGE_PATCH_SIZE,
+  maxPatches: CODEX_ORIGINAL_IMAGE_MAX_PATCHES,
+}
+
+/**
+ * Base64 bytes one image may take: its share of the request budget. Below the sticky budget's
+ * low mark (half the budget), so a trim always leaves the newest images in place. Without a
+ * share, two 800 KB screenshots (about 1.07 MB each once encoded) were each over that low mark,
+ * and trimming for the second dropped both.
+ */
+export function codexImageShareBytes(budget: number): number {
+  return Math.max(1, Math.floor(budget / CODEX_REQUEST_IMAGE_SHARE))
+}
+
+/** Room for the `data:<type>;base64,` header, so the data URL as a whole stays within the share. */
+const DATA_URL_HEADER_ALLOWANCE = 32
+
+/** Per-image preparation for one request: the official size limits for the model and the share. */
+interface CodexImagePolicy {
+  readonly edge: number
+  readonly limit: ImageTargetLimit
+  readonly shareBytes: number
+}
+
+/** Original detail for Responses Lite models, as the official unified image budget does; high detail otherwise. */
+function codexImagePolicy(useResponsesLite: boolean, budget: number): CodexImagePolicy {
+  return {
+    edge: useResponsesLite ? CODEX_ORIGINAL_IMAGE_MAX_EDGE : CODEX_IMAGE_MAX_EDGE,
+    limit: useResponsesLite ? CODEX_ORIGINAL_IMAGE_TARGET_LIMIT : CODEX_IMAGE_TARGET_LIMIT,
+    shareBytes: codexImageShareBytes(budget),
+  }
+}
+
+/**
+ * The request version one stored image needs, or nothing when it already fits: the official size
+ * limits decide its dimensions, its share of the request decides its bytes. Unknown dimensions
+ * leave the image as stored, for the budget to handle.
+ */
+function codexImageTarget(
+  ref: ImageAttachmentRef,
+  policy: CodexImagePolicy,
+): { target: CompatImageRequestTarget & { maxPixels: number }; resized: boolean } | undefined {
+  const { width, height } = ref
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return undefined
+  const sized = requestImageTarget(ref, policy.edge, policy.limit)
+  const dataUrlBytes = Math.ceil(Math.max(0, ref.bytes) / 3) * 4 + DATA_URL_HEADER_ALLOWANCE
+  if (sized === undefined && dataUrlBytes <= policy.shareBytes) return undefined
+  const bytes = Math.max(1, Math.floor((policy.shareBytes - DATA_URL_HEADER_ALLOWANCE) * 3 / 4))
+  const targetWidth = sized?.width ?? width
+  const targetHeight = sized?.height ?? height
+  return {
+    resized: sized !== undefined,
+    target: {
+      width: targetWidth,
+      height: targetHeight,
+      maxPixels: targetWidth * targetHeight,
+      maxBytes: bytes,
+      maxImageBytes: bytes,
+      imageTargetBytes: bytes,
+    },
+  }
+}
+
+/**
+ * Resolve every stored image the request carries to the bytes it will send. An image over the
+ * official limits or over its share is replaced by a deterministic request version from the
+ * attachment store (scale, not drop), so later requests resend the same bytes. As in the shared
+ * resolver, a failed resize makes the image unavailable, while a failed byte-only version falls
+ * back to the stored image for the budget to handle.
+ */
+async function resolveCodexRequestImages(
+  options: GenerateOptions,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'readImageRequest'>>,
+  signal: AbortSignal | undefined,
+  policy: CodexImagePolicy,
+): Promise<ResolvedRequestImages> {
+  const refs = new Map<string, ImageAttachmentRef>()
+  for (const message of options.messages) {
+    for (const ref of toolResultImageRefs(message.content)) refs.set(ref.attachmentId, ref)
+  }
+  if (refs.size === 0) return NO_RESOLVED_IMAGES
+  const resolved = new Map<string, ResolvedRequestImage>()
+  await Promise.all([...refs].map(async ([attachmentId, ref]) => {
+    try {
+      const request = codexImageTarget(ref, policy)
+      if (request !== undefined && attachments.readImageRequest !== undefined) {
+        try {
+          const version = await attachments.readImageRequest(ref, request.target, signal)
+          // A version larger than asked for means the store ignored the target.
+          if (Math.max(version.width, version.height) <= Math.max(request.target.width, request.target.height)) {
+            resolved.set(attachmentId, { kind: 'inline', mediaType: version.mediaType, data: Buffer.from(version.data).toString('base64') })
+            return
+          }
+          if (request.resized) {
+            resolved.set(attachmentId, { kind: 'unavailable' })
+            return
+          }
+        } catch (error) {
+          if (request.resized || isAbortError(error, signal)) throw error
+        }
+      }
+      const stored = await attachments.readImage(ref, signal)
+      resolved.set(attachmentId, { kind: 'inline', mediaType: stored.ref.mediaType, data: Buffer.from(stored.data).toString('base64') })
+    } catch (error) {
+      if (isAbortError(error, signal)) throw error
+      resolved.set(attachmentId, { kind: 'unavailable' })
+    }
+  }))
+  return resolved
+}
+
+function isAbortError(error: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal?.aborted === true) return true
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
+}
+
+/** Where a message sits in the conversation: its id when it has one, its index otherwise. */
+function messageOccurrence(message: Message, index: number): string {
+  return typeof message.id === 'string' && message.id.trim() !== '' ? `m:${message.id}` : `i:${index}`
+}
+
+/**
+ * Scope the identities of the images one message contributed to that message. The sticky budget
+ * then remembers a drop per occurrence: the history keeps its bytes from request to request,
+ * while a fresh read of a dropped picture is a new occurrence and is sent. The official client
+ * never drops an image, so a picture the model asks for again has to reach it.
+ */
+function scopeImageOccurrences(
+  blocks: ReadonlyArray<Record<string, unknown>>,
+  message: string,
+  imageIds: Map<Record<string, unknown>, string>,
+): void {
+  let ordinal = 0
+  for (const block of blocks) {
+    const id = imageIds.get(block)
+    if (id === undefined) continue
+    imageIds.set(block, `${message}#${ordinal}:${id}`)
+    ordinal += 1
+  }
+}
+
+/**
+ * Placeholder left where an over-budget image was removed. A drop is remembered per occurrence,
+ * so reading the file again does bring the picture back.
+ */
+const OMITTED_IMAGE_TEXT =
+  '[image omitted to keep the request within its size limit; older images are omitted first. '
+  + 'If this image is still needed, read its file again when a path is available; otherwise ask the user to attach it again.]'
 
 /**
  * Image budget this process enforces. A deployment override wins so an operator can
@@ -224,7 +383,8 @@ export function offloadWireInputImages(
     if (replacement?.type !== 'text') return
     const occurrence = occurrences[index]!
     const content = occurrence.item.content as Array<Record<string, unknown>>
-    content[occurrence.index] = { type: 'input_text', text: replacement.text }
+    // The shared text says the picture stays omitted; here only this occurrence does.
+    content[occurrence.index] = { type: 'input_text', text: OMITTED_IMAGE_TEXT }
   })
   return { newlyDroppedKeys: result.newlyDroppedKeys, allDroppedKeys: result.allDroppedKeys }
 }
@@ -284,14 +444,7 @@ export async function buildResponsesPayload(
   const resolveLocalRawImages = supportsImages
   const imageBudget = wire.imageBudget ?? maxRequestImageBytes()
   const resolvedImages = supportsImages
-    ? await resolveRequestImages(
-        options,
-        attachments,
-        options.signal,
-        CODEX_IMAGE_MAX_EDGE,
-        imageBudget,
-        CODEX_IMAGE_TARGET_LIMIT,
-      )
+    ? await resolveCodexRequestImages(options, attachments, options.signal, codexImagePolicy(useResponsesLite, imageBudget))
     : NO_RESOLVED_IMAGES
   const wireImageIds = new Map<Record<string, unknown>, string>()
   // Recordings are read once per request; a model without audio input gets a
@@ -391,7 +544,9 @@ export async function buildResponsesPayload(
       if (supportsImages) {
         const imageRefs = toolResultImageRefs(toolResult.content)
         if (imageRefs.length > 0) {
-          pendingToolImages.push(...toolResultImageParts(imageRefs, resolvedImages, wireImageIds))
+          const parts = toolResultImageParts(imageRefs, resolvedImages, wireImageIds)
+          scopeImageOccurrences(parts, messageOccurrence(message, messageIndex), wireImageIds)
+          pendingToolImages.push(...parts)
         }
       }
       // A function_call_output carries text only, so a tool's audio (a video read's
@@ -431,6 +586,7 @@ export async function buildResponsesPayload(
       resolvedImages,
       wireImageIds,
     )
+    scopeImageOccurrences(content, messageOccurrence(message, messageIndex), wireImageIds)
     if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       appendMissingToolCalls(input, knownToolCalls, message, normalizeCallId)

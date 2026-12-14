@@ -3,10 +3,13 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions as MapperGenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import { OAuthService } from '../../../src/host/providers/codex-chatgpt/oauth-service.ts'
 import { MemoryTokenStore } from '../../../src/host/infra/storage/token-store.ts'
+import { CODEX_REQUEST_IMAGE_SHARE } from '../../../src/shared/codex-image-budget.ts'
 import {
+  CODEX_ORIGINAL_IMAGE_TARGET_LIMIT,
   CODEX_IMAGE_TARGET_LIMIT,
   DEFAULT_MAX_REQUEST_IMAGE_BYTES,
   buildResponsesPayload,
+  codexImageShareBytes,
   maxRequestImageBytes,
   offloadWireInputImages,
 } from '../../../src/host/providers/codex-chatgpt/responses-mapper.ts'
@@ -52,6 +55,34 @@ function wireImages(count: number, bytes: number, prefix = 'img') {
     input.push({ role: 'user', content: [block] })
   }
   return { input, ids }
+}
+
+/** The built input's image items, in request order. */
+function inputImages(input: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return input.flatMap((item) => Array.isArray(item.content) ? item.content as Array<Record<string, unknown>> : [])
+    .filter((block) => block.type === 'input_image')
+}
+
+/** A user message carrying one stored 1920×1080 image. */
+function screenshotMessage(id: string, bytes: number, attachmentId = id): Record<string, unknown> {
+  return {
+    id, role: 'user', source: { kind: 'user' },
+    content: [{ type: 'image', attachment: { attachmentId, mediaType: 'image/png', bytes, width: 1920, height: 1080 } }],
+  }
+}
+
+/** An attachment store whose request versions are exactly as large as the target allows. */
+function versionedAttachments(storedBytes: number): Record<string, unknown> {
+  const fill = (id: string): number => [...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 251
+  return {
+    readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array(storedBytes).fill(fill(ref.attachmentId)) }),
+    readImageRequest: async (ref: { attachmentId: string }, target: Record<string, number>) => ({
+      mediaType: 'image/jpeg',
+      data: new Uint8Array(target.imageTargetBytes!).fill(fill(ref.attachmentId)),
+      width: target.width,
+      height: target.height,
+    }),
+  }
 }
 
 describe('offloadWireInputImages', () => {
@@ -197,7 +228,8 @@ describe('Codex request image budget is enforced on the built payload', () => {
       onImageKeysDropped: (keys) => { dropped = keys },
     })
     expect(omittedImages(first.input)).toBe(2)
-    expect([...dropped]).toEqual(['attachment:a', 'attachment:b'])
+    // Remembered per occurrence: the message the picture arrived in, then the picture.
+    expect([...dropped]).toEqual(['attachment:m:a#0:a', 'attachment:m:b#0:b'])
     const second = await buildResponsesPayload({
       provider: 'codex-chatgpt', model: 'gpt-5.4', messages: [image('a'), image('c')],
     } as unknown as MapperGenerateOptions, attachments as never, {}, null, false, null, undefined, {
@@ -212,6 +244,7 @@ describe('Codex request image budget is enforced on the built payload', () => {
 describe('An image that alone exceeds the request budget', () => {
   // Raw bytes whose data URL (~2.4 MB) is over the 2 MiB budget on its own.
   const oversized = 1_800_000
+  const share = codexImageShareBytes(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
   const options = (width = 1992, height = 778) => ({
     provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [{
       id: 'm1', role: 'user', source: { kind: 'user' },
@@ -220,25 +253,24 @@ describe('An image that alone exceeds the request budget', () => {
   }) as unknown as MapperGenerateOptions
   const readImage = async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array(oversized) })
 
-  it('is sent as a byte-bounded request version instead of being omitted', async () => {
+  it('is sent as a request version within its share instead of being omitted', async () => {
     const targets: Array<Record<string, number>> = []
     const payload = await buildResponsesPayload(options(), {
       readImage,
       readImageRequest: async (_ref: unknown, target: Record<string, number>) => {
         targets.push(target)
-        return { mediaType: 'image/webp', data: new Uint8Array(400_000), width: target.width, height: target.height }
+        return { mediaType: 'image/webp', data: new Uint8Array(target.imageTargetBytes!), width: target.width, height: target.height }
       },
     } as never)
 
     expect(omittedImages(payload.input)).toBe(0)
-    expect(imageBytes(payload.input)).toBeLessThanOrEqual(DEFAULT_MAX_REQUEST_IMAGE_BYTES / 2)
-    // Same dimensions; only the bytes are bounded, to half the budget once base64-encoded.
-    expect(targets).toEqual([expect.objectContaining({
-      width: 1992,
-      height: 778,
-      maxImageBytes: DEFAULT_MAX_REQUEST_IMAGE_BYTES * 3 / 8,
-      imageTargetBytes: DEFAULT_MAX_REQUEST_IMAGE_BYTES * 3 / 8,
-    })])
+    expect(imageBytes(payload.input)).toBeLessThanOrEqual(share)
+    // Same dimensions; only the bytes are bounded, to the image's share once sent as a data URL.
+    expect(targets).toEqual([expect.objectContaining({ width: 1992, height: 778 })])
+    const target = targets[0]!
+    expect(target.imageTargetBytes).toBe(target.maxImageBytes)
+    expect('data:image/webp;base64,'.length + Math.ceil(target.maxImageBytes! / 3) * 4).toBeLessThanOrEqual(share)
+    expect(target.maxImageBytes).toBeGreaterThan(share * 0.7)
   })
 
   it('reaches an image a tool returned, as read_image does', async () => {
@@ -267,32 +299,40 @@ describe('An image that alone exceeds the request budget', () => {
     expect(imageBytes(payload.input)).toBeGreaterThan(0)
   })
 
-  it('caps the long edge where the API would scale the image anyway', async () => {
+  async function targetsFor(width: number, height: number, useResponsesLite: boolean): Promise<Array<Record<string, number>>> {
     const targets: Array<Record<string, number>> = []
-    await buildResponsesPayload(options(4096, 1024), {
+    await buildResponsesPayload(options(width, height), {
       readImage,
       readImageRequest: async (_ref: unknown, target: Record<string, number>) => {
         targets.push(target)
         return { mediaType: 'image/webp', data: new Uint8Array(1_000), width: target.width, height: target.height }
       },
-    } as never)
-    expect(targets).toEqual([expect.objectContaining({ width: 2048, height: 512 })])
+    } as never, {}, null, false, null, undefined, { useResponsesLite })
+    return targets
+  }
+
+  it('keeps a Lite model\'s image at the size the official unified image budget allows', async () => {
+    // 4096×1024 is 4,096 patches: within the original-detail limits the official client gives Lite models.
+    expect(await targetsFor(4096, 1024, true)).toEqual([expect.objectContaining({ width: 4096, height: 1024 })])
+    // openai/codex utils/image detail_modes_apply_expected_budgets: ORIGINAL_DETAIL turns 6401×100 into 6000×94.
+    expect(await targetsFor(6401, 100, true)).toEqual([expect.objectContaining({ width: 6000, height: 94 })])
   })
 
-  it('keeps the square high-detail target inside the 2500-patch limit', async () => {
-    const targets: Array<Record<string, number>> = []
-    await buildResponsesPayload(options(4096, 4096), {
-      readImage,
-      readImageRequest: async (_ref: unknown, target: Record<string, number>) => {
-        targets.push(target)
-        return { mediaType: 'image/webp', data: new Uint8Array(1_000), width: target.width, height: target.height }
-      },
-    } as never)
-    expect(targets).toEqual([expect.objectContaining({ width: 1600, height: 1600 })])
-    const tileSize = CODEX_IMAGE_TARGET_LIMIT.patchSize!
-    const maxPatches = CODEX_IMAGE_TARGET_LIMIT.maxPatches!
-    const target = targets[0]!
-    expect(Math.ceil(target.width! / tileSize) * Math.ceil(target.height! / tileSize)).toBeLessThanOrEqual(maxPatches)
+  it('caps another model\'s image at the official high-detail limits', async () => {
+    expect(await targetsFor(4096, 1024, false)).toEqual([expect.objectContaining({ width: 2048, height: 512 })])
+  })
+
+  it('keeps square targets inside each detail level\'s patch limit', async () => {
+    for (const [useResponsesLite, limit, side] of [
+      [true, CODEX_ORIGINAL_IMAGE_TARGET_LIMIT, 3200],
+      [false, CODEX_IMAGE_TARGET_LIMIT, 1600],
+    ] as const) {
+      const targets = await targetsFor(4096, 4096, useResponsesLite)
+      expect(targets).toEqual([expect.objectContaining({ width: side, height: side })])
+      const target = targets[0]!
+      expect(Math.ceil(target.width! / limit.patchSize!) * Math.ceil(target.height! / limit.patchSize!))
+        .toBeLessThanOrEqual(limit.maxPatches!)
+    }
   })
 
   it('keeps the previous behaviour when the store cannot derive a version', async () => {
@@ -318,6 +358,110 @@ describe('An image that alone exceeds the request budget', () => {
     } as never)
     expect(readImageRequest).not.toHaveBeenCalled()
     expect(imageBytes(payload.input)).toBe('data:image/png;base64,AQID'.length)
+  })
+})
+
+describe('Images that together exceed the request budget (#213)', () => {
+  // An 800 KB screenshot is a ~1.07 MB data URL, over the 1 MiB low mark the sticky budget trims to.
+  const screenshot = 800_000
+
+  it('keeps both of two 800 KB screenshots instead of omitting both', async () => {
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol',
+      messages: [screenshotMessage('first', screenshot), screenshotMessage('second', screenshot)],
+    } as unknown as MapperGenerateOptions, versionedAttachments(screenshot) as never)
+
+    expect(omittedImages(payload.input)).toBe(0)
+    expect(inputImages(payload.input)).toHaveLength(2)
+    expect(imageBytes(payload.input)).toBeLessThanOrEqual(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
+  })
+
+  it('holds for two images a tool read, as a comparison reads them', async () => {
+    const toolRound = (call: string, image: string) => [
+      { id: 'a-' + call, role: 'assistant', source: { kind: 'model' }, content: [{ type: 'tool-call', id: call, name: 'read_image', arguments: '{}' }] },
+      {
+        id: 't-' + call, role: 'user', source: { kind: 'tool' },
+        content: [{
+          type: 'tool-result', toolCallId: call, isError: false,
+          content: [{ type: 'image', attachment: { attachmentId: image, mediaType: 'image/png', bytes: screenshot, width: 1920, height: 1080 } }],
+        }],
+      },
+    ]
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol',
+      messages: [
+        { id: 'u', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'compare the two charts' }] },
+        ...toolRound('call_1', 'chart-a'),
+        ...toolRound('call_2', 'chart-b'),
+      ],
+    } as unknown as MapperGenerateOptions, versionedAttachments(screenshot) as never)
+
+    expect(omittedImages(payload.input)).toBe(0)
+    expect(inputImages(payload.input)).toHaveLength(2)
+  })
+
+  it('fits as many full-share images as the share promises', async () => {
+    const messages = Array.from({ length: CODEX_REQUEST_IMAGE_SHARE }, (_, index) => screenshotMessage('shot' + index, screenshot))
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol', messages,
+    } as unknown as MapperGenerateOptions, versionedAttachments(screenshot) as never)
+
+    expect(omittedImages(payload.input)).toBe(0)
+    expect(inputImages(payload.input)).toHaveLength(CODEX_REQUEST_IMAGE_SHARE)
+  })
+
+  it('always leaves the newest images in place when it trims', async () => {
+    const messages = Array.from({ length: 9 }, (_, index) => screenshotMessage('shot' + index, screenshot))
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol', messages,
+    } as unknown as MapperGenerateOptions, versionedAttachments(screenshot) as never)
+
+    expect(omittedImages(payload.input)).toBeGreaterThan(0)
+    const last = payload.input.at(-1)!.content as Array<Record<string, unknown>>
+    expect(last[0]!.type).toBe('input_image')
+  })
+})
+
+describe('A dropped picture is remembered per occurrence', () => {
+  const photo = 350_000
+  const attachments = {
+    readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array(photo).fill(Number(ref.attachmentId.slice(5)) + 1) }),
+  }
+  const build = (messages: Array<Record<string, unknown>>, prior: ReadonlySet<string>, onDropped: (keys: ReadonlySet<string>) => void) =>
+    buildResponsesPayload(
+      { provider: 'codex-chatgpt', model: 'gpt-6-sol', messages } as unknown as MapperGenerateOptions,
+      attachments as never,
+      {}, null, false, null, undefined,
+      { priorDroppedImageKeys: prior, onImageKeysDropped: onDropped },
+    )
+  // Six ~467 KB data URLs: 2.8 MB against the 2 MiB budget, each within its share.
+  const six = () => Array.from({ length: 6 }, (_, index) => screenshotMessage('photo' + index, photo))
+
+  it('sends a fresh read of a dropped picture while its earlier occurrence stays omitted', async () => {
+    let dropped: ReadonlySet<string> = new Set()
+    const first = await build(six(), new Set(), (keys) => { dropped = keys })
+    expect(omittedImages(first.input)).toBe(4)
+
+    const reread = screenshotMessage('reread', photo, 'photo0')
+    let droppedAgain: ReadonlySet<string> | undefined
+    const second = await build([...six(), reread], dropped, (keys) => { droppedAgain = keys })
+    expect(droppedAgain).toBeUndefined()
+    expect(omittedImages(second.input)).toBe(4)
+    expect(inputImages(second.input)).toHaveLength(3)
+    expect((second.input.at(-1)!.content as Array<Record<string, unknown>>)[0]!.type).toBe('input_image')
+    // Everything the first request sent is sent again unchanged.
+    expect(JSON.stringify(second.input.slice(0, first.input.length))).toBe(JSON.stringify(first.input))
+  })
+
+  it('tells the model a read brings the picture back', async () => {
+    const first = await build(six(), new Set(), () => {})
+    const texts = first.input.flatMap((item) => Array.isArray(item.content) ? item.content as Array<Record<string, unknown>> : [])
+      .filter((block) => block.type === 'input_text').map((block) => String(block.text))
+    expect(texts).toHaveLength(4)
+    for (const text of texts) {
+      expect(text).toContain('read its file again')
+      expect(text).not.toContain('will stay omitted')
+    }
   })
 })
 

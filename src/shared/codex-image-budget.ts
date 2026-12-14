@@ -13,6 +13,20 @@ export const CODEX_IMAGE_MAX_EDGE = 2048
 export const CODEX_IMAGE_PATCH_SIZE = 32
 export const CODEX_IMAGE_MAX_PATCHES = 2500
 
+/**
+ * The official client's original-detail limits. Its unified image budget (stable, on by default)
+ * prepares every image a Responses Lite model receives to these limits rather than to high detail.
+ */
+export const CODEX_ORIGINAL_IMAGE_MAX_EDGE = 6000
+export const CODEX_ORIGINAL_IMAGE_MAX_PATCHES = 10_000
+
+/**
+ * How many images the request budget always holds at once: each image is prepared to at most
+ * this share of it. Below the low mark the sticky budget trims to (half the budget), so the
+ * newest images always survive a trim.
+ */
+export const CODEX_REQUEST_IMAGE_SHARE = 4
+
 /** Reject values that would make the byte budget meaningless or unsafe to compare. */
 export function isCodexImageByteBudget(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
