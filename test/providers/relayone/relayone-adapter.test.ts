@@ -714,6 +714,62 @@ describe('RelayOne adapter protocol integration', () => {
     ])
   })
 
+  it('schedules native compaction from the previous server count', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-relay-anchor', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn = catalogFetch(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [
+            { type: 'response.output_item.done', item: compaction },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+        : [{ type: 'response.completed', response: { output: [], usage: { input_tokens: 2_000, output_tokens: 3 } } }]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    })
+    const stores = fakeStores('sk-test', {
+      ...defaultRelayOneSettings(),
+      contextWindowOverrides: { 'gpt-6-astra': 1_000_000 },
+    })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = {
+      ...options('gpt-6-astra'),
+      sessionId: 'relay-anchor-session',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(48_000) }] }],
+    } as unknown as GenerateOptions
+    const first = await collect(adapter.stream(turn))
+    const finish = first.find(chunk => chunk.type === 'finish') as any
+    expect(finish.replayState.response).toMatchObject({
+      provider: 'relayone', model: 'gpt-6-astra',
+      contextAnchor: { inputTokens: 2_000, payloadTokens: expect.any(Number) },
+    })
+
+    stores.setSettings({ ...defaultRelayOneSettings(), contextWindowOverrides: { 'gpt-6-astra': 10_000 } })
+    const next = (replayState: unknown): GenerateOptions => ({
+      ...turn,
+      messages: [
+        ...turn.messages,
+        { role: 'assistant', content: [{ type: 'text', text: 'done' }], source: { kind: 'model', provider: 'relayone', model: 'gpt-6-astra', replayState } },
+        { role: 'user', content: [{ type: 'text', text: 'next task' }] },
+      ],
+    }) as unknown as GenerateOptions
+    bodies.length = 0
+    await collect(adapter.stream(next(finish.replayState)))
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]!.input).not.toContainEqual({ type: 'compaction_trigger' })
+
+    const { contextAnchor: _dropped, ...withoutAnchor } = finish.replayState.response
+    bodies.length = 0
+    const compacted = await collect(adapter.stream(next({ response: withoutAnchor })))
+    expect(bodies).toHaveLength(2)
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect((compacted.find(chunk => chunk.type === 'finish') as any).replayState.response.contextAnchor).toBeUndefined()
+  })
+
   it('recompacts accumulated history and advances from checkpoint A to B', async () => {
     const bodies: Array<Record<string, unknown>> = []
     let compactionCount = 0

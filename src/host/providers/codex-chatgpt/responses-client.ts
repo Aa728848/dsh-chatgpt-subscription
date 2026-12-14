@@ -31,9 +31,13 @@ import type { CodexOutputVerbosity, CodexReasoningSummary } from '../../../share
 import {
   checkpointFromOutputItems,
   codexCompactionReplayMetadata,
+  codexCompactionPressure,
+  codexRemoteCompactionEnabled,
+  estimateCodexPayloadTokens,
+  latestCodexContextAnchor,
   noteCodexRemoteCompactionFailure,
   projectFreshCodexCompaction,
-  shouldCompactCodexPayload,
+  shouldCompactCodexTokens,
   withCodexCompactionTrigger,
   type CodexRemoteCompactionCheckpoint,
 } from './codex-remote-compaction.ts'
@@ -159,6 +163,9 @@ export class ResponsesClient {
     let strippedToolChanges = false
     let nativeCompaction: CodexRemoteCompactionCheckpoint | undefined
     let remoteCompactionAttempted = false
+    // The estimate of the payload actually sent; the answer persists it beside the server's
+    // count, so the next request can measure from that count.
+    let sentPayloadTokens: number | undefined
     const statesToolChange = (candidate: { readonly messages: readonly { readonly role: string; readonly content?: unknown }[] }): boolean =>
       candidate.messages.some((message) => message.role === 'developer'
         && Array.isArray(message.content)
@@ -190,10 +197,17 @@ export class ResponsesClient {
           ...(wireCapabilities.compHash == null ? {} : { compHash: wireCapabilities.compHash }),
         },
       )
+      // Only main-turn requests schedule native compaction, so only they pay for the estimate.
+      const payloadTokens = options.purpose === undefined && codexRemoteCompactionEnabled()
+        ? estimateCodexPayloadTokens(payload)
+        : undefined
       if (!remoteCompactionAttempted
         && nativeCompaction === undefined
-        && options.purpose === undefined
-        && shouldCompactCodexPayload(payload, wireCapabilities)) {
+        && payloadTokens !== undefined
+        && shouldCompactCodexTokens(
+          codexCompactionPressure(payloadTokens, latestCodexContextAnchor(attemptOptions.messages, attemptOptions.model)),
+          wireCapabilities,
+        )) {
         remoteCompactionAttempted = true
         try {
           nativeCompaction = await this.remoteCompact(
@@ -216,6 +230,9 @@ export class ResponsesClient {
         const opened = await this.send(payload, sessionId, turnKey, options.signal, useResponsesLite)
         response = opened.response
         release = opened.release
+        // A freshly projected request keeps the turn tail, which later requests drop for the
+        // checkpoint's own answer, so its count does not anchor them.
+        sentPayloadTokens = nativeCompaction === undefined ? payloadTokens : undefined
         break
       } catch (error) {
         if (error instanceof LlmError && (error.code === 'NOT_FOUND' || (error as unknown as { status?: number }).status === 404)) {
@@ -257,7 +274,11 @@ export class ResponsesClient {
           undefined,
           activity,
           nativeCompaction,
-          { provider: 'codex-chatgpt', model: options.model },
+          {
+            provider: 'codex-chatgpt',
+            model: options.model,
+            ...(sentPayloadTokens === undefined ? {} : { payloadTokens: sentPayloadTokens }),
+          },
         ),
         options.signal,
         this.codexStreamIdleTimeoutMs,
@@ -621,6 +642,8 @@ export async function* parseResponsesStream(
     readonly model?: string
     /** Let gateways read billing extensions from the terminal frame without teeing the SSE stream. */
     readonly onUsage?: (usage: unknown) => void
+    /** Local estimate of the request this stream answers, persisted beside the server's count. */
+    readonly payloadTokens?: number
   },
 ): AsyncIterable<StreamChunk> {
   if (response.body === null) throw new LlmError('Codex returned no response stream.', 'PROVIDER_ERROR')
@@ -641,6 +664,8 @@ export async function* parseResponsesStream(
   /** Whether the terminal event was an incomplete response, whatever it maps to. */
   let terminalIncomplete = false
   let usage: TokenUsage | null = null
+  /** The server's whole-input count, cached tokens included. */
+  let serverInputTokens: number | undefined
   let replayOutput: Array<Record<string, unknown>> = nativeCompaction === undefined
     ? []
     : [structuredClone(nativeCompaction.item)]
@@ -812,6 +837,7 @@ export async function* parseResponsesStream(
       const completed = record(event.response)
       options?.onUsage?.(completed?.usage)
       usage = mapUsage(record(completed?.usage))
+      serverInputTokens = number(record(completed?.usage)?.input_tokens)
       const output = completed?.output
       if (Array.isArray(output)) {
         const terminalOutput = output.filter((item): item is Record<string, unknown> => record(item) !== null)
@@ -924,6 +950,11 @@ export async function* parseResponsesStream(
     }
   }
   if (usage !== null) yield { type: 'usage', usage }
+  const payloadTokens = options?.payloadTokens
+  const contextAnchor = payloadTokens !== undefined && Number.isSafeInteger(payloadTokens) && payloadTokens > 0
+    && serverInputTokens !== undefined && Number.isSafeInteger(serverInputTokens) && serverInputTokens > 0
+    ? { inputTokens: serverInputTokens, payloadTokens }
+    : undefined
   yield {
     type: 'finish',
     reason: validToolCount > 0 ? { kind: 'tool-calls' } : finalReason,
@@ -935,6 +966,7 @@ export async function* parseResponsesStream(
         ...(nativeCompaction === undefined
           ? {}
           : { nativeCompaction: codexCompactionReplayMetadata(nativeCompaction) }),
+        ...(contextAnchor === undefined ? {} : { contextAnchor }),
       },
     },
   }

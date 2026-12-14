@@ -134,6 +134,59 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 3, cacheReadTokens: 12 })
   })
 
+  it('schedules remote compaction from the previous server count', async () => {
+    const entry = modelEntry({ id: 'gpt-6-astra', vendor: 'openai', protocol: 'responses' })
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('responses'), '原生 GPT')
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-sub2api-anchor', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [
+            { type: 'response.output_item.done', item: compaction },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+        : [{ type: 'response.completed', response: { output: [], usage: { input_tokens: 2_000, output_tokens: 3 } } }]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    }
+    let currentSettings = settings({ contextWindowOverrides: { 'gpt-6-astra': 1_000_000 } })
+    const adapter = new Sub2ApiAdapter(pool, { read: async () => currentSettings } as Sub2ApiSettingsStore, catalog([entry]), { accountPool: pool, fetchFn })
+    const turn = {
+      provider: 'sub2api', model: entry.id, sessionId: 'anchor-session',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(48_000) }] }],
+    } as unknown as GenerateOptions
+    const first = await collect(adapter.stream(turn))
+    const finish = first.find(chunk => (chunk as { type?: string }).type === 'finish') as any
+    expect(finish.replayState.response).toMatchObject({
+      provider: 'sub2api', model: entry.id,
+      contextAnchor: { inputTokens: 2_000, payloadTokens: expect.any(Number) },
+    })
+
+    currentSettings = settings({ contextWindowOverrides: { 'gpt-6-astra': 10_000 } })
+    const next = (replayState: unknown): GenerateOptions => ({
+      ...turn,
+      messages: [
+        ...turn.messages,
+        { role: 'assistant', content: [{ type: 'text', text: 'done' }], source: { kind: 'model', provider: 'sub2api', model: entry.id, replayState } },
+        { role: 'user', content: [{ type: 'text', text: 'next task' }] },
+      ],
+    }) as unknown as GenerateOptions
+    bodies.length = 0
+    await collect(adapter.stream(next(finish.replayState)))
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]!.input).not.toContainEqual({ type: 'compaction_trigger' })
+
+    const { contextAnchor: _dropped, ...withoutAnchor } = finish.replayState.response
+    bodies.length = 0
+    const compacted = await collect(adapter.stream(next({ response: withoutAnchor })))
+    expect(bodies).toHaveLength(2)
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect((compacted.find(chunk => (chunk as { type?: string }).type === 'finish') as any).replayState.response.contextAnchor).toBeUndefined()
+  })
+
   it('uses Anthropic Messages with its version header and usage', async () => {
     const entry = modelEntry()
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })

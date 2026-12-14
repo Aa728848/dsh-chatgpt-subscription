@@ -68,7 +68,6 @@ export function resolveCodexModel(
   const entry = resolveCodexCatalogEntry(model)
   const liveEntry = live?.find(candidate => candidate.id === model)
   const status = preferences?.status()
-  const configuredContextWindow = status?.contextWindowOverrides[model]
   // The listing's levels are filtered through the shared vocabulary: an effort
   // this line cannot express is not an effort the picker should offer.
   const listedEfforts = liveEntry?.reasoningEfforts?.filter(isCodexReasoningEffort)
@@ -85,12 +84,7 @@ export function resolveCodexModel(
   const defaultEffort = isCodexReasoningEffort(statedDefault) && efforts.includes(statedDefault)
     ? statedDefault
     : efforts[0]
-  // GPT-5/6 routes use the shared Codex-scale default even when a live listing
-  // states a different advertised total; a user override still wins above.
-  const contextWindow = configuredContextWindow
-    ?? openAiGptContextWindow(model)
-    ?? liveEntry?.contextWindow
-    ?? entry.contextWindow
+  const contextWindow = codexContextWindow(model, status?.contextWindowOverrides, live)
   return {
     provider: PROVIDER_ID,
     id: model,
@@ -153,6 +147,24 @@ export function resetCodexToolUpdateLatch(): void {
 }
 
 /**
+ * The one window this line states for a model. DSH meters and plans against it, and native
+ * compaction must schedule against the same number: otherwise an enlarged window reads as a
+ * nearly empty meter while the request is compacted at 90% of the default. A user override
+ * wins; GPT-5/6 routes then use the shared Codex-scale default even when a live listing states
+ * a different advertised total.
+ */
+export function codexContextWindow(
+  model: string,
+  overrides?: Readonly<Record<string, number>>,
+  live?: readonly CodexCatalogEntry[],
+): number {
+  return overrides?.[model]
+    ?? openAiGptContextWindow(model)
+    ?? live?.find(candidate => candidate.id === model)?.contextWindow
+    ?? resolveCodexCatalogEntry(model).contextWindow
+}
+
+/**
  * Resolve the wire capabilities of one model. A live entry that states no Lite flag has said
  * nothing about it, so the shipped table answers then - and a model neither table knows is not
  * Lite.
@@ -160,12 +172,12 @@ export function resetCodexToolUpdateLatch(): void {
 export function resolveCodexWireCapabilities(
   model: string,
   live?: readonly CodexCatalogEntry[],
+  overrides?: Readonly<Record<string, number>>,
 ): CodexWireCapabilities {
   const liveEntry = live?.find(candidate => candidate.id === model)
-  const fallback = resolveCodexCatalogEntry(model)
   return {
     useResponsesLite: liveEntry?.useResponsesLite ?? codexModelUsesResponsesLite(model),
-    contextWindow: openAiGptContextWindow(model) ?? liveEntry?.contextWindow ?? fallback.contextWindow,
+    contextWindow: codexContextWindow(model, overrides, live),
     autoCompactTokenLimit: liveEntry?.autoCompactTokenLimit ?? null,
     compHash: liveEntry?.compHash ?? null,
   }

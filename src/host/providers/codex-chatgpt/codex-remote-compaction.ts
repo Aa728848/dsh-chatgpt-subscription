@@ -15,6 +15,18 @@ export interface CodexRemoteCompactionCheckpoint {
   compHash?: string
 }
 
+/**
+ * The server's count of one sent request beside the local estimate of that same request,
+ * persisted with the answer. The estimate overstates encrypted reasoning and CJK text, so a
+ * trigger that re-estimated the whole history would compact long before the window is used.
+ */
+export interface CodexContextAnchor {
+  /** Whole-input `input_tokens` the server reported, cached tokens included. */
+  inputTokens: number
+  /** `estimateCodexPayloadTokens` of exactly the payload that was sent. */
+  payloadTokens: number
+}
+
 let rejected = false
 
 export function codexRemoteCompactionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -77,10 +89,68 @@ export function shouldCompactCodexPayload(
   payload: Record<string, unknown>,
   capabilities: CodexRemoteCompactionCapabilities,
   env: NodeJS.ProcessEnv = process.env,
+  anchor: CodexContextAnchor | null = null,
+): boolean {
+  if (!codexRemoteCompactionEnabled(env)) return false
+  return shouldCompactCodexTokens(codexCompactionPressure(estimateCodexPayloadTokens(payload), anchor), capabilities, env)
+}
+
+/** Whether a request occupying `tokens` has reached the native compaction threshold. */
+export function shouldCompactCodexTokens(
+  tokens: number,
+  capabilities: CodexRemoteCompactionCapabilities,
+  env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   if (!codexRemoteCompactionEnabled(env)) return false
   const threshold = codexRemoteCompactionThreshold(capabilities)
-  return threshold !== null && estimateCodexPayloadTokens(payload) >= threshold
+  return threshold !== null && tokens >= threshold
+}
+
+/**
+ * Tokens the next request will occupy: the server's count of the previous request plus the
+ * estimated growth since, which is what the official client measures. Without an anchor
+ * (the first request, the one after a checkpoint, a model switch) the conservative full
+ * estimate stands.
+ */
+export function codexCompactionPressure(payloadTokens: number, anchor: CodexContextAnchor | null): number {
+  if (anchor === null) return payloadTokens
+  const growth = payloadTokens - anchor.payloadTokens
+  if (growth >= 0) return anchor.inputTokens + growth
+  // A smaller request (offloaded images, the turn tail dropped after a checkpoint) shrinks by
+  // the estimate's own overstatement, so the shrink is never over-credited.
+  const ratio = anchor.payloadTokens > 0 ? Math.min(1, anchor.inputTokens / anchor.payloadTokens) : 1
+  return Math.max(0, Math.round(anchor.inputTokens + growth * ratio))
+}
+
+/**
+ * The anchor persisted by the newest answer, when this line produced it for this model. Only
+ * the newest answer describes the history being sent now: an older one would skip a model
+ * switch or an answer another line produced.
+ */
+export function latestCodexContextAnchor(
+  messages: readonly Message[],
+  model: string,
+  provider: string = 'codex-chatgpt',
+): CodexContextAnchor | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!
+    if (message.role !== 'assistant') continue
+    if (message.source?.kind !== 'model') return null
+    const sourceProvider = (message.source as { provider?: unknown }).provider
+    if (sourceProvider !== undefined && sourceProvider !== provider) return null
+    const response = record(record(message.source.replayState)?.response)
+    if (response === null || response.model !== model) return null
+    if (response.provider !== undefined && response.provider !== provider) return null
+    return codexContextAnchorFromMetadata(response.contextAnchor)
+  }
+  return null
+}
+
+export function codexContextAnchorFromMetadata(value: unknown): CodexContextAnchor | null {
+  const metadata = record(value)
+  const inputTokens = positive(metadata?.inputTokens)
+  const payloadTokens = positive(metadata?.payloadTokens)
+  return inputTokens === null || payloadTokens === null ? null : { inputTokens, payloadTokens }
 }
 
 /** Official Codex remote-v2 uses an input item, not public /responses/compact. */
@@ -186,7 +256,7 @@ function isUserItem(item: Record<string, unknown>): boolean {
   return item.role === 'user' && (item.type === undefined || item.type === 'message')
 }
 
-function positive(value: number | null | undefined): number | null {
+function positive(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
 }
 
