@@ -128,13 +128,19 @@ export interface DshCompactionCeilingInput {
   readonly thresholdRatio?: number | undefined
 }
 
-/**
- * Compute DSH `compaction-basic`'s real pressure ceiling:
- * `floor(min(contextWindow * 0.8, contextWindow - reservedOutputTokens - headroomTokens))`.
- *
- * Mirrors `outputReservation` fallback when a model's window is too small to honor
- * completion reservation or headroom (e.g. small test windows or tiny local models).
- */
+/** Exact pressure limit after DSH resolves the route policy. Never discard a real output reservation. */
+export function dshPressureThreshold(
+  contextWindow: number, reservedOutputTokens: number, headroomTokens: number, thresholdRatio: number,
+): number | undefined {
+  if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0
+    || !Number.isSafeInteger(reservedOutputTokens) || reservedOutputTokens < 0
+    || !Number.isSafeInteger(headroomTokens) || headroomTokens < 0
+    || !Number.isFinite(thresholdRatio) || thresholdRatio <= 0 || thresholdRatio > 1) return undefined
+  const threshold = Math.floor(Math.min(contextWindow * thresholdRatio, contextWindow - reservedOutputTokens - headroomTokens))
+  return threshold > 0 ? threshold : undefined
+}
+
+/** Meter and soft-watermark estimates tolerate incomplete reservations on small windows. */
 export function resolveDshCompactionCeiling(
   input: DshCompactionCeilingInput,
 ): number | undefined {
@@ -159,13 +165,9 @@ export function resolveDshCompactionCeiling(
 
   const windowCap = window * thresholdRatio
   const tryBudget = (res: number): number | undefined => {
-    const messageBudget = window - res
-    if (messageBudget <= 0) return undefined
-    const pressureBudget = messageBudget - headroom
-    if (pressureBudget <= 0) return undefined
-    const threshold = Math.floor(Math.min(windowCap, pressureBudget))
-    const retain = Math.floor(messageBudget * DSH_COMPACTION_RETAIN_RATIO)
-    return threshold > 0 && retain < threshold ? threshold : undefined
+    const threshold = dshPressureThreshold(window, res, headroom, thresholdRatio)
+    const retain = Math.floor((window - res) * DSH_COMPACTION_RETAIN_RATIO)
+    return threshold !== undefined && retain < threshold ? threshold : undefined
   }
 
   if (reserved > 0) {
@@ -350,6 +352,7 @@ export function evaluateCompactionWatermarks(
 export interface IdleExpiryCompactionPlanInput {
   readonly enabled: boolean
   readonly pendingWork: boolean
+  readonly unfinishedWork?: boolean
   readonly contextTokens?: number | undefined
   readonly contextWindow?: number | undefined
   readonly reservedOutputTokens?: number | undefined
@@ -404,8 +407,10 @@ export function planIdleExpiryCompaction(
   if (!watermark.shouldCompactAtMilestone) {
     return { kind: 'none' }
   }
-  const leadMs = cacheExpiryLeadWindowMs(ttlMs)
-  if (leadMs <= 0) return { kind: 'none' }
+  const normalLead = cacheExpiryLeadWindowMs(ttlMs)
+  if (normalLead <= 0) return { kind: 'none' }
+  // Give unverified edits and failed checks more time for a follow-up before the idle watchdog runs.
+  const leadMs = input.unfinishedWork ? Math.min(normalLead, 60_000) : normalLead
   if (remainingMs <= leadMs) {
     return { kind: 'compact-now' }
   }

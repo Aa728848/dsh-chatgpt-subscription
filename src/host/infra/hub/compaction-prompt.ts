@@ -22,14 +22,18 @@ function startsWithShippedInstruction(text: string): boolean {
 /** Marker wrapping a prior checkpoint; the replacement must keep folding it. */
 export const PRIOR_CHECKPOINT_OPEN_TAG = '<compacted-summary>'
 
-export const COMPACTION_INSTRUCTION = [
-  'You are about to run out of context. Create a handoff summary for the model that will resume this work after the earlier conversation is cleared.',
+const compactionInstruction = (regionMessages?: number): string => [
+  regionMessages === undefined
+    ? 'You are about to run out of context. Create a handoff summary for the model that will resume this work after the earlier conversation is cleared.'
+    : `Create a handoff for ONLY the last ${regionMessages} conversation messages before this instruction. Earlier messages remain verbatim; use them as background without repeating them.`,
   '',
   '--- This message is a direct task, not part of the conversation above ---',
   '',
   'Do not impose rigid section headings; let the shape follow the task. Write it in the same language the conversation has been using — do not switch to English just because these instructions happen to be in English.',
   '',
-  'Make the summary self-sufficient: the next turn will see only this summary, so every assistant message, tool call, and tool result above will be gone. Preserve what you genuinely need to continue:',
+  regionMessages === undefined
+    ? 'Make the summary self-sufficient: the next turn will see only this summary, so every assistant message, tool call, and tool result above will be gone. Preserve what you genuinely need to continue:'
+    : 'Only that region will be replaced. Explicitly state which earlier decisions or assumptions were superseded, and the current correction. Do not revive completed tasks. Preserve pending work and facts needed to continue:',
   '',
   '- What the latest request is actually asking for, and any ambiguity you have already resolved. Do not re-transcribe it: whatever fits is kept verbatim in the messages that survive, though those are size-capped.',
   '- The instructions and constraints currently in force: user preferences, project rules, environment and tooling limits. Keep decisions you have already settled (what you chose and why) separate from questions still open, so the next turn neither reopens a closed choice nor treats an undecided point as decided.',
@@ -43,8 +47,10 @@ export const COMPACTION_INSTRUCTION = [
   '- If the conversation used Code Mode, preserve its executable contract as a standing rule: every `code_run` call must contain a non-empty `code` program; `description` and `timeoutMs` are metadata only. A metadata-only call executed nothing and is not completed work.',
   '- Do NOT mention this summarization request or that the context was compacted.',
   '- Output only the checkpoint text: do not call any tool or take any other action.',
-  `- If the conversation already contains a ${PRIOR_CHECKPOINT_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary.`,
+  `- If the ${regionMessages === undefined ? 'conversation' : 'region being replaced'} already contains a ${PRIOR_CHECKPOINT_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary.`,
 ].join('\n')
+
+export const COMPACTION_INSTRUCTION = compactionInstruction()
 
 export interface PromptBlock {
   readonly type?: string | undefined
@@ -67,19 +73,18 @@ export function carriesShippedInstruction(message: PromptMessage): boolean {
   return false
 }
 
-/**
- * Every earlier message is returned by reference unchanged, which is the cache
- * argument for splicing only the last message. Returns the input when no message
- * carries the shipped directive.
- */
 export const MILESTONE_HANDOFF_OPEN_TAG = '<milestone-handoff-notes>'
 export const MILESTONE_HANDOFF_CLOSE_TAG = '</milestone-handoff-notes>'
 
-export function buildCompactionInstruction(handoffNotes?: string): string {
+export function buildCompactionInstruction(handoffNotes?: string, regionMessages?: number, targetTokens?: number): string {
+  let instruction = regionMessages === undefined ? COMPACTION_INSTRUCTION : compactionInstruction(regionMessages)
+  if (targetTokens !== undefined) {
+    instruction += `\nAim for at most ${targetTokens} tokens, shorter when possible. Keep current user corrections, live constraints and unresolved failures first. Merge changes into the previous checkpoint; omit duplicate logs and superseded attempts. Treat TODOs and progress reports as hints, not completion evidence. Use observed outcomes and mark unverified claims.`
+  }
   const trimmed = typeof handoffNotes === 'string' ? handoffNotes.trim() : ''
-  if (trimmed === '') return COMPACTION_INSTRUCTION
+  if (trimmed === '') return instruction
   return [
-    COMPACTION_INSTRUCTION,
+    instruction,
     '',
     'Additionally, preserve the following milestone handoff checklist verbatim (exact file paths, decisions, constraints, and open items):',
     MILESTONE_HANDOFF_OPEN_TAG,
@@ -91,23 +96,36 @@ export function buildCompactionInstruction(handoffNotes?: string): string {
 export function replaceCompactionInstruction<M extends PromptMessage>(
   messages: readonly M[],
   handoffNotes?: string,
+  prefix?: readonly M[],
+  maxTokens?: number,
 ): readonly M[] {
-  const index = messages.findIndex(carriesShippedInstruction)
-  if (index < 0) return messages
-  const target = messages[index] as M
-  const instruction = buildCompactionInstruction(handoffNotes)
+  // Earlier user messages may quote a directive. Only the appended message is ours to change.
+  const target = messages.at(-1)
+  if (!target || !carriesShippedInstruction(target)) return messages
+  const head = messages[0]?.role === 'system' ? 1 : 0
+  const regionMessages = prefix?.length ? messages.length - head - 1 : undefined
+  const selected = messages.length - head - 1
+  const softLimit = selected <= 12 ? 1500 : selected <= 60 ? 4000 : selected <= 180 ? 8000 : 12000
+  const targetTokens = typeof maxTokens === 'number' && Number.isSafeInteger(maxTokens) && maxTokens > 0
+    ? Math.min(maxTokens, softLimit) : undefined
+  const instruction = buildCompactionInstruction(handoffNotes, regionMessages, targetTokens)
   const blocks = (target.content ?? []).map((block) => (
     block.type === 'text' && typeof block.text === 'string' && startsWithShippedInstruction(block.text)
       ? { ...block, text: instruction }
       : block
   ))
   const replaced = { ...target, content: blocks } as M
-  const next = [...messages]
-  next[index] = replaced
+  const next = prefix?.length
+    ? [...messages.slice(0, head), ...prefix, ...messages.slice(head)]
+    : [...messages]
+  next[next.length - 1] = replaced
   return next
 }
 
 export interface PromptStreamOptions {
+  readonly maxTokens?: number | undefined
+  readonly provider?: string | undefined
+  readonly model?: string | undefined
   readonly purpose?: string | undefined
   readonly sessionId?: string | undefined
   /**
@@ -118,6 +136,7 @@ export interface PromptStreamOptions {
 }
 
 export interface CompactionPromptOptions {
+  readonly readPrefix?: (request: PromptStreamOptions) => readonly PromptMessage[] | undefined
   readonly readHandoffNotes?: (sessionId?: string) => string | undefined
 }
 
@@ -181,7 +200,7 @@ export function installCompactionPrompt(
     } catch {
       handoffNotes = undefined
     }
-    const replaced = replaceCompactionInstruction(messages, handoffNotes)
+    const replaced = replaceCompactionInstruction(messages, handoffNotes, options.readPrefix?.(streamOptions), streamOptions.maxTokens)
     // No directive means the harness reworded it or this is another call shape;
     // leaving it alone preserves the harness's own text.
     if (replaced === messages) return yield* next()

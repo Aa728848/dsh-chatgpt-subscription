@@ -120,6 +120,14 @@ function findLineStartByte(buffer: Buffer, fromByte: number, escapedMode: boolea
   return 0
 }
 
+export function pageHistoryText(input: ResultPageQuery, text: string): ResultPage {
+  if (input.fields !== undefined || input.equals !== undefined) {
+    throw new CacheWarmupStoreError('history supports text paging only', 'NOT_STRUCTURED')
+  }
+  return pageText({ sessionId: input.sessionId, refId: input.refId, text, buffer: Buffer.from(text),
+    offset: input.offset ?? 0, limit: clampLimit(input.limit), maxBytes: clampMaxBytes(input.maxBytes), query: input.query })
+}
+
 function pageText(args: {
   sessionId: string
   refId: string

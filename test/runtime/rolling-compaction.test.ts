@@ -1,0 +1,315 @@
+import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
+import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createTestSession, mountTestSessionData } from './_helpers/create-test-session.ts'
+import { CompactionHandoff } from '../../src/host/runtime/compaction/handoff.ts'
+import { checkpointData } from '../../src/host/runtime/compaction/task-evidence.ts'
+import { readCompactedText } from '../../src/host/runtime/compaction/history.ts'
+import { createCacheWarmupResultTool } from '../../src/host/runtime/cache-warmup/result-tool.ts'
+import { installCompactionPolicyGuard } from '../../src/host/runtime/guards/compaction-policy-guard.ts'
+import { RollingCompaction, rollingCacheBudget } from '../../src/host/runtime/guards/rolling-compaction.ts'
+import {
+  installCompactionPrompt, SHIPPED_INSTRUCTION_OPENING_V2, type PromptStreamListener, type PromptStreamOptions,
+} from '../../src/host/infra/hub/compaction-prompt.ts'
+
+const route = { provider: 'kimi-code', model: 'k3' }
+const warm = { state: 'warm', reason: 'within-ttl' } as const
+const usage = (provider: string) => ({
+  provider, sessionId: 'example', inputTokens: 12_000, cacheReadTokens: 160_000, outputTokens: 8, totalTokens: 172_000, at: 100,
+})
+
+describe('rolling cache eligibility', () => {
+  it.each(['kimi-code', 'minimax-code', 'step-code', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'grok'])(
+    'accepts %s only with measured reuse', provider => {
+      expect(rollingCacheBudget(provider, undefined, warm, usage(provider))).toBe(160_000)
+      expect(rollingCacheBudget(provider, undefined, warm, undefined)).toBeUndefined()
+      expect(rollingCacheBudget(provider, undefined, warm, { ...usage(provider), inputTokens: 180_000 })).toBeUndefined()
+    },
+  )
+  it.each(['claude-api', 'claude-subscription', 'codex-chatgpt', 'sub2api', 'relayone', 'qoder', 'unknown'])(
+    'keeps %s on its original policy even with a TTL override', provider => {
+      expect(rollingCacheBudget(provider, { ttlMs: 600_000 }, warm, usage(provider))).toBeUndefined()
+    },
+  )
+  it('respects cold, expiring, unknown and disabled caches', () => {
+    const { provider } = route
+    for (const state of ['cold', 'expiring', 'unknown'] as const) {
+      expect(rollingCacheBudget(provider, undefined, { ...warm, state }, usage(provider))).toBeUndefined()
+    }
+    expect(rollingCacheBudget(provider, { staticPrefix: false }, warm, usage(provider))).toBeUndefined()
+  })
+})
+
+// Use the real DSH pressure loop and durable session. Only the token prices and upstream stream are synthetic.
+async function compact(
+  trigger: 'pressure' | 'context-overflow', cached: number | undefined, target = route,
+  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1 }: {
+    window?: number; stepTokens?: number; reserved?: number; requestMax?: number
+    rounds?: number
+  } = {},
+) {
+  const ctx = new Context()
+  const kit = '@deepseek-ai/dsh-agent-loop-testkit'
+  const store = '@deepseek-ai/dsh-session-store'
+  const data = await mountTestSessionData(ctx)
+  if (data) await ctx.plugin((await import(store)).default)
+  const session = data
+    ? await (await import(kit)).createDetachedSession(ctx, { id: 'rolling-prefix' }) as ReturnType<typeof createTestSession>
+    : createTestSession('rolling-prefix')
+  session.append('turn/start', { turn: 1 })
+  session.append('system/message', { turn: 1, step: 1, message: createSystemMessage('immutable system') }, { surfaceOp: 'append' })
+  const config = requestMax === undefined ? target : { ...target, maxTokens: requestMax }
+  session.append('request/header', { header: { config }, reason: 'initial' })
+  for (let step = 1; step <= 10; step++) {
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: `question ${step}` }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('assistant/message', {
+      turn: 1, step, stream: [],
+      message: createAssistantMessage({ content: [{ type: 'text', text: `answer ${step}` }], source: target }),
+    }, { surfaceOp: 'append' })
+  }
+  const messages = () => session.surface.nodes.map(seq => session.deriveEventMessage(session.eventAt(seq)!))
+  const before = messages()
+  const rolling = new RollingCompaction(() => cached)
+  const requests: PromptStreamOptions[] = []
+  let listener!: PromptStreamListener
+  installCompactionPrompt({ on: (_, fn) => { listener = fn } }, { readPrefix: options => rolling.prefixFor(options) })
+  ctx.provide('sessionProjections', { register: () => Promise.resolve({ stateOf: () => target }) })
+  ctx.provide('tokenMeter', {
+    measure: () => ({
+      totalTokens: session.surface.nodes.length * stepTokens,
+      nodes: session.surface.nodes.map(seq => ({ seq, tokens: stepTokens, heuristicTokens: stepTokens })),
+    }),
+    estimateMessage: () => 500,
+  })
+  let lookups = 0
+  ctx.provide('llm', {
+    resolveModelInfo: async () => {
+      lookups++
+      return { context: { contextWindow: window }, defaultMaxTokens: reserved }
+    },
+    stream: (request: PromptStreamOptions) => listener(request, async function* () {
+      requests.push(request)
+      yield { type: 'text-delta', index: 0, text: 'checkpoint' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }),
+  })
+  const engine = new BasicCompactionEngine(ctx, { auto: false })
+  const guard = installCompactionPolicyGuard({}, { rolling, handoff: new CompactionHandoff(() => true), contextWindowFor: () => window })
+  try {
+    guard.patchEngine(engine)
+    const result = await engine.compactIfNeeded({ session } as never, trigger, new AbortController().signal)
+    const prefixes = [messages().findIndex(message => checkpointData(message)?.roll === 1)]
+    for (let round = 1; round < rounds; round++) {
+      while (session.surface.nodes.length < 21) {
+        session.append('user/message', createUserMessage({ content: [{ type: 'text', text: `request ${round}` }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+      }
+      await engine.compactIfNeeded({ session } as never, 'pressure', new AbortController().signal)
+      prefixes.push(messages().findLastIndex(message => checkpointData(message) !== undefined))
+    }
+    return { before, after: messages(), requests, result, lookups, session, prefixes }
+  } finally {
+    guard.dispose()
+  }
+}
+
+describe('DSH pressure compaction', () => {
+  it('passes unrelated lookups through unchanged and restores the shared resolver', () => {
+    class Lookup {
+      readonly info = Promise.resolve({ context: { contextWindow: 262_144 } })
+      resolveModelInfo() { return this.info }
+    }
+    const original = Lookup.prototype.resolveModelInfo
+    const llm = new Lookup()
+    const engine = () => ({ ctx: { get: () => llm }, config: { modelPolicies: [] } })
+    const guard = installCompactionPolicyGuard({}, { rolling: new RollingCompaction(() => 180_000) })
+    try {
+      guard.patchEngine(engine())
+      const observed = Lookup.prototype.resolveModelInfo
+      expect(observed).not.toBe(original)
+      guard.patchEngine(engine())
+      expect(Lookup.prototype.resolveModelInfo).toBe(observed)
+      const other = new Lookup()
+      expect(other.resolveModelInfo()).toBe(other.info)
+    } finally {
+      guard.dispose()
+    }
+    expect(Lookup.prototype.resolveModelInfo).toBe(original)
+  })
+  it('replays the same leading messages and replaces only the middle, preserving the active tail', async () => {
+    const { before, after, requests, result } = await compact('pressure', 180_000)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -1))
+    const instruction = requests[0]!.messages!.at(-1)!.content![0]!.text
+    expect(instruction).toContain('last 15')
+    expect(instruction).toContain('superseded')
+    expect(result?.shadowedSeqs).toHaveLength(15)
+    expect(after.slice(0, 5)).toEqual(before.slice(0, 5))
+    expect(after[5]?.content).toContainEqual({ type: 'text', text: 'checkpoint' })
+    expect(after.slice(6)).toEqual(before.slice(-1))
+  })
+  it.each([
+    // Without a request cap the adapter reservation wins. An explicit cap replaces it.
+    { window: 262_144, stepTokens: 11_000, reserved: 0, kept: 5 },
+    { window: 262_144, stepTokens: 11_000, reserved: 80_000, kept: 3 },
+    { window: 262_144, stepTokens: 11_000, reserved: 80_000, requestMax: 10_000, kept: 4 },
+    { window: 1_048_576, stepTokens: 43_000, reserved: 0, kept: 5 },
+  ])('sizes retention against the live Kimi pressure spec %j', async ({ kept, ...limits }) => {
+    const { before, after, lookups, requests, result } = await compact('pressure', 910_000, route, limits)
+    expect(lookups).toBe(1)
+    expect(requests).toHaveLength(1)
+    expect(result?.shadowedSeqs).toHaveLength(19 - kept)
+    expect(after.slice(0, kept + 1)).toEqual(before.slice(0, kept + 1))
+    expect(after.slice(kept + 2)).toEqual(before.slice(-1))
+  })
+  it('decays the preserved prefix, resets with a deep checkpoint, and starts a fresh cycle', async () => {
+    const { requests, prefixes } = await compact('pressure', 180_000, route, { rounds: 6 })
+    expect(requests).toHaveLength(6)
+    expect(prefixes).toEqual([5, 4, 3, 2, 1, 5])
+  })
+  it('replays only the selected visible text through the same-session page tool', async () => {
+    const { session, after } = await compact('pressure', 180_000)
+    const data = checkpointData(after[5])
+    expect(data?.requests).toEqual(['question 9', 'question 10'])
+    const refId = data?.history
+    expect(refId).toBeDefined()
+    const exec = { agent: { session } }
+    const text = readCompactedText(exec, session.id, refId!)
+    expect(text).toContain('question 3')
+    expect(text).not.toMatch(/immutable system|answer 10|answer 2/)
+    expect(readCompactedText(exec, 'other-session', refId!)).toBeUndefined()
+    expect(readCompactedText(exec, session.id, refId! + 'x')).toBeUndefined()
+    const incomplete = { id: session.id, seq: session.seq - 1, eventAt: session.eventAt.bind(session), deriveEventMessage: session.deriveEventMessage.bind(session) }
+    expect(readCompactedText({ agent: { session: incomplete } }, session.id, refId!)).toBeUndefined()
+    let enabled = true
+    const tool = createCacheWarmupResultTool({ provider: route.provider, store: () => undefined, historyEnabled: () => enabled,
+      routeOf: () => ({ sessionId: session.id, ...route }) })
+    const page = await tool.execute({ action: 'page', refId, query: 'answer 9' } as never, exec as never)
+    expect(page).toMatchObject({ ok: true, text: expect.stringContaining('answer 9') })
+    enabled = false
+    const denied = await tool.execute({ action: 'page', refId } as never, exec as never)
+    expect(denied).toMatchObject({ ok: false, error: { code: 'HISTORY_UNAVAILABLE' } })
+  })
+  it('keeps the MiniMax retention policy while reusing the same rolling path', async () => {
+    const { before, after, requests, result } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -4))
+    expect(result?.shadowedSeqs).toHaveLength(11)
+    expect(after.slice(0, 6)).toEqual(before.slice(0, 6))
+    expect(after.slice(7)).toEqual(before.slice(-4))
+  })
+  it.each([['pressure', undefined], ['context-overflow', 180_000]] as const)('keeps full reduction on %s with %s cached', async (trigger, cached) => {
+    const { before, after, result } = await compact(trigger, cached)
+    expect(result?.shadowedSeqs).toHaveLength(19)
+    expect(after).toHaveLength(3)
+    expect(after[0]).toEqual(before[0])
+    expect(after[2]).toEqual(before.at(-1))
+  })
+})
+
+describe('rolling region boundaries', () => {
+  function fixture(id: string) {
+    // Deliberately non-monotonic seqs: an earlier checkpoint occupies its original surface position.
+    const nodes = [91, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(seq => ({ seq, tokens: 5000 }))
+    const session = {
+      id, surface: { nodes: nodes.map(n => n.seq), replaceGeneration: 0 },
+      requestHeader: () => ({ config: route }),
+      eventAt: (seq: number) => ({ seq, type: seq === 6 ? 'assistant/message' : seq === 7 || seq === 8 ? 'tool/result' : 'user/message' }),
+      deriveEventMessage: ({ seq }: { seq: number }) => seq === 6
+        ? { role: 'assistant', content: [{ type: 'tool-call' }, { type: 'tool-call' }] }
+        : { role: 'user', content: [{ type: 'text', text: `${id}:${seq}` }] },
+    }
+    const agent = { session }
+    const engine = {
+      config: { modelPolicies: [] as object[], summarizationProvider: '', maxTokens: 12_000, thresholdRatio: 0.8, headroomTokens: 0 },
+      ctx: { get: () => ({ measure: () => ({ nodes, totalTokens: 120_000 }) }) },
+      summarize: () => undefined,
+    }
+    const request = { sessionId: id, purpose: 'compaction', ...route }
+    const args = [91, 13, agent]
+    return { session, engine, agent, request, args, nodes }
+  }
+
+  it('replays a frozen request once, leaving quoted directives, tools and handoff notes intact', async () => {
+    const directive = { role: 'user', content: [{ type: 'text', text: SHIPPED_INSTRUCTION_OPENING_V2 }] }
+    const prefix = { role: 'user', content: [{ type: 'text', text: 'retained' }] }
+    const request = Object.freeze({ ...route, purpose: 'compaction', tools: [{ name: 'fixed' }], messages: [directive, directive] })
+    let listener!: PromptStreamListener
+    const seen: PromptStreamOptions[] = []
+    const stream = (options: PromptStreamOptions) => listener(options, async function* () {
+      seen.push(options)
+      yield { type: 'finish' }
+    })
+    installCompactionPrompt({ on: (_, fn) => { listener = fn }, get: () => ({ stream }) }, {
+      readPrefix: () => [prefix], readHandoffNotes: () => 'keep this decision',
+    })
+    for await (const _ of stream(request)) { /* drain */ }
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ tools: request.tools })
+    expect(seen[0]!.messages!.slice(0, -1)).toEqual([prefix, directive])
+    expect(seen[0]!.messages!.at(-1)!.content![0]!.text).toContain('keep this decision')
+  })
+
+  it('backs up before parallel calls and forwards full range on retry', async () => {
+    const { engine, agent, request, args } = fixture('balanced')
+    const rolling = new RollingCompaction(() => 180_000)
+    await rolling.pressure(agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
+      await rolling.region(engine, args, ([start, end]) => {
+        expect([start, end]).toEqual([6, 13])
+        expect(rolling.prefixFor(request)).toHaveLength(4)
+        expect(rolling.prefixFor({ ...request, model: 'different' })).toBeUndefined()
+        expect(rolling.prefixFor({ ...request, provider: 'different' })).toBeUndefined()
+        expect(rolling.prefixFor({ ...request, sessionId: 'another' })).toBeUndefined()
+        expect(rolling.prefixFor({ ...request, purpose: 'title' })).toBeUndefined()
+      })
+      rolling.region(engine, args, next => expect(next).toBe(args))
+    })
+    expect(rolling.prefixFor(request)).toBeUndefined()
+    rolling.region(engine, args, next => expect(next).toBe(args))
+  })
+
+  it('does not mix simultaneous sessions or retain their prefix after rejection', async () => {
+    const rolling = new RollingCompaction(() => 180_000)
+    await Promise.all(['first', 'second'].map(async id => {
+      const { agent, engine, args, request } = fixture(id)
+      const task = rolling.pressure(agent, async () => {
+        await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
+        return rolling.region(engine, args, async () => {
+          await Promise.resolve()
+          expect(rolling.prefixFor(request)?.[0]?.content?.[0]?.text).toBe(`${id}:91`)
+          throw new Error('cancelled')
+        })
+      })
+      await expect(task).rejects.toThrow('cancelled')
+      expect(rolling.prefixFor(request)).toBeUndefined()
+    }))
+  })
+
+  it.each(['policy', 'redirect', 'replaced', 'unpriced', 'small', 'stale', 'missing meter', 'bad cap',
+    'missing info', 'wrong model', 'invalid budget', 'overshoot'])(
+    'preserves the host range when %s', async reason => {
+      const { session, engine, agent, args, nodes } = fixture('fallback')
+      const rolling = new RollingCompaction(() => 180_000)
+      await rolling.pressure(agent, async () => {
+        if (reason !== 'missing info') {
+          await rolling.observeModelInfo(route.provider, reason === 'wrong model' ? 'switched' : route.model, {
+            context: { contextWindow: 140_000 }, defaultMaxTokens: reason === 'invalid budget' ? 140_000 : 0,
+          })
+        }
+        if (reason === 'overshoot') engine.config.headroomTokens = 60_000
+        if (reason === 'policy') engine.config.modelPolicies.push(route)
+        if (reason === 'redirect') engine.config.summarizationProvider = 'other'
+        if (reason === 'replaced') session.surface.replaceGeneration++
+        if (reason === 'unpriced') nodes[1]!.tokens = NaN
+        if (reason === 'small') nodes.forEach(node => { node.tokens = 1500 })
+        if (reason === 'stale') session.surface.nodes[2] = 111
+        if (reason === 'missing meter') engine.ctx.get = () => { throw new Error('unavailable') }
+        if (reason === 'bad cap') engine.config.maxTokens = Infinity
+        await rolling.region(engine, args, next => expect(next).toBe(args))
+      })
+    },
+  )
+})

@@ -112,6 +112,7 @@ export interface CacheWarmupOptions {
   // 必须是函数：volatile 设置保存时就地改值，apply 时缓存一次会让开关在会话中途失效。
   settings: () => CacheWarmupSettings
   store?: () => ResultReferenceStore | undefined
+  observeTool?: (exec: unknown, result: unknown, decision: unknown) => void
   durableHint?: (sessionId: string, provider?: string) => CacheWarmupDurableHint | undefined
   admitRoute?: (route: CacheWarmupRoute) => boolean
   /** Optional provider cache TTL lookup used by passive stream usage recording. */
@@ -270,6 +271,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       ...(options.admitRoute === undefined ? {} : { allowRoute: options.admitRoute }),
       routeOf: exec => cacheWarmupRouteOf((exec as { agent?: unknown } | undefined)?.agent),
       store: storeOf,
+      historyEnabled: () => options.settings().retrievalEnabled === true,
       ...(options.onCheckpoint === undefined ? {} : { onCheckpoint: options.onCheckpoint }),
       log,
     }))
@@ -561,6 +563,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     next: () => Promise<PostToolDecision>,
   ): Promise<PostToolDecision> => {
     const decision = await next()
+    try { options.observeTool?.(exec, result, decision) } catch { /* Observation never changes the tool result. */ }
     return projectDecision(exec, result, decision)
   }) as never)
 

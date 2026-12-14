@@ -314,6 +314,8 @@ import {
   resolveTeamPolicyCacheGuardEnabled,
 } from './host/runtime/guards/team-policy-cache-guard.ts'
 import { installCompactionPolicyGuard } from './host/runtime/guards/compaction-policy-guard.ts'
+import { RollingCompaction, rollingCacheBudget } from './host/runtime/guards/rolling-compaction.ts'
+import { CompactionHandoff } from './host/runtime/compaction/handoff.ts'
 import {
   installTimelineCacheGuard,
   resolveTimelineCacheGuardEnabled,
@@ -1066,8 +1068,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: compaction route')
 
-  // 压缩指令是 harness 私有常量，预设无法修改；在 llm/stream 处拼接是唯一接缝。
-  // 只改最后一条消息，前面字节不变，缓存前缀仍匹配。
+  const handoff = new CompactionHandoff(() => resolveCacheWarmupSettings(pluginConfig).retrievalEnabled === true)
+  const rolling = new RollingCompaction((sessionId, provider, model) => {
+    if (provider === KIMI_CODE_PROVIDER_ID && !resolveCompactionRouteSkipWarmCache(pluginConfig)) {
+      const target = preferences.status().compactionRoute
+      if (target && (target.provider !== provider || target.model !== model)) return undefined
+    }
+    const override = promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)]
+    return rollingCacheBudget(provider, override, sessionLiveness(sessionId, provider, model),
+      cacheWarmupUsageReports(sessionId, provider).at(-1))
+  })
+
+  // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
   ctx.effect(() => {
     const handle = installCompactionPrompt({
@@ -1075,6 +1087,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       get: (name) => ctx.get(name),
       logger: ctx.logger,
     }, {
+      readPrefix: request => rolling.prefixFor(request),
       readHandoffNotes: (sessionId) => (
         typeof sessionId === 'string' && sessionId !== ''
           ? compactAfterTurnController?.handoffNotes(sessionId)
@@ -1339,6 +1352,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   ctx.effect(() => {
     const guard = installCompactionPolicyGuard(ctx, {
+      rolling,
+      handoff,
       contextWindowFor: (model) =>
         resolvedKimiContextWindow(model, kimiCodePreferences.status().contextWindowOverrides),
     })
@@ -1495,6 +1510,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // 函数而非快照：设置卡保存后就地生效，不重挂插件行。
     settings: () => resolveCacheWarmupSettings(pluginConfig),
     store: getSharedRefStore,
+    observeTool: (exec, result, decision) => handoff.evidence.record(exec, result, decision),
     cacheTtlMs: providerCacheTtlMs,
     admitRoute: route =>
       resolveCacheWarmupAllProviders(pluginConfig)
@@ -1744,6 +1760,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         return planIdleExpiryCompaction({
           enabled: resolveCompactBeforeCacheExpiry(pluginConfig),
           pendingWork: cacheWaitPendingWork?.(sessionId) ?? false,
+          unfinishedWork: handoff.evidence.inProgress(agent.session),
           contextTokens,
           contextWindow: meterSnap?.contextWindow ?? defaultResolveContextWindow(agent) ?? modelLimits?.contextWindow,
           reservedOutputTokens: meterSnap?.reservedOutputTokens ?? defaultResolveReservedOutputTokens(agent) ?? modelLimits?.reservedOutputTokens,

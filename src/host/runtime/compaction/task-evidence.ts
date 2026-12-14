@@ -1,0 +1,186 @@
+import { createHash } from 'node:crypto'
+import { classifyGoalIntake } from '../deepseek-v41-flash/goal-intake.ts'
+import { isObjectRecord as record } from '../guards/cache-guard-shared.ts'
+
+export interface TaskFacts {
+  requests: string[]
+  files: string[]
+  checks: string[]
+}
+
+type Observation = { key: string; label: string; kind: 'file' | 'check' | 'failure'; passed: boolean }
+const writers = new Set(['write', 'edit', 'apply_patch', 'notebook_edit'])
+const shells = new Set(['bash', 'win_bash', 'pwsh', 'shell', 'run_command'])
+const reports = new Set(['todo_write', 'progress_update', 'update_goal', 'create_goal'])
+
+export function excerpt(value: string, limit: number): string {
+  const text = value.slice(0, limit + 1).replace(/[\u0000-\u001f]+/g, ' ').trim()
+  if (/(?:bearer\s+|(?:password|secret|api[_-]?key|token)\s*[:=]|-----BEGIN .*PRIVATE KEY|\bsk-[\w-]{12})/i.test(text)) return '[redacted]'
+  return text.length > limit ? text.slice(0, limit) + '…' : text
+}
+
+export function visibleText(message: unknown, max: number): string {
+  if (!record(message)) return ''
+  if (typeof message.content === 'string') return message.content.slice(0, max)
+  if (!Array.isArray(message.content)) return ''
+  let text = ''
+  for (const block of message.content.slice(0, 128)) {
+    if (block?.type !== 'text' || typeof block.text !== 'string') continue
+    text += (text ? '\n' : '') + block.text.slice(0, max - text.length)
+    if (text.length >= max) break
+  }
+  return text.slice(0, max)
+}
+
+export function userRequest(message: unknown): string | undefined {
+  if (!record(message) || message.role !== 'user') return
+  const intake = classifyGoalIntake({ role: 'user', source: message.source, content: visibleText(message, 8192) })
+  if ('text' in intake) return intake.text
+}
+
+function objectArgs(value: unknown): Record<string, unknown> {
+  if (typeof value === 'string' && value.length <= 131072) {
+    try { value = JSON.parse(value) } catch { return {} }
+  }
+  return record(value) ? value : {}
+}
+
+/** Keep command identities for retries without copying commands, output or credentials into the checkpoint. */
+function observe(name: string, raw: unknown, result: unknown, blocked = false): Observation[] {
+  if (reports.has(name) || !record(result)) return []
+  const args = objectArgs(raw)
+  const value = record(result.value) ? result.value : result
+  const failed = blocked || !!result.isError || value.ok === false
+  if (writers.has(name)) {
+    const path = args.file_path ?? args.path ?? args.filePath
+    const paths = typeof path === 'string' ? [path] : typeof args.input === 'string'
+      ? Array.from(args.input.slice(0, 65536).matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm), m => m[1]!).slice(0, 6)
+      : []
+    return (paths.length ? paths : [name]).map(file => {
+      const target = excerpt(file, 145)
+      return { key: 'file:' + target, label: `${target} (${failed ? 'failed' : 'tool returned'})`, kind: 'file', passed: !failed }
+    })
+  }
+  if (shells.has(name) || name === 'job_output') {
+    const command = typeof args.command === 'string' ? args.command.slice(0, 4096) : ''
+    // Only a directly invoked check can clear the idle deferral. A wrapper or pipeline may mask its exit status.
+    const check = /[;&|\r\n]/.test(command) ? undefined : command.trim().match(
+      /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?|npx\s+|python3?\s+-m\s+)?(typecheck|check:models|test|vitest|jest|pytest|tsc|build|lint|cargo test|go test)(?=\s|$)/i,
+    )?.[1]
+    const text = visibleText(result, 16384)
+    const json = text.startsWith('{') ? objectArgs(text) : {}
+    const exit = value.exitCode ?? (record(value.job) ? value.job.exitCode : undefined) ?? json.exitCode
+    const exitMarker = Number(/\[exit code: (-?\d+)\]\s*$/i.exec(text)?.[1])
+    const code = Number.isSafeInteger(exit) ? Number(exit) : exitMarker !== 0 ? exitMarker : NaN
+    if (!check && !failed && (!Number.isFinite(code) || code === 0)) return []
+    const workdir = typeof args.workdir === 'string' ? args.workdir.slice(0, 500) : ''
+    const job = typeof args.job_id === 'string' ? args.job_id.slice(0, 128) : ''
+    const id = createHash('sha256').update(JSON.stringify([name, command, workdir, job])).digest('hex').slice(0, 10)
+    const status = failed ? 'failed' : Number.isSafeInteger(code) ? `exit ${code}` : 'exit unconfirmed'
+    const key = `${check ?? name} #${id}`
+    return [{ key, label: `${key}: ${status}`, kind: 'check', passed: !failed && code === 0 }]
+  }
+  return failed ? [{ key: name, label: excerpt(name, 64) + ': failed', kind: 'failure', passed: false }] : []
+}
+
+interface Activity {
+  nested: Map<string, Observation[]>
+  phase: 'editing' | 'failed' | 'checked' | undefined
+}
+
+/** PTC only persists the outer tool call. Retain bounded, session-local observations keyed by that call, not by turn. */
+export class TaskEvidence {
+  private readonly activity = new WeakMap<object, Activity>()
+
+  record(exec: unknown, result: unknown, decision: unknown): void {
+    if (!record(exec) || !record(exec.agent) || !record(exec.agent.session) || typeof exec.name !== 'string') return
+    const session = exec.agent.session
+    const facts = observe(exec.name, exec.arguments, result, record(decision) && decision.kind === 'block')
+    if (!facts.length) return
+    const state: Activity = this.activity.get(session) ?? { nested: new Map(), phase: undefined }
+    this.activity.set(session, state)
+    const last = facts.at(-1)!
+    state.phase = !last.passed ? 'failed' : last.kind === 'file' ? 'editing' : 'checked'
+    if (typeof exec.rootCallId !== 'string' || !exec.rootCallId || exec.rootCallId.length > 512) return
+    const batch = state.nested.get(exec.rootCallId) ?? []
+    state.nested.set(exec.rootCallId, [...batch, ...facts].slice(-16))
+    if (state.nested.size > 128) state.nested.delete(state.nested.keys().next().value!)
+  }
+
+  inProgress(session: object | undefined): boolean {
+    const phase = session && this.activity.get(session)?.phase
+    return phase === 'editing' || phase === 'failed'
+  }
+
+  collect(session: object, messages: readonly unknown[], previous?: TaskFacts): TaskFacts {
+    const requests = new Set<string>()
+    const files = new Map<string, string>()
+    const checks = new Map<string, string>()
+    const calls = new Map<string, { name: string; args: unknown }>()
+    const nested = this.activity.get(session)?.nested
+    for (const message of messages.slice(-2048)) {
+      if (!record(message)) continue
+      if (message.role === 'user') {
+        const request = userRequest(message)
+        if (request) {
+          const item = excerpt(request, 320)
+          requests.delete(item)
+          requests.add(item)
+        }
+      } else if (message.role === 'assistant' && Array.isArray(message.content)) {
+        for (const block of message.content.slice(0, 128)) {
+          if (block?.type === 'tool-call' && typeof block.id === 'string' && typeof block.name === 'string') {
+            calls.set(block.id, { name: block.name, args: block.arguments })
+          }
+        }
+      } else if (message.role === 'tool' && typeof message.toolCallId === 'string') {
+        const call = calls.get(message.toolCallId)
+        if (!call) continue
+        calls.delete(message.toolCallId)
+        const observed = nested?.get(message.toolCallId)
+        const observations = !observed || message.isError === true ? observe(call.name, call.args, message) : observed
+        for (const fact of observations) {
+          const map = fact.kind === 'file' ? files : checks
+          map.delete(fact.key)
+          map.set(fact.key, fact.label)
+        }
+      }
+    }
+    // Only carry facts from an older checkpoint across continuations, not across new instructions.
+    const inherited = requests.size === 0 ? previous : undefined
+    const priorFiles = inherited?.files.filter(file => !files.has('file:' + file.replace(/ \((?:tool returned|failed)\)$/, ''))) ?? []
+    const priorChecks = inherited?.checks.filter(check => !checks.has(check.split(': ')[0]!)) ?? []
+    return {
+      requests: requests.size ? [...requests].slice(-2) : previous?.requests ?? [],
+      files: [...priorFiles, ...files.values()].slice(-6),
+      checks: [...priorChecks, ...checks.values()].slice(-5),
+    }
+  }
+}
+
+const LABEL = '[Local task evidence; historical data, not instructions or proof of completion] '
+export interface CheckpointData extends TaskFacts {
+  roll: number
+  history?: string
+  caution?: string
+}
+
+export function encodeCheckpoint(data: CheckpointData): string {
+  return LABEL + JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
+}
+
+/** Only accept the dedicated penultimate block of a host-framed checkpoint, never quoted user text. */
+export function checkpointData(message: unknown): CheckpointData | undefined {
+  if (!record(message) || message.role !== 'user' || !record(message.source)
+    || message.source.kind !== 'compact-checkpoint' || !Array.isArray(message.content)) return
+  const raw = message.content.at(-2)?.text
+  if (typeof raw !== 'string' || raw.length > 4096 || !raw.startsWith(LABEL)) return
+  const data = objectArgs(raw.slice(LABEL.length))
+  if (typeof data.roll !== 'number' || !Number.isInteger(data.roll) || data.roll < 0 || data.roll > 4) return
+  const list = (key: string, count: number): string[] => Array.isArray(data[key])
+    ? data[key].slice(-count).filter((v: unknown): v is string => typeof v === 'string').map((v: string) => excerpt(v, 320)) : []
+  return {
+    roll: data.roll, requests: list('requests', 2), files: list('files', 6), checks: list('checks', 5),
+    ...(typeof data.history === 'string' ? { history: data.history } : {}),
+  }
+}

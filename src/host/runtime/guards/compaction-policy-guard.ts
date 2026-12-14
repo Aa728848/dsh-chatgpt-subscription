@@ -1,4 +1,6 @@
-// 只改 compaction-basic 的预算口径与摘要指令；方法包装保留调用方 this，守卫失败不影响主流程。
+// 调整 compaction-basic 的预算、自动压缩区间与摘要指令；始终保留调用方的 this。
+import type { RollingCompaction } from './rolling-compaction.ts'
+import type { CompactionHandoff } from '../compaction/handoff.ts'
 import { replaceCompactionInstruction, type PromptMessage } from '../../infra/hub/compaction-prompt.ts'
 import { codexRemoteCompactionEnabled } from '../../providers/codex-chatgpt/codex-remote-compaction.ts'
 import { kimiCodeModelDef } from '../../providers/kimi-code/model-catalog.ts'
@@ -13,6 +15,7 @@ import {
   patchUnboundMethod,
   runCleanups,
   scanServiceStore,
+  serviceOf,
   subscribePrependedEvent,
   visitServiceFrom,
   type GuardListener,
@@ -54,6 +57,8 @@ export const KIMI_CODE_MODELS: readonly string[] = Object.freeze([
 ])
 
 export interface CompactionPolicyGuardOptions {
+  rolling?: RollingCompaction
+  handoff?: CompactionHandoff
   provider?: string
   thresholdRatio?: number
   headroomTokens?: number
@@ -275,12 +280,28 @@ export function installCompactionPolicyGuard(
       },
     ]
 
-    for (const name of ['compactIfNeeded', 'compactPressure', 'compact', 'summarize'] as const) {
+    const rolling = options.rolling
+    if (rolling) {
+      const probe = patchUnboundMethod(
+        serviceOf(engine['ctx'], 'llm'), 'resolveModelInfo', patchedMethods,
+        original => function (this: unknown, ...args: unknown[]): unknown {
+          return rolling.observeModelInfo(args[0], args[1], original.apply(this, args))
+        },
+        { guardTopOnRestore: true },
+      )
+      if (probe.status === 'patched') restoresForEngine.push(probe.restore)
+    }
+
+    for (const name of ['compactIfNeeded', 'compactPressure', 'compactRegion', 'compact', 'summarize'] as const) {
+      if (name === 'compactRegion' && !options.rolling) continue
       const result = patchUnboundMethod(
         engine,
         name,
         patchedMethods,
         (original) => function (this: unknown, ...args: unknown[]): unknown {
+          if (name === 'compactRegion' && options.rolling) {
+            return options.rolling.region(this, args, next => original.apply(this ?? engine, next))
+          }
           observeFrom(args[0])
           observeFrom(args[1])
           // Native Codex/RelayOne/Sub2API compaction owns pressure & model-switch compaction;
@@ -296,12 +317,19 @@ export function installCompactionPolicyGuard(
             if (targetProvider === SUB2API_COMPACTION_PROVIDER && nativeTarget !== undefined
               && sub2ApiRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
           }
+          if (name === 'compactIfNeeded' && args[1] === 'pressure' && options.rolling) {
+            return options.rolling.pressure(args[0], () => original.apply(this ?? engine, args))
+          }
           let nextArgs = args
           if (name === 'summarize' && isObjectRecord(args[0]) && Array.isArray(args[0]['messages'])) {
             const messages = args[0]['messages']
             const replaced = replaceCompactionInstruction(messages as readonly PromptMessage[])
             if (replaced !== messages) {
               nextArgs = [{ ...args[0], messages: replaced }, ...args.slice(1)]
+            }
+            if (options.handoff) {
+              return options.handoff.summarize(this, args[1], messages, rolling?.generation() ?? 0,
+                () => original.apply(this ?? engine, nextArgs))
             }
           }
           return original.apply(this ?? engine, nextArgs)
@@ -351,6 +379,7 @@ export function installCompactionPolicyGuard(
     dispose(): void {
       if (disposed) return
       disposed = true
+      options.rolling?.dispose()
       runCleanups(disposers)
       runCleanups(restores, true)
     },

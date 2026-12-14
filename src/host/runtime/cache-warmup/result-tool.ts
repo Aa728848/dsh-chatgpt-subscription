@@ -5,6 +5,8 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { COMPACT_HANDOFF_NOTES_MAX_CHARS } from '../../../shared/runtime-meter.ts'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
+import { readCompactedText } from '../compaction/history.ts'
+import { pageHistoryText } from './store.ts'
 import type { ResultReferenceStore } from './index.ts'
 import type { CacheWarmupRoute } from './install.ts'
 import type { CacheWarmupLogEvent } from './logging.ts'
@@ -57,6 +59,7 @@ export interface CacheWarmupResultToolDeps {
   readonly allowRoute?: (route: CacheWarmupRoute) => boolean
   readonly routeOf: (exec: unknown) => CacheWarmupRoute
   readonly store: () => ResultReferenceStore | undefined
+  readonly historyEnabled?: () => boolean
   readonly onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
   readonly log?: (event: CacheWarmupLogEvent) => unknown
 }
@@ -163,7 +166,7 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
       },
       refId: {
         type: 'string',
-        description: 'Required for page and release: the `ref://<session>/<sha256>` handle written in the preview.',
+        description: 'The ref:// handle from a preview or checkpoint. History handles support page only.',
       },
       offset: {
         type: 'integer',
@@ -343,12 +346,16 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
       if (refId === '') {
         return failure(action, refId, sessionId, 'BAD_ARGUMENT', 'refId must be a non-empty ref:// handle')
       }
-      const store = deps.store()
-      if (store === undefined) {
+      const history = /^ref:\/\/[A-Za-z0-9._-]{1,128}\/history\//.test(refId)
+      if (history && (action !== 'page' || !deps.historyEnabled?.())) {
+        return failure(action, refId, sessionId, 'HISTORY_UNAVAILABLE', 'history handles are read-only and require retrieval to be enabled')
+      }
+      const store = history ? undefined : deps.store()
+      if (!history && store === undefined) {
         return failure(action, refId, sessionId, 'NO_STORE', 'the result store is unavailable on this host')
       }
 
-      if (action === 'release') {
+      if (action === 'release' && store) {
         let released = false
         try {
           const raw: unknown = await store.release({ sessionId, refId } as unknown as ReleaseRequest)
@@ -381,7 +388,13 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
 
       let raw: unknown
       try {
-        raw = await store.page(request as unknown as PageRequest)
+        if (store) {
+          raw = await store.page(request as unknown as PageRequest)
+        } else {
+          const text = readCompactedText(exec, sessionId, refId)
+          if (text === undefined) return failure(action, refId, sessionId, 'HISTORY_UNAVAILABLE', 'no committed history for this session handle')
+          raw = pageHistoryText(request as unknown as PageRequest, text)
+        }
       } catch (error) {
         return failure(action, refId, sessionId, errorCodeOf(error, 'STORE_FAILED'), 'reading the stored copy failed: ' + describe(error))
       }
