@@ -636,7 +636,7 @@ function toolCallArguments(raw: unknown): string {
   }
 }
 
-function isToolResultMessage(message: Message): boolean {
+export function isToolResultMessage(message: Message): boolean {
   // A hand-built one-shot request (GenerateOptions documents those) may carry
   // messages without provenance; only a real tool-result message has one.
   return message.source?.kind === 'tool'
@@ -1366,6 +1366,7 @@ export function buildOpenAIRequest(
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
   preserveThinking: boolean = preserveThinkingEnabled(),
   media: RequestMediaOptions = {},
+  cacheKeyOverride?: string,
 ): Record<string, unknown> {
   const effort = mapReasoningEffort(options.reasoningEffort === undefined ? undefined : String(options.reasoningEffort))
   // Thinking is on unless the caller explicitly disabled it: the models reason
@@ -1551,10 +1552,8 @@ export function buildOpenAIRequest(
     }
   }
 
-  // A stable cache key tied to the conversation lets a resumed session re-hit
-  // the prefix cache. The service derives its cache from the request content, so
-  // an unrecognized key is harmless.
-  const cacheKey = promptCacheKey(options)
+  // The hint can be shared, but session bookkeeping always uses the real session id.
+  const cacheKey = cacheKeyOverride ?? promptCacheKey(options)
   if (cacheKey !== undefined) body.prompt_cache_key = cacheKey
 
   return body
@@ -1987,6 +1986,7 @@ export function buildRequest(
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
   preserveThinking: boolean = preserveThinkingEnabled(),
   media: RequestMediaOptions = {},
+  cacheKeyOverride?: string,
 ): Record<string, unknown> {
   // A side-channel title request borrows the session's identity but not its
   // prefix. It must not become the snapshot the next real turn is diffed
@@ -2001,7 +2001,7 @@ export function buildRequest(
   // Fingerprint the prefix-breaking inputs before building, so the cause is
   // recorded even if the build below throws (an oversized body is itself a turn
   // that never reached the warm cache).
-  const cause = trackPrefixStability(options)
+  const cause = trackPrefixStability(options, cacheKeyOverride)
   // An image the budget gave back rewrites the retained prefix, so a miss that
   // would otherwise have been attributed to the service is the offload's doing.
   // The prefix was otherwise stable, which is the only case this overrides.
@@ -2013,7 +2013,7 @@ export function buildRequest(
   recordDriftCause(drift, options.sessionId, options)
   return wire === 'anthropic'
     ? buildAnthropicRequest(options, images, media, preserveThinking)
-    : buildOpenAIRequest(options, images, preserveThinking, media)
+    : buildOpenAIRequest(options, images, preserveThinking, media, cacheKeyOverride)
 }
 
 /**
@@ -2933,7 +2933,7 @@ export function prefixFingerprints(options: GenerateOptions): PrefixFingerprints
  * last request. Called once per request build; the result is read back when the
  * stream reports usage so a low-or-zero cache read can be explained.
  */
-export function trackPrefixStability(options: GenerateOptions): PrefixDriftCause {
+export function trackPrefixStability(options: GenerateOptions, cacheKeyOverride?: string): PrefixDriftCause {
   // A side-channel title request is not part of the conversation's prefix, so
   // it must not become the snapshot the next real turn is diffed against: its
   // system prompt and its empty tool list would read as a broken prefix.
@@ -2945,7 +2945,7 @@ export function trackPrefixStability(options: GenerateOptions): PrefixDriftCause
   // second time.
   if (isAuxiliaryRequest(options)) return 'stable'
   const { systemPromptHash, toolsHash } = prefixFingerprints(options)
-  const cacheKey = promptCacheKey(options) ?? null
+  const cacheKey = cacheKeyOverride ?? promptCacheKey(options) ?? null
 
   // Scoped by session only: the prefix inputs are properties of the request
   // itself, and the account that will answer it is not known yet.

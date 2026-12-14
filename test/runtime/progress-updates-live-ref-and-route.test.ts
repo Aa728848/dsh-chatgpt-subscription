@@ -111,7 +111,14 @@ function mount(enabled: boolean | { get(): boolean }) {
   return fake
 }
 
-describe('插件 Config：两个字段都是活引用', () => {
+describe('插件 Config：运行增强字段都是活引用', () => {
+  it('Kimi 高速亲和默认开启，保留显式关闭且不启用空闲续热', () => {
+    const defaults = Config({})
+    expect(defaults.kimiSpeedAffinity?.get()).toBe(true)
+    expect(defaults.idleCacheWarmup?.get()).toBe(false)
+    expect(Config({ kimiSpeedAffinity: false }).kimiSpeedAffinity?.get()).toBe(false)
+  })
+
   it('解析出来的就是 { get() } 引用，默认开启、阈值 24', () => {
     const parsed = Config({})
     expect(parsed.progressUpdates?.get()).toBe(true)

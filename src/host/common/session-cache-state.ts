@@ -115,7 +115,7 @@ export class CommonSessionCacheStateStore<T extends SessionCacheRecordShape> {
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true })
       const temporary = this.filePath + '.' + process.pid + '.' + (++CommonSessionCacheStateStore.writeSequence) + '.tmp'
-      fs.writeFileSync(temporary, JSON.stringify(document), 'utf8')
+      fs.writeFileSync(temporary, JSON.stringify(document), { encoding: 'utf8', mode: 0o600 })
       fs.renameSync(temporary, this.filePath)
     } catch {
       // Best-effort diagnostics only.
