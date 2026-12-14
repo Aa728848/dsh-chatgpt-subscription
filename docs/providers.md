@@ -138,7 +138,7 @@
     - 窗口与告知 DSH 的一致：设置页的模型上下文窗口覆盖同时决定原生压缩点，占用显示与实际压缩用同一个窗口；
     - 用量以服务端计数为准：每次回答随 `replayState` 记下服务端报告的 `input_tokens` 与本地对同一请求的估算，下一次请求按「上次服务端计数 + 估算增量」判断是否到达阈值（与官方客户端口径一致）；刚压缩后的回答不记录（其请求保留了后续请求不再发送的回合尾部）；没有这条记录时（首个请求、压缩后第一个请求、换模型、旧会话）退回整体估算；
   - **不发送 `max_output_tokens`**（订阅端点在多款模型上对显式 `max_output_tokens` 返回 400）；模型最大输出（GPT-6 系列 128K，其余 32,768）只作为目录事实，DSH 上下文压缩对 GPT-5/6 统一按 32,768 规划输出预留（`defaultMaxTokens`）；
-  - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；
+  - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；单张图片本身就超过上限时，先向附件存储要一份按字节缩小的请求版本（长边不超过 2048，约占上限一半）再发送，存储无法生成时仍按原规则占位；
   - **音频输入（GPT-6.3 Astra）**：在输入框附上 `.wav` / `.mp3` / `.m4a` / `.webm` / `.ogg` 录音，会在 `agent/pre-step` 放宽为插件 `audio` 块，按官方 Codex 客户端的形状发送：`<audio name=[Audio #N] path="文件名">`、内联 `input_audio`、`</audio>`。只有目录声明 `audio` 的模型会收到录音，目前只有 `gpt-6.3-astra`（与官方客户端随附目录一致）；换成其他模型后，历史里的录音改为可见的省略说明。单段录音的数据 URL 上限 50 MiB（原始文件约 37.5 MB），超出的文件不附上，并告知模型；上游另限每个请求解码后的音频合计 64 MiB，超出时返回 `audio_too_large`；
   - **视频理解（GPT-6.3 Astra）**：订阅后端不接受官方的 `video_read` 工具（实测 400），所以本机装有 ffmpeg / ffprobe（或设置 `DSH_FFMPEG` / `DSH_FFPROBE`）时，插件为 GPT-6.3 Astra 声明视频输入并提供 `video_read` 工具：输入框附上的视频只以带 id 的标签出现，模型先取元数据，再按时间段读取抽帧（JPEG，默认长边 768 px）和音轨（24 kHz 单声道 WAV），行为对应官方 client 模式的 `video_read`。单次最多 64 帧、300 秒音频，超出时返回原因让模型缩小范围；视频本身不离开本机；
   - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。工具只在本线路启用且设置页“启用生图工具”开启时注册；默认关闭，修改后重载插件生效。
@@ -265,6 +265,7 @@
   - 按模型 ID 自动分流：`claude-*` 走 Anthropic Messages（`/provider/v1/messages`，`system` 使用带 `ephemeral` 缓存断点的块数组，缺省 `max_tokens: 64000`），其余模型走 OpenAI Chat Completions（`/provider/v1/chat/completions`）。
 - **模型目录与隐私控制**：
   - 实时目录取自公开 `/provider/v1/models`，多模态与思考档位查随包完整转录的官方 `command-code@1.88.4` 注册表（109 条模型记录，不做模型名前缀猜测），单次请求图片预算 **12 MiB**；Command Code 和 Sub2API（Chat、Responses）均不提供「持续」模式，也不通过提示词模拟；
+  - 单张图片自身超过预算时也先派生缩小版本，再按实际发送字节执行最旧优先省略；
   - 支持零数据保留（Zero Data Retention）：默认开启，可在 Command Code 设置页用「零数据保留（ZDR）」开关关闭；设置了 `DSH_COMMAND_CODE_ZDR`（或 `CMD_ZDR`）时以环境变量为准（`1` 开启、其他值关闭），开关锁定。开启时强制附加 `x-cmd-zdr: 1`，若上游无满足 ZDR 的渠道（422 `cmd_zdr_no_providers`）则严格闭锁报错，绝不静默剥离隐私头重试；
   - 若 `command-code` 路由被内置 `llm-pi-ai` 同名配置占用，设置卡会清晰提示冲突并在移除占用后自动接管。
 
@@ -364,6 +365,7 @@
 - **模型目录与预算**：
   - 随包内置 52 款模型（2026-12-10 公开价格表）及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；
   - 按官方规则自动区分 `max_tokens` 与 `max_completion_tokens`，并对特定字段拒收 400 做单次精确降级重试。
+  - 单次请求图片预算按实际发送的 base64 计算；单图自身超过预算时先派生字节受限版本，多图累计超限仍按最旧优先省略。
 - **思考回放**：只回放同一 OpenDesign 线路、同一模型产生的 reasoning；流结束会写入来源标记，切换模型后不会把上一模型的思考回传给新模型。
 
 ### 宿主路由（`/opendesign/api`）
@@ -390,6 +392,7 @@
   - 每个对话请求附带按「账号 + 会话」派生的 `prompt_cache_key`（UUID 形态，不含 uid 明文）；上游若以 400/422 明确点名该字段不可用，则去掉后重试一次，并只在拒绝它的那个后端上不再发送；
   - 读取末帧 `usage.credit` / `usage.quota` 计入本地账本与额度护栏（chat 与 messages 两种流都覆盖）；`usage.quota` 用量达到「限免额度用到」阈值时把该模型停到上游给出的重置时间；
   - 部分模型把思考误发在正文里（`<think:…>` 包裹）时，自动移回思考通道。
+- **图片预算**：按实际发送的 base64 字节计算；单图自身超过 1.5 MB 时先派生字节受限版本，多图累计超限仍按最旧优先省略，存储无法生成版本时保留原有占位提示。
 - **可选功能（默认全部关闭）**：
   - 自动领取：新手礼包 / 国际区试用包、连续登录奖励与抽奖（仅国区）、用账号已有的补签卡补本月漏签（仅国区，从最近一天往回补，遇到拒绝即停）、成长任务奖励、猫猫旅行（仅国区），每账号每天一次；
   - 每日活跃：对话活跃上报（`/v2/report`，国区与国际区）和国际区网页活跃。对话活跃上报发送的是参考客户端的合成事件指纹（固定 Windows / 上海时区，不含真实对话内容）；网页活跃会创建并跑完一条网页 agent 会话，完成后结束并保留历史，失败时删除会话，避免占用活跃名额；
@@ -597,7 +600,7 @@
 
 - **鉴权与端点**：账号池内每个账号独立保存 OpenAI API Key 与 Base URL；默认 `https://api.openai.com`，请求统一走 `/v1/responses`，只发送 Bearer 鉴权，不携带 ChatGPT 订阅的账号头、beta 头或 turn-state。凭据走 Windows DPAPI / macOS Keychain / Linux Secret Service，支持主备、轮询与粘性轮换；401/403 标记该账号失效，408/429/5xx 冷却后换号，400 不跨账号重试。
 - **模型目录**：当前账号的 `GET /v1/models` 决定可用模型；已知 id 继承随包能力表，未知 GPT-5/6 id 使用共享 272K 窗口，其他未知 id 用保守默认值（128K 上下文、16K 输出），用户可在设置页覆盖上下文窗口。快照按 Key+端点指纹隔离，冷启动先读本地快照，网络刷新在后台进行；随包兜底表不被用户白名单过滤，显式空选仍表示全部关闭。
-- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.3 / 6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
+- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.3 / 6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联，单次图片预算 **1.5 MB**，单图自身超限时先派生缩小版本再计算预算。
 - **音频输入**：GPT-6.3 Astra 可收到输入框附上的 `.wav` / `.mp3` / `.m4a` / `.webm` / `.ogg` 录音，以 `input_audio` 内联发送，形状和限制与 Codex 线路相同；其他模型收到可见的省略说明。
 - **视频理解**：本机装有 ffmpeg 时，对话里的视频以 `input_video_reference`（`execution: client`）引用，请求声明官方 `video_read` 工具；模型发出的 `video_metadata_call` / `video_read_call` 由插件的 `video_read` 在本机读取并以对应的 `*_output` 项回传，原始调用项连同 `compression` 原样回放。该路径只有离线测试，没有真实 API Key 验证。
 - **持续模式**：GPT-6.3 Astra 的「持续」档会发送 `reasoning.experimental.persistent.deadline=24h`、`background: true` 与托管 `clock` 工具，同时省略 `reasoning.effort` 和 `max_output_tokens`；这是 beta 能力，可能明显增加 token 与费用，且后台模式会临时存储请求数据。

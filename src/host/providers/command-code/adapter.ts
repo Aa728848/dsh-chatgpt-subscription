@@ -407,7 +407,7 @@ export class CommandCodeAdapter extends LlmAdapter {
     // declares image input; both wires need bytes, so resolve them once up
     // front and reuse the result for every attempt below.
     const normalizedOptions = normalizeGenerateOptions(options)
-    const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal)
+    const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)
     const requestOptions = offloadResolvedRequestImages(normalizedOptions, MAX_REQUEST_IMAGE_BYTES, images)
     const payload = buildRequest(requestOptions, wire, images)
 

@@ -293,14 +293,12 @@ export class WorkBuddyAdapter extends LlmAdapter {
   }
 
   /**
-   * Request version the harness should hand this route for one image. This is the other half of the
-   * request image budget and it has to come from the same place: the shared kernel decides the target
-   * (long edge 1024, 256 KiB per image) and the shared budget decides what still fits, so a mapper
-   * cannot ask for a target the harness does not produce, and cannot send an image the kernel already
-   * paid to downscale.
+   * Request version the harness should hand this route for one image. The target and budget come
+   * from the same shared policy on this path, including a byte-bounded version when the stored
+   * image alone cannot fit, so the mapper and the harness never choose different projections.
    */
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef) {
-    return requestImageTargetOrOriginal(image)
+    return requestImageTargetOrOriginal(image, undefined, MAX_REQUEST_IMAGE_BYTES)
   }
 
   private settings(): Promise<WorkBuddyModelSettings> {
@@ -489,7 +487,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
     // Resolve images before budgeting, and measure that same resolution: the request is bounded
     // by bytes on the wire, not by stored bytes.
     const normalizedOptions = normalizeGenerateOptions(options)
-    const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal)
+    const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)
     // The budget is this route's own 1.5 MB, named rather than inherited.
     const requestOptions = offloadOldestRequestImages(normalizedOptions, MAX_REQUEST_IMAGE_BYTES, images)
     const settings = await this.settings()

@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[Codex / ChatGPT API / Command Code / WorkBuddy / OpenDesign / Cline Pass] 单张超限图片先缩小再发送**：图片尺寸或字节数超过线路限制时，会优先使用附件存储生成的缩小版本，不再让模型反复读取却只收到“图片已省略”。多图合计超预算时仍按原规则省略最旧图片，无法生成缩小版本时也保留原有提示。
 - **[Codex / ChatGPT API / RelayOne / Sub2API] 压缩按设置的窗口和实际用量触发**：调整模型上下文窗口后，原生或服务端压缩会使用同一个窗口，不再固定按默认窗口提前压缩。Codex、RelayOne 和 Sub2API 还会以上一次请求的服务端实际计数为基准，避免长对话在占用显示很低时就被压缩。
 
 ## 1.39.0 - 2026-12-14

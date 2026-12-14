@@ -17,6 +17,7 @@ import {
   type AudioWireState,
 } from '../../common/audio-request.ts'
 import { createVideoLabelState, videoLabelText, type VideoLabelState } from '../../common/video-label.ts'
+import { requestImageByteTarget } from '../../common/request-images.ts'
 import { VIDEO_READ_TOOL_NAME, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { createHash } from 'node:crypto'
 import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsVideoRead, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
@@ -183,7 +184,7 @@ function normalizeReplayCallIds(
 
 export async function buildResponsesPayload(
   options: GenerateOptions,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream' | 'readImageRequest'>>,
   localRawImages: LocalRawImageOptions = {},
   outputVerbosity: CodexOutputVerbosity | null = null,
   fastMode: boolean = false,
@@ -709,7 +710,7 @@ function leadingSystemPrompt(messages: readonly Message[], leadingEnd: number): 
 
 async function mapContent(
   message: Message,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readImageRequest'>>,
   signal: AbortSignal | undefined,
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
@@ -880,12 +881,30 @@ function ascii(bytes: Uint8Array, start: number, end: number): string {
 
 async function imageDataUrl(
   ref: ImageAttachmentRef,
-  attachments: Pick<AttachmentStore, 'readImage'>,
+  attachments: CodexImageReader,
   signal?: AbortSignal,
 ): Promise<string> {
   const stored = await attachments.readImage(ref, signal)
-  return bytesToDataUrl(stored.ref.mediaType, stored.data)
+  const url = bytesToDataUrl(stored.ref.mediaType, stored.data)
+  const budget = maxRequestImageBytes()
+  if (url.length <= budget || attachments.readImageRequest === undefined) return url
+  // Alone over the request's image budget, the stored image would be omitted on every request.
+  // A byte-bounded request version is sent instead: scale, not drop. The attachment store
+  // derives it deterministically, so later requests resend the same bytes.
+  const target = requestImageByteTarget(stored.ref, budget, 2048)
+  if (target === undefined) return url
+  try {
+    const version = await attachments.readImageRequest(stored.ref, target, signal)
+    const scaled = bytesToDataUrl(version.mediaType, version.data)
+    return scaled.length < url.length ? scaled : url
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error
+    return url
+  }
 }
+
+/** Reads stored images, and request versions where the store can derive them. */
+type CodexImageReader = Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'readImageRequest'>>
 
 function bytesToDataUrl(mediaType: ImageMediaType, data: Uint8Array): string {
   return `data:${mediaType};base64,${Buffer.from(data).toString('base64')}`
@@ -920,7 +939,7 @@ function isAbortError(error: unknown, signal: AbortSignal | undefined): boolean 
 
 async function toolResultImageParts(
   refs: readonly ImageAttachmentRef[],
-  attachments: Pick<AttachmentStore, 'readImage'>,
+  attachments: CodexImageReader,
   signal: AbortSignal | undefined,
 ): Promise<Array<Record<string, unknown>>> {
   const parts: Array<Record<string, unknown>> = []

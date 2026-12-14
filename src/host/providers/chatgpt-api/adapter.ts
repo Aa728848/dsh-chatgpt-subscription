@@ -17,6 +17,7 @@ import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdo
 import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
 import { buildResolvedRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import {
+  MAX_REQUEST_IMAGE_BYTES,
   NO_RESOLVED_IMAGES,
   offloadOldestRequestImages,
   requestImageTargetOrOriginal,
@@ -135,7 +136,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
   providerRetryPolicy(): ResolvedRetryPolicy { return RETRY_POLICY }
   imageRequestPricing(): undefined { return undefined }
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef) {
-    return requestImageTargetOrOriginal(image)
+    return requestImageTargetOrOriginal(image, undefined, MAX_REQUEST_IMAGE_BYTES)
   }
 
   async listModels(provider?: string): Promise<readonly LlmResolvedModelInfo[]> {
@@ -207,10 +208,11 @@ export class ChatGptApiAdapter extends LlmAdapter {
     // The harness delivers each tool result as a role:'tool' message. Normalize at the
     // adapter boundary so the mapper answers with function_call_output instead of
     // forwarding an unsupported 'tool' role to the Responses API.
-    const commonOptions = offloadOldestRequestImages(normalizeGenerateOptions(options))
+    const normalized = normalizeGenerateOptions(options)
     const images = this.options.attachments === undefined
       ? NO_RESOLVED_IMAGES
-      : await resolveRequestImages(commonOptions, this.options.attachments, signal)
+      : await resolveRequestImages(normalized, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)
+    const commonOptions = offloadOldestRequestImages(normalized, MAX_REQUEST_IMAGE_BYTES, images)
     const audio = codexModelSupportsAudioInput(entry.id) && requestHasAudio(commonOptions)
       ? await resolveRequestAudio(commonOptions, this.options.attachments, signal)
       : NO_RESOLVED_AUDIO

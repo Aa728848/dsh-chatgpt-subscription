@@ -149,6 +149,102 @@ describe('Codex request image budget is enforced on the built payload', () => {
   })
 })
 
+describe('An image that alone exceeds the request budget', () => {
+  // Raw bytes whose data URL (~2.4 MB) is over the 2 MiB budget on its own.
+  const oversized = 1_800_000
+  const options = (width = 1992, height = 778) => ({
+    provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [{
+      id: 'm1', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'image', attachment: { attachmentId: 'big', mediaType: 'image/png', bytes: oversized, width, height } }],
+    }],
+  }) as unknown as MapperGenerateOptions
+  const readImage = async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array(oversized) })
+
+  it('is sent as a byte-bounded request version instead of being omitted', async () => {
+    const targets: Array<Record<string, number>> = []
+    const payload = await buildResponsesPayload(options(), {
+      readImage,
+      readImageRequest: async (_ref: unknown, target: Record<string, number>) => {
+        targets.push(target)
+        return { mediaType: 'image/webp', data: new Uint8Array(400_000), width: target.width, height: target.height }
+      },
+    } as never)
+
+    expect(omittedImages(payload.input)).toBe(0)
+    expect(imageBytes(payload.input)).toBeLessThanOrEqual(DEFAULT_MAX_REQUEST_IMAGE_BYTES / 2)
+    // Same dimensions; only the bytes are bounded, to half the budget once base64-encoded.
+    expect(targets).toEqual([expect.objectContaining({
+      width: 1992,
+      height: 778,
+      maxImageBytes: DEFAULT_MAX_REQUEST_IMAGE_BYTES * 3 / 8,
+      imageTargetBytes: DEFAULT_MAX_REQUEST_IMAGE_BYTES * 3 / 8,
+    })])
+  })
+
+  it('reaches an image a tool returned, as read_image does', async () => {
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [
+        { id: 'u', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'look' }] },
+        {
+          id: 'a', role: 'assistant', source: { kind: 'model' },
+          content: [{ type: 'tool-call', id: 'call_1', name: 'read_image', arguments: '{}' }],
+        },
+        {
+          id: 't', role: 'user', source: { kind: 'tool' },
+          content: [{
+            type: 'tool-result', toolCallId: 'call_1', isError: false,
+            content: [{ type: 'image', attachment: { attachmentId: 'big', mediaType: 'image/png', bytes: oversized, width: 1992, height: 778 } }],
+          }],
+        },
+      ],
+    } as unknown as MapperGenerateOptions, {
+      readImage,
+      readImageRequest: async (_ref: unknown, target: Record<string, number>) => (
+        { mediaType: 'image/webp', data: new Uint8Array(400_000), width: target.width, height: target.height }
+      ),
+    } as never)
+    expect(omittedImages(payload.input)).toBe(0)
+    expect(imageBytes(payload.input)).toBeGreaterThan(0)
+  })
+
+  it('caps the long edge where the API would scale the image anyway', async () => {
+    const targets: Array<Record<string, number>> = []
+    await buildResponsesPayload(options(4096, 1024), {
+      readImage,
+      readImageRequest: async (_ref: unknown, target: Record<string, number>) => {
+        targets.push(target)
+        return { mediaType: 'image/webp', data: new Uint8Array(1_000), width: target.width, height: target.height }
+      },
+    } as never)
+    expect(targets).toEqual([expect.objectContaining({ width: 2048, height: 512 })])
+  })
+
+  it('keeps the previous behaviour when the store cannot derive a version', async () => {
+    const withoutVersions = await buildResponsesPayload(options(), { readImage } as never)
+    expect(omittedImages(withoutVersions.input)).toBe(1)
+    const failing = await buildResponsesPayload(options(), {
+      readImage,
+      readImageRequest: async () => { throw new Error('ATTACHMENT_PROJECTION_UNSUPPORTED') },
+    } as never)
+    expect(omittedImages(failing.input)).toBe(1)
+  })
+
+  it('does not ask for a version of an image that fits', async () => {
+    const readImageRequest = vi.fn()
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [{
+        id: 'm1', role: 'user', source: { kind: 'user' },
+        content: [{ type: 'image', attachment: { attachmentId: 'img1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } }],
+      }],
+    } as unknown as MapperGenerateOptions, {
+      readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array([1, 2, 3]) }),
+      readImageRequest,
+    } as never)
+    expect(readImageRequest).not.toHaveBeenCalled()
+    expect(imageBytes(payload.input)).toBe('data:image/png;base64,AQID'.length)
+  })
+})
+
 describe('Codex request-path transport failures keep their cause', () => {
   async function failingClient(cause: unknown): Promise<ResponsesClient> {
     const store = new MemoryTokenStore()

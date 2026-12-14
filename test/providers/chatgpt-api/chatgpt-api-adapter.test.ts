@@ -12,6 +12,7 @@ import { ChatGptApiCacheStats } from '../../../src/host/providers/chatgpt-api/ca
 import { ChatGptApiAffinityStore } from '../../../src/host/providers/chatgpt-api/affinity-store.ts'
 import { ChatGptApiCatalogManager } from '../../../src/host/providers/chatgpt-api/catalog-manager.ts'
 import { ChatGptApiSettingsStore, defaultChatGptApiSettings } from '../../../src/host/providers/chatgpt-api/token-store.ts'
+import { MAX_REQUEST_IMAGE_BYTES } from '../../../src/host/common/request-images.ts'
 
 const MODEL = 'gpt-6.2-sol'
 let home = ''
@@ -79,6 +80,28 @@ describe('ChatGPT API adapter', () => {
     expect(body.stream).toBe(true)
     expect(body.store).toBe(false)
     expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 450_000 }])
+  })
+
+  it('derives a bounded version before enforcing the image budget', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
+    const ref = {
+      attachmentId: 'byte-heavy', mediaType: 'image/png',
+      bytes: MAX_REQUEST_IMAGE_BYTES, width: 800, height: 600,
+    }
+    const attachments = {
+      readImage: vi.fn(),
+      readImageRequest: vi.fn(async () => ({ mediaType: 'image/webp', data: new Uint8Array([1, 2, 3]), width: 800, height: 600 })),
+    }
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sse('ok'))
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, {
+      fetchFn: fetchFn as unknown as typeof fetch, attachments: attachments as never,
+    })
+    await collect(adapter.stream({ ...options(), messages: [{ role: 'user', content: [{ type: 'image', attachment: ref }] }] } as unknown as GenerateOptions))
+    const body = JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body)) as Record<string, unknown>
+    expect(attachments.readImageRequest).toHaveBeenCalledWith(ref, expect.objectContaining({ width: 800, height: 600 }), expect.any(AbortSignal))
+    expect(attachments.readImage).not.toHaveBeenCalled()
+    expect(JSON.stringify(body.input)).toContain('data:image/webp;base64,AQID')
+    expect(JSON.stringify(body.input)).not.toContain('image omitted')
   })
 
   it('uses the same overridden window for DSH and the server compaction threshold', async () => {
