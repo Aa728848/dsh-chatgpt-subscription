@@ -576,6 +576,17 @@ export function earlierGoals(ledger: GoalLedger): string {
   return ledger.turns.slice(0, -1).reduce((goal, entry) => mergeGoalObjective(goal, entry.goal), '')
 }
 
+export function userMessageFromEventData(data: Record<string, unknown>): Record<string, unknown> {
+  const eventSource = {
+    ...(isRecord(data['source']) ? { source: data['source'] } : {}),
+    ...(typeof data['id'] === 'string' ? { id: data['id'] } : {}),
+  }
+  const raw = data['message']
+  return isRecord(raw)
+    ? (isRecord(raw['source']) ? raw : { ...raw, ...eventSource })
+    : { role: 'user', content: data['content'] ?? data['text'], ...eventSource }
+}
+
 /** 中途接管会话时，从历史事件找回最近一个可作目标的消息。 */
 export function recoverGoalFromEvents(
   ledger: GoalLedger,
@@ -587,15 +598,7 @@ export function recoverGoalFromEvents(
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i]
     if (event?.type !== 'user/message' || !isRecord(event.data)) continue
-    const data = event.data
-    const eventSource = {
-      ...(isRecord(data['source']) ? { source: data['source'] } : {}),
-      ...(typeof data['id'] === 'string' ? { id: data['id'] } : {}),
-    }
-    const raw = data['message']
-    const message = isRecord(raw)
-      ? (isRecord(raw['source']) ? raw : { ...raw, ...eventSource })
-      : { role: 'user', content: data['content'] ?? data['text'], ...eventSource }
+    const message = userMessageFromEventData(event.data)
     const intake = classifyGoalIntake(message)
     if (intake.kind === 'reply') {
       updates.unshift({ text: intake.text, conditions: completionConditions(intake.text), sourceMessageId: sourceMessageId(message) })

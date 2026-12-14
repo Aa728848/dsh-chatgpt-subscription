@@ -6,6 +6,7 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
+import { isRealUserMessage, userMessageFromEventData } from '../deepseek-v41-flash/goal-intake.ts'
 import { openReverseStore, reverseRunExists, type ReverseStore } from './store.ts'
 import { createReverseTool, REVERSE_BOARD_TOOL, rootSessionId, sessionDepth } from './tool.ts'
 import { computeFrontier, isGateAction } from './frontier.ts'
@@ -43,7 +44,7 @@ export interface StewardHeartbeatOptions {
 }
 
 export interface StewardHeartbeat {
-  /** `fresh` is false when a restarted Agent adopts an existing run; existing milestones become the baseline. */
+  /** On adoption, baseline existing milestones and dormant alerts instead of treating a reload as work. */
   start(runId: string, agent: unknown, fresh?: boolean): void
   dispose(): void
 }
@@ -103,6 +104,7 @@ export function reverseRoleGuard(
 export function evaluateHeartbeatWake(
   state: Partial<ReverseState> | undefined,
   now: number,
+  adoptedAt?: number,
 ): { readonly wake: boolean; readonly key: string } {
   if (state === undefined) return { wake: false, key: '' }
   const claims = Object.values(state.claims ?? {})
@@ -135,7 +137,16 @@ export function evaluateHeartbeatWake(
   if (budgetExhausted) signals.push(`budget:${maxActions ?? 0}:${actionsUsed}`)
   if (gateActions.length > 0) signals.push(`gate:${gateActions.map(action => `${action.actionType}:${action.targetId}`).sort().join(',')}`)
   if (signals.length === 0) return { wake: false, key: '' }
-  return { wake: true, key: signals.join('|') }
+  const key = signals.join('|')
+  if (adoptedAt === undefined) return { wake: true, key }
+
+  // Keep the full key for deduplication, even when the first tick only sees history.
+  // A timeout after adoption is new even if it precedes the first idle tick.
+  const newTimeout = expiredClaims.some(claim => claim.expiresAt > adoptedAt)
+    || (deadlineExceeded && deadlineAt > adoptedAt)
+  const liveRecovery = (pendingHandoffs.length > 0 || proposedFinish || budgetExhausted)
+    && activeClaims.some(claim => claim.expiresAt > adoptedAt)
+  return { wake: newTimeout || liveRecovery, key }
 }
 
 function asAgent(value: unknown): AgentLike | undefined {
@@ -181,37 +192,53 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     failures: number
     heartbeatAwaiting: boolean
     heartbeatTurn: boolean
-    milestonesInitialized: boolean
+    baselineReady: boolean
+    adoptedAt: number | undefined
+    lastStaticWakeKey: string
   }>()
   const disposedAgents = new WeakSet<object>()
   let disposed = false
 
   function stop(agent: object): void {
+    states.delete(agent)
     const dispose = active.get(agent)
     if (dispose === undefined) return
     active.delete(agent)
-    states.delete(agent)
     dispose()
   }
 
-  function start(runId: string, rawAgent: unknown, fresh = true): void {
+  async function watch(runId: string, rawAgent: unknown, origin: 'init' | 'adopt' | 'probe'): Promise<void> {
     const agent = asAgent(rawAgent)
     if (disposed || agent === undefined || active.has(agent) || disposedAgents.has(agent)) return
     if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function' || typeof agent.ctx?.effect !== 'function') return
     let pending = false
     let stopped = false
-    let lastStaticWakeKey = ''
     const session = isRecord(agent.session) ? agent.session : undefined
     const sessionId = typeof session?.id === 'string' ? session.id : ''
+    const fresh = origin === 'init'
     const state = {
       sessionId,
       paused: false,
       failures: 0,
       heartbeatAwaiting: false,
       heartbeatTurn: false,
-      milestonesInitialized: fresh,
+      baselineReady: fresh,
+      adoptedAt: fresh ? undefined : now(),
+      lastStaticWakeKey: '',
     }
     states.set(agent, state)
+    if (origin === 'probe') {
+      // Capture input during the asynchronous probe. An explicit init or disposal wins the race.
+      const exists = await runExists(runId).catch(error => {
+        host.logger?.warn?.(`[dsh-chatgpt-subscription] reverse run probe failed: ${error instanceof Error ? error.message : String(error)}`)
+        return false
+      })
+      if (states.get(agent) !== state) return
+      if (!exists) {
+        states.delete(agent)
+        return
+      }
+    }
     const seenVerified = new Set<string>()
     const seenQuestions = new Set<string>()
     let disposeEffect: (() => void) | undefined
@@ -234,14 +261,14 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
         // Never inject a heartbeat into an active round: wait for the Steward to
         // finish, then judge the fresh state and deliver at a turn boundary.
         await agent.whenIdle?.()
-        if (stopped || disposed) return
+        if (stopped || disposed || state.paused) return
         if (isArchived(state.sessionId)) {
           stopAgent()
           active.delete(agent)
           return
         }
         const store = await storeFor(runId)
-        if (stopped || disposed) return
+        if (stopped || disposed || state.paused) return
         if (store.state.stop !== undefined || store.state.finish?.status === 'settled') {
           stopAgent()
           active.delete(agent)
@@ -252,19 +279,21 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           if (node.kind === 'Finding' && node.status === 'verified') {
             if (!seenVerified.has(node.id)) seenVerified.add(node.id)
             else continue
-            if (state.milestonesInitialized) freshMilestones.push(`verified:${node.id}`)
+            if (state.baselineReady) freshMilestones.push(`verified:${node.id}`)
           }
           if (node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled') {
             if (!seenQuestions.has(node.id)) seenQuestions.add(node.id)
             else continue
-            if (state.milestonesInitialized) freshMilestones.push(`question:${node.id}`)
+            if (state.baselineReady) freshMilestones.push(`question:${node.id}`)
           }
         }
-        state.milestonesInitialized = true
-        const decision = evaluateHeartbeatWake(store.state, now())
+        const decision = evaluateHeartbeatWake(store.state, now(), state.baselineReady ? undefined : state.adoptedAt)
+        if (!state.baselineReady && !decision.wake) state.lastStaticWakeKey = decision.key
+        state.baselineReady = true
         if (!decision.wake && freshMilestones.length === 0) return
-        if (decision.wake && decision.key === lastStaticWakeKey && freshMilestones.length === 0) return
-        if (decision.wake) lastStaticWakeKey = decision.key
+        if (decision.wake && decision.key === state.lastStaticWakeKey && freshMilestones.length === 0) return
+        state.adoptedAt = undefined
+        if (decision.wake) state.lastStaticWakeKey = decision.key
         state.heartbeatAwaiting = true
         agent.followup?.(heartbeatMessage())
       } finally {
@@ -281,6 +310,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
         return disposeTimer
       })
     } catch (error) {
+      states.delete(agent)
       host.logger?.warn?.(`[dsh-chatgpt-subscription] reverse Steward heartbeat could not start: ${error instanceof Error ? error.message : String(error)}`)
       return
     }
@@ -297,9 +327,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       if (sessionDepth(session as never, available as never) > 0) return
       const runId = rootSessionId(session as never, available as never)
       if (runId.length === 0) return
-      void runExists(runId).then(exists => { if (exists) start(runId, agent, false) }).catch(error => {
-        host.logger?.warn?.(`[dsh-chatgpt-subscription] reverse run probe failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
+      void watch(runId, agent, 'probe')
     })
     : undefined
   const releaseDisposed = typeof host.on === 'function'
@@ -319,6 +347,13 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       const data = isRecord(event?.data) ? event.data : undefined
       for (const state of states.values()) {
         if (state.sessionId !== sessionId) continue
+        if (event?.type === 'user/message' && state.adoptedAt !== undefined && data !== undefined) {
+          if (!isRealUserMessage(userMessageFromEventData(data))) continue
+          // Release only the adoption baseline, never the dedup key of a delivered notice.
+          state.adoptedAt = undefined
+          state.lastStaticWakeKey = ''
+          continue
+        }
         if (event?.type === 'turn/start') {
           const startedByHeartbeat = state.heartbeatAwaiting && !state.paused
           state.paused = false
@@ -342,10 +377,13 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     : undefined
 
   return {
-    start,
+    start(runId, agent, fresh = true) {
+      void watch(runId, agent, fresh ? 'init' : 'adopt')
+    },
     dispose() {
       disposed = true
       for (const agent of [...active.keys()]) stop(agent)
+      states.clear()
       if (typeof releaseCreated === 'function') releaseCreated()
       if (typeof releaseDisposed === 'function') releaseDisposed()
       if (typeof releaseSession === 'function') releaseSession()
