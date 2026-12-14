@@ -16,35 +16,23 @@ import {
   type StreamChunk,
   type TokenUsage,
 } from '../../common/llm-compat.ts'
-import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { anthropicThinkingBudget, declaredMaxOutputTokens, wireReasoningEffort } from './types.ts'
 import type { CommandCodeWire } from '../../../shared/command-code-contracts.ts'
+import { NO_RESOLVED_IMAGES } from '../../common/request-images.ts'
+import type { ResolvedRequestImages } from '../../common/request-images.ts'
+
+export { resolveRequestImages } from '../../common/request-images.ts'
+export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages } from '../../common/request-images.ts'
 
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
 }
 
-function isAbort(error: unknown, signal?: AbortSignal): boolean {
-  return signal?.aborted === true || (error instanceof Error && error.name === 'AbortError')
-}
-
 // Durable request images
-
-/** Attachment seam this route needs: verified bytes for one durable image. */
-export type AttachmentImageReader = Pick<AttachmentStore, 'readImage'>
-
-/** One durable user image resolved for an in-flight request, or proven unreadable. */
-export type ResolvedRequestImage =
-  | { readonly kind: 'inline'; readonly mediaType: string; readonly data: string }
-  | { readonly kind: 'unavailable' }
-
-/** Resolved images keyed by durable attachment id; consumed by one request build. */
-export type ResolvedRequestImages = ReadonlyMap<string, ResolvedRequestImage>
-
-const NO_RESOLVED_IMAGES: ResolvedRequestImages = new Map()
 
 /** Base64 image payload one request may carry. Both Command Code endpoints are proxies: the
  * body is forwarded to whichever upstream serves the model, so the bound has to hold for the
@@ -68,22 +56,6 @@ function attachmentOf(block: Record<string, unknown>): ImageAttachmentRef | unde
 function attachmentLabel(block: Record<string, unknown>): string | undefined {
   const attachment = isRecord(block.attachment) ? block.attachment : undefined
   return asString(attachment?.name) || asString(attachment?.attachmentId)
-}
-
-function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef>): void {
-  if (!Array.isArray(content)) return
-  for (const block of content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'image') {
-      const attachment = attachmentOf(block)
-      if (attachment) refs.set(attachment.attachmentId, attachment)
-      continue
-    }
-    // Tool results nest their own content, and a screenshot or a read_image
-    // result carries its pixels there. Stopping at the top level made every
-    // tool-produced image unresolvable before it could reach the wire.
-    if (block.type === 'tool-result') collectImageRefs(block.content, refs)
-  }
 }
 
 function base64Length(bytes: number): number {
@@ -165,41 +137,6 @@ export function offloadOldestRequestImages(options: GenerateOptions): GenerateOp
     return { ...message, content: result.content } as typeof message
   })
   return { ...options, messages }
-}
-
-/**
- * Read every durable `{ type: 'image', attachment }` block one request carries.
- * An unreadable image resolves to `unavailable` rather than disappearing, so
- * the model is told the picture is missing instead of answering about a blank.
- */
-export async function resolveRequestImages(
-  options: GenerateOptions,
-  attachments: AttachmentImageReader | undefined,
-  signal?: AbortSignal,
-): Promise<ResolvedRequestImages> {
-  const refs = new Map<string, ImageAttachmentRef>()
-  for (const message of options.messages) collectImageRefs(message.content, refs)
-  if (refs.size === 0) return NO_RESOLVED_IMAGES
-
-  const resolved = new Map<string, ResolvedRequestImage>()
-  await Promise.all([...refs].map(async ([attachmentId, ref]) => {
-    if (!attachments) {
-      resolved.set(attachmentId, { kind: 'unavailable' })
-      return
-    }
-    try {
-      const stored = await attachments.readImage(ref, signal)
-      resolved.set(attachmentId, {
-        kind: 'inline',
-        mediaType: stored.ref.mediaType,
-        data: Buffer.from(stored.data).toString('base64'),
-      })
-    } catch (error) {
-      if (isAbort(error, signal)) throw error
-      resolved.set(attachmentId, { kind: 'unavailable' })
-    }
-  }))
-  return resolved
 }
 
 function unavailableImageText(block: Record<string, unknown>): string {

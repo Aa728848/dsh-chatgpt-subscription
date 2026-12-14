@@ -264,11 +264,51 @@ export function requestImageTarget(
     : { width: Math.max(1, Math.round(safeEdge * width / height)), height: safeEdge, maxPixels, ...byteLimits }
 }
 
+/** Byte-bounded target for one image that cannot fit the request by itself. */
+export function requestImageByteTarget(
+  ref: ImageAttachmentRef,
+  budgetBytes: number,
+  edge: number = REQUEST_IMAGE_MAX_EDGE,
+): (CompatImageRequestTarget & { maxPixels: number }) | undefined {
+  const { width, height } = ref
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return undefined
+  if (!Number.isFinite(edge) || edge < 1 || !Number.isFinite(budgetBytes) || budgetBytes <= 0) return undefined
+  const scale = Math.min(1, Math.floor(edge) / Math.max(width, height))
+  const targetWidth = Math.max(1, Math.round(width * scale))
+  const targetHeight = Math.max(1, Math.round(height * scale))
+  // Raw bytes whose base64 payload takes about half the request budget.
+  const bytes = Math.max(1, Math.floor(budgetBytes * 3 / 8))
+  if (!Number.isSafeInteger(bytes)) return undefined
+  return {
+    width: targetWidth,
+    height: targetHeight,
+    maxPixels: targetWidth * targetHeight,
+    maxBytes: bytes,
+    maxImageBytes: bytes,
+    imageTargetBytes: bytes,
+  }
+}
+
+/** Preserve the dimension policy; add byte reduction only when one stored image cannot fit alone. */
+export function requestImageTargetWithinBudget(
+  ref: ImageAttachmentRef,
+  budgetBytes: number,
+  edge: number = REQUEST_IMAGE_MAX_EDGE,
+): CompatImageRequestTarget | undefined {
+  const dimensions = requestImageTarget(ref, edge)
+  if (dimensions !== undefined) return dimensions
+  return base64Length(ref.bytes) <= budgetBytes ? undefined : requestImageByteTarget(ref, budgetBytes, edge)
+}
+
 export function requestImageTargetOrOriginal(
   ref: ImageAttachmentRef,
   edge: number = REQUEST_IMAGE_MAX_EDGE,
+  budgetBytes?: number,
 ): CompatImageRequestTarget {
-  return requestImageTarget(ref, edge) ?? {
+  const target = budgetBytes === undefined
+    ? requestImageTarget(ref, edge)
+    : requestImageTargetWithinBudget(ref, budgetBytes, edge)
+  return target ?? {
     width: ref.width,
     height: ref.height,
     maxBytes: ref.bytes,
@@ -477,13 +517,16 @@ export function requestHasSendableImage(options: GenerateOptions, images?: Resol
 /**
  * Resolve durable image blocks; unreadable ones stay unavailable. Oversized
  * images use a downscaled request version while stored history is untouched.
- * SCALE, not drop: a stable image count preserves the prompt-cache prefix.
+ * SCALE, not drop: a stable image count preserves the prompt-cache prefix. With
+ * `budgetBytes`, an image that alone exceeds that budget also gets a byte target;
+ * images that only exceed it collectively keep the ordinary oldest-first policy.
  */
 export async function resolveRequestImages(
   options: GenerateOptions,
   attachments: AttachmentImageReader | undefined,
   signal?: AbortSignal,
   edge: number = REQUEST_IMAGE_MAX_EDGE,
+  budgetBytes?: number,
 ): Promise<ResolvedRequestImages> {
   const refs = new Map<string, ImageAttachmentRef>()
   for (const message of options.messages) collectImageRefs(message.content, refs)
@@ -496,15 +539,28 @@ export async function resolveRequestImages(
       return
     }
     try {
-      const target = requestImageTarget(ref, edge)
+      const dimensions = requestImageTarget(ref, edge)
+      const target = budgetBytes === undefined
+        ? dimensions
+        : requestImageTargetWithinBudget(ref, budgetBytes, edge)
       if (target !== undefined) {
-        const version = await attachments.readImageRequest(ref, target, signal)
-        // Validate against the same effective ceiling used for the target; over it means
-        // the store ignored the request.
-        resolved.set(attachmentId, Math.max(version.width, version.height) > Math.max(target.width, target.height)
-          ? { kind: 'unavailable' }
-          : { kind: 'inline', mediaType: version.mediaType, data: Buffer.from(version.data).toString('base64') })
-        return
+        try {
+          const version = await attachments.readImageRequest(ref, target, signal)
+          // Validate against the same effective ceiling used for the target; over it means
+          // the store ignored the request.
+          if (Math.max(version.width, version.height) <= Math.max(target.width, target.height)) {
+            resolved.set(attachmentId, { kind: 'inline', mediaType: version.mediaType, data: Buffer.from(version.data).toString('base64') })
+            return
+          }
+          if (dimensions !== undefined || budgetBytes === undefined) {
+            resolved.set(attachmentId, { kind: 'unavailable' })
+            return
+          }
+        } catch (error) {
+          if (dimensions !== undefined || budgetBytes === undefined || isAbort(error, signal)) throw error
+          // A byte-only projection is an optimisation. Fall back to the original so the
+          // ordinary budget pass can still omit it visibly instead of calling it unreadable.
+        }
       }
       const stored = await attachments.readImage(ref, signal)
       resolved.set(attachmentId, {

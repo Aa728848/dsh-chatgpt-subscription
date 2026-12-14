@@ -8,6 +8,8 @@ import { CommandCodeAccountPool, parseCommandCodePoolData } from '../../../src/h
 import { FileCredentialStore, FileModelSettingsStore, type CommandCodeCredentials } from '../../../src/host/providers/command-code/token-store.ts'
 import { clearCachedCatalog } from '../../../src/host/providers/command-code/client.ts'
 import { PROVIDER_URL } from '../../support/command-code-fixtures.ts'
+import type { AttachmentImageReader } from '../../../src/host/common/request-images.ts'
+import { MAX_REQUEST_IMAGE_BYTES } from '../../../src/host/providers/command-code/mapper.ts'
 
 function tmp(prefix: string): string {
   return path.join(os.tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`)
@@ -66,6 +68,7 @@ function buildAdapter(
     defaultReasoningEffort?: 'low' | 'medium' | 'high' | 'max' | null
     zeroDataRetention?: boolean
     settingZeroDataRetention?: boolean
+    attachments?: AttachmentImageReader
   } = {},
   accountPool?: CommandCodeAccountPool,
 ) {
@@ -82,6 +85,7 @@ function buildAdapter(
   const adapter = new CommandCodeAdapter(store, modelSettings, undefined, {
     loadCatalog: async () => CATALOG,
     zeroDataRetention: overrides.zeroDataRetention,
+    attachments: overrides.attachments,
   }, accountPool)
   return { adapter, store, modelSettings }
 }
@@ -165,6 +169,36 @@ describe('CommandCodeAdapter catalog', () => {
       expect(bodies).toHaveLength(2)
       expect(bodies[1]!.max_output_tokens).toBe(55552)
       expect({ ...bodies[1], max_output_tokens: 128000 }).toEqual(bodies[0])
+    } finally { globalThis.fetch = originalFetch }
+  })
+
+  it('derives a bounded request version for one image that alone exceeds the budget', async () => {
+    const stored = new Uint8Array(MAX_REQUEST_IMAGE_BYTES)
+    const scaled = new Uint8Array([1, 2, 3])
+    const ref = { attachmentId: 'byte-heavy', mediaType: 'image/png', bytes: stored.length, width: 800, height: 600 }
+    const attachments = {
+      readImage: vi.fn(async () => ({ ref, data: stored })),
+      readImageRequest: vi.fn(async () => ({ mediaType: 'image/png', data: scaled, width: 800, height: 600 })),
+    }
+    const { adapter, store } = buildAdapter({ attachments: attachments as unknown as AttachmentImageReader })
+    vi.spyOn(store, 'read').mockResolvedValue({ apiKey: 'cmd_key' })
+    const originalFetch = globalThis.fetch
+    const bodies: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn<typeof fetch>(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return sseResponse([{ type: 'response.completed', response: { output: [
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+      ] } }])
+    })
+    try {
+      for await (const _chunk of adapter.stream({
+        provider: 'command-code', model: 'gpt-6-astra',
+        messages: [{ role: 'user', content: [{ type: 'image', attachment: ref }] }],
+      } as unknown as GenerateOptions)) void _chunk
+      expect(attachments.readImageRequest).toHaveBeenCalledWith(ref, expect.objectContaining({ width: 800, height: 600 }), expect.any(AbortSignal))
+      expect(attachments.readImage).not.toHaveBeenCalled()
+      expect(JSON.stringify(bodies[0]?.input)).toContain('data:image/png;base64,AQID')
+      expect(JSON.stringify(bodies[0]?.input)).not.toContain('image omitted')
     } finally { globalThis.fetch = originalFetch }
   })
 

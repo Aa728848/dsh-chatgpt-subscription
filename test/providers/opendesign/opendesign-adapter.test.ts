@@ -396,8 +396,8 @@ describe('OpenDesignAdapter wire seams', () => {
       return sse('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
     }) as unknown as typeof fetch
     // 1.2 MB stored encodes to ~1.6 MB of base64 on the wire: that is the length
-    // the budget is about, and both images are sent as stored (both fit the
-    // long-edge ceiling, so no smaller request version exists).
+    // the budget is about. The store cannot derive a smaller version, so the
+    // original image still reaches the ordinary oldest-first omission pass.
     const big = Buffer.alloc(1_200_000, 9)
     const small = Buffer.alloc(1024, 7)
     const attachments = {
@@ -409,7 +409,7 @@ describe('OpenDesignAdapter wire seams', () => {
         }
       },
       async readImageRequest() {
-        throw new Error('no downscale is expected for an image inside the long-edge ceiling')
+        throw new Error('projection unavailable')
       },
     }
     const adapter = new OpenDesignAdapter(settings, {
@@ -511,6 +511,47 @@ describe('OpenDesignAdapter wire seams', () => {
       return message.role + ':' + (message.content as Array<{ type: string }>).map((part) => part.type).join('+')
     })
     expect(shape).toEqual(['user:image_url'])
+  })
+
+  it('scales an image inside the edge ceiling when its bytes alone exceed the budget', async () => {
+    await pool.addAccount({ kind: 'api-key', apiKey: 'od_good' }, 'main')
+    let sent: Record<string, unknown> | undefined
+    const fetchFn = (async (_input: unknown, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return sse('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+    }) as unknown as typeof fetch
+    const stored = Buffer.alloc(2_000_000, 3)
+    const version = Buffer.alloc(4096, 5)
+    let requestReads = 0
+    let storedReads = 0
+    const attachments = {
+      async readImage() {
+        storedReads += 1
+        return {
+          ref: { attachmentId: 'byte-heavy', mediaType: 'image/png', bytes: stored.length, width: 800, height: 600 },
+          data: stored,
+        }
+      },
+      async readImageRequest(_ref: unknown, target: { width: number; height: number }) {
+        requestReads += 1
+        expect(target).toMatchObject({ width: 800, height: 600 })
+        return { mediaType: 'image/png', data: version, width: target.width, height: target.height }
+      },
+    }
+    const adapter = new OpenDesignAdapter(settings, { fetchFn, accountPool: pool, attachments: attachments as never })
+    await collect(adapter, {
+      model: 'gpt-6-luna',
+      signal: new AbortController().signal,
+      messages: [{
+        role: 'user',
+        content: [{ type: 'image', attachment: { attachmentId: 'byte-heavy', mediaType: 'image/png', bytes: stored.length, width: 800, height: 600 } }],
+      }],
+    } as unknown as GenerateOptions)
+    const wire = JSON.stringify(sent?.messages)
+    expect(requestReads).toBe(1)
+    expect(storedReads).toBe(0)
+    expect(wire).not.toContain('image omitted to keep the request within its size limit')
+    expect(wire).toContain(version.toString('base64').slice(0, 24))
   })
 
   it('refuses an orphan tool result before the request goes out', async () => {

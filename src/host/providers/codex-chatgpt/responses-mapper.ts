@@ -17,6 +17,7 @@ import {
   type AudioWireState,
 } from '../../common/audio-request.ts'
 import { createVideoLabelState, videoLabelText, type VideoLabelState } from '../../common/video-label.ts'
+import { requestImageByteTarget } from '../../common/request-images.ts'
 import { VIDEO_READ_TOOL_NAME, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { createHash } from 'node:crypto'
 import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsVideoRead, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
@@ -890,7 +891,7 @@ async function imageDataUrl(
   // Alone over the request's image budget, the stored image would be omitted on every request.
   // A byte-bounded request version is sent instead: scale, not drop. The attachment store
   // derives it deterministically, so later requests resend the same bytes.
-  const target = oversizedImageTarget(stored.ref, budget)
+  const target = requestImageByteTarget(stored.ref, budget, 2048)
   if (target === undefined) return url
   try {
     const version = await attachments.readImageRequest(stored.ref, target, signal)
@@ -904,39 +905,6 @@ async function imageDataUrl(
 
 /** Reads stored images, and request versions where the store can derive them. */
 type CodexImageReader = Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'readImageRequest'>>
-
-/** The Responses API fits high-detail images within this long edge itself, so a larger one gains nothing. */
-const REQUEST_IMAGE_MAX_EDGE = 2048
-
-/**
- * Request version for an image that alone exceeds the budget. Half the budget leaves room for
- * the images around it; the dimensions shrink only as far as the bytes demand.
- */
-function oversizedImageTarget(ref: ImageAttachmentRef, budget: number): {
-  width: number
-  height: number
-  maxPixels: number
-  maxBytes: number
-  maxImageBytes: number
-  imageTargetBytes: number
-} | undefined {
-  const { width, height } = ref
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return undefined
-  const scale = Math.min(1, REQUEST_IMAGE_MAX_EDGE / Math.max(width, height))
-  const targetWidth = Math.max(1, Math.round(width * scale))
-  const targetHeight = Math.max(1, Math.round(height * scale))
-  // Raw bytes whose base64 data URL takes half the budget.
-  const bytes = Math.max(1, Math.floor(budget * 3 / 8))
-  // Older attachment stores read maxPixels/maxBytes; newer ones width/height and the byte limits.
-  return {
-    width: targetWidth,
-    height: targetHeight,
-    maxPixels: targetWidth * targetHeight,
-    maxBytes: bytes,
-    maxImageBytes: bytes,
-    imageTargetBytes: bytes,
-  }
-}
 
 function bytesToDataUrl(mediaType: ImageMediaType, data: Uint8Array): string {
   return `data:${mediaType};base64,${Buffer.from(data).toString('base64')}`

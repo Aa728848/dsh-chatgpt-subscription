@@ -29,6 +29,7 @@ import { ConcurrencyGate } from '../../common/concurrency-gate.ts'
 import {
   offloadOldestRequestImages,
   resolveRequestImages,
+  MAX_REQUEST_IMAGE_BYTES,
   NO_RESOLVED_IMAGES,
   type AttachmentImageReader,
   type ResolvedRequestImages,
@@ -323,12 +324,12 @@ export abstract class PooledKeyAdapterBase<TSettings extends PooledKeyModelSetti
     signal: AbortSignal,
   ): Promise<{ options: GenerateOptions; images: ResolvedRequestImages }> {
     const normalized: GenerateOptions = this.effortMemory.follow(normalizeGenerateOptions(rawOptions))
-    const images = await resolveRequestImages(normalized, attachments, signal).catch((error) => {
+    const images = await resolveRequestImages(normalized, attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES).catch((error) => {
       if (signal.aborted) throw this.callerAbortedError(error)
       return NO_RESOLVED_IMAGES
     })
     return {
-      options: offloadOldestRequestImages(normalized, undefined, images),
+      options: offloadOldestRequestImages(normalized, MAX_REQUEST_IMAGE_BYTES, images),
       images,
     }
   }

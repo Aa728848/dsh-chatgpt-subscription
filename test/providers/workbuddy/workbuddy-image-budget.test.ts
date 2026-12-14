@@ -65,9 +65,9 @@ function attachment(id: string, stored: Uint8Array, width: number, height: numbe
 /** An attachment store that scales one stored picture down to `scaled`. */
 function scalingReader(stored: Uint8Array, scaled: Uint8Array) {
   const readImage = vi.fn(async (ref: ImageAttachmentRef) => ({ ref, data: stored }))
-  const readImageRequest = vi.fn(async (ref: ImageAttachmentRef) => ({
+  const readImageRequest = vi.fn(async (ref: ImageAttachmentRef, target: { width: number; height: number }) => ({
     attachment: ref, variantId: 'variant' as never, data: scaled, mediaType: 'image/png' as const,
-    bytes: scaled.length, width: 1024, height: 640, depth: 'uchar' as const, space: 'srgb' as const, hasAlpha: false,
+    bytes: scaled.length, width: target.width, height: target.height, depth: 'uchar' as const, space: 'srgb' as const, hasAlpha: false,
   }))
   return { readImage, readImageRequest }
 }
@@ -170,6 +170,20 @@ describe('WorkBuddy request image budget', () => {
     const urls = imageUrls(body)
     expect(urls).toHaveLength(1)
     expect(urls[0]).toContain(Buffer.from(scaled).toString('base64'))
+    expect(texts(body).join(' ')).not.toContain('image omitted')
+  })
+
+  it('scales a small-dimension image whose stored bytes alone exceed the budget', async () => {
+    const stored = new Uint8Array(2 * 1024 * 1024).fill(7)
+    const scaled = new Uint8Array(4096).fill(9)
+    const ref = attachment('sha256:byte-heavy', stored, 800, 600)
+    const attachments = scalingReader(stored, scaled)
+    const body = await send([{ role: 'user', content: [{ type: 'image', attachment: ref }] }], attachments)
+
+    expect(attachments.readImageRequest).toHaveBeenCalledWith(ref, expect.objectContaining({ width: 800, height: 600 }), expect.any(AbortSignal))
+    expect(attachments.readImage).not.toHaveBeenCalled()
+    expect(imageUrls(body)).toHaveLength(1)
+    expect(imageUrls(body)[0]).toContain(Buffer.from(scaled).toString('base64'))
     expect(texts(body).join(' ')).not.toContain('image omitted')
   })
 
