@@ -325,7 +325,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     for (const moved of [
       'settings-row-cache-warmup', 'settings-row-cache-warmup-all-providers', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
       'settings-row-idle-cache-warmup',
-      'settings-row-compact-threshold', 'settings-row-cache-affinity',
+      'settings-row-compact-threshold', 'settings-row-cache-affinity', 'settings-row-kimi-speed-affinity',
       'settings-row-deepseek-v41-flash-optimization', 'settings-row-open-models-optimization',
       'settings-row-open-models-state-anchor', 'settings-row-scaffolding-mode',
       'settings-row-runtime-meter', 'settings-row-polling-loop-guard', 'settings-row-plan-mode-pipeline',
@@ -352,7 +352,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('cache')
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(14)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(15)
     expect(container.textContent).toContain(zh.settingsCacheGroupNote)
     expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-deepseek-v41-flash-optimization"]')).not.toBeNull()
@@ -938,6 +938,22 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     })
     expect(form.writes).toEqual([['compactAfterTasksThreshold', 2_000_000]])
     expect(input.value).toBe('2M')
+  })
+
+  it('Kimi 高速亲和默认开启，可独立关闭和恢复，不改账号缓存亲和', async () => {
+    const form = fakeForm({ cacheAffinity: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    await openSettingsGroup('cache')
+    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-kimi-speed-affinity-switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toEqual([['kimiSpeedAffinity', false]])
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toEqual([['kimiSpeedAffinity', false], ['kimiSpeedAffinity', true]])
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
   })
 
   it('空闲续热默认关闭，与等待开关独立，并能设置上限', async () => {

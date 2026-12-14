@@ -11,6 +11,7 @@ export interface IdleWarmupPolicy {
 }
 
 export interface IdlePrefix {
+  sharedSpeedKey?: boolean
   model: string
   accountId: string
   body: string
