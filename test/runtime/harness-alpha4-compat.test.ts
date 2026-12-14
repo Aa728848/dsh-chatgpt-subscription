@@ -635,8 +635,10 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
       expect(full.plugins.map(r => r.id)).toContain('tool-schedule')
       expect(full.plugins.map(r => r.id)).toContain('tool-document')
       expect(full.plugins.find(r => r.id === 'tool-plugin-manager')?.disabled).toBe(true)
-      expect((full.plugins.find(r => r.id === 'skill-filesystem')?.config as { customSkillDirs?: string[] })?.customSkillDirs)
-        .toEqual(['/opt/dsh/skills'])
+      const skillDirs = (full.plugins.find(r => r.id === 'skill-filesystem')?.config as { customSkillDirs?: string[] })?.customSkillDirs
+      expect(skillDirs?.[0]).toBe('/opt/dsh/skills')
+      expect(skillDirs).toHaveLength(resolveFn === resolveReversePreset ? 2 : 1)
+      if (resolveFn === resolveReversePreset) expect(skillDirs?.[1]).toMatch(/presets[\\/]reverse[\\/]skills$/)
       const delegation = full.plugins.find(r => r.id === 'delegation')?.config as Array<{ id: string; config?: { interrupt?: boolean } }>
       expect(delegation.find(r => r.id === 'tool-subagent-control')?.config?.interrupt).toBe(false)
       expect(JSON.stringify(full)).not.toContain('time-context')

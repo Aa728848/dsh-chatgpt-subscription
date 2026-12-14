@@ -82,6 +82,32 @@ describe('reverse_board mounting and planes', () => {
     dispose()
   })
 
+  it('shares initialized scope permissions with the installed MCP guard', async () => {
+    let guard: ((execution: { name: string, agent: unknown }) => string | undefined) | undefined
+    let tool: ReturnType<typeof createReverseTool> | undefined
+    const host = {
+      get(name: string) {
+        if (name !== 'tools') return undefined
+        return {
+          register(value: ReturnType<typeof createReverseTool>) { tool = value; return () => undefined },
+          guard(value: NonNullable<typeof guard>) { guard = value; return () => undefined },
+        }
+      },
+    }
+    const dispose = installReverseBoard(host as never, { storeFor: runId => openReverseStore(runId, base) })
+    const root = { id: 'root', header: { delegationDepth: 0 } }
+    try {
+      await tool!.execute({
+        action: 'init', goal: 'guard test', authorization: 'test', roots: [base], permissions: ['analysis-database-write'],
+      }, { agent: { session: root } } as never)
+      expect(guard!({ name: 'mcp__ida__rename_function', agent: { session: root } })).toBeUndefined()
+      expect(guard!({ name: 'mcp__runtime__run_target', agent: { session: root } })).toContain('target-execute')
+    } finally {
+      dispose()
+    }
+    expect(guard!({ name: 'mcp__ida__rename_function', agent: { session: root } })).toContain('SCOPE_PERMISSION_DENIED')
+  })
+
   it('mounts and disposes through the preset entry effect', () => {
     const registered: Array<{ name: string }> = []
     let disposed = false
@@ -776,7 +802,7 @@ describe('reverse Steward heartbeat', () => {
     const sessions = { get: (id: string) => (id === 'root-g' ? root : undefined) }
     const tool = createReverseTool({ sessions: () => sessions, storeFor: runId => openReverseStore(runId, guideBase) })
     try {
-      for (const topic of ['planes', 'graph', 'routes', 'acceptance', 'handoff'] as const) {
+      for (const topic of ['planes', 'graph', 'routes', 'acceptance', 'handoff', 'tooling', 'evidence'] as const) {
         const result = await tool.execute({ action: 'guide', topic }, { agent: { session: worker } } as never) as {
           ok: boolean
           data: { plane: string; topic: string; guide: string }
@@ -805,5 +831,19 @@ describe('reverse Steward heartbeat', () => {
       try { await rmdir(dir) } catch { }
       try { await rmdir(guideBase) } catch { }
     }
+  })
+
+  it('detects tooling before init and returns actionable rejection hints', async () => {
+    const root = { id: 'root', header: { delegationDepth: 0 } }
+    const detectTooling = vi.fn(async () => ({ tools: [], available: 0, notes: ['offline'] }))
+    const storeFor = vi.fn(async () => { throw new Error('tooling must not open the run store') })
+    const tool = createReverseTool({ sessions: () => undefined, storeFor, detectTooling })
+    const result = await tool.execute({ action: 'tooling', operation: 'detect' }, { agent: { session: root } } as never) as { data: { tooling: { available: number } } }
+    expect(result.data.tooling.available).toBe(0)
+    expect(detectTooling).toHaveBeenCalledTimes(1)
+    expect(storeFor).not.toHaveBeenCalled()
+    await expect(tool.execute({ action: 'tooling', operation: 'open' }, { agent: { session: root } } as never))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('Next: use reverse_board') })
+    expect(storeFor).not.toHaveBeenCalled()
   })
 })

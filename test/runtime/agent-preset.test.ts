@@ -821,6 +821,28 @@ describe('the reverse definition', () => {
     expect(dispatchYml).not.toContain('- id: reverse-board')
   })
 
+  it('mounts and ships five deferred reverse skills without new top-level tools', () => {
+    const resolved = resolveReversePreset(() => true, { builtinSkillsDir: '/builtin/skills' })
+    const skillRow = resolved.plugins.find(row => row.id === 'skill-filesystem')
+    const directories = (skillRow?.config as { customSkillDirs?: string[] } | undefined)?.customSkillDirs ?? []
+    expect(directories).toHaveLength(2)
+    expect(directories[0]).toBe('/builtin/skills')
+    expect(directories[1]).toBe(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'skills'))
+    expect(existsSync(directories[1])).toBe(true)
+    const reverseYml = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(reverseYml).toContain("@eddyskywalker/dsh-chatgpt-subscription/package.json")
+    const names = ['reverse-triage', 'native-static', 'managed-mobile', 'dynamic-analysis', 'rebuild-verify']
+    for (const name of names) {
+      const text = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'skills', name, 'SKILL.md'), 'utf8')
+      expect(text.charCodeAt(0)).not.toBe(0xfeff)
+      const frontmatter = parseYaml(text.split('---')[1]!) as { name: string, description: string }
+      expect(frontmatter.name).toBe(name)
+      expect(frontmatter.name).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+      expect(frontmatter.description.length).toBeGreaterThan(40)
+      expect(text).not.toContain('Top-level:')
+    }
+  })
+
   it('uses a standalone reverse persona, not the dispatch pipeline', () => {
     const persona = reversePrefix()
     for (const section of ['## R-0 · Human Boundary', '## R-1 · Planes', '## R-2 · Graph and Evidence', '## R-3 · Frontier, Claims and Timeboxes', '## R-4 · Explicit Orthogonal Routes', '## R-5 · Acceptance Gate', '## R-6 · Locks, Handoff, Watchdog and Stop', '## R-7 · Report']) {

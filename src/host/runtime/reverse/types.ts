@@ -1,4 +1,8 @@
 
+import type { ReverseEvidenceEffect, ReverseEvidenceMode, ReverseLocation, ReversePermission } from './tool-contract.ts'
+
+export type ReverseProof = 'independent' | 'cross-engine' | 'behavioral'
+
 /** Protocol events; v1 events remain readable for existing runs. */
 export const REVERSE_EVENT_VERSION = 2
 export const REVERSE_LEGACY_EVENT_VERSION = 1
@@ -116,6 +120,7 @@ export interface ReverseCriterion {
   readonly id: string
   readonly text: string
   readonly required: boolean
+  readonly proof?: ReverseProof
 }
 
 export interface ReverseGoal {
@@ -134,6 +139,8 @@ export interface ReverseScope {
   readonly roots: readonly string[]
   readonly resources: readonly string[]
   readonly deny: readonly string[]
+  /** Empty by default, including legacy scopes that predate explicit permissions. */
+  readonly permissions?: readonly ReversePermission[]
 }
 
 export interface ReverseBudget {
@@ -154,6 +161,8 @@ export interface ReverseRouteContract {
   readonly timeboxSeconds: number
   /** Zero means unlimited attempts. */
   readonly maxAttempts: number
+  readonly permissions?: readonly ReversePermission[]
+  readonly resources?: readonly string[]
 }
 
 export interface ReverseEvidence {
@@ -170,9 +179,21 @@ export interface ReverseEvidence {
   readonly outputHash: string
   readonly offset?: string
   readonly artifactPath?: string
+  /** Optional raw result retained separately from the bounded inline summary. */
+  readonly rawOutputPath?: string
+  readonly rawOutputHash?: string
+  readonly rawOutputSizeBytes?: number
   readonly contentPath?: string
   readonly sizeBytes: number
   readonly reproduction: readonly string[]
+  readonly provider?: string
+  readonly operation?: string
+  readonly mode?: ReverseEvidenceMode
+  readonly effect?: ReverseEvidenceEffect
+  readonly location?: ReverseLocation
+  readonly coverage?: string
+  readonly limitations?: readonly string[]
+  readonly mutation?: string
   readonly producer: string
   readonly verifier?: string
   readonly createdAt: string
@@ -224,6 +245,16 @@ export interface ReverseState {
   readonly stop?: ReverseStop
 }
 
+export interface ReverseActionSubject {
+  readonly kind: ReverseNodeKind
+  readonly key: string
+  readonly label: string
+  readonly format?: string
+  readonly architecture?: string
+  readonly managed?: boolean | 'unknown'
+  readonly recommendedSkill?: string
+}
+
 export interface ReverseAction {
   readonly actionId: string
   readonly actionType: string
@@ -239,6 +270,7 @@ export interface ReverseAction {
   readonly why: readonly string[]
   readonly expectedEvidence: string
   readonly params: Readonly<Record<string, unknown>>
+  readonly subject?: ReverseActionSubject
 }
 
 export type ReverseEventKind =
@@ -267,6 +299,7 @@ export interface ReverseReport {
   readonly deadEnds: readonly ReverseNode[]
   readonly openQuestions: readonly ReverseNode[]
   readonly evidence: readonly ReverseEvidence[]
+  readonly evidenceSummary: ReverseEvidenceSummary
   readonly hypotheses: readonly ReverseNode[]
   readonly experiments: readonly ReverseNode[]
   readonly unobservedFacts: readonly ReverseNode[]
@@ -280,6 +313,14 @@ export interface ReverseReport {
   readonly pendingHandoffs: readonly ReverseHandoff[]
   readonly watchdog: ReverseWatchdog
   readonly residualRisk: readonly string[]
+}
+
+export interface ReverseEvidenceSummary {
+  readonly total: number
+  readonly withLocation: number
+  readonly retainedOutput: number
+  readonly byProvider: Readonly<Record<string, number>>
+  readonly byMode: Readonly<Record<string, number>>
 }
 
 export interface ReverseAcceptanceCoverage {

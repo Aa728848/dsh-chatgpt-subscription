@@ -1,12 +1,16 @@
 import { isRecord } from '../../common/json-utils.ts'
-import { access, appendFile, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
 import { computeFrontier, type FrontierOptions } from './frontier.ts'
 import { actionId as makeActionId, cellId, findingId, functionId, sha256Hex, shortHash } from './ids.ts'
-import { indexArtifact, type ArtifactIndexInput } from './indexer.ts'
-import { assertPathScope, assertResourceScope, assertSameCell } from './policy.ts'
+import { hashArtifactFile, indexArtifact, type ArtifactIndexInput } from './indexer.ts'
+import {
+  normalizeReverseLocation, normalizeReversePermissions, REVERSE_EVIDENCE_EFFECTS, REVERSE_EVIDENCE_MODES,
+  type ReverseEvidenceEffect, type ReverseEvidenceMode, type ReverseLocation,
+} from './tool-contract.ts'
+import { assertEvidenceAuthorization, assertPathScope, assertResourceScope, assertRouteAuthorization, assertSameCell } from './policy.ts'
 import { acceptanceCoverage, missingRequiredCriteria, validateJeopardySubmission } from './acceptance.ts'
 import { advanceProgress, advanceProgressInPlace } from './progress.ts'
 import { emptyRouteStat, normalizeRouteContract, routeContractsEqual, routeForNode } from './route-policy.ts'
@@ -31,9 +35,10 @@ export interface ReverseInitInput {
   readonly roots?: readonly string[]
   readonly resources?: readonly string[]
   readonly deny?: readonly string[]
+  readonly permissions?: readonly import('./tool-contract.ts').ReversePermission[]
   readonly artifacts?: readonly ReverseArtifactInput[]
   readonly budget?: ReverseBudget
-  readonly criteria?: readonly { readonly id?: string, readonly text?: string, readonly required?: boolean }[]
+  readonly criteria?: readonly { readonly id?: string, readonly text?: string, readonly required?: boolean, readonly proof?: ReverseCriterion['proof'] }[]
 }
 
 export interface ReverseRecordInput {
@@ -50,8 +55,17 @@ export interface ReverseEvidenceInput {
   readonly outputHash?: string
   readonly offset?: string
   readonly artifactPath?: string
+  readonly rawOutputPath?: string
   readonly content?: string
   readonly reproduction?: readonly string[]
+  readonly provider?: string
+  readonly operation?: string
+  readonly mode?: ReverseEvidenceMode
+  readonly effect?: ReverseEvidenceEffect
+  readonly location?: ReverseLocation
+  readonly coverage?: string
+  readonly limitations?: readonly string[]
+  readonly mutation?: string
 }
 
 export interface ReverseCellInput {
@@ -78,6 +92,40 @@ const PROGRESS_STALL_AFTER_MS = 2 * 60_000
 const PRIVATE_DIR_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
 const MAX_MEMBER_LOOKUP_DIRS = 128
+const MAX_EVIDENCE_LIMITATIONS = 16
+
+function optionalEvidenceText(value: unknown, field: string, maxLength: number): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new ReverseError('INVALID_INPUT', `${field} must be a string`)
+  const text = value.trim()
+  if (text.length === 0 || text.length > maxLength) throw new ReverseError('INVALID_INPUT', `${field} must contain 1..${maxLength} characters`)
+  return text
+}
+
+function optionalEvidenceEnum<T extends string>(value: unknown, allowed: readonly T[], field: string): T | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !allowed.includes(value as T)) throw new ReverseError('INVALID_INPUT', `${field} has an unsupported value`)
+  return value as T
+}
+
+function evidenceLimitations(value: unknown): readonly string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > MAX_EVIDENCE_LIMITATIONS) {
+    throw new ReverseError('INVALID_INPUT', `limitations must be an array with at most ${MAX_EVIDENCE_LIMITATIONS} entries`)
+  }
+  return value.map((item, index) => optionalEvidenceText(item, `limitations[${index}]`, 1000)!)
+}
+
+function countEvidence(values: readonly ReverseEvidence[], select: (item: ReverseEvidence) => string): Record<string, number> {
+  const result: Record<string, number> = {}
+  const counts = new Map<string, number>()
+  for (const item of values) {
+    const key = select(item)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const key of [...counts.keys()].sort()) result[key] = counts.get(key)!
+  return result
+}
 
 interface FrontierView {
   readonly actions: ReverseAction[]
@@ -461,6 +509,7 @@ export class ReverseStore {
         roots: (input.roots ?? []).map(root => resolve(root)),
         resources: input.resources ?? [],
         deny: (input.deny ?? []).map(root => resolve(root)),
+        permissions: normalizeReversePermissions(input.permissions),
       }
       const artifacts: ReverseNode[] = []
       for (const artifact of input.artifacts ?? []) {
@@ -562,6 +611,16 @@ export class ReverseStore {
 
   private cellFor(actor: string): string { return this.stateValue.members[actor]?.cell ?? 'root' }
 
+  private assertRouteClaim(route: ReverseRouteContract, actor: string, cell: string, now: number): void {
+    assertRouteAuthorization(this.stateValue.scope, route)
+    for (const resource of route.resources ?? []) {
+      const lease = this.stateValue.leases[resource]
+      if (lease === undefined || lease.actor !== actor || lease.cell !== cell || lease.status !== 'active' || lease.expiresAt <= now) {
+        throw new ReverseError('ROUTE_LEASE_REQUIRED', `route requires an active ${resource} lease held by ${actor} in ${cell}`)
+      }
+    }
+  }
+
   frontier(options: FrontierOptions = {}): ReverseAction[] { return computeFrontier(this.stateValue, options) }
 
   frontierView(options: FrontierOptions = {}): FrontierView {
@@ -628,6 +687,7 @@ export class ReverseStore {
         action = computeFrontier(this.stateValue, { cell, limit: 1000, eliteCap: 1000 }).find(item => item.actionId === targetId)
       }
       if (action === undefined) throw new ReverseError('ACTION_NOT_FOUND', `action is not in the frontier for cell ${cell}`)
+      this.assertRouteClaim(action.route, actor, cell, now)
       if (action.actionType === 'verify') {
         const finding = this.stateValue.nodes[action.targetId]
         if (finding?.attrs.producedBy === actor) throw new ReverseError('VERIFIER_INDEPENDENCE', 'the producer cannot claim verification of its own finding')
@@ -962,7 +1022,38 @@ export class ReverseStore {
       if (input.artifactPath !== undefined) assertPathScope(this.stateValue.scope, input.artifactPath)
       const content = input.content
       if (content !== undefined && Buffer.byteLength(content, 'utf8') > 4 * 1024 * 1024) throw new ReverseError('EVIDENCE_TOO_LARGE', 'inline evidence content is capped at 4 MiB')
-      const id = `evidence:${shortHash(JSON.stringify([input.targetId, actor, input.tool, input.command, input.inputHash, input.outputHash, content]))}`
+      const provider = optionalEvidenceText(input.provider, 'provider', 128)
+      const operation = optionalEvidenceText(input.operation, 'operation', 128)
+      const mode = optionalEvidenceEnum(input.mode, REVERSE_EVIDENCE_MODES, 'mode')
+      const effect = optionalEvidenceEnum(input.effect, REVERSE_EVIDENCE_EFFECTS, 'effect')
+      assertEvidenceAuthorization(this.stateValue.scope, effect)
+      const coverage = optionalEvidenceText(input.coverage, 'coverage', 4000)
+      const mutation = optionalEvidenceText(input.mutation, 'mutation', 4000)
+      const limitations = evidenceLimitations(input.limitations)
+      const location = input.location === undefined ? undefined : normalizeReverseLocation(input.location)
+      if (node?.kind === 'Artifact' && location !== undefined && typeof node.attrs.sha256 === 'string' && node.attrs.sha256 !== location.artifactSha256) {
+        throw new ReverseError('EVIDENCE_ARTIFACT_MISMATCH', 'location artifact hash does not match the target Artifact')
+      }
+      let rawOutputPath: string | undefined
+      let rawOutputHash: string | undefined
+      let rawOutputSizeBytes: number | undefined
+      if (input.rawOutputPath !== undefined) {
+        assertPathScope(this.stateValue.scope, input.rawOutputPath)
+        rawOutputPath = resolve(input.rawOutputPath)
+        const info = await stat(rawOutputPath)
+        if (!info.isFile()) throw new ReverseError('INVALID_INPUT', 'rawOutputPath must name a file')
+        rawOutputHash = `sha256:${await hashArtifactFile(rawOutputPath)}`
+        rawOutputSizeBytes = info.size
+        if (content === undefined && input.outputHash !== undefined && input.outputHash !== rawOutputHash) {
+          throw new ReverseError('EVIDENCE_HASH_MISMATCH', 'outputHash does not match rawOutputPath content')
+        }
+      }
+      if (content === undefined && rawOutputHash === undefined && !input.outputHash?.trim()) throw new ReverseError('INVALID_INPUT', 'evidence needs outputHash, rawOutputPath or content')
+      const enriched = provider !== undefined || operation !== undefined || mode !== undefined || effect !== undefined || coverage !== undefined
+        || mutation !== undefined || limitations !== undefined || location !== undefined || rawOutputPath !== undefined
+      const identity: unknown[] = [input.targetId, actor, input.tool, input.command, input.inputHash, input.outputHash, content]
+      if (enriched) identity.push({ provider, operation, mode, effect, coverage, mutation, limitations, location, rawOutputPath, rawOutputHash })
+      const id = `evidence:${shortHash(JSON.stringify(identity))}`
       const duplicate = this.stateValue.evidence[id]
       if (duplicate !== undefined) return duplicate
       let contentPath: string | undefined
@@ -981,11 +1072,16 @@ export class ReverseStore {
       const item: ReverseEvidence = {
         id, targetId: input.targetId, targetKind, ...(targetKind === 'Finding' ? { findingId: input.targetId } : {}),
         ...(routeId === undefined ? {} : { routeId }), tool: input.tool, command: input.command, toolVersion: input.toolVersion ?? '',
-        inputHash: input.inputHash, outputHash: content === undefined ? input.outputHash! : `sha256:${sha256Hex(content)}`,
+        inputHash: input.inputHash, outputHash: content === undefined ? rawOutputHash ?? input.outputHash! : `sha256:${sha256Hex(content)}`,
         ...(input.offset === undefined ? {} : { offset: input.offset }),
         ...(input.artifactPath === undefined ? {} : { artifactPath: resolve(input.artifactPath) }),
+        ...(rawOutputPath === undefined ? {} : { rawOutputPath, rawOutputHash, rawOutputSizeBytes }),
         ...(contentPath === undefined ? {} : { contentPath }),
         sizeBytes: content === undefined ? 0 : Buffer.byteLength(content, 'utf8'), reproduction: input.reproduction ?? [],
+        ...(provider === undefined ? {} : { provider }), ...(operation === undefined ? {} : { operation }),
+        ...(mode === undefined ? {} : { mode }), ...(effect === undefined ? {} : { effect }),
+        ...(location === undefined ? {} : { location }), ...(coverage === undefined ? {} : { coverage }),
+        ...(limitations === undefined ? {} : { limitations }), ...(mutation === undefined ? {} : { mutation }),
         producer: actor, ...(targetKind === 'Finding' && producer !== actor ? { verifier: actor } : {}), createdAt: new Date().toISOString(),
       }
       await this.appendUnlocked('evidence', { evidence: item, routeId }, actor, claim.cell)
@@ -1003,6 +1099,7 @@ export class ReverseStore {
         this.assertNewWork('open a Cell')
       }
       const route = operation === 'open' ? normalizeRouteContract(routeInput) : undefined
+      if (route !== undefined) assertRouteAuthorization(this.stateValue.scope, route)
       if (operation === 'open') {
         this.assertRouteContractCompatible(route!)
         if (existing?.status === 'open') throw new ReverseError('CELL_EXISTS', `cell ${cell} is already open`)
@@ -1273,6 +1370,7 @@ export class ReverseStore {
   reportData(): ReverseReport {
     const state = this.stateValue
     const nodes = Object.values(state.nodes)
+    const evidence = Object.values(state.evidence)
     const pendingHandoffs = Object.values(state.handoffs).filter(item => item.status === 'requested')
     const openQuestions = nodes.filter(node => node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled')
     const hypotheses = nodes.filter(node => node.kind === 'Hypothesis')
@@ -1333,6 +1431,14 @@ export class ReverseStore {
     if (unobservedFacts.length > 0) residualRisk.push(`${unobservedFacts.length} Fact node(s) have no evidence`)
     if (pendingHandoffs.length > 0) residualRisk.push(`${pendingHandoffs.length} pending handoff(s)`)
     if (openQuestions.length > 0) residualRisk.push(`${openQuestions.length} open question(s)`)
+    const locationRequired = evidence.filter(item => item.targetKind === 'Function' || item.targetKind === 'Symbol' || item.targetKind === 'Segment')
+    const missingLocation = locationRequired.filter(item => item.location === undefined).length
+    if (missingLocation > 0) residualRisk.push(`${missingLocation} location-sensitive evidence record(s) have no normalized location`)
+    const enriched = evidence.filter(item => item.provider !== undefined || item.mode !== undefined || item.location !== undefined)
+    const missingLimitations = enriched.filter(item => item.limitations === undefined || item.limitations.length === 0).length
+    if (missingLimitations > 0) residualRisk.push(`${missingLimitations} enriched evidence record(s) have no explicit limitations`)
+    const externalOnly = evidence.filter(item => item.contentPath === undefined && item.rawOutputPath === undefined).length
+    if (externalOnly > 0) residualRisk.push(`${externalOnly} evidence record(s) retain only an external output hash`)
     const activeClaims = Object.values(state.claims).filter(claim => claim.status === 'active' && claim.expiresAt > Date.now())
     if (activeClaims.length > 0) residualRisk.push(`${activeClaims.length} active claim(s)`)
     const activeLeases = Object.values(state.leases).filter(lease => lease.status === 'active' && lease.expiresAt > Date.now())
@@ -1347,7 +1453,15 @@ export class ReverseStore {
       cells: nodes.filter(node => node.kind === 'Cell'),
       findings: nodes.filter(node => node.kind === 'Finding' && node.status === 'verified'),
       deadEnds: nodes.filter(node => node.kind === 'DeadEnd'), openQuestions,
-      evidence: Object.values(state.evidence), hypotheses, experiments, unobservedFacts, acceptance, routeStats,
+      evidence,
+      evidenceSummary: {
+        total: evidence.length,
+        withLocation: evidence.filter(item => item.location !== undefined).length,
+        retainedOutput: evidence.filter(item => item.contentPath !== undefined || item.rawOutputPath !== undefined).length,
+        byProvider: countEvidence(evidence, item => item.provider ?? 'unspecified'),
+        byMode: countEvidence(evidence, item => item.mode ?? 'unspecified'),
+      },
+      hypotheses, experiments, unobservedFacts, acceptance, routeStats,
       ...(state.budget === undefined ? {} : { budget: state.budget }), budgetUse, progress: state.progress,
       ...(state.stop === undefined ? {} : { stop: state.stop }), metrics,
       pendingHandoffs, watchdog: state.watchdog, residualRisk,
@@ -1368,7 +1482,9 @@ export class ReverseStore {
       '', '## Verified findings', ...(data.findings.length === 0 ? ['- none'] : data.findings.map(node => `- ${node.id}: ${node.label}`)),
       '', '## Hypotheses', ...(data.hypotheses.length === 0 ? ['- none'] : data.hypotheses.map(node => `- ${node.id}: ${node.status} ${node.label}`)),
       '', '## Experiments', ...(data.experiments.length === 0 ? ['- none'] : data.experiments.map(node => `- ${node.id}: ${node.status} ${node.label}`)),
-      '', '## Evidence', ...(data.evidence.length === 0 ? ['- none'] : data.evidence.map(item => `- ${item.id} -> ${item.targetId}: ${item.outputHash} (${item.contentPath ?? 'external hash'})`)),
+      '', '## Evidence', ...(data.evidence.length === 0 ? ['- none'] : data.evidence.map(item => `- ${item.id} -> ${item.targetId}: ${item.outputHash} (${item.contentPath ?? item.rawOutputPath ?? 'external hash'})`)),
+      '', '## Evidence summary', `- total: ${data.evidenceSummary.total}`, `- with normalized location: ${data.evidenceSummary.withLocation}`,
+      `- retained output: ${data.evidenceSummary.retainedOutput}`, `- providers: ${JSON.stringify(data.evidenceSummary.byProvider)}`, `- modes: ${JSON.stringify(data.evidenceSummary.byMode)}`,
       '', '## Routes', ...(data.routeStats.length === 0 ? ['- none'] : data.routeStats.map(item => `- ${item.routeId}: attempts=${item.stat.attempts} evidence=${item.stat.evidence} supported=${item.stat.supported} refuted=${item.stat.refuted} inconclusive=${item.stat.inconclusive} verified=${item.stat.successes} elapsedMs=${item.stat.elapsedMs}`)),
       '', '## Budget', `- actions used: ${data.budgetUse.actionsUsed}`, ...(data.budgetUse.actionsRemaining === undefined ? [] : [`- actions remaining: ${data.budgetUse.actionsRemaining}`]), `- agents: ${data.budgetUse.agents}`, `- deadline exceeded: ${data.budgetUse.deadlineExceeded}`, `- diversity reserve: ${data.budgetUse.diversityReserve}`,
       '', '## Metrics', `- elapsed seconds: ${data.metrics.elapsedSeconds}`, `- independent hypotheses/hour: ${data.metrics.independentHypothesesPerHour.toFixed(2)}`, `- evidence/hour: ${data.metrics.evidencePerHour.toFixed(2)}`, `- route switches: ${data.metrics.routeSwitches}`, `- repeated action rate: ${data.metrics.repeatedActionRate.toFixed(3)}`, `- non-progress fact rate: ${data.metrics.nonProgressFactRate.toFixed(3)}`, `- evidence-bearing experiments: ${data.metrics.evidenceBearingExperiments}`,

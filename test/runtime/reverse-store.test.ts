@@ -3,10 +3,10 @@ import type { Dirent } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearReverseStoreRegistry, foldReverseEvent, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
+import { clearReverseStoreRegistry, foldReverseEvent, openReverseStore, type ReverseEvidenceInput, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
 import { normalizeRouteContract } from '../../src/host/runtime/reverse/route-policy.ts'
 import { computeFrontier } from '../../src/host/runtime/reverse/frontier.ts'
-import { sha256Hex } from '../../src/host/runtime/reverse/ids.ts'
+import { sha256Hex, shortHash } from '../../src/host/runtime/reverse/ids.ts'
 import { emptyReverseState, type ReverseEvent, type ReverseRouteContract } from '../../src/host/runtime/reverse/types.ts'
 
 async function cleanup(base: string): Promise<void> {
@@ -73,7 +73,7 @@ describe('reverse graph store', () => {
   async function makeStore(
     runId: string,
     artifacts: Array<Record<string, unknown>> = [],
-    options: { budget?: Record<string, unknown>, criteria?: Array<Record<string, unknown>> } = {},
+    options: { budget?: Record<string, unknown>, criteria?: Array<Record<string, unknown>>, permissions?: string[] } = {},
   ): Promise<ReverseStore> {
     const store = await openReverseStore(runId, base)
     await store.init({
@@ -82,6 +82,8 @@ describe('reverse graph store', () => {
       authorization: 'offline-test-scope',
       roots: [base],
       resources: ['device:*'],
+      // Existing dynamic-route fixtures explicitly grant execution; default-denial tests initialize their own scope.
+      permissions: (options.permissions ?? ['target-execute']) as never,
       artifacts: artifacts as never,
       budget: options.budget as never,
       criteria: (options.criteria ?? [{ id: 'criterion:goal', text: 'independently reproduce it', required: true }]) as never,
@@ -94,7 +96,10 @@ describe('reverse graph store', () => {
     return store.claim(plan.actionId, actor)
   }
 
-  async function verifiedFinding(store: ReverseStore, criterionId = 'criterion:goal', key = 'candidate-key', attrs: Record<string, unknown> = {}) {
+  async function verifiedFinding(
+    store: ReverseStore, criterionId = 'criterion:goal', key = 'candidate-key', attrs: Record<string, unknown> = {},
+    evidence: { producer?: Partial<ReverseEvidenceInput>, verifier?: Partial<ReverseEvidenceInput> } = {},
+  ) {
     const producer = await claimPlan(store, 'producer')
     await store.record(producer.token, 'producer', {
       node: { kind: 'Finding', key, label: key, attrs: { criteriaIds: [criterionId], ...attrs } },
@@ -102,6 +107,7 @@ describe('reverse graph store', () => {
     const finding = Object.values(store.state.nodes).find(node => node.kind === 'Finding' && node.key === key)!
     await store.evidence(producer.token, 'producer', {
       targetId: finding.id, tool: 'jadx', command: 'jadx Check', inputHash: 'sha256:input', content: `observed output ${key}`,
+      ...evidence.producer,
     })
     await store.record(producer.token, 'producer', { node: { id: finding.id, kind: 'Finding', status: 'reproduced' } })
     await expect(store.record(producer.token, 'producer', { node: { id: finding.id, kind: 'Finding', status: 'verified' } }))
@@ -113,6 +119,7 @@ describe('reverse graph store', () => {
     await store.evidence(verifier.token, 'verifier', {
       targetId: finding.id, tool: 'python', command: 'python reproduce.py', inputHash: 'sha256:input',
       content: `independent output ${key}`, reproduction: ['python reproduce.py'],
+      ...evidence.verifier,
     })
     await store.record(verifier.token, 'verifier', { node: { id: finding.id, kind: 'Finding', status: 'verified' } })
     await store.claim(verifier.actionId, 'verifier', 900, 'release', verifier.token)
@@ -293,6 +300,61 @@ describe('reverse graph store', () => {
     expect((await store.finish('settle', 'steward')).status).toBe('settled')
     expect(store.report()).toContain(finding.id)
     expect(store.report('json')).toMatchObject({ status: 'settled', findings: [{ id: finding.id }], acceptance: [{ covered: true }] })
+  })
+
+  it('persists enriched evidence with independent raw output and normalized location', async () => {
+    const store = await makeStore('run-enriched-evidence')
+    const claim = await claimPlan(store, 'producer')
+    await store.record(claim.token, 'producer', { node: { kind: 'Function', key: '0x401000', attrs: { address: '0x401000' } } })
+    const fn = Object.values(store.state.nodes).find(node => node.kind === 'Function')!
+    const rawOutputPath = join(base, 'ghidra-raw.txt')
+    const rawContent = 'complete decompiler output that is larger than the inline summary'
+    await writeFile(rawOutputPath, rawContent)
+    try {
+      const input = {
+        targetId: fn.id, tool: 'ghidra', command: 'decompile 0x401000', inputHash: 'sha256:input',
+        content: 'bounded summary', rawOutputPath, provider: 'ghidra', operation: 'decompile',
+        mode: 'static' as const, effect: 'read-only' as const, coverage: 'one function', limitations: ['static analysis only'],
+        location: { artifactSha256: 'ab'.repeat(32), space: 'va' as const, value: '0x00401000' },
+      }
+      const item = await store.evidence(claim.token, 'producer', input)
+      expect(item).toMatchObject({
+        outputHash: `sha256:${sha256Hex('bounded summary')}`, rawOutputPath,
+        rawOutputHash: `sha256:${sha256Hex(rawContent)}`, rawOutputSizeBytes: Buffer.byteLength(rawContent),
+        provider: 'ghidra', operation: 'decompile', mode: 'static', effect: 'read-only',
+        location: { artifactSha256: 'ab'.repeat(32), space: 'va', value: '0x401000' },
+      })
+      expect((await store.evidence(claim.token, 'producer', input)).id).toBe(item.id)
+      expect(store.report('json').evidenceSummary).toMatchObject({
+        total: 1, withLocation: 1, retainedOutput: 1, byProvider: { ghidra: 1 }, byMode: { static: 1 },
+      })
+      clearReverseStoreRegistry()
+      const reopened = await openReverseStore('run-enriched-evidence', base)
+      expect(reopened.state.evidence[item.id]).toMatchObject({ rawOutputHash: item.rawOutputHash, location: { value: '0x401000' }, limitations: ['static analysis only'] })
+    } finally {
+      await unlink(rawOutputPath).catch(() => undefined)
+    }
+  })
+
+  it('keeps the legacy evidence id stable and verifies raw output hashes', async () => {
+    const store = await makeStore('run-legacy-evidence-id')
+    const claim = await claimPlan(store, 'producer')
+    await store.record(claim.token, 'producer', { node: { kind: 'Step', key: 'legacy' } })
+    const step = Object.values(store.state.nodes).find(node => node.kind === 'Step')!
+    const item = await store.evidence(claim.token, 'producer', {
+      targetId: step.id, tool: 'tool', command: 'run', inputHash: 'sha256:in', outputHash: 'sha256:out',
+    })
+    const legacyId = `evidence:${shortHash(JSON.stringify([step.id, 'producer', 'tool', 'run', 'sha256:in', 'sha256:out', undefined]))}`
+    expect(item.id).toBe(legacyId)
+    const rawOutputPath = join(base, 'raw.txt')
+    await writeFile(rawOutputPath, 'actual bytes')
+    try {
+      await expect(store.evidence(claim.token, 'producer', {
+        targetId: step.id, tool: 'tool', command: 'run raw', inputHash: 'sha256:in', rawOutputPath, outputHash: 'sha256:wrong',
+      })).rejects.toMatchObject({ code: 'EVIDENCE_HASH_MISMATCH' })
+    } finally {
+      await unlink(rawOutputPath).catch(() => undefined)
+    }
   })
 
   it('rejects finish until verified Findings cover every required criterion', async () => {
@@ -658,6 +720,70 @@ describe('reverse graph store', () => {
     const reserved = await store.claimNext('cell-a')
     expect(reserved.routeId).toBe(second.id)
     expect(store.report('json').metrics.routeSwitches).toBeGreaterThanOrEqual(2)
+  })
+
+  it('denies sensitive routes by default and requires a lease held by the claimant in the same Cell', async () => {
+    const denied = await makeStore('run-route-denied', [], { permissions: [] })
+    await expect(openRouteCell(denied, 'native', normalizeRouteContract(nativeRoute)))
+      .rejects.toMatchObject({ code: 'SCOPE_PERMISSION_DENIED' })
+    const deniedClaim = await claimPlan(denied, 'producer')
+    await denied.record(deniedClaim.token, 'producer', { node: { kind: 'Step', key: 'sensitive-evidence' } })
+    const step = Object.values(denied.state.nodes).find(node => node.kind === 'Step')!
+    await expect(denied.evidence(deniedClaim.token, 'producer', {
+      targetId: step.id, tool: 'debugger', command: 'write register', inputHash: 'sha256:in', content: 'written', effect: 'debug-write',
+    })).rejects.toMatchObject({ code: 'SCOPE_PERMISSION_DENIED' })
+
+    const store = await makeStore('run-route-lease')
+    await openRouteCell(store, 'native', normalizeRouteContract({ ...nativeRoute, resources: ['device:phone'] }))
+    await store.bindMember('worker', 'cell', undefined, 'native')
+    const action = store.frontier({ cell: 'native' })[0]!
+    const otherLease = await store.lease('acquire', 'device:phone', 'other', 600)
+    await expect(store.claim(action.actionId, 'worker')).rejects.toMatchObject({ code: 'ROUTE_LEASE_REQUIRED' })
+    await store.lease('release', 'device:phone', 'other', 600, otherLease.token)
+    const workerLease = await store.lease('acquire', 'device:phone', 'worker', 600)
+    const claim = await store.claim(action.actionId, 'worker')
+    expect(claim.actor).toBe('worker')
+    await store.claim(action.actionId, 'worker', 900, 'release', claim.token)
+    await store.lease('release', 'device:phone', 'worker', 600, workerLease.token)
+  })
+
+  it('requires a different canonical engine family for cross-engine proof', async () => {
+    const criteria = [{ id: 'criterion:goal', text: 'verify across engines', required: true, proof: 'cross-engine' }]
+    const same = await makeStore('run-cross-same', [], { criteria })
+    const sameFinding = await verifiedFinding(same, 'criterion:goal', 'same-engine', {}, {
+      producer: { provider: 'ghidra-mcp', limitations: ['static'] },
+      verifier: { provider: 'pyghidra', limitations: ['static'] },
+    })
+    await expect(same.finish('propose', 'verifier', [sameFinding.finding.id]))
+      .rejects.toMatchObject({ code: 'ACCEPTANCE_INCOMPLETE' })
+
+    const distinct = await makeStore('run-cross-distinct', [], { criteria })
+    const distinctFinding = await verifiedFinding(distinct, 'criterion:goal', 'distinct-engine', {}, {
+      producer: { provider: 'ghidra-mcp', limitations: ['static'] },
+      verifier: { provider: 'idalib', limitations: ['static'] },
+    })
+    await expect(distinct.finish('propose', 'verifier', [distinctFinding.finding.id])).resolves.toMatchObject({ status: 'proposed' })
+  })
+
+  it('requires the independent verifier to supply behavioral evidence', async () => {
+    const criteria = [{ id: 'criterion:goal', text: 'verify behavior independently', required: true, proof: 'behavioral' }]
+    const producerOnly = await makeStore('run-behavior-producer', [], { criteria })
+    const unproven = await verifiedFinding(producerOnly, 'criterion:goal', 'producer-behavior', {}, {
+      producer: { mode: 'rebuild', effect: 'execute', coverage: 'producer suite', limitations: ['producer only'], reproduction: ['run producer suite'] },
+      verifier: { mode: 'static', effect: 'read-only', limitations: ['static review only'] },
+    })
+    await expect(producerOnly.finish('propose', 'verifier', [unproven.finding.id]))
+      .rejects.toMatchObject({ code: 'ACCEPTANCE_INCOMPLETE' })
+
+    const independent = await makeStore('run-behavior-independent', [], { criteria })
+    const proven = await verifiedFinding(independent, 'criterion:goal', 'independent-behavior', {}, {
+      producer: { provider: 'ghidra', mode: 'static', effect: 'read-only', limitations: ['static draft'] },
+      verifier: {
+        provider: 'local-compiler', mode: 'rebuild', effect: 'execute', coverage: 'independent functional tests',
+        limitations: ['tested paths only'], reproduction: ['compile and run independent tests'],
+      },
+    })
+    await expect(independent.finish('propose', 'verifier', [proven.finding.id])).resolves.toMatchObject({ status: 'proposed' })
   })
 
   it('enforces resource scope and lease fencing', async () => {

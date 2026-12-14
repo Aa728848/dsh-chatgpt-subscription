@@ -4,8 +4,10 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { flagPattern, matchesFlagFormat } from '../../src/host/runtime/reverse/acceptance.ts'
 import { artifactIdFromSha, cellId, findingId, functionId, sha256Hex } from '../../src/host/runtime/reverse/ids.ts'
-import { assertPathScope, assertResourceScope } from '../../src/host/runtime/reverse/policy.ts'
-import { emptyRouteStat, normalizeRouteContract, routeForNode, scoreRoute } from '../../src/host/runtime/reverse/route-policy.ts'
+import { assertPathScope, assertResourceScope, assertRouteAuthorization } from '../../src/host/runtime/reverse/policy.ts'
+import { emptyRouteStat, normalizeRouteContract, requiredRoutePermissions, routeForNode, scoreRoute } from '../../src/host/runtime/reverse/route-policy.ts'
+import { reverseProviderFamily } from '../../src/host/runtime/reverse/tool-contract.ts'
+import { goalFromTemplate } from '../../src/host/runtime/reverse/templates.ts'
 import { computeFrontier } from '../../src/host/runtime/reverse/frontier.ts'
 import { foldReverseEvent } from '../../src/host/runtime/reverse/store.ts'
 import { emptyReverseState, type ReverseClaim, type ReverseEvent, type ReverseGoal, type ReverseNode } from '../../src/host/runtime/reverse/types.ts'
@@ -58,6 +60,21 @@ describe('reverse policy and routing', () => {
     expect(() => normalizeRouteContract({ ...route, expectedArtifact: '' })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
     expect(() => normalizeRouteContract({ ...route, timeboxSeconds: 1 })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
     expect(() => normalizeRouteContract({ ...route, maxAttempts: -1 })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
+  })
+
+  it('validates sensitive route contracts, required permissions and canonical engine families', () => {
+    const dynamic = normalizeRouteContract({ ...route, method: 'dynamic', permissions: ['debugger-write', 'debugger-write'], resources: ['device:phone'] })
+    expect(dynamic.permissions).toEqual(['debugger-write'])
+    expect(dynamic.resources).toEqual(['device:phone'])
+    expect(requiredRoutePermissions(dynamic)).toEqual(expect.arrayContaining(['target-execute', 'debugger-write']))
+    expect(() => assertRouteAuthorization({ ...scope, permissions: ['target-execute'] }, dynamic)).toThrowError(expect.objectContaining({ code: 'SCOPE_PERMISSION_DENIED' }))
+    expect(() => assertRouteAuthorization({ ...scope, permissions: ['target-execute', 'debugger-write'] }, dynamic)).not.toThrow()
+    expect(() => normalizeRouteContract({ ...route, permissions: ['unknown'] })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
+    expect(() => normalizeRouteContract({ ...route, resources: ['device:*'] })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
+    expect(reverseProviderFamily('pyghidra')).toBe('ghidra')
+    expect(reverseProviderFamily('ghidra-mcp')).toBe(reverseProviderFamily('reva'))
+    expect(reverseProviderFamily('idalib')).toBe('ida')
+    expect(() => goalFromTemplate({ goal: 'x', criteria: [{ text: 'x', proof: 'invalid' as never }] })).toThrowError(expect.objectContaining({ code: 'INVALID_INPUT' }))
   })
 
   it('prefers a node route, then its Cell route, before the legacy keyword fallback', () => {

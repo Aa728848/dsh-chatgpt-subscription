@@ -1,5 +1,6 @@
 import { actionId as makeActionId, cellId } from './ids.ts'
 import { routeForNode, scoreRoute } from './route-policy.ts'
+import { recommendedSkillForFormat } from './tool-contract.ts'
 import type { ReverseAction, ReverseNode, ReverseState } from './types.ts'
 
 export interface FrontierOptions {
@@ -56,6 +57,9 @@ function project(node: ReverseNode, state: ReverseState, totalAttempts: number):
   const params = { nodeId: node.id, ...(route.id.startsWith('legacy:') ? {} : { routeId: route.id }), ...(draft.params ?? {}) }
   const id = makeActionId(draft.type, node.id, params)
   const score = scoreRoute(node, stat, totalAttempts, route)
+  const format = typeof node.attrs.format === 'string' ? node.attrs.format : undefined
+  const architecture = typeof node.attrs.architecture === 'string' ? node.attrs.architecture : undefined
+  const managed = typeof node.attrs.managed === 'boolean' || node.attrs.managed === 'unknown' ? node.attrs.managed : undefined
   return [{
     actionId: id,
     actionType: draft.type,
@@ -71,6 +75,13 @@ function project(node: ReverseNode, state: ReverseState, totalAttempts: number):
     why: draft.why,
     expectedEvidence: route.expectedArtifact || draft.expectedEvidence,
     params,
+    subject: {
+      kind: node.kind, key: node.key, label: node.label,
+      ...(format === undefined ? {} : { format }),
+      ...(architecture === undefined ? {} : { architecture }),
+      ...(managed === undefined ? {} : { managed }),
+      ...(node.kind === 'Artifact' ? { recommendedSkill: recommendedSkillForFormat(format) } : {}),
+    },
   }]
 }
 

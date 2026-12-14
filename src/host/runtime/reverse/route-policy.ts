@@ -1,6 +1,7 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { cellId, shortHash } from './ids.ts'
 import { ReverseError, type ReverseNode, type ReverseRouteContract, type ReverseRouteStat, type ReverseState } from './types.ts'
+import { normalizeReversePermissions, type ReversePermission } from './tool-contract.ts'
 
 export interface RouteScore {
   readonly island: string
@@ -23,6 +24,35 @@ function boundedInteger(value: unknown, key: string, minimum: number, maximum: n
   return value
 }
 
+function routePermissions(value: unknown): readonly ReversePermission[] {
+  try { return normalizeReversePermissions(value) } catch { throw new ReverseError('INVALID_ROUTE', 'route.permissions contains an unsupported permission') }
+}
+
+function routeResources(value: unknown): readonly string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new ReverseError('INVALID_ROUTE', 'route.resources must be an array')
+  if (value.length > 16) throw new ReverseError('INVALID_ROUTE', 'route.resources must contain at most 16 entries')
+  const resources = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim().length === 0 || item.trim().length > 256 || item.includes('*')) {
+      throw new ReverseError('INVALID_ROUTE', 'route.resources must contain exact non-empty resource keys')
+    }
+    resources.add(item.trim())
+  }
+  return [...resources]
+}
+
+export function requiredRoutePermissions(route: ReverseRouteContract): readonly ReversePermission[] {
+  const required = new Set<ReversePermission>(route.permissions)
+  const method = route.method.toLowerCase()
+  if (['dynamic', 'emulation', 'execute', 'debug', 'debugger', 'trace', 'runtime'].includes(method)) required.add('target-execute')
+  if (['debug-write', 'debugger-write'].includes(method)) required.add('debugger-write')
+  if (['annotate', 'database-write'].includes(method)) required.add('analysis-database-write')
+  if (['patch', 'rebuild', 'repackage'].includes(method)) required.add('target-patch')
+  if (['network', 'network-egress'].includes(method)) required.add('network-egress')
+  return [...required]
+}
+
 export function normalizeRouteContract(value: unknown): ReverseRouteContract {
   if (!isRecord(value)) throw new ReverseError('INVALID_ROUTE', 'route must be an object')
   const surface = requiredText(value.surface, 'surface').toLowerCase()
@@ -32,6 +62,8 @@ export function normalizeRouteContract(value: unknown): ReverseRouteContract {
   const stopWhen = requiredText(value.stopWhen, 'stopWhen')
   const timeboxSeconds = boundedInteger(value.timeboxSeconds, 'timeboxSeconds', 10, 86_400)
   const maxAttempts = boundedInteger(value.maxAttempts, 'maxAttempts', 0, 100)
+  const permissions = routePermissions(value.permissions)
+  const resources = routeResources(value.resources)
   return {
     id: `route:${shortHash(JSON.stringify([surface, method, toolFamily]))}`,
     surface,
@@ -41,6 +73,8 @@ export function normalizeRouteContract(value: unknown): ReverseRouteContract {
     stopWhen,
     timeboxSeconds,
     maxAttempts,
+    ...(permissions.length === 0 ? {} : { permissions }),
+    ...(resources.length === 0 ? {} : { resources }),
   }
 }
 
@@ -54,6 +88,8 @@ export function routeContractsEqual(left: ReverseRouteContract, right: ReverseRo
     && left.stopWhen === right.stopWhen
     && left.timeboxSeconds === right.timeboxSeconds
     && left.maxAttempts === right.maxAttempts
+    && JSON.stringify(left.permissions ?? []) === JSON.stringify(right.permissions ?? [])
+    && JSON.stringify(left.resources ?? []) === JSON.stringify(right.resources ?? [])
 }
 
 /** Read a route contract without throwing; malformed persisted data falls back to legacy routing. */

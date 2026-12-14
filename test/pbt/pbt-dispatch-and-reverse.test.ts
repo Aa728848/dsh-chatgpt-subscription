@@ -49,8 +49,10 @@ import {
   replayReverseEvents,
   reverseRunExists,
 } from '../../src/host/runtime/reverse/store.ts'
-import { assertPathScope, assertResourceScope } from '../../src/host/runtime/reverse/policy.ts'
+import { assertPathScope, assertResourceScope, assertRouteAuthorization } from '../../src/host/runtime/reverse/policy.ts'
+import { normalizeRouteContract, requiredRoutePermissions } from '../../src/host/runtime/reverse/route-policy.ts'
 import { cellId } from '../../src/host/runtime/reverse/ids.ts'
+import { normalizeReverseLocation, reverseLocationKey } from '../../src/host/runtime/reverse/tool-contract.ts'
 import {
   ReverseError,
   emptyReverseState,
@@ -943,6 +945,47 @@ describe('Dispatch Ledger, Supervisor Projection & Reverse Store (PBT)', () => {
         expect(() => assertResourceScope(scope, '   ')).toThrow(ReverseError)
       },
       { numRuns: 150, seed: 2012 },
+    )
+  })
+
+  it('PROVES sensitive route methods fail closed with an empty permission set', () => {
+    assertProperty(
+      arb.constantFrom('static', 'dynamic', 'patch', 'annotate', 'debug-write', 'network'),
+      (method) => {
+        const route = normalizeRouteContract({
+          surface: 'native', method, toolFamily: 'test', expectedArtifact: 'result', stopWhen: 'done', timeboxSeconds: 60, maxAttempts: 1,
+        })
+        const required = requiredRoutePermissions(route)
+        const scope = { authorization: 'test', roots: [], resources: [], deny: [], permissions: [] }
+        if (method === 'static') {
+          expect(required).toEqual([])
+          expect(() => assertRouteAuthorization(scope, route)).not.toThrow()
+        } else {
+          expect(required.length).toBeGreaterThan(0)
+          expect(() => assertRouteAuthorization(scope, route)).toThrowError(expect.objectContaining({ code: 'SCOPE_PERMISSION_DENIED' }))
+        }
+      },
+      { numRuns: 30, seed: 2016 },
+    )
+  })
+
+  it('PROVES normalized locations are representation-independent, size-independent and address-space-separated', () => {
+    assertProperty(
+      arb.record({
+        value: arb.integer({ min: 0, max: 0x7fff_ffff }),
+        space: arb.constantFrom('va', 'rva', 'file-offset', 'managed-token', 'dex-offset'),
+        size: arb.integer({ min: 0, max: 1_000_000 }),
+      }),
+      ({ value, space, size }) => {
+        const artifactSha256 = 'ab'.repeat(32)
+        const hexadecimal = normalizeReverseLocation({ artifactSha256, space, value: `0x${value.toString(16)}` })
+        const decimal = normalizeReverseLocation({ artifactSha256, space, value: String(value) })
+        expect(reverseLocationKey(hexadecimal)).toBe(reverseLocationKey(decimal))
+        expect(reverseLocationKey(hexadecimal)).toBe(reverseLocationKey({ ...hexadecimal, size }))
+        const otherSpace = space === 'va' ? 'rva' : 'va'
+        expect(reverseLocationKey(hexadecimal)).not.toBe(reverseLocationKey({ ...hexadecimal, space: otherSpace }))
+      },
+      { numRuns: 120, seed: 2015 },
     )
   })
 

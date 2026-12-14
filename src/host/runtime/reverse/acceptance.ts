@@ -1,8 +1,31 @@
-import { ReverseError, type ReverseAcceptanceCoverage, type ReverseNode, type ReverseState } from './types.ts'
+import { ReverseError, type ReverseAcceptanceCoverage, type ReverseEvidence, type ReverseNode, type ReverseProof, type ReverseState } from './types.ts'
+import { reverseProviderFamily } from './tool-contract.ts'
 
 function criteriaIds(node: ReverseNode): readonly string[] {
   const value = node.attrs.criteriaIds
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function isBehavioralEvidence(item: ReverseEvidence): boolean {
+  return item.verifier !== undefined
+    && item.effect === 'execute'
+    && (item.mode === 'dynamic' || item.mode === 'emulation' || item.mode === 'rebuild')
+    && item.reproduction.length > 0
+    && typeof item.coverage === 'string' && item.coverage.trim().length > 0
+    && item.limitations !== undefined && item.limitations.length > 0
+}
+
+export function findingSatisfiesProof(state: ReverseState, finding: ReverseNode, proof: ReverseProof = 'independent'): boolean {
+  if (proof === 'independent') return true
+  const evidence = finding.evidenceIds.map(id => state.evidence[id]).filter((item): item is ReverseEvidence => item !== undefined)
+  const independent = evidence.filter(item => item.verifier !== undefined)
+  if (proof === 'behavioral') return independent.some(isBehavioralEvidence)
+  const producerFamilies = new Set(evidence.filter(item => item.verifier === undefined)
+    .map(item => reverseProviderFamily(item.provider)).filter((item): item is string => item !== undefined))
+  return independent.some((item) => {
+    const family = reverseProviderFamily(item.provider)
+    return family !== undefined && !producerFamilies.has(family)
+  })
 }
 
 /**
@@ -17,7 +40,7 @@ export function acceptanceCoverage(state: ReverseState, findingIds?: readonly st
   })
   return (state.goal?.criteria ?? []).map((criterion) => {
     const verifiedFindingIds = verified
-      .filter(node => criteriaIds(node).includes(criterion.id))
+      .filter(node => criteriaIds(node).includes(criterion.id) && findingSatisfiesProof(state, node, criterion.proof))
       .map(node => node.id)
     return { criterion, verifiedFindingIds, covered: verifiedFindingIds.length > 0 }
   })

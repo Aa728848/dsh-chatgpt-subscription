@@ -1,13 +1,13 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { shortHash } from './ids.ts'
-import { ReverseError, type ReverseCriterion, type ReverseGoal } from './types.ts'
+import { ReverseError, type ReverseCriterion, type ReverseGoal, type ReverseProof } from './types.ts'
 
 export interface GoalTemplateInput {
   readonly goal: string
   readonly acceptance?: string
   readonly engagement?: 'reverse' | 'jeopardy'
   readonly flagFormat?: string
-  readonly criteria?: readonly { readonly id?: string, readonly text?: string, readonly required?: boolean }[]
+  readonly criteria?: readonly { readonly id?: string, readonly text?: string, readonly required?: boolean, readonly proof?: ReverseProof }[]
 }
 
 function criterionId(text: string, index: number): string {
@@ -24,7 +24,11 @@ function normalizeCriteria(input: GoalTemplateInput, fallback: string, requireRe
     const id = typeof raw.id === 'string' && raw.id.trim().length > 0 ? raw.id.trim() : criterionId(text, index)
     if (seen.has(id)) throw new ReverseError('INVALID_INPUT', `duplicate criterion id ${id}`)
     seen.add(id)
-    criteria.push({ id, text, required: raw.required !== false })
+    const proof = raw.proof
+    if (proof !== undefined && proof !== 'independent' && proof !== 'cross-engine' && proof !== 'behavioral') {
+      throw new ReverseError('INVALID_INPUT', `criteria[${index}].proof must be independent, cross-engine or behavioral`)
+    }
+    criteria.push({ id, text, required: raw.required !== false, ...(proof === undefined ? {} : { proof }) })
   }
   if (criteria.length === 0 && fallbackWhenEmpty) criteria.push({ id: criterionId(fallback, 0), text: fallback, required: true })
   if (requireRequired && !criteria.some(criterion => criterion.required)) throw new ReverseError('CRITERIA_REQUIRED', 'at least one acceptance criterion must be required')

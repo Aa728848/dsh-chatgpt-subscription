@@ -12,10 +12,12 @@ import {
   resolveReverseGuideTopic,
   type ReverseGuideTopic,
 } from './guides.ts'
-import { ReverseError, type ReversePlane, type ReverseStopReason } from './types.ts'
+import { ReverseError, type ReversePlane, type ReverseScope, type ReverseStopReason } from './types.ts'
+import { detectReverseTooling } from './tooling.ts'
+import type { ReverseToolingReport } from './tool-contract.ts'
 
 export const REVERSE_BOARD_TOOL = 'reverse_board'
-export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release/expire, record, generic evidence, explicit route Cells, leases, handoff request/complete/cancel, watchdog (also lists expired claims and pending handoffs), stop/finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
+export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release/expire, record, generic evidence, read-only tooling detection, explicit route Cells, leases, handoff request/complete/cancel, watchdog, stop/finish, report and audit. Mounted only by the reverse preset.'
 
 interface SessionLike {
   readonly id?: unknown
@@ -36,6 +38,8 @@ export interface ReverseToolDeps {
   readonly findRunByMember?: (actor: string) => Promise<{ readonly runId: string; readonly plane: ReversePlane } | undefined>
   /** Called after a Steward creates a run so the host can start its heartbeat. */
   readonly onInitialized?: (runId: string, agent: unknown) => void
+  readonly detectTooling?: () => Promise<ReverseToolingReport>
+  readonly onScope?: (runId: string, scope: ReverseScope) => void
 }
 
 const MAX_LINEAGE_ENTRIES = 512
@@ -194,44 +198,45 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
     parameters: {
       action: {
         type: 'string', required: true,
-        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'member', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit', 'guide'],
-        description: 'Graph operation. Claim supports acquire/next/renew/release and Steward-only expire; handoff supports request/complete/cancel; guide returns on-demand protocol checklists.',
+        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'member', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit', 'guide', 'tooling'],
+        description: 'Graph operation. tooling detect performs bounded read-only engine discovery; guide returns on-demand protocol checklists.',
       },
       topic: {
         type: 'string',
         enum: [...REVERSE_GUIDE_TOPICS],
-        description: 'guide: checklist topic (planes, graph, routes, acceptance, or handoff).',
+        description: 'guide: checklist topic (planes, graph, routes, acceptance, handoff, tooling, or evidence).',
       },
       goal: { type: 'string', description: 'init: goal.' },
       acceptance: { type: 'string', description: 'init: acceptance summary; Jeopardy gets a flag/reproduction default.' },
-      criteria: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: structured acceptance criteria with id/text/required; omission derives one required criterion.' },
+      criteria: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: structured acceptance criteria with id/text/required and optional proof independent/cross-engine/behavioral; omission derives one required criterion.' },
       engagement: { type: 'string', enum: ['reverse', 'jeopardy'], description: 'init: engagement template.' },
       flagFormat: { type: 'string', description: 'init: Jeopardy flag format.' },
       authorization: { type: 'string', description: 'init: required authorization reference.' },
       roots: { type: 'array', items: { type: 'string' }, description: 'init: allowed artifact roots; paths outside are rejected.' },
       resources: { type: 'array', items: { type: 'string' }, description: 'init: allowed resource keys or prefix* patterns; empty denies all leases.' },
       deny: { type: 'array', items: { type: 'string' }, description: 'init: denied path roots.' },
+      permissions: { type: 'array', items: { type: 'string', enum: ['target-execute', 'debugger-write', 'analysis-database-write', 'target-patch', 'network-egress'] }, description: 'init: explicitly granted sensitive capabilities; empty by default.' },
       artifacts: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: artifact descriptors; attrs.path is indexed and scope checked.' },
       budget: { type: 'object', additionalProperties: true, description: 'init: deadline/maxActions/maxAgents/diversityReserve (0..0.5).' },
       cell: { type: 'string', description: 'Cell id; a Cell binds on first use and workers inherit the parent Cell.' },
       targetCell: { type: 'string', description: 'cell merge: open destination Cell.' },
       targetActor: { type: 'string', description: 'member release: actor session id to release; omit to release yourself.' },
       brief: { type: 'string', description: 'cell: Markdown brief persisted under briefs/<cell>.md.' },
-      route: { type: 'object', additionalProperties: true, description: 'cell open: surface/method/toolFamily/expectedArtifact/stopWhen/timeboxSeconds/maxAttempts contract.' },
+      route: { type: 'object', additionalProperties: true, description: 'cell open: surface/method/toolFamily/expectedArtifact/stopWhen/timeboxSeconds/maxAttempts plus optional permissions/resources contract.' },
       posture: { type: 'string', description: 'frontier/claim next: posture filter.' },
       island: { type: 'string', description: 'frontier/claim next: route surface filter.' },
       limit: { type: 'number', description: 'frontier/audit: result cap.' },
       actionId: { type: 'string', description: 'claim/handoff: action id; omit for claim operation next.' },
       handoffId: { type: 'string', description: 'handoff cancel: pending handoff id from watchdog.' },
       ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400; route timebox and run deadline still cap it.' },
-      operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'expire', 'open', 'close', 'merge', 'request', 'complete', 'cancel', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation; claim next atomically selects and claims an unclaimed action.' },
+      operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'expire', 'open', 'close', 'merge', 'request', 'complete', 'cancel', 'propose', 'settle', 'detect'], description: 'claim/lease/cell/handoff/finish operation or tooling detect.' },
       claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token.' },
       token: { type: 'string', description: 'lease renew/release token; claimToken is preferred for claims.' },
       node: { type: 'object', additionalProperties: true, description: 'record: node; Finding needs attrs.criteriaIds and Jeopardy flag Findings need attrs.submission; producer, criteria and submission freeze after evidence.' },
       edge: { type: 'object', additionalProperties: true, description: 'record: edge; both endpoints must exist in the claiming Cell and an existing edge id is immutable.' },
       findingId: { type: 'string', description: 'evidence: legacy Finding target alias.' },
       targetId: { type: 'string', description: 'evidence: node or edge id; preferred over findingId.' },
-      evidence: { type: 'object', additionalProperties: true, description: 'evidence: tool/command/inputHash plus outputHash or content; independent Finding evidence requires that Finding\'s verify claim.' },
+      evidence: { type: 'object', additionalProperties: true, description: 'evidence: tool/command/inputHash plus outputHash, content or rawOutputPath; optional provider/operation/mode/effect/location/coverage/limitations/mutation; independent Finding evidence requires its verify claim.' },
       resource: { type: 'string', description: 'lease: resource key, checked against scope.resources.' },
       findingIds: { type: 'array', items: { type: 'string' }, description: 'finish propose: verified Finding ids covering every required criterion; Jeopardy also needs a matching attrs.submission.' },
       note: { type: 'string', description: 'finish/stop/handoff note.' },
@@ -265,6 +270,17 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
         const topic: ReverseGuideTopic = resolveReverseGuideTopic(args.topic) ?? 'planes'
         return reply({ runId, plane, topic, guide: REVERSE_GUIDES[topic] })
       }
+      if (action === 'tooling') {
+        const operation = String(args.operation ?? 'detect')
+        if (operation !== 'detect') {
+          const error = new ReverseError('INVALID_INPUT', 'tooling supports only operation=detect')
+          const hint = actionableReverseErrorHint(error.code, plane, action)
+          if (hint !== undefined) error.message = `${error.message}. ${hint}`
+          throw error
+        }
+        const tooling = await (deps.detectTooling ?? detectReverseTooling)()
+        return reply({ runId, plane, tooling })
+      }
       const store = await storeFor(runId)
       const parentActor = asString(session.header?.parentSession)
       const requestedCell = typeof args.cell === 'string' ? args.cell : undefined
@@ -280,10 +296,12 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
             flagFormat: typeof args.flagFormat === 'string' ? args.flagFormat : undefined,
             authorization: typeof args.authorization === 'string' ? args.authorization : '',
             roots: stringArray(args.roots), resources: stringArray(args.resources), deny: stringArray(args.deny),
+            permissions: (Array.isArray(args.permissions) ? args.permissions : []) as never,
             artifacts: arrayOfRecords(args.artifacts) as never,
             budget: isRecord(args.budget) ? args.budget as never : undefined,
             criteria: arrayOfRecords(args.criteria) as never,
           }, actor)
+          if (state.scope !== undefined) deps.onScope?.(runId, state.scope)
           deps.onInitialized?.(runId, exec.agent)
           return reply({ runId, seq: state.seq, frontier: store.frontier({ limit: 20 }) })
         }
@@ -363,8 +381,13 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
             outputHash: typeof evidence.outputHash === 'string' ? evidence.outputHash : undefined,
             offset: typeof evidence.offset === 'string' ? evidence.offset : undefined,
             artifactPath: typeof evidence.artifactPath === 'string' ? evidence.artifactPath : undefined,
+            rawOutputPath: typeof evidence.rawOutputPath === 'string' ? evidence.rawOutputPath : undefined,
             content: typeof evidence.content === 'string' ? evidence.content : undefined,
             reproduction: stringArray(evidence.reproduction),
+            provider: evidence.provider as string | undefined, operation: evidence.operation as string | undefined,
+            mode: evidence.mode as never, effect: evidence.effect as never, location: evidence.location as never,
+            coverage: evidence.coverage as string | undefined, limitations: evidence.limitations as readonly string[] | undefined,
+            mutation: evidence.mutation as string | undefined,
           })
           return reply({ runId, evidence: item })
         }

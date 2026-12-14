@@ -10,7 +10,8 @@ import { isRealUserMessage, userMessageFromEventData } from '../deepseek-v41-fla
 import { openReverseStore, reverseRunExists, type ReverseStore } from './store.ts'
 import { createReverseTool, REVERSE_BOARD_TOOL, rootSessionId, sessionDepth } from './tool.ts'
 import { computeFrontier, isGateAction } from './frontier.ts'
-import type { ReverseState } from './types.ts'
+import type { ReverseScope, ReverseState } from './types.ts'
+import { reverseMcpCapability } from './capability-guard.ts'
 
 export interface ReverseHost {
   get(name: string): unknown
@@ -68,13 +69,15 @@ interface ReverseGuardExecutionLike {
 }
 
 /**
- * Enforce plane tool boundaries at execution time: Subworkers (depth >= 3)
- * cannot spawn further agents, and delegated planes write Question nodes instead
- * of calling root-only UI/control tools.
+ * Enforce plane and adapter boundaries at execution time: Subworkers cannot spawn,
+ * delegated planes cannot call root-only tools, and MCP operations must be classified
+ * read-only or explicitly permitted. Unknown scripting and arbitrary shell parsing are
+ * deliberately outside this guard's safety claim.
  */
 export function reverseRoleGuard(
   execution: ReverseGuardExecutionLike,
   sessions?: SessionsLike,
+  scopeFor?: (runId: string) => ReverseScope | undefined,
 ): string | undefined {
   const name = typeof execution.name === 'string' ? execution.name : ''
   if (name.length === 0) return undefined
@@ -82,14 +85,24 @@ export function reverseRoleGuard(
   const session = isRecord(agent?.session) ? agent.session : undefined
   if (session === undefined) return undefined
   const depth = sessionDepth(session as never, sessions as never)
-  if (depth <= 0) return undefined
   if (depth >= 3 && name.startsWith('subagent')) {
     return `REVERSE_DENIED:PLANE_DENIED: subworker (depth ${depth}) cannot use ${name}; finish the assigned slice and report back`
   }
-  if (REVERSE_CHILD_DENIED_TOOLS.has(name)) {
+  if (depth > 0 && REVERSE_CHILD_DENIED_TOOLS.has(name)) {
     return name === 'ask_user_question'
       ? 'REVERSE_DENIED:PLANE_DENIED: only Steward may use ask_user_question; record a Question node via reverse_board instead'
       : `REVERSE_DENIED:PLANE_DENIED: delegated reverse plane cannot use ${name}`
+  }
+  const capability = reverseMcpCapability(name)
+  if (capability === 'unknown') {
+    return `REVERSE_DENIED:SCOPE_CAPABILITY_UNKNOWN: ${name} is not a proven read-only MCP operation; use a classified operation or keep it outside the reverse run`
+  }
+  if (capability !== undefined) {
+    const runId = rootSessionId(session as never, sessions as never)
+    const granted = scopeFor?.(runId)?.permissions ?? []
+    if (!granted.includes(capability)) {
+      return `REVERSE_DENIED:SCOPE_PERMISSION_DENIED: ${name} requires ${capability}; Steward must explicitly grant it in scope.permissions and satisfy any route lease`
+    }
   }
   return undefined
 }
@@ -403,17 +416,26 @@ export function installReverseBoard(host: ReverseHost, options: StewardHeartbeat
     return () => undefined
   }
   const sessions = () => host.get('sessions') as SessionsLike | undefined
+  const scopeCache = new Map<string, ReverseScope>()
+  const scopeFor = (runId: string) => scopeCache.get(runId)
+  const storeFor = async (runId: string) => {
+    const store = await (options.storeFor ?? openReverseStore)(runId)
+    if (store.state.scope !== undefined) scopeCache.set(runId, store.state.scope)
+    return store
+  }
   let disposeGuard: (() => void) | undefined
   if (typeof tools.guard === 'function') {
     try {
-      disposeGuard = tools.guard(execution => reverseRoleGuard(execution, sessions()))
+      disposeGuard = tools.guard(execution => reverseRoleGuard(execution, sessions(), scopeFor))
     } catch (error) {
       host.logger?.warn?.(`[dsh-chatgpt-subscription] reverse role guard could not be installed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
-  const heartbeat = installStewardHeartbeat(host, options)
+  const heartbeat = installStewardHeartbeat(host, { ...options, storeFor })
   const dispose = tools.register(createReverseTool({
     sessions: sessions as never,
+    storeFor,
+    onScope: (runId, scope) => scopeCache.set(runId, scope),
     onInitialized: heartbeat.start,
   }))
   host.logger?.info?.(`[dsh-chatgpt-subscription] ${REVERSE_BOARD_TOOL} mounted by the reverse preset`)
@@ -422,6 +444,7 @@ export function installReverseBoard(host: ReverseHost, options: StewardHeartbeat
     disposeGuard = undefined
     releaseGuard?.()
     heartbeat.dispose()
+    scopeCache.clear()
     if (typeof dispose === 'function') dispose()
   }
 }

@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
+import { bundledPresetsRoot, candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
 import { DIRECT_PERSONA } from './direct-persona.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
 import { EXPLORE_PERSONA } from './supervisor-persona.ts'
@@ -617,6 +617,8 @@ function resolvePreset(
   )
   const needsRename = anyRowNeedsRename(withoutBoard.plugins, resolves)
   const builtinSkillsDir = options?.builtinSkillsDir
+  const reverseSkillsDir = definition.id === REVERSE_PRESET_ID ? join(bundledPresetsRoot(), 'reverse', 'skills') : undefined
+  const needsSkillDirs = builtinSkillsDir !== undefined || reverseSkillsDir !== undefined
   const hasPluginManagerRow = withoutBoard.plugins.some(
     row => row.id === 'tool-plugin-manager' && resolves(row.name),
   )
@@ -629,7 +631,7 @@ function resolvePreset(
     && hasNativeToolSupport
     && hasAllOptionalRows
     && !needsRename
-    && builtinSkillsDir === undefined
+    && !needsSkillDirs
     && !disablePluginManager
   )
     ? withoutBoard
@@ -655,11 +657,15 @@ function resolvePreset(
               ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
               : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
           }
-          if (currentRow.id === 'skill-filesystem' && builtinSkillsDir !== undefined) {
+          if (currentRow.id === 'skill-filesystem' && needsSkillDirs) {
             const base = typeof currentRow.config === 'object' && currentRow.config !== null
               ? (currentRow.config as Record<string, unknown>)
               : {}
-            return { ...currentRow, config: { ...base, customSkillDirs: [builtinSkillsDir] } }
+            const existing = Array.isArray(base.customSkillDirs) ? base.customSkillDirs.filter((item): item is string => typeof item === 'string') : []
+            return { ...currentRow, config: {
+              ...base,
+              customSkillDirs: [...new Set([...existing, ...[builtinSkillsDir, reverseSkillsDir].filter((item): item is string => item !== undefined)])],
+            } }
           }
           if (currentRow.id === 'tool-plugin-manager' && disablePluginManager) {
             return { ...currentRow, disabled: true }

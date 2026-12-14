@@ -1,6 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { ReverseError, type ReverseScope } from './types.ts'
+import { ReverseError, type ReverseRouteContract, type ReverseScope } from './types.ts'
+import { requiredRoutePermissions } from './route-policy.ts'
+import type { ReverseEvidenceEffect, ReversePermission } from './tool-contract.ts'
 
 function resolveReal(target: string): string {
   const lexical = resolve(target)
@@ -59,6 +61,27 @@ export function assertResourceScope(scope: ReverseScope | undefined, resource: s
   if (!scope.resources.some(rule => resourceMatches(rule, resource))) {
     throw new ReverseError('SCOPE_RESOURCE_DENIED', `resource is outside scope: ${resource}; add an exact key or prefix* through init`)
   }
+}
+
+export function assertReversePermission(scope: ReverseScope | undefined, permission: ReversePermission): void {
+  if (!(scope?.permissions ?? []).includes(permission)) {
+    throw new ReverseError('SCOPE_PERMISSION_DENIED', `permission ${permission} is not granted; Steward must declare it explicitly in scope.permissions`)
+  }
+}
+
+export function assertRouteAuthorization(scope: ReverseScope | undefined, route: ReverseRouteContract): void {
+  for (const permission of requiredRoutePermissions(route)) assertReversePermission(scope, permission)
+  for (const resource of route.resources ?? []) assertResourceScope(scope, resource)
+}
+
+export function assertEvidenceAuthorization(scope: ReverseScope | undefined, effect: ReverseEvidenceEffect | undefined): void {
+  const permission: ReversePermission | undefined = effect === 'execute' ? 'target-execute'
+    : effect === 'debug-write' ? 'debugger-write'
+      : effect === 'annotate' ? 'analysis-database-write'
+        : effect === 'patch' ? 'target-patch'
+          : effect === 'external' ? 'network-egress'
+            : undefined
+  if (permission !== undefined) assertReversePermission(scope, permission)
 }
 
 export function assertSameCell(expected: string, actual: string): void {

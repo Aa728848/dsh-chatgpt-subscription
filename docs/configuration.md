@@ -292,6 +292,19 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | `DSH_PROVIDER_DIAGNOSTICS` | 设为 `1` 开启脱敏 `[provider-diagnostics]` 请求指标日志 |
 | `DSH_CHATGPT_SUBSCRIPTION_RELAY_PROBE` | 调试用中继探针开关（配合 `DSH_CHATGPT_SUBSCRIPTION_RELAY_PROBE_FILE` 指定日志路径） |
 
+### 逆向模式引擎发现
+
+`reverse` 预设的 `reverse_board` 提供只读的 `tooling` action（`detect` 操作）。它只检查本机安装目录和 `PATH`，报告引擎、传输方式、支持操作、版本、路径和不可用原因；不会安装引擎、启动 MCP 服务或打开目标文件。MCP 是否可用必须查看当前 Code Mode 的真实工具列表与 schema。
+
+| 变量名 | 说明 |
+| --- | --- |
+| `GHIDRA_INSTALL_DIR` | Ghidra 安装目录；报告 `analyzeHeadless.bat`（Windows）或 `support/analyzeHeadless` |
+| `IDADIR` | IDA Pro 安装目录；报告 `ida64.exe` / `idat64.exe`（Windows）或对应 headless 启动器 |
+| `BINARY_NINJA_INSTALL_DIR` | Binary Ninja 安装目录；报告 `binaryninja.exe`（Windows）或 `binaryninja` |
+| `PATH` | 发现 radare2（`r2` / `radare2`）与 JADX（`jadx`）；不扫描未列出的目录 |
+
+`reverse_board init` 的 `permissions` 默认 `[]`，不是环境变量开关。敏感 route 与 evidence effect 分别需要 `target-execute`、`debugger-write`、`analysis-database-write`、`target-patch`、`network-egress`；route 还可声明精确 `resources`，claim 时要求同一 actor 在同一 Cell 持有 lease。criterion 的 `proof` 可要求 `cross-engine` 或 `behavioral`，但都必须先通过现有的不同 actor 独立验证。未知 MCP 操作、脚本/eval 和原始 command 默认拒绝；任意 shell 命令仍由 DSH 沙箱、审批与操作者授权决定。
+
 ### 各线路专用环境变量
 
 | 线路 | 变量名 | 说明 |
