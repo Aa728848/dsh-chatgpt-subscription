@@ -43,7 +43,7 @@ function conversation(): SeedMessage[] {
 }
 
 function request(overrides: Partial<ReasoningSeedStreamOptions> = {}): ReasoningSeedStreamOptions {
-  return { provider: 'deepseek-account', model: 'deepseek-flash', tools: TOOLS, messages: conversation(), ...overrides }
+  return { provider: 'deepseek-account', model: 'deepseek-flash', tools: TOOLS, messages: conversation(), reasoningEffort: 'max', ...overrides }
 }
 
 async function* once(): AsyncIterable<ReasoningSeedChunk> {
@@ -180,10 +180,13 @@ describe('reasoning seed gating', () => {
     expect(reasoningSeedCarriage('codearts')).toBe('marker')
   })
 
-  it('covers V4.1 Flash on every line that can carry the seed reasoning', () => {
-    for (const [provider, model] of [
+  it('covers V4.1 Flash on every line that can carry the seed reasoning, only at max effort', () => {
+    const routes: readonly (readonly [string, string])[] = [
       ['deepseek-account', 'deepseek-flash'],
       ['deepseek-official', 'deepseek-v4.1-flash'],
+      ['deepseek-official', 'deepseek-v4.1-flash-1214'],
+      ['relayone', 'deepseek-v4.1-flash-1214'],
+      ['opencode-zen', 'deepseek/deepseek-v4.1-flash-1214'],
       ['cline-pass', 'cline-pass/deepseek-v4.1-flash-1017'],
       ['opendesign', 'deepseek-v4.1-flash-eco'],
       ['volcengine-ark', 'deepseek-v4.1-flash'],
@@ -199,7 +202,23 @@ describe('reasoning seed gating', () => {
       ['codearts', 'deepseek-v4.1-flash'],
       ['workbuddy-subscription', 'deepseek-v4.1-flash'],
       ['workbuddy-subscription', 'deepseek-v4.1-flash-sg'],
-    ]) expect(shouldSeedRequest(request({ provider, model })), `${provider}/${model}`).toBe(true)
+    ]
+    for (const [provider, model] of routes) {
+      for (const effort of ['max', 'MAX', ' max ']) {
+        expect(shouldSeedRequest(request({ provider, model, reasoningEffort: effort })), `${provider}/${model} ${effort}`).toBe(true)
+      }
+      for (const effort of ['high', 'low', 'off', 'none', undefined, '', 'maximum']) {
+        expect(shouldSeedRequest(request({ provider, model, reasoningEffort: effort })), `${provider}/${model} ${String(effort)}`).toBe(false)
+      }
+    }
+    const selections: ReasoningSeedSelection[] = [
+      { models: ['deepseek-v41-flash'] },
+      { targets: [{ provider: 'deepseek-account', model: 'deepseek-flash' }] },
+    ]
+    for (const selection of selections) {
+      expect(shouldSeedRequest(request(), undefined, selection)).toBe(true)
+      expect(shouldSeedRequest(request({ reasoningEffort: 'high' }), undefined, selection)).toBe(false)
+    }
   })
 
   it('skips lines measured or expected to drop historical reasoning', () => {
@@ -233,6 +252,7 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedLocalRequest(request({ ...route, purpose: 'title' }), undefined, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request({ ...route, tools: [] }), undefined, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request({ ...route, reasoningEffort: 'off' }), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request({ ...route, reasoningEffort: 'high' }), undefined, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request(route), () => false, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request(route), undefined, { targets: [{ provider: 'sub2api', model: 'deepseek-v4-pro' }] })).toBe(false)
   })
@@ -244,7 +264,14 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ tools: [] }))).toBe(false)
     expect(shouldSeedRequest(request({ reasoningEffort: 'off' }))).toBe(false)
     expect(shouldSeedRequest(request({ reasoningEffort: 'none' }))).toBe(false)
-    expect(shouldSeedRequest(request({ reasoningEffort: 'high' }))).toBe(true)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'high' }))).toBe(false)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'low' }))).toBe(false)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'max' }))).toBe(true)
+    for (const [provider, model] of [['qoder', 'MiniMax-M4'], ['qoder', 'GLM-5.4']] as const) {
+      for (const reasoningEffort of ['high', 'low', 'max', undefined]) {
+        expect(shouldSeedRequest(request({ provider, model, reasoningEffort })), `${provider}/${model} ${String(reasoningEffort)}`).toBe(true)
+      }
+    }
   })
 })
 

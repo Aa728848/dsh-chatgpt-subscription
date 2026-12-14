@@ -117,6 +117,9 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
     const positive: Array<[string, string | undefined]> = [
       ['deepseek-v4.1-flash', undefined],
       ['deepseek-v4.1-flash-1017', 'cline-pass'],
+      ['deepseek-v4.1-flash-1214', 'relayone'],
+      ['deepseek-v4.1-flash-1214', 'deepseek-official'],
+      ['deepseek/deepseek-v4.1-flash-1214', 'opencode-zen'],
       ['cline-pass/deepseek-v4.1-flash-1017', 'cline-pass'],
       ['deepseek-v4.1-flash-eco', 'opendesign'],
       ['deepseek/deepseek-v4.1-flash', 'command-code'],
@@ -148,6 +151,8 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
       ['deepseek-v4-flash-vision-exp', 'opendesign'],
       ['deepseek-v4.1-flash-evil', 'opendesign'],
       ['deepseek-v4.1-flash-1017-evil', 'relayone'],
+      ['deepseek-v4.1-flash-1214-evil', 'relayone'],
+      ['deepseek-v4.1-flash-12140', 'relayone'],
       ['deepseek-v4.10-flash', 'opendesign'],
       ['cline-pass/deepseek-v4-flash', 'cline-pass'],
       ['deepseek-flash', 'opendesign'],

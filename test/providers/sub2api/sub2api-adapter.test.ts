@@ -34,8 +34,8 @@ async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
 const SEED_ENTRY = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'chat' })
 const SEED_TOOLS = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }]
 const SEED_SELECTION = { targets: [{ provider: 'sub2api', model: 'deepseek-v4.1-flash' }] }
-function seedTurn(sessionId = 'seed-session'): never {
-  return { provider: 'sub2api', model: 'deepseek-v4.1-flash', sessionId, tools: SEED_TOOLS, messages: [{ role: 'user', content: [{ type: 'text', text: 'Fix the test.' }] }] } as never
+function seedTurn(sessionId = 'seed-session', reasoningEffort = 'max'): never {
+  return { provider: 'sub2api', model: 'deepseek-v4.1-flash', sessionId, reasoningEffort, tools: SEED_TOOLS, messages: [{ role: 'user', content: [{ type: 'text', text: 'Fix the test.' }] }] } as never
 }
 
 describe('Sub2ApiAdapter', () => {
@@ -84,6 +84,9 @@ describe('Sub2ApiAdapter', () => {
     expect(assistants.map(message => message.reasoning_content)).toEqual(
       REASONING_SEED_EXCHANGES.slice(0, 5).map(exchange => exchange.reasoning),
     )
+    await collect(adapter.stream(seedTurn('seed-high', 'high')))
+    expect(bodies[1]!.messages.filter(message => message.role === 'assistant')).toHaveLength(0)
+    expect(JSON.stringify(bodies[1])).not.toContain('Practice round 1')
   })
 
   it('leaves a forced non-Chat protocol untouched', async () => {

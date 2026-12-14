@@ -183,6 +183,7 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'deepseek-v4-pro-202606': 'standard',
   'deepseek-v4.1-flash': 'standard',
   'deepseek-v4.1-flash-1017': 'standard',
+  'deepseek-v4.1-flash-1214': 'standard',
   'deepseek-v4.1-flash-free': 'standard',
   'deepseek-v4.1-flash-economy': 'standard',
   'deepseek-v4.1-flash-sg': 'standard',

@@ -12,11 +12,11 @@ export const DEEPSEEK_OFFICIAL_PROVIDERS: ReadonlySet<string> = new Set([
 
 /**
  * 任意命名空间下显式标明 V4.1 Flash 的裸模型名，例如 `deepseek-v4.1-flash-1017`、
- * `deepseek-v4p1-flash` 与下划线写法。
+ * `deepseek-v4.1-flash-1214`、`deepseek-v4p1-flash` 与下划线写法。
  */
 const EXPLICIT_V41_FLASH_PATTERN = /^(?:public[-_.]model[-_.])?deepseek[-_.]?v4(?:[._p]|[-_])1[-_.]?flash(.*)$/i
 const EXPLICIT_V41_FLASH_SUFFIXES: ReadonlySet<string> = new Set([
-  '', '-1017', '_1017', '-eco', '_eco', '-economy', '_economy', '-fast', '_fast', '-free', '_free', '-sg', '_sg',
+  '', '-1017', '_1017', '-1214', '_1214', '-eco', '_eco', '-economy', '_economy', '-fast', '_fast', '-free', '_free', '-sg', '_sg',
 ])
 
 /** 官方线路上代表 DeepSeek-V4.1-Flash 的标准别名。 */
