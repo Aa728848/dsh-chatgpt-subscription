@@ -6,9 +6,11 @@ import { MemoryTokenStore } from '../../../src/host/infra/storage/token-store.ts
 import {
   checkpointFromMetadata,
   checkpointFromOutputItems,
+  codexCompactionPressure,
   codexRemoteCompactionEnabled,
   codexRemoteCompactionThreshold,
   estimateCodexPayloadTokens,
+  latestCodexContextAnchor,
   projectFreshCodexCompaction,
   resetCodexRemoteCompaction,
   shouldCompactCodexPayload,
@@ -45,6 +47,46 @@ describe('Codex remote compaction v2', () => {
     const tool = { input: [{ type: 'function_call_output', output: [large, large] }] }
     expect(estimateCodexPayloadTokens(tool)).toBeGreaterThan(estimate * 1.9)
     expect(estimateCodexPayloadTokens(tool)).toBeLessThan(estimate * 2.1)
+  })
+
+  it('measures from the server count of the previous answer plus the estimated growth', () => {
+    const anchor = { inputTokens: 60_000, payloadTokens: 100_000 }
+    expect(codexCompactionPressure(120_000, null)).toBe(120_000)
+    expect(codexCompactionPressure(100_000, anchor)).toBe(60_000)
+    expect(codexCompactionPressure(110_000, anchor)).toBe(70_000)
+    // A shrink is credited at the estimate's own overstatement, never one for one.
+    expect(codexCompactionPressure(50_000, anchor)).toBe(30_000)
+    // An estimate that understated the server keeps the full shrink and stays above itself.
+    expect(codexCompactionPressure(90_000, { inputTokens: 120_000, payloadTokens: 100_000 })).toBe(110_000)
+    const payload = { input: [{ role: 'user', content: 'x'.repeat(4_000) }] }
+    expect(shouldCompactCodexPayload(payload, { contextWindow: 1_000 }, {})).toBe(true)
+    expect(shouldCompactCodexPayload(payload, { contextWindow: 1_000 }, {}, {
+      inputTokens: 100,
+      payloadTokens: estimateCodexPayloadTokens(payload),
+    })).toBe(false)
+  })
+
+  it('reads the anchor only from the newest answer this line produced for the model', () => {
+    const answer = (model: string, contextAnchor?: unknown, provider = 'codex-chatgpt') => ({
+      role: 'assistant',
+      content: [],
+      source: {
+        kind: 'model',
+        provider,
+        model,
+        replayState: { response: { provider, model, outputItems: [], ...(contextAnchor === undefined ? {} : { contextAnchor }) } },
+      },
+    })
+    const user = { role: 'user', content: [{ type: 'text', text: 'next' }] }
+    const anchor = { inputTokens: 10, payloadTokens: 20 }
+    const read = (messages: unknown[]) => latestCodexContextAnchor(messages as never, 'gpt-6.3-astra')
+    expect(read([answer('gpt-6.3-astra', anchor), user])).toEqual(anchor)
+    // A newer answer without one, from another model or from another line hides older anchors.
+    expect(read([answer('gpt-6.3-astra', anchor), user, answer('gpt-6.3-astra'), user])).toBeNull()
+    expect(read([answer('gpt-6.3-astra', anchor), user, answer('gpt-6.2-astra', anchor), user])).toBeNull()
+    expect(read([answer('gpt-6.3-astra', anchor, 'sub2api'), user])).toBeNull()
+    expect(read([answer('gpt-6.3-astra', { inputTokens: 0, payloadTokens: 20 }), user])).toBeNull()
+    expect(read([user])).toBeNull()
   })
 
   it('keeps the static head and latest user turn around a fresh checkpoint', () => {
@@ -158,6 +200,72 @@ describe('Codex remote compaction v2', () => {
     expect(thirdInput.filter(item => item.type === 'compaction')).toEqual([compaction])
     expect(JSON.stringify(thirdInput)).not.toContain('old task')
     expect(JSON.stringify(thirdInput)).toContain('next task')
+  })
+
+  it('persists the server count with the answer and schedules the next request from it', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fetchFn = vi.fn<typeof fetch>(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      if ((body.input as Record<string, unknown>[]).at(-1)?.type === 'compaction_trigger') return sse([
+        { type: 'response.output_item.done', item: compaction },
+        { type: 'response.completed', response: { id: 'compact', output: [compaction] } },
+      ])
+      const answer = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'done' }] }
+      return sse([
+        { type: 'response.output_item.done', item: answer },
+        {
+          type: 'response.completed',
+          response: { id: `answer-${bodies.length}`, output: [answer], usage: { input_tokens: 2_000, output_tokens: 3 } },
+        },
+      ])
+    })
+    const client = await clientWith(fetchFn)
+    // About 12K estimated tokens, which the server is made to count as 2K.
+    const history = 'x'.repeat(48_000)
+    const first = await collect(client.stream(options(history), () => ({
+      ...capabilities, contextWindow: 1_000_000, autoCompactTokenLimit: null,
+    })))
+    const finish = first.at(-1) as any
+    const anchor = finish.replayState.response.contextAnchor
+    expect(anchor).toEqual({ inputTokens: 2_000, payloadTokens: expect.any(Number) })
+    expect(anchor.payloadTokens).toBeGreaterThan(12_000)
+
+    const next = (replayState: unknown): GenerateOptions => ({
+      ...options('next task'),
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: history }] },
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'done' }],
+          source: { kind: 'model', provider: 'codex-chatgpt', model: 'gpt-6.2-astra', replayState },
+        },
+        { role: 'user', content: [{ type: 'text', text: 'next task' }] },
+      ],
+    }) as GenerateOptions
+    // The re-estimated history crosses 90% of this window; the server's count does not.
+    const tight = () => ({ ...capabilities, contextWindow: 10_000, autoCompactTokenLimit: null })
+    bodies.length = 0
+    await collect(client.stream(next(finish.replayState), tight))
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]!.input)).not.toContain('compaction_trigger')
+
+    // Without the persisted count the same request compacts on the estimate alone.
+    const { contextAnchor: _dropped, ...withoutAnchor } = finish.replayState.response
+    bodies.length = 0
+    const compacted = await collect(client.stream(next({ response: withoutAnchor }), tight))
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    // The freshly projected request keeps the turn tail that later requests drop, so its
+    // answer anchors nothing and the next request starts from the estimate again.
+    expect((compacted.at(-1) as any).replayState.response.nativeCompaction).toBeDefined()
+    expect((compacted.at(-1) as any).replayState.response.contextAnchor).toBeUndefined()
+
+    // A server count past the threshold compacts as well.
+    bodies.length = 0
+    await collect(client.stream(next({
+      response: { ...finish.replayState.response, contextAnchor: { ...anchor, inputTokens: 9_500 } },
+    }), tight))
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
   })
 
   it('falls back to the untouched full window after a definite remote-v2 refusal', async () => {

@@ -51,6 +51,7 @@ import { OPEN_MODEL_PROFILES, matchOpenModelProfile } from '../../src/host/runti
 import { CODEX_MODEL_CATALOG } from '../../src/shared/model-catalog.ts'
 import { DEFAULT_PREFERENCES } from '../../src/shared/preferences.ts'
 import { resolveCodexModel, resolveCodexWireCapabilities } from '../../src/host/providers/codex-chatgpt/model-catalog.ts'
+import { codexCompactionPressure } from '../../src/host/providers/codex-chatgpt/codex-remote-compaction.ts'
 
 const ADVERSARIAL_SUFFIXES = [':free', ':beta', '-highspeed', '-fast', '-20991231', '-20260101', '@latest', '-preview'] as const
 
@@ -352,6 +353,33 @@ describe('Model Catalog, Model Facts, Budgets & Prompt Cache Policies (PBT)', ()
         if (override !== undefined) expect(scheduled).toBe(override)
       },
       { numRuns: 120, seed: 4013 },
+    )
+  })
+
+  it('PROVES Codex compaction pressure falls back to the estimate, grows with it, and only moves toward the server count', () => {
+    assertProperty(
+      arb.tuple(
+        arb.integer({ min: 1, max: 2_000_000 }),
+        arb.option(arb.tuple(arb.integer({ min: 1, max: 1_500_000 }), arb.integer({ min: 1, max: 2_000_000 })), 0.2),
+        arb.integer({ min: 0, max: 100_000 }),
+      ),
+      ([payloadTokens, pair, growth]) => {
+        const anchor = pair === undefined ? null : { inputTokens: pair[0], payloadTokens: pair[1] }
+        const pressure = codexCompactionPressure(payloadTokens, anchor)
+        expect(Number.isSafeInteger(pressure)).toBe(true)
+        expect(pressure).toBeGreaterThanOrEqual(0)
+        expect(codexCompactionPressure(payloadTokens + growth, anchor)).toBeGreaterThanOrEqual(pressure)
+        if (anchor === null) {
+          expect(pressure).toBe(payloadTokens)
+          return
+        }
+        if (payloadTokens === anchor.payloadTokens) expect(pressure).toBe(anchor.inputTokens)
+        // An estimate that overstated the server never fires earlier than the raw estimate would,
+        // and one that understated never fires later.
+        if (anchor.inputTokens <= anchor.payloadTokens) expect(pressure).toBeLessThanOrEqual(payloadTokens)
+        else expect(pressure).toBeGreaterThan(payloadTokens)
+      },
+      { numRuns: 400, seed: 4014 },
     )
   })
 
