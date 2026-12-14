@@ -136,7 +136,7 @@
   - 输出详细程度默认按目录声明发 `low`（仅对声明 `supportsOutputVerbosity` 的模型发送）；
   - **原生 remote-v2 上下文压缩**：按模型目录的 `auto_compact_token_limit`（缺省为窗口 90%）在正常回合前发送 `compaction_trigger`，将不透明 checkpoint 随助手消息 `replayState` 持久化并用于后续线上投影；原生路径可用时跳过 DSH 的压力压缩与工具结果剪裁，明确 400/404 拒绝后恢复完整历史和宿主回退。设 `DSH_CODEX_REMOTE_COMPACTION=0` 可整体关闭；
   - **不发送 `max_output_tokens`**（订阅端点在多款模型上对显式 `max_output_tokens` 返回 400）；模型最大输出（GPT-6 系列 128K，其余 32,768）只作为目录事实，DSH 上下文压缩对 GPT-5/6 统一按 32,768 规划输出预留（`defaultMaxTokens`）；
-  - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；
+  - 单次请求图片内联负载默认上限 **2 MiB**（可通过 `DSH_CODEX_MAX_IMAGE_BYTES` 覆盖），超限按最旧优先替换为可见文字占位；单张图片本身就超过上限时，先向附件存储要一份按字节缩小的请求版本（长边不超过 2048，约占上限一半）再发送，存储无法生成时仍按原规则占位；
   - **音频输入（GPT-6.3 Astra）**：在输入框附上 `.wav` / `.mp3` / `.m4a` / `.webm` / `.ogg` 录音，会在 `agent/pre-step` 放宽为插件 `audio` 块，按官方 Codex 客户端的形状发送：`<audio name=[Audio #N] path="文件名">`、内联 `input_audio`、`</audio>`。只有目录声明 `audio` 的模型会收到录音，目前只有 `gpt-6.3-astra`（与官方客户端随附目录一致）；换成其他模型后，历史里的录音改为可见的省略说明。单段录音的数据 URL 上限 50 MiB（原始文件约 37.5 MB），超出的文件不附上，并告知模型；上游另限每个请求解码后的音频合计 64 MiB，超出时返回 `audio_too_large`；
   - **视频理解（GPT-6.3 Astra）**：订阅后端不接受官方的 `video_read` 工具（实测 400），所以本机装有 ffmpeg / ffprobe（或设置 `DSH_FFMPEG` / `DSH_FFPROBE`）时，插件为 GPT-6.3 Astra 声明视频输入并提供 `video_read` 工具：输入框附上的视频只以带 id 的标签出现，模型先取元数据，再按时间段读取抽帧（JPEG，默认长边 768 px）和音轨（24 kHz 单声道 WAV），行为对应官方 client 模式的 `video_read`。单次最多 64 帧、300 秒音频，超出时返回原因让模型缩小范围；视频本身不离开本机；
   - 生图工具支持可选尺寸、质量、透明背景、GIF 帧参数及最多 5 张本地 PNG/JPEG/WebP 参考图；新参数仅在显式提供时发送，上游拒绝时明确报错，不静默降级。工具只在本线路启用且设置页“启用生图工具”开启时注册；默认关闭，修改后重载插件生效。

@@ -183,7 +183,7 @@ function normalizeReplayCallIds(
 
 export async function buildResponsesPayload(
   options: GenerateOptions,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream'>>,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream' | 'readImageRequest'>>,
   localRawImages: LocalRawImageOptions = {},
   outputVerbosity: CodexOutputVerbosity | null = null,
   fastMode: boolean = false,
@@ -709,7 +709,7 @@ function leadingSystemPrompt(messages: readonly Message[], leadingEnd: number): 
 
 async function mapContent(
   message: Message,
-  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits'>>,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readImageRequest'>>,
   signal: AbortSignal | undefined,
   localRawImages: LocalRawImageOptions,
   localImageStats: LocalRawImageStats,
@@ -880,11 +880,62 @@ function ascii(bytes: Uint8Array, start: number, end: number): string {
 
 async function imageDataUrl(
   ref: ImageAttachmentRef,
-  attachments: Pick<AttachmentStore, 'readImage'>,
+  attachments: CodexImageReader,
   signal?: AbortSignal,
 ): Promise<string> {
   const stored = await attachments.readImage(ref, signal)
-  return bytesToDataUrl(stored.ref.mediaType, stored.data)
+  const url = bytesToDataUrl(stored.ref.mediaType, stored.data)
+  const budget = maxRequestImageBytes()
+  if (url.length <= budget || attachments.readImageRequest === undefined) return url
+  // Alone over the request's image budget, the stored image would be omitted on every request.
+  // A byte-bounded request version is sent instead: scale, not drop. The attachment store
+  // derives it deterministically, so later requests resend the same bytes.
+  const target = oversizedImageTarget(stored.ref, budget)
+  if (target === undefined) return url
+  try {
+    const version = await attachments.readImageRequest(stored.ref, target, signal)
+    const scaled = bytesToDataUrl(version.mediaType, version.data)
+    return scaled.length < url.length ? scaled : url
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error
+    return url
+  }
+}
+
+/** Reads stored images, and request versions where the store can derive them. */
+type CodexImageReader = Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'readImageRequest'>>
+
+/** The Responses API fits high-detail images within this long edge itself, so a larger one gains nothing. */
+const REQUEST_IMAGE_MAX_EDGE = 2048
+
+/**
+ * Request version for an image that alone exceeds the budget. Half the budget leaves room for
+ * the images around it; the dimensions shrink only as far as the bytes demand.
+ */
+function oversizedImageTarget(ref: ImageAttachmentRef, budget: number): {
+  width: number
+  height: number
+  maxPixels: number
+  maxBytes: number
+  maxImageBytes: number
+  imageTargetBytes: number
+} | undefined {
+  const { width, height } = ref
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return undefined
+  const scale = Math.min(1, REQUEST_IMAGE_MAX_EDGE / Math.max(width, height))
+  const targetWidth = Math.max(1, Math.round(width * scale))
+  const targetHeight = Math.max(1, Math.round(height * scale))
+  // Raw bytes whose base64 data URL takes half the budget.
+  const bytes = Math.max(1, Math.floor(budget * 3 / 8))
+  // Older attachment stores read maxPixels/maxBytes; newer ones width/height and the byte limits.
+  return {
+    width: targetWidth,
+    height: targetHeight,
+    maxPixels: targetWidth * targetHeight,
+    maxBytes: bytes,
+    maxImageBytes: bytes,
+    imageTargetBytes: bytes,
+  }
 }
 
 function bytesToDataUrl(mediaType: ImageMediaType, data: Uint8Array): string {
@@ -920,7 +971,7 @@ function isAbortError(error: unknown, signal: AbortSignal | undefined): boolean 
 
 async function toolResultImageParts(
   refs: readonly ImageAttachmentRef[],
-  attachments: Pick<AttachmentStore, 'readImage'>,
+  attachments: CodexImageReader,
   signal: AbortSignal | undefined,
 ): Promise<Array<Record<string, unknown>>> {
   const parts: Array<Record<string, unknown>> = []
