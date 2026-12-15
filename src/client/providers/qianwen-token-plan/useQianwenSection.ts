@@ -27,5 +27,6 @@ export function useQianwenSection({ onModelChange }: QianwenSectionProps = {}) {
     savePixels,
     setDefaultEffort: (defaultReasoningEffort: QianwenReasoningEffort | null) => base.update({ defaultReasoningEffort }, 'effort'),
     setImageDetail: (imageDetail: QianwenImageDetail) => base.update({ imageDetail }, 'vision'),
+    setImageTools: (imageTools: boolean) => base.update({ imageTools }, 'media'),
   }
 }

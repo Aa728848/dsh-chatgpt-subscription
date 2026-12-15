@@ -43,15 +43,16 @@ describe('Qwen settings persistence', () => {
   })
   it('preserves TTL, exact effort, visual settings and null context override semantics', () => {
     const current = { ...defaultQianwenSettings(), contextWindowOverrides: { 'qwen4-max': 512_000 } }
-    const next = mergeQianwenSettings(current, { cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, contextWindowOverrides: { 'qwen4-max': null } })
-    expect(next).toMatchObject({ cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, contextWindowOverrides: {} })
+    expect(current.imageTools).toBe(false)
+    const next = mergeQianwenSettings(current, { cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, imageTools: true, contextWindowOverrides: { 'qwen4-max': null } })
+    expect(next).toMatchObject({ cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, imageTools: true, contextWindowOverrides: {} })
   })
   it('round-trips the production writer, including an explicit empty selection', async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'qwen-settings-')); temporary.push(directory)
     const store = new QianwenSettingsStore(path.join(directory, 'settings.json'))
-    await store.updateSettings({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max' })
+    await store.updateSettings({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max', imageTools: true })
     const restarted = new QianwenSettingsStore(path.join(directory, 'settings.json'))
-    expect(await restarted.read()).toMatchObject({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max' })
+    expect(await restarted.read()).toMatchObject({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max', imageTools: true })
   })
   it('uses the observed Qwen TTL and never applies Kimi block heuristics', () => {
     resetCacheWarmupForTests()
@@ -85,6 +86,7 @@ describe('Qwen settings persistence', () => {
     const settings = new QianwenSettingsStore(path.join(directory, 'settings.json'))
     const status = await getQianwenTokenPlanWebStatus(credentials, settings)
     expect(status.authenticated).toBe(true)
+    expect(status.imageTools).toBe(false)
     expect(JSON.stringify(status)).not.toContain('sk-sp-never-public')
   })
 })

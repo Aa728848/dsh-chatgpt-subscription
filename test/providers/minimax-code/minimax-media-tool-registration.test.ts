@@ -17,6 +17,7 @@ import { MINIMAX_CODE_PREFERENCES_NAMESPACE, modelSettingsPath as minimaxModelSe
 import { GrokSettingsStore, defaultGrokSettings } from '../../../src/host/providers/grok/token-store.ts'
 import { RelayOneSettingsStore, defaultRelayOneSettings } from '../../../src/host/providers/relayone/token-store.ts'
 import { Sub2ApiSettingsStore, defaultSub2ApiSettings } from '../../../src/host/providers/sub2api/token-store.ts'
+import { QianwenSettingsStore, defaultQianwenSettings } from '../../../src/host/providers/qianwen-token-plan/token-store.ts'
 import { PREFERENCES_NAMESPACE } from '../../../src/shared/preferences.ts'
 
 type SettingsValue = Record<string, unknown>
@@ -30,6 +31,8 @@ interface LineSwitches {
   sub2apiImage?: boolean
   grok?: boolean
   grokImage?: boolean
+  qianwen?: boolean
+  qianwenImage?: boolean
 }
 
 interface MountOptions {
@@ -43,6 +46,7 @@ const IMAGE_TOOLS = [
   'relayone_generate_image',
   'sub2api_generate_image',
   'grok_imagine_image',
+  'qwen_generate_image',
 ] as const
 const MEDIA_TOOLS = [
   'codex_image_generate',
@@ -62,6 +66,8 @@ const MEDIA_TOOLS = [
   'sub2api_generate_image',
   'grok_imagine_image',
   'grok_imagine_video',
+  'qwen_generate_image',
+  'qwen_generate_video',
 ] as const
 const MINIMAX_MEDIA_TOOLS = MEDIA_TOOLS.filter(name => name.startsWith('minimax_'))
 
@@ -154,6 +160,11 @@ async function mountPlugin(
     enabled: lines.grok ?? true,
     imageTools: lines.grokImage ?? true,
   })
+  vi.spyOn(QianwenSettingsStore.prototype, 'read').mockResolvedValue({
+    ...defaultQianwenSettings(),
+    enabled: lines.qianwen ?? true,
+    imageTools: lines.qianwenImage ?? true,
+  })
 
   apply(ctx as unknown as Context, config)
   expect(adapters.size).toBeGreaterThan(0)
@@ -175,10 +186,11 @@ describe('media tools follow the line switches', () => {
       relayoneImage: false,
       sub2apiImage: false,
       grokImage: false,
+      qianwenImage: false,
     })
     for (const name of IMAGE_TOOLS) expect(tools).not.toContain(name)
     // Non-image media from those same enabled lines remains available.
-    for (const name of ['kimi_attach_video', 'minimax_generate_video', 'relayone_generate_video', 'grok_imagine_video']) {
+    for (const name of ['kimi_attach_video', 'minimax_generate_video', 'relayone_generate_video', 'grok_imagine_video', 'qwen_generate_video']) {
       expect(tools).toContain(name)
     }
   })
@@ -190,6 +202,7 @@ describe('media tools follow the line switches', () => {
       relayone: false,
       sub2api: false,
       grok: false,
+      qianwen: false,
     })
     for (const name of MEDIA_TOOLS) expect(tools).not.toContain(name)
     expect(tools).toContain('dispatch_ledger')

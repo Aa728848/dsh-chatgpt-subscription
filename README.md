@@ -29,7 +29,7 @@
 | Qoder | `qoder` | 浏览器授权 / PAT / 导入 Qoder CLI |
 | OpenDesign | `opendesign` | 浏览器授权 / API Key |
 | WorkBuddy | `workbuddy-subscription` | 浏览器授权 / 复用桌面端登录 |
-| Qwen Token Plan | `qianwen-token-plan` | API Key |
+| Qwen Token Plan | `qianwen-token-plan` | API Key（可启用千问原生生图与异步视频工具） |
 | MOSBRIDGE | `relayone` | API Key |
 | Sub2API | `sub2api` | 自托管部署地址 + API Key（多账号池、自动协议、GPT 推理摘要、可配置生图工具） |
 | Ollama Cloud | `ollama` | API Key |

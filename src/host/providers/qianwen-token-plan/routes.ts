@@ -48,6 +48,7 @@ export async function getQianwenTokenPlanWebStatus(
     thinkingSummary: settings.thinkingSummary,
     imageDetail: settings.imageDetail,
     maxPixels: settings.maxPixels,
+    imageTools: settings.imageTools === true,
     ...(cacheStats === undefined ? {} : { cacheStats }),
     ...(cacheHint === null ? {} : { cacheHint }),
     serving: readRouteOption(options.serving, true),
@@ -56,7 +57,7 @@ export async function getQianwenTokenPlanWebStatus(
 }
 
 function parseSettingsPatch(body: Record<string, unknown>): QianwenSettingsPatch {
-  return {
+  const patch: QianwenSettingsPatch = {
     ...parseBaseSettingsPatch(body, {
       knownModelIds: () => KNOWN_MODEL_IDS,
       isReasoningEffort: isQianwenReasoningEffort,
@@ -69,6 +70,11 @@ function parseSettingsPatch(body: Record<string, unknown>): QianwenSettingsPatch
       maxPixels: QIANWEN_MAX_PIXELS,
     }),
   }
+  if (body.imageTools !== undefined) {
+    if (typeof body.imageTools !== 'boolean') throw new Error('imageTools must be a boolean')
+    patch.imageTools = body.imageTools
+  }
+  return patch
 }
 
 /** Route table mirrored by src/client/providers/qianwen-token-plan/api.ts. */

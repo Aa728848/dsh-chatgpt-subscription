@@ -33,4 +33,6 @@ Responses：离线覆盖 Sub2API、MOSBRIDGE、OpenCode Go / Zen、Command Code 
 | `codearts` | 华为云 OAuth2（PKCE + DPoP）→ 临时 STS AK/SK，Host 加密多账号池 | 实时 `/v1/model/builtin` + agent/福利合并 + 落盘快照 + 随包保守参数表 | OpenAI Chat SSE，含 `reasoning_content`、工具增量与旧版累计帧 | `SDK-HMAC-SHA256` 签名结构、DPoP proof、token 解析与续期、积分未知态、stable chat id、账户池 | 协议/存储/目录/映射/适配器 31 项离线测试；未做真实华为云登录与聊天调用 |
 | `workbuddy-subscription`（网关对齐增量） | 沿用既有登录与号池 | 沿用 `/v3/config` | OpenAI Chat SSE（gzip）/ 国区 Messages | 6020/6021 不冷却不换号、402/14018 冷却到 UTC+8 04:00、11158 账号+模型冷却持久化、11140 不换号；`usage.credit` / `usage.quota` 护栏；按账号 `prompt_cache_key` 与点名拒绝一次降级；空 text 段补位；`<think:…>` 流式剥离；默认关闭的自动领取、每日活跃上报、国际区网页活跃与订阅工具 | 离线覆盖分流、持久化往返、缓存键与降级、末帧解析、分块无关属性测试、自动领取与工具请求形态、活动事件与网页会话收尾、UI 折叠开关；以上端点与版本号均未用真实账号实测 |
 
+| `qianwen-token-plan`（媒体增量） | 单一 Token Plan API Key，Host 加密 | 既有 23 个聊天模型不变，媒体模型独立于聊天目录 | Chat SSE 不变；新增原生同步生图与异步视频提交/查询 | `qwen_generate_image` / `qwen_generate_video`；附件与工作区保存、参考素材约束、失败不重提、本地超时、密钥脱敏、生图开关与全局门禁 | 离线 mock 覆盖请求形态、下载、持久化与注册矩阵；未使用真实套餐 Key 实测媒体生成 |
+
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。

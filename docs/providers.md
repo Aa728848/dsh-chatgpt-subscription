@@ -457,6 +457,7 @@
 - **思考与缓存**：通用条目（含 DeepSeek、GLM、Kimi、MiniMax 与 Qwen3.7/3.6）都带思考档位：可关闭思考的模型七档 `none/minimal/low/medium/high/xhigh/max` 直选，思考恒开的模型六档（不含 `none`），Auto 与目录外 id 不主张档位。所选档位原样透传，绝不自动降档或同时发送 `thinking_budget`；`max_completion_tokens` 限制思考与回答总量。Qwen4-Max 默认启用 CoT 摘要和 encrypted_content 同模型回放，跨模型不复用密文。
 - **显式缓存**：自动断点加最多三个手动 `prompt_cache_breakpoint`，用户选 5m/1h；不混用 `cache_control`。冷启动 singleflight、静态前缀、PTC/Timeline 冻结、历史修剪跳过和动态 TTL 结果投影全部接入。
 - **视觉与统计**：图片 `detail=low/auto/high` 和可选 `max_pixels`；展示本机缓存读、未命中、5m/1h 写、思考 Token 和密文回放诊断。没有公开可验证的剩余 Credits API，所以不显示余额、金额或伪造的 0%。
+- **媒体工具**：`qwen_generate_image` 使用套餐 Key 调用千问原生多模态生成端点，默认 `qwen-image-3.0-pro`，可选 `qwen-image-2.0-pro`、`qwen-image-2.0`、`wan2.7-image`、`wan2.7-image-pro` 与自定义尺寸，结果保存为 DSH 图片附件；`qwen_generate_video` 原生提交并轮询异步任务，默认 `happyhorse-1.1-t2v`，支持 `happyhorse-1.1-i2v/r2v`、`wan3.0-video` 与 `happywan` 的参考素材、分辨率、比例、时长、音频和任务类型，完成后下载并保存到会话工作区。两者复用现有加密 Key，受全局 `mediaTools` 与线路启用控制；生图另需设置页“启用生图工具”（默认关闭），视频不依赖该开关。媒体模型不混入 Chat Completions 目录。
 - **边界**：主链路不使用 Responses 服务端历史，不挂载上游内置工具、Batch 或 Prime；个人版真实 Key 已完成 28 次生成调用验收：个人版通用模型、5m/1h 缓存、CoT 密文回放、工具、视觉和实际 Adapter 均通过；团队版模型与自然 TTL 到期仍未实测。decision-model-preview 经 HTTP 400 证实不属于通用 Chat Completions，已排除。详见 [实机验收记录](archive/qianwen-token-plan-live-acceptance.md)。
 
 ### 宿主路由（`/qianwen-token-plan/api`）

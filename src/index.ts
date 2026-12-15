@@ -467,6 +467,8 @@ import { QianwenTokenPlanAdapter } from './host/providers/qianwen-token-plan/ada
 import { registerQianwenTokenPlanRoutes } from './host/providers/qianwen-token-plan/routes.ts'
 import { QianwenCredentialStore, QianwenSettingsStore } from './host/providers/qianwen-token-plan/token-store.ts'
 import { QIANWEN_MODEL_CATALOG, catalogModelOptions as qianwenCatalogModelOptions } from './host/providers/qianwen-token-plan/model-catalog.ts'
+import { createQianwenImageTool } from './host/providers/qianwen-token-plan/image-tool.ts'
+import { createQianwenVideoTool } from './host/providers/qianwen-token-plan/video-tool.ts'
 import { PROVIDER_ID as QIANWEN_PROVIDER_ID, PROVIDER_NAME as QIANWEN_PROVIDER_NAME } from './host/providers/qianwen-token-plan/types.ts'
 import { CodeartsAdapter } from './host/providers/codearts/adapter.ts'
 import { CodeartsAccountPool } from './host/providers/codearts/account-pool.ts'
@@ -3446,6 +3448,28 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       grokVideoGate,
       'dsh-chatgpt-subscription: Grok video tool',
     )
+    // Qwen media uses the same plan key against native generation endpoints. Image
+    // generation is explicitly opt-in; video follows the global and line switches.
+    const qianwenMediaState = mediaToolsEnabled ? qianwenSettings.read().catch(() => null) : null
+    const qianwenImageGate = qianwenMediaState === null
+      ? false
+      : qianwenMediaState.then(settings => settings !== null && settings.enabled && settings.imageTools === true)
+    const qianwenVideoGate = qianwenMediaState === null
+      ? false
+      : qianwenMediaState.then(settings => settings !== null && settings.enabled)
+    const qianwenMediaStores = { store: qianwenStore, settingsStore: qianwenSettings }
+    registerToolWhenEnabled(
+      ctx,
+      createQianwenImageTool(ctx.attachments, qianwenMediaStores, { fetchFn: proxyFetchFor(QIANWEN_PROVIDER_ID) }),
+      qianwenImageGate,
+      'dsh-chatgpt-subscription: Qwen image tool',
+    )
+    registerToolWhenEnabled(
+      ctx,
+      createQianwenVideoTool(ctx, qianwenMediaStores, { fetchFn: proxyFetchFor(QIANWEN_PROVIDER_ID) }),
+      qianwenVideoGate,
+      'dsh-chatgpt-subscription: Qwen video tool',
+    )
 
     // Rebind providers when web reloads without resetting the saved selection.
     ctx.inject(['web'], ctx => {
@@ -4509,6 +4533,8 @@ export { QianwenTokenPlanAdapter, readQianwenCacheHint } from './host/providers/
 export { registerQianwenTokenPlanRoutes, getQianwenTokenPlanWebStatus } from './host/providers/qianwen-token-plan/routes.ts'
 export { QianwenCredentialStore, QianwenSettingsStore } from './host/providers/qianwen-token-plan/token-store.ts'
 export { QIANWEN_MODEL_CATALOG } from './host/providers/qianwen-token-plan/model-catalog.ts'
+export { createQianwenImageTool } from './host/providers/qianwen-token-plan/image-tool.ts'
+export { createQianwenVideoTool } from './host/providers/qianwen-token-plan/video-tool.ts'
 export * from './shared/qianwen-token-plan-contracts.ts'
 export { CodeartsAdapter } from './host/providers/codearts/adapter.ts'
 export { CodeartsAccountPool } from './host/providers/codearts/account-pool.ts'

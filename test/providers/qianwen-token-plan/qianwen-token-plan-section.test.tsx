@@ -18,6 +18,7 @@ function makeStatus(): QianwenStatusDto {
     storagePath: 'Keychain: test', models: catalogModelOptions(settings), contextWindowOverrides: {},
     defaultReasoningEffort: null, cacheEnabled: true, cacheTtl: '5m', thinkingSummary: true,
     imageDetail: 'auto', maxPixels: null, serving: true, conflict: null,
+    imageTools: false,
   }
 }
 let container: HTMLDivElement
@@ -89,6 +90,15 @@ describe('Qwen Token Plan settings UI', () => {
     const bodies = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).endsWith('/settings')).map(call => JSON.parse(String(call[1]?.body)))
     expect(bodies).toContainEqual({ cacheTtl: '1h' })
     expect(bodies).toContainEqual({ defaultReasoningEffort: 'minimal' })
+  })
+  it('opts into the image tool through the public settings route without changing the video gate', async () => {
+    await render()
+    const toggle = container.querySelector<HTMLInputElement>('input[aria-label="启用生图工具"]')!
+    expect(toggle.checked).toBe(false)
+    await act(async () => toggle.click())
+    const bodies = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).endsWith('/settings')).map(call => JSON.parse(String(call[1]?.body)))
+    expect(bodies).toContainEqual({ imageTools: true })
+    expect(current.imageTools).toBe(true)
   })
   it('keeps an explicitly empty model selection as all-off', async () => {
     await render()

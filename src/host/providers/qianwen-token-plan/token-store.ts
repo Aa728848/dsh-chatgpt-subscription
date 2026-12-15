@@ -38,6 +38,7 @@ export interface QianwenSettings {
   thinkingSummary: boolean
   imageDetail: QianwenImageDetail
   maxPixels: number | null
+  imageTools: boolean
 }
 
 export interface QianwenSettingsPatch {
@@ -50,6 +51,7 @@ export interface QianwenSettingsPatch {
   thinkingSummary?: boolean
   imageDetail?: QianwenImageDetail
   maxPixels?: number | null
+  imageTools?: boolean
 }
 
 export function parseQianwenCredentials(value: unknown): QianwenCredentials {
@@ -87,6 +89,7 @@ export function defaultQianwenSettings(): QianwenSettings {
     thinkingSummary: true,
     imageDetail: 'auto',
     maxPixels: null,
+    imageTools: false,
   }
 }
 
@@ -104,6 +107,7 @@ export function parseQianwenSettings(value: unknown): QianwenSettings {
     cacheTtl: isQianwenCacheTtl(value.cacheTtl) ? value.cacheTtl : '5m',
     thinkingSummary: value.thinkingSummary !== false,
     maxPixels: value.maxPixels === null ? null : validPixelBudget(value.maxPixels, QIANWEN_MIN_PIXELS, QIANWEN_MAX_PIXELS),
+    imageTools: value.imageTools === true,
   }
 }
 

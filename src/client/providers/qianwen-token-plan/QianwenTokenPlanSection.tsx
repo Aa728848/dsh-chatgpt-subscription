@@ -58,15 +58,24 @@ export function QianwenTokenPlanSection(props: QianwenSectionProps = {}): React.
         value: status?.imageDetail ?? 'auto',
         onChange: value => { if (isQianwenImageDetail(value)) void view.setImageDetail(value).catch(() => undefined) },
         extra: (
-          <ApiKeyMaxPixelsControl
-            prefix="dshqw"
-            labels={t}
-            busy={busy !== null}
-            draft={view.pixelsDraft}
-            onDraftChange={view.setPixelsDraft}
-            onSave={() => void view.savePixels()}
-            onReset={() => { view.setPixelsDraft(''); void view.update({ maxPixels: null }, 'pixels').catch(() => undefined) }}
-          />
+          <>
+            <ApiKeyMaxPixelsControl
+              prefix="dshqw"
+              labels={t}
+              busy={busy !== null}
+              draft={view.pixelsDraft}
+              onDraftChange={view.setPixelsDraft}
+              onSave={() => void view.savePixels()}
+              onReset={() => { view.setPixelsDraft(''); void view.update({ maxPixels: null }, 'pixels').catch(() => undefined) }}
+            />
+            <ApiKeySwitchRow
+              label={t.imageTools}
+              hint={t.imageToolsHint}
+              checked={status?.imageTools === true}
+              disabled={busy !== null || status?.enabled === false}
+              onChange={imageTools => void view.setImageTools(imageTools).catch(() => undefined)}
+            />
+          </>
         ),
       }}
     />

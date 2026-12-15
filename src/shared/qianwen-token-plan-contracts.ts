@@ -19,6 +19,8 @@ import {
 export const QIANWEN_TOKEN_PLAN_PROVIDER_ID = 'qianwen-token-plan'
 export const QIANWEN_TOKEN_PLAN_PROVIDER_NAME = 'Qwen Token Plan（千问）'
 export const QIANWEN_TOKEN_PLAN_ROUTE_PREFIX = '/qianwen-token-plan/api'
+export const QIANWEN_IMAGE_TOOL_NAME = 'qwen_generate_image'
+export const QIANWEN_VIDEO_TOOL_NAME = 'qwen_generate_video'
 
 export type QianwenReasoningEffort = FullReasoningEffort
 export const QIANWEN_REASONING_EFFORTS: readonly QianwenReasoningEffort[] = FULL_REASONING_EFFORTS
@@ -37,13 +39,17 @@ export interface QianwenModelOption extends RichTokenPlanModelOption<QianwenReas
   automaticRouting: boolean
 }
 
-export interface QianwenSettingsUpdateDto extends RichCacheSettingsUpdateBase<QianwenReasoningEffort> {}
+export interface QianwenSettingsUpdateDto extends RichCacheSettingsUpdateBase<QianwenReasoningEffort> {
+  imageTools?: boolean
+}
 export interface QianwenCacheStatsDto extends ExtendedCacheStatsDto {}
 
 export interface QianwenStatusDto extends RichCacheStatusBase<
   typeof QIANWEN_TOKEN_PLAN_PROVIDER_ID,
   QianwenModelOption,
   QianwenReasoningEffort
-> {}
+> {
+  imageTools: boolean
+}
 
 export interface QianwenConnectionDto extends SingleKeyConnectionDto {}
