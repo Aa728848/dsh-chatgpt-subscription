@@ -352,8 +352,8 @@ describe('Kimi Code settings routes', () => {
 
     expect(captured.status).toBe(200)
     expect(preferences.status().contextWindowOverrides).toEqual({ 'kimi-for-coding': 500_000 })
-    // The fallback document is written in the background; it must merge the
-    // same way, so the deleted key cannot survive on disk as a null.
+    // The fallback document is mirrored too; it must merge the same way, so
+    // the deleted key cannot survive on disk as a null.
     await vi.waitFor(async () => {
       const written = JSON.parse(await fs.readFile(modelSettings.path(), 'utf8')) as { contextWindowOverrides: unknown }
       expect(written.contextWindowOverrides).toEqual({ 'kimi-for-coding': 500_000 })

@@ -84,7 +84,9 @@ export function createRegisteredPreferenceStore<TState extends object, TPatch>(
     update: async (patch) => {
       const normalized = config.merge(parseCurrent(scope.get()), patch)
       await scope.update(config.toScopeUpdate ? config.toScopeUpdate(normalized) : normalized)
-      void config.fallbackStore.updateSettings(patch).catch(() => undefined)
+      // Best-effort mirror: a failing file write must not fail the update, but the
+      // write still has to settle before update() returns so cleanup cannot race it.
+      await config.fallbackStore.updateSettings(patch).catch(() => undefined)
       return normalized
     },
   }
