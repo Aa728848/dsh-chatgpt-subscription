@@ -25,7 +25,7 @@
 
 ## 已验证
 
-- 真实公开目录包含 `deepseek-v4.1-flash`，`canonical_id=deepseek/deepseek-v4.1-flash-1017`。
+- 真实公开目录包含 `deepseek-v4.1-flash`；模型名现为 `DeepSeek V4.1 Flash 1214`，`canonical_id=deepseek/deepseek-v4.1-flash-1214`。
 - 真实 Go Key 下，`glm-5.3` 与该 DeepSeek 快照均完成流式文本、工具调用、工具结果续轮、同一会话头和三窗额度读取；成功请求 `cost = 0`。
 - 38 项新线路离线测试通过，覆盖 mapper、目录/快照、账号池、adapter、路由与正式 UI；冷却期状态探测、401 换号、多账号并发目录、静态前缀顺序、官方缓存计费字段、额度预测和三种原生协议均有回归覆盖。
 - 正式 `OpenCodeGoAdapter` 的真实 DeepSeek 调用已验证：流式 `OK`、`probe_echo` 工具调用、`TOOL_OK` 续轮、稳定会话头与三窗额度；耗时约 25 秒。

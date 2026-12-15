@@ -43,7 +43,7 @@ describe('model fact records', () => {
   })
 
   it('keeps DeepSeek route facts exact and does not inherit them into suffix variants', () => {
-    for (const id of ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']) {
+    for (const id of ['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']) {
       const fields = requireRecord('relayone', id).fields
       expect(confirmedValue(fields.contextWindowTokens)).toBe(1_000_000)
       expect(confirmedValue(fields.maxOutputTokens)).toBe(393_216)
@@ -52,8 +52,13 @@ describe('model fact records', () => {
       expect(fields.inputModalities?.value).toEqual(['text'])
       expect(fields.defaultMaxOutputTokens?.status).toBe('not-disclosed')
     }
+    expect(requireRecord('relayone', 'deepseek-v4.1-flash-1017').resolvedVersion).toBe('DeepSeek-V4.1-Flash-1017')
+    for (const id of ['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']) {
+      expect(requireRecord('relayone', id).resolvedVersion, id).toBe('DeepSeek-V4.1-Flash-1214')
+    }
     expect(requireRecord('relayone', 'deepseek-v4-pro').fields.inputModalities?.value).toEqual(['text'])
     expect(resolveModelFacts('relayone', 'deepseek-v4.1-flash-1017-fast')).toBeUndefined()
+    expect(resolveModelFacts('relayone', 'deepseek-v4.1-flash-1214-fast')).toBeUndefined()
     expect(resolveModelFacts('qoder', 'deepseek-flash')).toBeUndefined()
   })
 

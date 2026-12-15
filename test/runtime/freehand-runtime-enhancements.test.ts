@@ -501,6 +501,14 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveModelCapabilityTier('k3.1-pro', 'kimi-code')).toBe('standard')
     expect(resolveModelCapabilityTier('k3.1-pro', 'other-line')).toBeUndefined()
     expect(resolveModelCapabilityTier('deepseek-v4.1-flash', 'deepseek-account')).toBe('standard')
+    expect(resolveModelCapabilityTier('deepseek-v4.1-flash-1214', 'opencode-go')).toBe('standard')
+    expect(resolveModelCapabilityTier('deepseek/deepseek-v4.1-flash-fast', 'opencode-zen')).toBe('standard')
+    expect(resolveModelCapabilityTier('deepseek/deepseek-v4.1-flash-ultra-fast', 'opencode-zen')).toBe('standard')
+    expect(resolveModelCapabilityTier('deepseek/deepseek-v4.1-flash-ultrafast', 'command-code')).toBe('standard')
+    expect(resolveModelCapabilityTier('deepseek/deepseek-v4.1-flash-ultrafast', 'other-line')).toBeUndefined()
+    expect(resolveModelCapabilityTier('deepseek/deepseek-v4.1-flash-ultra-fast', 'other-line')).toBeUndefined()
+    expect(resolveModelCapabilityTier('deepseek/deepseek-flash', 'tencent-tokenhub')).toBe('standard')
+    expect(resolveModelCapabilityTier('deepseek/deepseek-flash', 'other-line')).toBeUndefined()
 
     // Lightweight (AA Index v5 < 35): OpenAI Luna & mini/nano, Haiku, Flash/edge small models
     expect(resolveModelCapabilityTier('gpt-6-luna', 'codex-chatgpt')).toBe('lightweight')

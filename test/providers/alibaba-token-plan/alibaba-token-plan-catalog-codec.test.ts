@@ -53,4 +53,12 @@ describe('Atp catalog snapshot codec', () => {
     expect(options).toHaveLength(ATP_MODEL_CATALOG.length)
     expect(options.every(option => option.enabled === false)).toBe(true)
   })
+  it('offers the 1214 snapshot with the vendor-documented image input and sibling budgets', () => {
+    const base = ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash')
+    const current = catalogModelOptions({}).find(model => model.id === 'deepseek-v4.1-flash-1214')
+    const previous = ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1017')
+    expect(current).toMatchObject({ name: 'DeepSeek V4.1 Flash（1214）', supportsImages: true, enabled: true })
+    expect([current?.defaultContextWindow, current?.maxOutputTokens]).toEqual([base?.defaultContextWindow, base?.maxOutputTokens])
+    expect(previous?.supportsImages).toBe(true)
+  })
 })

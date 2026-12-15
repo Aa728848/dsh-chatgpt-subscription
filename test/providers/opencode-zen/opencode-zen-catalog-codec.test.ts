@@ -17,11 +17,32 @@ describe('opencode-zen catalog codec', () => {
 
   it('bundled fallback carries the live thinking ladders instead of hiding every effort', () => {
     const byId = new Map(OPENCODE_ZEN_MODEL_CATALOG.map(entry => [entry.id, entry]))
-    expect(byId.get('deepseek-v4.1-flash-free')?.reasoningEfforts).toEqual(['low', 'high'])
-    expect(byId.get('deepseek-v4.1-flash')?.reasoningEfforts).toEqual(['low', 'high'])
+    expect(byId.get('deepseek-v4.1-flash-free')?.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    expect(byId.get('deepseek-v4.1-flash')?.reasoningEfforts).toEqual(['low', 'high', 'max'])
     expect(byId.get('deepseek-v4-pro')?.reasoningEfforts).toEqual(['high'])
     expect(byId.get('glm-5.3')?.reasoningEfforts).toEqual(['low', 'high'])
     expect(byId.get('glm-5.3-flash')?.reasoningEfforts).toEqual(['low', 'high'])
+  })
+
+  it('carries the 1214 fast variant in the cold-start catalog without relabeling the aliases that still serve 1017', () => {
+    const byId = new Map(OPENCODE_ZEN_MODEL_CATALOG.map(entry => [entry.id, entry]))
+    expect(byId.get('deepseek-v4.1-flash-fast')).toMatchObject({
+      name: 'DeepSeek V4.1 Flash Fast',
+      canonicalId: 'deepseek/deepseek-v4.1-flash-1214',
+      reasoningEfforts: ['low', 'high', 'max'],
+      supportsImages: true,
+      free: false,
+      protocol: 'chat-completions',
+    })
+    expect(byId.get('deepseek-v4.1-flash-ultra-fast')).toMatchObject({
+      canonicalId: 'deepseek/deepseek-v4.1-flash-1017',
+      reasoningEfforts: ['low', 'high', 'max'],
+      supportsImages: true,
+      free: false,
+      protocol: 'chat-completions',
+    })
+    expect(byId.get('deepseek-v4.1-flash')?.canonicalId).toBe('deepseek/deepseek-v4.1-flash-1017')
+    expect(byId.get('deepseek-v4.1-flash-free')?.canonicalId).toBe('deepseek/deepseek-v4.1-flash-1017')
   })
 
   it('keeps a free model free and its protocol across the snapshot', () => {
@@ -44,13 +65,13 @@ describe('opencode-zen catalog codec', () => {
       type: 'chat',
       cost: { text: { input: { price: 0 } } },
       modalities: { input: ['text', 'image/png'] },
-      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'bogus'] } },
+      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'max', 'bogus'] } },
       limit: { context: 200_000, output: 32_000 },
       api: { 'chat-completions': { base_url: 'https://opencode.ai/zen/v1' } },
     }]) ?? []
     expect(live).toHaveLength(1)
     expect(live[0]).toMatchObject({ id: 'free-model', free: true, supportsImages: true, supportsTools: true, protocol: 'chat-completions' })
-    expect(live[0]?.reasoningEfforts).toEqual(['low', 'high'])
+    expect(live[0]?.reasoningEfforts).toEqual(['low', 'high', 'max'])
   })
 
   it('keeps a model whose listing names only the Messages shape', () => {

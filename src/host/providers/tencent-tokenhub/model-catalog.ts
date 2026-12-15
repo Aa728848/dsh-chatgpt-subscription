@@ -60,6 +60,7 @@ export const TOKENHUB_MODEL_CATALOG: readonly TokenHubModelEntry[] = [
   model({ id: 'kimi-k2.7-code', name: 'Kimi K2.7 Code', ...KIMI }),
   model({ id: 'kimi-k2.7-code-highspeed', name: 'Kimi K2.7 Code 高速版', ...KIMI }),
   model({ id: 'kimi-k2.6', name: 'Kimi K2.6', ...KIMI, deployments: CN_ONLY, description: '仅中国站套餐列出。' }),
+  model({ id: 'deepseek/deepseek-flash', name: 'DeepSeek V4.1 Flash（原厂直供）', ...DEEPSEEK, description: '原厂直供滚动版本；官方主目录已标记为 1214，使用套餐时仍按纯文本预算处理。' }),
   model({ id: 'deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash (1017)', ...DEEPSEEK, description: '带日期快照，与不带日期的 id 是同一模型的两代版本。' }),
   model({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', ...DEEPSEEK }),
   model({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', ...DEEPSEEK }),

@@ -146,7 +146,23 @@ describe('Command Code model catalog against the official registry', () => {
 
   it('offers every visible model in the offline fallback', () => {
     const visible = fixture.models.filter((model) => !model.hidden).map((model) => model.id)
-    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4'])
+    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast'])
+  })
+
+  it('uses the official CLI registry capabilities for the live-only DeepSeek Ultrafast row', () => {
+    expect(fixture.models.some((model) => model.id === 'deepseek/deepseek-v4.1-flash-ultrafast')).toBe(false)
+    expect(commandCodeModelDef('deepseek/deepseek-v4.1-flash-ultrafast')).toMatchObject({
+      name: 'DeepSeek V4.1 Flash Ultrafast',
+      inputModalities: ['text', 'image'],
+      reasoningEfforts: ['off', 'low', 'high', 'max'],
+      contextWindow: 1048576,
+      maxTokens: null,
+      hidden: false,
+    })
+    expect(inputModalitiesFor('deepseek/deepseek-v4.1-flash-ultrafast')).toEqual(['text', 'image'])
+    expect(reasoningEffortsFor('deepseek/deepseek-v4.1-flash-ultrafast')).toEqual(['none', 'low', 'high', 'max'])
+    expect(declaredMaxOutputTokens('deepseek/deepseek-v4.1-flash-ultrafast')).toBeUndefined()
+    expect(FALLBACK_MODELS.find((model) => model.id === 'deepseek/deepseek-v4.1-flash-ultrafast')?.contextWindow).toBe(1048576)
   })
 
   it('keeps the live-only MiniMax M4 outside the CLI transcription but in the offline fallback', () => {

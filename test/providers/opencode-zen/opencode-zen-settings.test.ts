@@ -24,6 +24,7 @@ describe('opencode-zen settings', () => {
   it('drops an effort the line never sends', () => {
     expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'xhigh' }).defaultReasoningEffort).toBeNull()
     expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'high' }).defaultReasoningEffort).toBe('high')
+    expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'max' }).defaultReasoningEffort).toBe('max')
   })
 
   it('accepts a credential with no key, which is the free tier', () => {

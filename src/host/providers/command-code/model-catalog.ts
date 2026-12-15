@@ -1006,11 +1006,11 @@ export const COMMAND_CODE_MODELS: readonly CommandCodeModelDef[] = [
   },
 ]
 
-/** Models the public catalog serves that the embedded CLI registry does not yet transcribe. The
- * registry snapshot pinned by the catalog test is a faithful CLI artifact; an id that appears
- * only on `/provider/v1/models` must not be inserted into it. This overlay keeps the live-only
- * model selectable offline, using the public listing plus the same model's official OpenAI facts
- * only when both sources name the exact id. */
+/** Models the public catalog serves that the pinned CLI registry snapshot does not transcribe.
+ * The snapshot stays a faithful CLI artifact; live-only ids belong in this overlay. Facts for
+ * an id come from the official CLI registry entry for that same exact id when one exists,
+ * otherwise from the public listing or the same model's official OpenAI facts. An undeclared
+ * capability is not inferred from the model name. */
 export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = [
   {
     id: 'gpt-6.3-astra',
@@ -1029,6 +1029,16 @@ export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = 
     inputModalities: ['text'],
     reasoningEfforts: [],
     contextWindow: 1000000,
+    maxTokens: null,
+    hidden: false,
+  },
+  {
+    id: 'deepseek/deepseek-v4.1-flash-ultrafast',
+    name: 'DeepSeek V4.1 Flash Ultrafast',
+    // The official CLI registry declares the exact id with both input modalities and its ladder.
+    inputModalities: ['text', 'image'],
+    reasoningEfforts: ['off', 'low', 'high', 'max'],
+    contextWindow: 1048576,
     maxTokens: null,
     hidden: false,
   },
@@ -1053,6 +1063,13 @@ export interface ShippedDefaultMigration {
 
 /** Default-selection deltas recognized by `resolveEnabledModelIds` in `./routes.ts`. */
 export const SHIPPED_DEFAULT_MIGRATIONS: readonly ShippedDefaultMigration[] = [
+  {
+    version: '1.88.6',
+    added: [
+      'deepseek/deepseek-v4.1-flash-ultrafast',
+    ],
+    retired: [],
+  },
   {
     version: '1.88.5',
     added: [

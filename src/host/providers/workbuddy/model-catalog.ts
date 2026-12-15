@@ -134,7 +134,7 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     reasoningEfforts: ['low', 'high', 'max'],
     defaultReasoningEffort: 'high',
     canDisableThinking: false,
-    description: 'DeepSeek · 修订版 1017 · 原生多模态模型，支持 1M 上下文',
+    description: 'DeepSeek · 修订版 1214 · 原生多模态模型，支持 1M 上下文',
   },
   {
     id: 'deepseek-v4.1-flash-sg',

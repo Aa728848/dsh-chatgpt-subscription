@@ -30,8 +30,9 @@ const GLM_BUDGET = { defaultContextWindow: 200_000, defaultMaxTokens: 65_536, ma
 
 export const QIANFAN_MODEL_CATALOG: readonly QianfanModelEntry[] = [
   model({ id: 'qianfan-code-latest', name: 'Qianfan Code Latest（套餐动态路由）', automaticRouting: true, ...CODE_BUDGET, description: '由千帆在本套餐内挑选编码模型；窗口与输出是本机保守预算，不是固定上游能力。' }),
-  // Both undated and 1017 V4.1 Flash snapshots accept images; older V4 pro/flash are text-only.
+  // The undated id and dated V4.1 Flash snapshots accept images; older V4 pro/flash are text-only.
   model({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', ...DEEPSEEK_BUDGET, supportsImages: true }),
+  model({ id: 'deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', ...DEEPSEEK_BUDGET, supportsImages: true }),
   model({ id: 'deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', ...DEEPSEEK_BUDGET, supportsImages: true }),
   model({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', ...DEEPSEEK_BUDGET }),
   model({ id: 'deepseek-v4-pro-0813', name: 'DeepSeek V4 Pro 0813', ...DEEPSEEK_BUDGET }),

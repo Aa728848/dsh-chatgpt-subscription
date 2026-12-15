@@ -12,8 +12,8 @@
 | --- | --- | --- |
 | 中国站套餐端点 | Chat/Responses `https://tokenhub.tencentmaas.com/plan/v3`；Anthropic `https://tokenhub.tencentmaas.com/plan/anthropic` | magpie `internal/provider/presets.go` 的 `tencent-cloud` 预设（Region `plan`）；腾讯云文档 product/1823/130060 |
 | 全球站套餐端点 | `https://tokenhub-intl.tencentmaas.com/plan/v3` 与 `/plan/anthropic` | 同文件 Region `enterprise-intl`；文档 product/1823/130659 |
-| 中国站模型表 | 26 个（tc-code-latest、auto、hy4/hy4-flash/hy3、glm-5.4/5.3/5.3-flash/5.3-flashx/5.2、kimi-k3.1-pro(-highspeed)、kimi-k3、kimi-k2.7-code(-highspeed)、kimi-k2.6、deepseek-v4.1-flash(-1017)、deepseek-v4-pro(-0813/-202606)、minimax-m3.1-flash/minimax-m3、mimo-v2.6-pro/flash） | presets.go Region `plan` 的 `Models`（转录自 130060，读取 2026-11-25） |
-| 全球站模型表 | 21 个，缺 tc-code-latest、hy3、glm-5.4、kimi-k2.6 | presets.go Region `enterprise-intl` 的 `Models`（转录自 130659） |
+| 中国站模型表 | 27 个（tc-code-latest、auto、hy4/hy4-flash/hy3、glm-5.4/5.3/5.3-flash/5.3-flashx/5.2、kimi-k3.1-pro(-highspeed)、kimi-k3、kimi-k2.7-code(-highspeed)、kimi-k2.6、deepseek-v4.1-flash(-1017)、deepseek/deepseek-flash（1214 原厂直供滚动入口）、deepseek-v4-pro(-0813/-202606)、minimax-m3.1-flash/minimax-m3、mimo-v2.6-pro/flash） | presets.go Region `plan` 的 `Models`（转录自 130060，读取 2026-11-25） |
+| 全球站模型表 | 23 个，缺 tc-code-latest、hy3、glm-5.4、kimi-k2.6 | presets.go Region `enterprise-intl` 的 `Models`（转录自 130659） |
 | 额度接口 | `tokenhub.tencentcloudapi.com`、version `2026-03-22`、service `tokenhub`、`DescribeTokenPlanList` / `DescribeTokenPlan`、TC3-HMAC-SHA256、用账号 SecretId/SecretKey | magpie `internal/provider/tencent_usage.go`（引腾讯云 api/1823/132270） |
 | 中国站地域 | `ap-guangzhou`（个人版与企业版同端点） | 同文件 `tcSharedRegion` |
 | 全球站地域 | `ap-singapore` | 同文件 `tencentPlanRegion` |

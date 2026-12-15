@@ -1,6 +1,6 @@
 /**
  * DeepSeek V4.1 Flash 的精确识别与路由提取，是全部专属优化的唯一准入门。只有真实
- * V4.1 Flash（含 1017、eco/fast 变体及受控别名）才命中，其余线路保持通用路径。
+ * V4.1 Flash（含 1017、1214、eco/fast/ultrafast 变体及受控别名）才命中，其余线路保持通用路径。
  */
 
 /** DeepSeek 官方第一方线路；其目录中 `deepseek-flash` 明确指向 V4.1 Flash。 */
@@ -16,23 +16,27 @@ export const DEEPSEEK_OFFICIAL_PROVIDERS: ReadonlySet<string> = new Set([
  */
 const EXPLICIT_V41_FLASH_PATTERN = /^(?:public[-_.]model[-_.])?deepseek[-_.]?v4(?:[._p]|[-_])1[-_.]?flash(.*)$/i
 const EXPLICIT_V41_FLASH_SUFFIXES: ReadonlySet<string> = new Set([
-  '', '-1017', '_1017', '-1214', '_1214', '-eco', '_eco', '-economy', '_economy', '-fast', '_fast', '-free', '_free', '-sg', '_sg',
+  '', '-1017', '_1017', '-1214', '_1214', '-eco', '_eco', '-economy', '_economy', '-fast', '_fast',
+  '-ultrafast', '_ultrafast', '-ultra-fast', '_ultra_fast', '-free', '_free', '-sg', '_sg',
 ])
 
 /** 官方线路上代表 DeepSeek-V4.1-Flash 的标准别名。 */
-const OFFICIAL_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash(?:[-_.]1017)?$/i
+const OFFICIAL_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash(?:[-_.](?:1017|1214))?$/i
 
 /**
- * Qoder 将 DeepSeek-V4.1-Flash-1017 显示为 `DeepSeek-Flash`，上行 key 为 `dfmodel`；
+ * Qoder 将滚动的 V4.1 Flash 显示为 `DeepSeek-Flash`，上行 key 为 `dfmodel`；
  * 三者只属于 Qoder，不能跨线路放行。
  */
 const QODER_V41_FLASH_ALIAS_PATTERN = /^(?:deepseek[-_.]?flash|deepseek[-_.]?v4[-_.]?flash|dfmodel)$/i
 
 /**
- * RelayOne 将当前 id 与旧名均直通到 DeepSeek-V4.1-Flash-1017；仅限 RelayOne，
+ * RelayOne 将当前 id 与旧名均直通到滚动的最新 V4.1 Flash；仅限 RelayOne，
  * 避免影响仍把 `deepseek-v4-flash` 指向 V4 Flash 的线路。
  */
 const RELAYONE_V41_FLASH_ALIAS_PATTERN = /^deepseek-(?:flash|v4-flash(?:-vision-exp)?)$/i
+
+/** 腾讯 TokenHub 的原厂直供别名；套餐目录以带命名空间的 `deepseek/deepseek-flash` 暴露。 */
+const TENCENT_TOKENHUB_V41_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash$/i
 
 function bareModelId(model: string): string {
   const trimmed = model.trim()
@@ -41,8 +45,8 @@ function bareModelId(model: string): string {
 }
 
 /**
- * 判断请求或会话是否运行在 V4.1 Flash 上：显式型号任意线路命中；Qoder 与 RelayOne
- * 别名只在各自线路命中；裸 `deepseek-flash` 只在官方第一方线路命中，避免误伤第三方同名模型。
+ * 判断请求或会话是否运行在 V4.1 Flash 上：显式型号任意线路命中；Qoder、RelayOne
+ * 与 TokenHub 的别名只在各自线路命中；裸 `deepseek-flash` 只在官方第一方线路命中，避免误伤第三方同名模型。
  */
 export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean {
   if (typeof model !== 'string') return false
@@ -53,6 +57,7 @@ export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean 
   const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : undefined
   if (providerId === 'qoder' && QODER_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
   if (providerId === 'relayone' && RELAYONE_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
+  if (providerId === 'tencent-tokenhub' && TENCENT_TOKENHUB_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
   if (providerId !== undefined && DEEPSEEK_OFFICIAL_PROVIDERS.has(providerId)) {
     return OFFICIAL_FLASH_ALIAS_PATTERN.test(bare)
   }

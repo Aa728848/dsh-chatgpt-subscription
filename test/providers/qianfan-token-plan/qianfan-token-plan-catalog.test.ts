@@ -21,14 +21,16 @@ describe('qianfan token plan catalog', () => {
     expect(catalogModelOptions({ enabledModelIds: [] }).some(model => model.enabled)).toBe(false)
   })
 
-  it('ships the 1017 snapshot with the same budget and image support as the undated id', () => {
+  it('ships the 1214 and 1017 snapshots with the same budget and image support as the undated id', () => {
     const flash = resolveQianfanModel('deepseek-v4.1-flash')
-    const snapshot = resolveQianfanModel('deepseek-v4.1-flash-1017')
-    expect(snapshot.id).toBe('deepseek-v4.1-flash-1017')
-    expect(snapshot.defaultContextWindow).toBe(flash.defaultContextWindow)
-    expect(snapshot.maxOutputTokens).toBe(flash.maxOutputTokens)
-    expect([flash.supportsImages, snapshot.supportsImages]).toEqual([true, true])
-    expect(catalogModelOptions({}).find(model => model.id === 'deepseek-v4.1-flash-1017')?.hint).toContain('图像')
+    for (const id of ['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1017']) {
+      const snapshot = resolveQianfanModel(id)
+      expect(snapshot.id).toBe(id)
+      expect(snapshot.defaultContextWindow).toBe(flash.defaultContextWindow)
+      expect(snapshot.maxOutputTokens).toBe(flash.maxOutputTokens)
+      expect([flash.supportsImages, snapshot.supportsImages]).toEqual([true, true])
+      expect(catalogModelOptions({}).find(model => model.id === id)?.hint).toContain('图像')
+    }
     for (const id of ['deepseek-v4-pro', 'deepseek-v4-pro-0813', 'deepseek-v4-flash', 'deepseek-v4-flash-0731']) {
       expect(resolveQianfanModel(id).supportsImages, id).toBe(false)
     }

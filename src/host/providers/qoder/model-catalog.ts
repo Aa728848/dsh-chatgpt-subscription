@@ -380,7 +380,7 @@ const STATIC_CN_SEEDS: readonly StaticSeed[] = [
   { id: 'Qwen3.7-Plus', upstreamKey: 'qmodel', name: 'Qwen3.7-Plus', reasoning: true, supportsEffort: false, supportsImages: false },
   { id: 'Qwen3.6-Flash', upstreamKey: 'q36fmodel', name: 'Qwen3.6-Flash', reasoning: true, supportsEffort: false, supportsImages: false },
   { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: false, supportsImages: false },
-  // Qoder 的 dfmodel 实际服务 DeepSeek-V4.1-Flash-1017（显示名 DeepSeek-Flash），原生多模态且有档位。
+  // Qoder 的 dfmodel 实际服务滚动的最新 DeepSeek V4.1 Flash（显示名 DeepSeek-Flash），原生多模态且有档位。
   { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
   { id: 'Kimi-K2.7-Code', upstreamKey: 'kmodel', name: 'Kimi-K2.7-Code', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 256_000 },

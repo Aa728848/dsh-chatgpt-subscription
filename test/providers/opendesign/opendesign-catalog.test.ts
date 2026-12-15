@@ -91,7 +91,7 @@ describe('resolveModelInfo', () => {
 
   it('keeps the rows added after the earlier price-list transcription', () => {
     // Prices are the public list's own figures (MODEL_PRICES_URL, fetched
-    // 2026-12-10: 52 chat models). Window, output cap, modalities and ladder are
+    // 2026-12-15: 53 chat models). Window, output cap, modalities and ladder are
     // inherited from each variant's sibling row, because no source publishes
     // them per variant — the same rule `deepseek-v4-flash-vision-exp` follows.
     const expected = [
@@ -119,6 +119,7 @@ describe('resolveModelInfo', () => {
       efforts?: readonly string[]
     }> = [
       { id: 'claude-fable-5.2', pricing: { input: 8, output: 40 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'deepseek-v4.1-flash-1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'] },
       { id: 'gemini-4-carbon', pricing: { input: 4, output: 20 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
       { id: 'gemini-4-hydrogen', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
       { id: 'gemini-4-neon', pricing: { input: 3, output: 15 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
@@ -130,7 +131,7 @@ describe('resolveModelInfo', () => {
       { id: 'muse-ember-1.1', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
       { id: 'qwen4-max', pricing: { input: 1.5, output: 4.5 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text', 'image'], efforts: ['low', 'high', 'xhigh'] },
     ]
-    expect(DEFAULT_MODELS).toHaveLength(52)
+    expect(DEFAULT_MODELS).toHaveLength(53)
     for (const want of additions) {
       expect(DEFAULT_MODELS, want.id).toContain(want.id)
       const info = resolveModelInfo(want.id, { synced: [] })

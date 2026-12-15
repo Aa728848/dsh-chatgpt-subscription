@@ -131,6 +131,22 @@ describe('推理回放门', () => {
     expect(JSON.stringify(assistantWireMessage(bundledName.body))).toContain('上一轮的思考')
     expect(bundledName.replay.skippedForeignReasoning).toBe(0)
 
+    const datedState = { response: { provider: 'qoder', model: 'DeepSeek-V4.1-Flash-1214', form: 'full' }, blocks: [{}, null] }
+    for (const modelKey of ['DeepSeek-V4.1-Flash-1214', 'dfmodel']) {
+      const dated = build([
+        { role: 'user', content: [{ type: 'text', text: '继续' }] },
+        assistant(datedState),
+      ], { ...CTX, modelKey })
+      expect(JSON.stringify(assistantWireMessage(dated.body)), modelKey).toContain('上一轮的思考')
+      expect(dated.replay.skippedForeignReasoning, modelKey).toBe(0)
+    }
+    const unknownSnapshot = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant({ ...datedState, response: { ...datedState.response, model: 'DeepSeek-V4.1-Flash-1215' } }),
+    ], { ...CTX, modelKey: 'dfmodel' })
+    expect(JSON.stringify(assistantWireMessage(unknownSnapshot.body))).not.toContain('上一轮的思考')
+    expect(unknownSnapshot.replay.skippedForeignReasoning).toBe(1)
+
     const other = build([
       { role: 'user', content: [{ type: 'text', text: '继续' }] },
       assistant(seedState),

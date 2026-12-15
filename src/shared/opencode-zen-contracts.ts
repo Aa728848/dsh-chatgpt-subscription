@@ -12,7 +12,7 @@ export function isOpenCodeZenProtocol(value: unknown): value is OpenCodeZenProto
 
 // The listing itself marks which efforts a model accepts; these are the only ids
 // this line forwards, so an unknown upstream label is dropped rather than sent.
-export const OPENCODE_ZEN_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high'] as const
+export const OPENCODE_ZEN_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'] as const
 export type OpenCodeZenReasoningEffort = (typeof OPENCODE_ZEN_REASONING_EFFORTS)[number]
 export function isOpenCodeZenReasoningEffort(value: unknown): value is OpenCodeZenReasoningEffort {
   return typeof value === 'string' && (OPENCODE_ZEN_REASONING_EFFORTS as readonly string[]).includes(value)

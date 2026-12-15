@@ -24,6 +24,21 @@ describe('Sub2API catalog', () => {
     const [entry] = parseSub2ApiModelListing({ data: [{ id: 'deepseek-v4.1-flash', owned_by: 'openai' }] })
     expect(entry).toMatchObject({ id: 'deepseek-v4.1-flash', vendor: 'openai', protocol: 'chat' })
   })
+  it('fills exact 1214 metadata without inheriting it into other DeepSeek ids', () => {
+    const [current, previous, unknown] = parseSub2ApiModelListing({ data: [
+      { id: 'deepseek-v4.1-flash-1214' },
+      { id: 'deepseek-v4.1-flash-1017' },
+      { id: 'deepseek-v4.1-flash-1214-fast' },
+    ] })
+    expect(current).toMatchObject({
+      id: 'deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', vendor: 'deepseek', protocol: 'chat',
+      contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true,
+      reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high',
+    })
+    expect(previous).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [] })
+    expect(unknown).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [] })
+  })
+
   it('parses OpenAI, Anthropic and Gemini listing shapes without inventing capabilities', () => {
     const openai = parseSub2ApiModelListing({
       object: 'list',

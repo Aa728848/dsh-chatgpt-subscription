@@ -6,6 +6,7 @@
  */
 
 import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
+import { isDeepSeekV41Flash } from '../../runtime/deepseek-v41-flash/match.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -257,9 +258,11 @@ function openAIUserContent(message: Message, images: ResolvedRequestImages): str
  * `assistant.reasoning` on both same-turn tool loops and cross-turn history
  * (`reasoning_content` is dropped gateway-wide).
  *
- * Exact wire ids only — Kimi, Step, legacy lines (V4-Pro/V4-Flash/V3.2, GLM-5.2/5.0,
- * MiniMax M3-Pay/M2.7), dynamic routes, offline (`11102`) ids, signed/encrypted
- * external families, and unknown point versions stay excluded.
+ * Other families use exact wire ids only. DeepSeek V4.1 Flash goes through the shared
+ * route-scoped family matcher so dated snapshots and declared variants adopted from the
+ * live config keep their own replay when the gateway moves the rolling alias. Kimi, Step,
+ * legacy lines (V4-Pro/V4-Flash/V3.2, GLM-5.2/5.0, MiniMax M3-Pay/M2.7), dynamic routes,
+ * offline (`11102`) ids, signed/encrypted external families, and unknown versions remain excluded.
  */
 const WORKBUDDY_OWN_REASONING_REPLAY_MODELS: ReadonlySet<string> = new Set([
   // MiniMax (cn / intl)
@@ -270,9 +273,6 @@ const WORKBUDDY_OWN_REASONING_REPLAY_MODELS: ReadonlySet<string> = new Set([
   'glm-5.3',
   'glm-5.3-flash',
   'glm-5.3-flashx',
-  // DeepSeek (cn / intl)
-  'deepseek-v4.1-flash',
-  'deepseek-v4.1-flash-sg',
   // MiMo (cn)
   'mimo-v2.6-pro',
   // Hunyuan Hy4 (cn)
@@ -284,7 +284,8 @@ const WORKBUDDY_OWN_REASONING_REPLAY_MODELS: ReadonlySet<string> = new Set([
 ])
 
 export function workBuddySupportsOwnReasoningReplay(model: unknown): boolean {
-  return typeof model === 'string' && WORKBUDDY_OWN_REASONING_REPLAY_MODELS.has(model.trim().toLowerCase())
+  return typeof model === 'string'
+    && (WORKBUDDY_OWN_REASONING_REPLAY_MODELS.has(model.trim().toLowerCase()) || isDeepSeekV41Flash(model, PROVIDER_ID))
 }
 
 /**

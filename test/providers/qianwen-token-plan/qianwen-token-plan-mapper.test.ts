@@ -37,12 +37,21 @@ beforeEach(() => resetQianwenCacheStats())
 
 describe('Qwen Token Plan full model catalog', () => {
   it('contains every personal/team text and vision model without generation-only media models', () => {
-    expect(QIANWEN_MODEL_CATALOG).toHaveLength(23)
+    expect(QIANWEN_MODEL_CATALOG).toHaveLength(24)
     const ids = QIANWEN_MODEL_CATALOG.map(model => model.id)
-    for (const id of ['auto', 'qwen3.8-max', 'qwen3.6-plus', 'deepseek-v4.1-flash', 'glm-5.1', 'kimi-k2.7-code', 'MiniMax-M2.5']) expect(ids).toContain(id)
+    for (const id of ['auto', 'qwen3.8-max', 'qwen3.6-plus', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214', 'glm-5.1', 'kimi-k2.7-code', 'MiniMax-M2.5']) expect(ids).toContain(id)
     expect(ids.some(id => /image|audio|wan|happyhorse/.test(id))).toBe(false)
     expect(ids).not.toContain('decision-model-preview')
     expect(QIANWEN_MODEL_CATALOG.find(model => model.id === 'kimi-k2.7-code')?.availability).toBe('team-only')
+  })
+  it('gives the 1214 snapshot the same vision and thinking controls as its 1017 sibling', () => {
+    const current = QIANWEN_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1214')
+    const previous = QIANWEN_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1017')
+    expect(current).toMatchObject({ supportsImages: true, thinkingDisableable: true, defaultContextWindow: 1_000_000, maxOutputTokens: 393_216 })
+    expect(current?.reasoningEfforts).toEqual(previous?.reasoningEfforts)
+    expect(current?.reasoningEfforts).toContain('none')
+    expect(current?.reasoningEfforts).toContain('max')
+    expect(buildQianwenChatRequest(options({ model: 'deepseek-v4.1-flash-1214', reasoningEffort: effort('max') })).body.reasoning_effort).toBe('max')
   })
   it('declares a thinking ladder for every general-chat row, with none only where thinking can be switched off', () => {
     const rows = QIANWEN_MODEL_CATALOG.filter(model => !model.automaticRouting)

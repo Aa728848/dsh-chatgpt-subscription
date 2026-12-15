@@ -74,6 +74,7 @@ const KNOWN_MODEL_FACTS: Readonly<Record<string, Sub2ApiKnownModelFacts>> = {
   'gpt-4o-audio-preview': { name: 'GPT-4o Audio Preview', vendor: 'openai', contextWindow: 128_000, maxOutputTokens: 16_384, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
   'gpt-4o-realtime-preview': { name: 'GPT-4o Realtime Preview', vendor: 'openai', contextWindow: 128_000, maxOutputTokens: 16_384, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null },
   'deepseek-v4.1-flash': { name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high' },
+  'deepseek-v4.1-flash-1214': { name: 'DeepSeek V4.1 Flash 1214', vendor: 'deepseek', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high' },
   'deepseek-v4-pro': { name: 'DeepSeek V4 Pro', vendor: 'deepseek', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: false, reasoningEfforts: ['high', 'max'], defaultReasoningEffort: 'high' },
   'claude-opus-5': { name: 'Claude Opus 5', vendor: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts: [], defaultReasoningEffort: null },
   'claude-sonnet-5': { name: 'Claude Sonnet 5', vendor: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts: [], defaultReasoningEffort: null },

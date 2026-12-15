@@ -113,7 +113,7 @@ export interface OpenDesignModelMeta {
 
 /**
  * The subscription's models at release time, keyed by wire id. Id spellings and prices are
- * transcribed from MODEL_PRICES_URL (fetched 2026-12-10, 52 entries, all chat models — the
+ * transcribed from MODEL_PRICES_URL (fetched 2026-12-15, 53 entries, all chat models — the
  * plan's image models are priced per call and are not in it). A variant whose own source
  * publishes no separate window, cap, modality or ladder inherits its sibling row; the live
  * AMR catalog and per-model overrides still take precedence.
@@ -129,6 +129,8 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   'claude-sonnet-5': { name: 'Claude Sonnet 5', pricing: { input: 2, output: 10 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-sonnet-5.5': { name: 'Claude Sonnet 5.5', pricing: { input: 2, output: 10 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'deepseek-v4.1-flash': { name: 'DeepSeek V4.1 Flash', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
+  // The public price list exposes this dated snapshot as its own row; its unlisted runtime facts inherit the sibling above.
+  'deepseek-v4.1-flash-1214': { name: 'DeepSeek V4.1 Flash 1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
   // Price from the public list; the rest of the row is its sibling's (above).
   'deepseek-v4.1-flash-eco': { name: 'DeepSeek V4.1 Flash Eco', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
   'deepseek-v4-flash': { name: 'DeepSeek V4 Flash', pricing: { input: 0.44, output: 1.32 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text'], efforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'high' },

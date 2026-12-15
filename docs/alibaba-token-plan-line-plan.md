@@ -20,12 +20,11 @@ Token Plan 快速入门、docs.qwencloud.com 的 Token Plan 概览）。路径�
 
 ## 2. 模型目录
 
-ATP_MODEL_CATALOG 的 15 个 id 转录自 magpie presets.go 的 alibabaPlanModels
-（三个预设共用同一份列表；注释指向阿里云 Token Plan 文档的模型表）。
+ATP_MODEL_CATALOG 的 16 个 id 中，15 个转录自 magpie presets.go 的 alibabaPlanModels
+（三个预设共用同一份列表；注释指向阿里云 Token Plan 文档的模型表），另按官方当前模型表补入 `deepseek-v4.1-flash-1214`。
 
 - 上下文窗口与输出上限套餐未公布，全部是本地保守预算，并可在设置页按模型覆盖。
-- 图片输入只对 Qwen 各代 Max/Flash 声明（这些模型页写明原生多模态）；其余按纯文本处理。
-  这一条是推断，不是套餐文档的原文，见第 5 节未验证项。
+- 图片输入对 Qwen 各代 Max/Flash 声明（这些模型页写明原生多模态），也对官方模型表标注“视觉理解”的 DeepSeek V4.1 Flash 无日期、1214、1017 条目声明；其余 DeepSeek 旧代与 GLM 等按纯文本处理。
 - 目录不做实时过滤：套餐没有可用的 /models 列表，白名单与兜底表因此共用一套 id 词汇，
   冷启动不会被过滤成空（对应技能 5.10 条）。
 

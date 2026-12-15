@@ -46,7 +46,7 @@ const SAKANA_FUGU_DOC = 'https://sakana.ai'
 
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
-const AS_OF_DEEPSEEK = '2026-12-05'
+const AS_OF_DEEPSEEK = '2026-12-14'
 const AS_OF_QODER_SOTA = '2026-12-07'
 const AS_OF_OPEN_MODELS = '2026-12-08'
 const AS_OF_QODER_QCS = '2026-12-10'
@@ -546,28 +546,33 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
   ),
 
   defineModelFactsRecord({
+    id: 'deepseek-v4.1-flash-1214', provider: 'relayone', wireId: 'deepseek-v4.1-flash-1214',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1214',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(),
+  }),
+  defineModelFactsRecord({
     id: 'deepseek-v4.1-flash-1017', provider: 'relayone', wireId: 'deepseek-v4.1-flash-1017',
     identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
     asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(),
   }),
   defineModelFactsRecord({
     id: 'deepseek-v4.1-flash', provider: 'relayone', wireId: 'deepseek-v4.1-flash',
-    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1214',
     asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(),
   }),
   defineModelFactsRecord({
     id: 'deepseek-flash', provider: 'relayone', wireId: 'deepseek-flash',
-    identity: 'exact', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    identity: 'exact', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1214',
     asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(),
   }),
   defineModelFactsRecord({
     id: 'deepseek-v4-flash', provider: 'relayone', wireId: 'deepseek-v4-flash',
-    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1214',
     asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(),
   }),
   defineModelFactsRecord({
     id: 'deepseek-v4-flash-vision-exp', provider: 'relayone', wireId: 'deepseek-v4-flash-vision-exp',
-    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1214',
     asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(),
   }),
   defineModelFactsRecord({

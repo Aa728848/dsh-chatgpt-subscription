@@ -4,6 +4,7 @@ import {
   catalogFromSnapshot,
   defaultVisibleModelIds,
   parseTokenHubCatalogSnapshot,
+  resolveTokenHubModel,
   serializeTokenHubCatalogSnapshot,
   snapshotFromCatalog,
 } from '../../../src/host/providers/tencent-tokenhub/model-catalog.ts'
@@ -20,6 +21,13 @@ describe('TokenHub plan catalog', () => {
     expect(intl).not.toContain('glm-5.4')
     expect(intl).toContain('glm-5.3')
     expect(intl.length).toBeLessThan(cn.length)
+  })
+  it('offers the original direct 1214 alias without inventing plan-level image support', () => {
+    const entry = resolveTokenHubModel('deepseek/deepseek-flash')
+    expect(entry).toMatchObject({ id: 'deepseek/deepseek-flash', supportsImages: false, defaultContextWindow: 1_000_000, maxOutputTokens: 131_072 })
+    expect(defaultVisibleModelIds('cn')).toContain('deepseek/deepseek-flash')
+    expect(defaultVisibleModelIds('intl')).toContain('deepseek/deepseek-flash')
+    expect(defaultVisibleModelIds('cn')).toContain('deepseek-v4.1-flash-1017')
   })
   it('declares image input only on the model whose upstream docs declare it', () => {
     expect(TOKENHUB_MODEL_CATALOG.filter(model => model.supportsImages).map(model => model.id)).toEqual(['minimax-m4'])

@@ -53,6 +53,7 @@ export const QIANWEN_MODEL_CATALOG: readonly QianwenModelEntry[] = [
   model({id:'qwen3.6-plus',name:'Qwen3.6 Plus',availability:'team-only',defaultContextWindow:1_000_000,defaultMaxTokens:65_536,maxOutputTokens:65_536,...visualQwen}),
   model({id:'qwen3.6-flash',name:'Qwen3.6 Flash',defaultContextWindow:1_000_000,defaultMaxTokens:65_536,maxOutputTokens:65_536,...visualQwen}),
   model({id:'deepseek-v4.1-flash',name:'DeepSeek V4.1 Flash',defaultContextWindow:1_000_000,defaultMaxTokens:393_216,maxOutputTokens:393_216,thinkingDisableable:true,supportsImages:true}),
+  model({id:'deepseek-v4.1-flash-1214',name:'DeepSeek V4.1 Flash 1214',defaultContextWindow:1_000_000,defaultMaxTokens:393_216,maxOutputTokens:393_216,thinkingDisableable:true,supportsImages:true}),
   model({id:'deepseek-v4.1-flash-1017',name:'DeepSeek V4.1 Flash 1017',defaultContextWindow:1_000_000,defaultMaxTokens:393_216,maxOutputTokens:393_216,thinkingDisableable:true,supportsImages:true}),
   model({id:'deepseek-v4-pro',name:'DeepSeek V4 Pro',defaultContextWindow:1_000_000,defaultMaxTokens:393_216,maxOutputTokens:393_216,thinkingDisableable:true}),
   model({id:'deepseek-v4-pro-0813',name:'DeepSeek V4 Pro 0813',defaultContextWindow:1_000_000,defaultMaxTokens:393_216,maxOutputTokens:393_216,thinkingDisableable:true}),

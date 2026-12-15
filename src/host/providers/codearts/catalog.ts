@@ -37,8 +37,9 @@ export const CODEARTS_FALLBACK_MODELS: readonly CodeartsCatalogEntry[] = [
   entry('OpenPangu-2.0-Flash', 'OpenPangu 2.0 Flash', 32_000, 4_000, true),
   entry('deepseek-v4-flash', 'DeepSeek V4 Flash', 131_072, 65_536, false),
   entry('deepseek-v4-pro', 'DeepSeek V4 Pro', 131_072, 65_536, false),
-  // The bare alias is the 131K text model; only the dated -1017 alias is the
-  // 1M multimodal variant. Upstream also rejects images on the bare alias.
+  // The bare alias is the 131K text model; dated snapshots such as -1017 and
+  // -1214 are separate 1M multimodal variants discovered from the live catalog.
+  // Upstream also rejects images on the bare alias.
   entry('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 131_072, 65_536, false),
   entry('Qwen3-VL-235B', 'Qwen3 VL 235B', 128_000, 8_000, true),
 ]

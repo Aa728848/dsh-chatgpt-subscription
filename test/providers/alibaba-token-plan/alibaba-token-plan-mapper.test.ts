@@ -32,7 +32,7 @@ beforeEach(() => resetAtpCacheStats())
 
 describe('Atp deployment catalog', () => {
   it('carries exactly the deployment models with the documented image support', () => {
-    expect(ATP_MODEL_CATALOG).toHaveLength(15)
+    expect(ATP_MODEL_CATALOG).toHaveLength(16)
     const ids = ATP_MODEL_CATALOG.map(model => model.id)
     expect(ids).toContain('auto')
     expect(ids).toContain('qwen4-max')
@@ -41,6 +41,8 @@ describe('Atp deployment catalog', () => {
     // DeepSeek's V4 (not 4.1) is text-only; the deployment docs never describe glm-5.3.
     expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4-pro')?.supportsImages).toBe(false)
     expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash')?.supportsImages).toBe(true)
+    expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1214')?.supportsImages).toBe(true)
+    expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1017')?.supportsImages).toBe(true)
     expect(ATP_MODEL_CATALOG.find(model => model.id === 'glm-5.3')?.supportsImages).toBe(false)
   })
 })

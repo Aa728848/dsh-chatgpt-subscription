@@ -623,11 +623,12 @@ describe('WorkBuddy verified own reasoning replay isolation', () => {
     expect(assistants[4]!.reasoning).toBeUndefined()
   })
 
-  it('replays cross-turn own reasoning for all 13 verified current models', () => {
+  it('replays cross-turn own reasoning for verified current models and auto-discovered DeepSeek snapshots', () => {
     const enabledModels = [
       'minimax-m4', 'minimax-m3.1-flash',
       'glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx',
       'deepseek-v4.1-flash', 'deepseek-v4.1-flash-sg',
+      'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-fast',
       'mimo-v2.6-pro',
       'hy4std', 'hy4flash', 'hy4flash-free',
       'space-bunny',
@@ -665,6 +666,7 @@ describe('WorkBuddy verified own reasoning replay isolation', () => {
       'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',
       'default', 'default-model', 'fast-model',
       'minimax-m4.1', 'minimax-m4:free', 'glm-5.5', 'glm-5.4:free', 'deepseek-v4.2', 'toString',
+      'deepseek-v4.1-flash-1214-preview', 'deepseek-v4.1-flash-1214:free',
     ]) {
       const body = buildChatRequest(baseOptions({
         provider: 'workbuddy-subscription',

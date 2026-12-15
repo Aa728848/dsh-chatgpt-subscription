@@ -304,6 +304,15 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   'command-code': Object.freeze({
     'beam:free': 'standard',
     'inkling': 'lightweight',
+    'deepseek-v4.1-flash-fast': 'standard',
+    'deepseek-v4.1-flash-ultrafast': 'standard',
+  }),
+  'opencode-zen': Object.freeze({
+    'deepseek-v4.1-flash-fast': 'standard',
+    'deepseek-v4.1-flash-ultra-fast': 'standard',
+  }),
+  'tencent-tokenhub': Object.freeze({
+    'deepseek-flash': 'standard',
   }),
 })
 

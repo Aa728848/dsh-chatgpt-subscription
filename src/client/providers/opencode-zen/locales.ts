@@ -28,6 +28,7 @@ export const zh = {
   effortLow: 'low',
   effortMedium: 'medium',
   effortHigh: 'high',
+  effortMax: 'max',
   modelsSection: '模型清单',
   modelsHint: '目录来自上游实时清单；冷启动先读本地快照，再在后台刷新。',
   selectionHint: '取消勾选会从模型选择器里移除该模型；一个都不勾表示全部关闭。',
@@ -74,6 +75,7 @@ export const en: Record<ZenLocaleKey, string> = {
   effortLow: 'low',
   effortMedium: 'medium',
   effortHigh: 'high',
+  effortMax: 'max',
   modelsHint: 'The catalog comes from the live listing; a cold start reads the local snapshot first.',
   selectionHint: 'Clearing a box removes that model from the picker; clearing every box means all off.',
   contextHint: 'An override only changes the local context budget, never the upstream capability.',
@@ -103,4 +105,5 @@ export const EFFORT_KEYS: Record<OpenCodeZenReasoningEffort, ZenLocaleKey> = {
   low: 'effortLow',
   medium: 'effortMedium',
   high: 'effortHigh',
+  max: 'effortMax',
 }

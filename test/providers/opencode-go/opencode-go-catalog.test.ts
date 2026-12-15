@@ -4,7 +4,7 @@ import { fetchOpenCodeGoUsage } from '../../../src/host/providers/opencode-go/cl
 import { credential, jsonResponse, settings } from './helpers.ts'
 
 const rawModels = [{
-  id: 'deepseek-v4.1-flash', object: 'model', type: 'chat', name: 'DeepSeek V4.1 Flash', canonical_id: 'deepseek/deepseek-v4.1-flash-1017',
+  id: 'deepseek-v4.1-flash', object: 'model', type: 'chat', name: 'DeepSeek V4.1 Flash 1214', canonical_id: 'deepseek/deepseek-v4.1-flash-1214',
   capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'max'] } },
   modalities: { input: ['text', 'image/png'], output: ['text'] }, limit: { context: 1_000_000, output: 384_000 },
   go: { training: false, zdr: true, limited_regions: false },
@@ -26,7 +26,7 @@ describe('OpenCode Go model catalog and quota', () => {
     const entries = parseOpenCodeGoModelEntries(rawModels)!
     const restored = parsePersistedOpenCodeGoModelEntries(persistedOpenCodeGoModelEntries(entries))
     expect(restored).toEqual(entries)
-    expect(resolveOpenCodeGoModel(restored!, 'deepseek-v4.1-flash').canonicalId).toBe('deepseek/deepseek-v4.1-flash-1017')
+    expect(resolveOpenCodeGoModel(restored!, 'deepseek-v4.1-flash').canonicalId).toBe('deepseek/deepseek-v4.1-flash-1214')
   })
 
   it('keeps aggregated chat entries when tools are declared unsupported', () => {

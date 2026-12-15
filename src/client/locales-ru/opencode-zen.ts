@@ -29,6 +29,7 @@ export const dictionary: Record<ZenLocaleKey, string> = {
   effortLow: 'low',
   effortMedium: 'medium',
   effortHigh: 'high',
+  effortMax: 'max',
   modelsHint: 'Каталог берётся из живого списка; при холодном старте сначала читается локальный снимок.',
   selectionHint: 'Снятая галочка убирает модель из выбора; снятые все означают полное отключение.',
   contextHint: 'Переопределение меняет только локальный бюджет контекста, но не возможности апстрима.',

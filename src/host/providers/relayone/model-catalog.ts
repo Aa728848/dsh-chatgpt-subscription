@@ -233,7 +233,7 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
   }
   // RelayOne's DeepSeek models accept no image input on this line; keep the family text-only
   // instead of inheriting the vendor's own V4.1 Flash vision support.
-  if (model === 'deepseek-v4.1-flash' || model === 'deepseek-v4.1-flash-1017') {
+  if (model === 'deepseek-v4.1-flash' || model === 'deepseek-v4.1-flash-1017' || model === 'deepseek-v4.1-flash-1214') {
     return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: false, reasoningEfforts: DEEPSEEK_REASONING }
   }
   if (model === 'deepseek-v4-pro') {
