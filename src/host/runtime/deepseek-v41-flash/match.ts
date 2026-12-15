@@ -38,6 +38,9 @@ const RELAYONE_V41_FLASH_ALIAS_PATTERN = /^deepseek-(?:flash|v4-flash(?:-vision-
 /** 腾讯 TokenHub 的原厂直供别名；套餐目录以带命名空间的 `deepseek/deepseek-flash` 暴露。 */
 const TENCENT_TOKENHUB_V41_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash$/i
 
+/** MiniMax M Plan 的套餐目录以 `DeepSeek-Flash` 暴露自托管的 DeepSeek V4.1 Flash；仅限该线路。 */
+const MINIMAX_CODE_V41_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash$/i
+
 function bareModelId(model: string): string {
   const trimmed = model.trim()
   const slash = trimmed.lastIndexOf('/')
@@ -45,8 +48,8 @@ function bareModelId(model: string): string {
 }
 
 /**
- * 判断请求或会话是否运行在 V4.1 Flash 上：显式型号任意线路命中；Qoder、RelayOne
- * 与 TokenHub 的别名只在各自线路命中；裸 `deepseek-flash` 只在官方第一方线路命中，避免误伤第三方同名模型。
+ * 判断请求或会话是否运行在 V4.1 Flash 上：显式型号任意线路命中；Qoder、RelayOne、
+ * TokenHub 与 MiniMax Code 的别名只在各自线路命中；裸 `deepseek-flash` 只在受控线路生效，避免误伤第三方同名模型。
  */
 export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean {
   if (typeof model !== 'string') return false
@@ -58,6 +61,7 @@ export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean 
   if (providerId === 'qoder' && QODER_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
   if (providerId === 'relayone' && RELAYONE_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
   if (providerId === 'tencent-tokenhub' && TENCENT_TOKENHUB_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
+  if (providerId === 'minimax-code' && MINIMAX_CODE_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
   if (providerId !== undefined && DEEPSEEK_OFFICIAL_PROVIDERS.has(providerId)) {
     return OFFICIAL_FLASH_ALIAS_PATTERN.test(bare)
   }

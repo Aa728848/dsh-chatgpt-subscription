@@ -293,6 +293,7 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   }),
   'minimax-code': Object.freeze({
     'minimax-m3.1-flash-preview': 'lightweight',
+    'deepseek-flash': 'standard',
   }),
   'qoder': Object.freeze({
     'qwen3.7plus': 'standard',

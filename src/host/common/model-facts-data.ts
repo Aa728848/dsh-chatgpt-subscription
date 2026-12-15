@@ -16,6 +16,7 @@ const LONGCAT_MODEL_DOC = 'https://longcat.chat/platform/docs/zh/APIDocs/Models.
 const LONGCAT_PRICING_DOC = 'https://longcat.chat/platform/docs/zh/APIDocs/Pricing.html'
 const LONGCAT_RESPONSES_DOC = 'https://longcat.chat/platform/docs/api/responses'
 const MINIMAX_MODEL_DOC = 'https://platform.minimaxi.com/docs/guides/models'
+const MINIMAX_DEEPSEEK_CATALOG = 'https://models.dev/api.json'
 const MINIMAX_RESPONSES_SCHEMA = 'https://platform.minimax.io/docs/api-reference/text/api/openapi-responses.json'
 const MINIMAX_M4_REPORT = 'https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf'
 const QODER_MODEL_LIST = 'https://api3.qoder.sh/algo/api/v2/model/list?Encode=1'
@@ -163,6 +164,38 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       explicitCacheControl: notDisclosedFact<boolean>(
         LONGCAT_RESPONSES_DOC,
         'Chat Completions and Messages publish no cache_control; Responses publishes prompt_cache_key and cached-token usage, not an explicit breakpoint contract.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'DeepSeek-Flash',
+    provider: 'minimax-code',
+    wireId: 'DeepSeek-Flash',
+    identity: 'provider-alias',
+    canonicalId: 'deepseek/deepseek-v4.1-flash-1214',
+    resolvedVersion: 'DeepSeek-V4.1-Flash-1214',
+    asOf: AS_OF_DEEPSEEK,
+    fields: {
+      // MiniMax M Plan publishes this self-hosted offering under the picker id DeepSeek-Flash.
+      // Values below are from the minimax and minimax-cn entries in models.dev's public catalog.
+      contextWindowTokens: confirmedFact(1_000_000, MINIMAX_DEEPSEEK_CATALOG),
+      maxOutputTokens: confirmedFact(393_216, MINIMAX_DEEPSEEK_CATALOG),
+      defaultMaxOutputTokens: notDisclosedFact<number>(
+        MINIMAX_DEEPSEEK_CATALOG,
+        'The M Plan catalog declares the output ceiling but no recommended request default; this route asks for the declared ceiling.',
+      ),
+      reasoningEfforts: confirmedFact(['none', 'low', 'high', 'max'], MINIMAX_DEEPSEEK_CATALOG),
+      defaultReasoningEffort: notDisclosedFact<string>(
+        MINIMAX_DEEPSEEK_CATALOG,
+        'No default effort is declared; an untouched conversation omits output_config and leaves it to the service.',
+      ),
+      inputModalities: confirmedFact(['text', 'image'], MINIMAX_DEEPSEEK_CATALOG),
+      openWeights: confirmedFact(true, MINIMAX_DEEPSEEK_CATALOG),
+      automaticPromptCaching: confirmedFact(true, MINIMAX_DEEPSEEK_CATALOG),
+      explicitCacheControl: notDisclosedFact<boolean>(
+        MINIMAX_DEEPSEEK_CATALOG,
+        'The catalog marks automatic cache-read pricing but exposes no explicit prompt-cache-control contract.',
       ),
     },
   }),
