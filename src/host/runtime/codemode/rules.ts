@@ -1,5 +1,6 @@
 import { optionalString as nonEmptyString } from '../../common/json-utils.ts'
-// 系统段只依赖部署级常量，必须逐字节恒定；工具数量、namespace 分布与会话信息不得进入提示词。
+import { LIVE_SHARE_RUN_TOOL_NAME } from './live-share.ts'
+// 宿主轮次的说明段只依赖部署级常量，必须逐字节恒定；只有 LiveShare 访客轮次切换到其专属入口与边界说明。
 
 export const DEFAULT_RUN_TOOL_NAME = 'code_run'
 
@@ -68,6 +69,13 @@ export function createRules(config?: CodemodeConfig | null): CodemodeRules {
     hidden: new Set([...options.hiddenTools, ...options.metaTools]),
     native: new Set([...options.nativeTools, options.runToolName]),
   }
+}
+
+/** The alias shares the plugin executor but takes the one program-entry name LiveShare admits. */
+export function liveShareTransportAlias(options: Pick<CodemodeOptions, 'runToolName' | 'metaTools'>): string | undefined {
+  return options.runToolName === DEFAULT_RUN_TOOL_NAME && !options.metaTools.includes(LIVE_SHARE_RUN_TOOL_NAME)
+    ? LIVE_SHARE_RUN_TOOL_NAME
+    : undefined
 }
 
 export function normalizeConfig(config?: CodemodeConfig | null): CodemodeOptions {
@@ -152,6 +160,8 @@ export interface SectionInput {
   readonly nativeToolsOnly?: boolean
   readonly nativeTools?: readonly string[]
   readonly compactSection?: boolean
+  /** This model request belongs to a turn started or steered by a LiveShare viewer. */
+  readonly liveShareViewer?: boolean
 }
 
 export function buildCodemodeSectionText(input: SectionInput): string {
@@ -160,9 +170,21 @@ export function buildCodemodeSectionText(input: SectionInput): string {
   const listTool = input.metaTools[0] ?? 'code_tools_list'
   const searchTool = input.metaTools[1] ?? 'code_tools_search'
   const describeTool = input.metaTools[2] ?? 'code_tools_describe'
-  const run = input.runToolName
+  const shared = input.liveShareViewer === true
+  const run = shared && input.runToolName === DEFAULT_RUN_TOOL_NAME ? LIVE_SHARE_RUN_TOOL_NAME : input.runToolName
   const nativeNames = [run, ...(input.nativeTools ?? []).filter((name) => name !== run)]
   const nativeOnly = input.nativeToolsOnly === true
+  const sharedGuidance = shared
+    ? [
+        '',
+        '### LiveShare visitor turn',
+        '',
+        '`' + run + '` is the program entry for this turn' + (run === DEFAULT_RUN_TOOL_NAME ? '' : ' and replaces every `' + input.runToolName + '` reference in the preset instructions')
+          + '. LiveShare limits this turn to its shared-session tool surface: reading and searching, ordinary non-file tools, bounded file edits when the share permits writing, and programs. Shell and terminal tools, subagents, workflow and preset orchestration tools, and other plugin tools are unavailable; program-only calls remain subject to those same share checks.',
+        '',
+        'A restriction denial is a limit of this shared turn, not a preset load failure. Complete permitted work directly and solo; when a request requires an unavailable capability, tell the user which part the host owner must run locally. Do not retry denied tools or try to bypass the share guard.',
+      ]
+    : []
   const introduction = nativeOnly
     ? 'This session runs in Code Mode with a native whitelist: ' + nativeNames.map((name) => '`' + name + '`').join(', ')
       + '. Every other registered tool—including MCP tools, external plugin tools, and non-whitelist tools owned by this preset—is program-only. Reach them through `tools.<name>(...)` inside ' + run + '.'
@@ -184,7 +206,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
       '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `bash`/`pwsh` → `.stdout.text`, `web_fetch` → `.body`); run independent read-only calls with `Promise.all` and execute CLIs via `tools.bash`/`tools.pwsh`/`tools.win_bash`.',
       '- Discover hidden tools on demand with `tools.' + searchTool + '({ query })`, `tools.' + describeTool + '({ name })`, or `tools.' + listTool + '({})`.',
     ]
-    return compactLines.join('\n')
+    return [...compactLines, ...sharedGuidance].join('\n')
   }
 
   // Examples must run as written: `tools.read` returns a `{ path, offset, lines, totalLines }`
@@ -224,6 +246,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
     '## Code Mode',
     '',
     introduction,
+    ...sharedGuidance,
     '',
     ...whitelistGuidance,
     ...(whitelistGuidance.length > 0 ? [''] : []),

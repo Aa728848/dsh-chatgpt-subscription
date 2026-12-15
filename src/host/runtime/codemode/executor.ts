@@ -293,7 +293,7 @@ export function createCodemodeRootRegistry(
       const raw = resolveRaw(name, scope)
       if (raw === undefined) return undefined
       if (!isToolVisible(raw, scope)) return undefined
-      if (rules.options.guard && name !== rules.options.runToolName) {
+      if (!own.has(name) && rules.options.guard && name !== rules.options.runToolName) {
         const view = hooks.viewForName(name, sourceView)
         if (isMaskedName(name, rules, view)) return undefined
       }
@@ -303,18 +303,27 @@ export function createCodemodeRootRegistry(
       const all = resolveAllRaw(scope)
       hooks.onCatalog?.(all)
       const names: string[] = []
+      const seen = new Set<string>()
       for (const tool of all) {
         const name = nameOf(tool)
-        if (name !== undefined) names.push(name)
+        if (name !== undefined && !seen.has(name)) {
+          seen.add(name)
+          names.push(name)
+        }
       }
       const view = hooks.view(names, sourceView)
       const visible: unknown[] = []
       const visibleNames: string[] = []
       const masked: string[] = []
+      seen.clear()
       for (const tool of all) {
         const name = nameOf(tool)
         if (name === undefined) continue
-        if (isMaskedName(name, rules, view) || !isToolVisible(tool, scope)) masked.push(name)
+        // The root's own alias shadows an inherited registration of the same name, even while hidden.
+        if (seen.has(name)) continue
+        seen.add(name)
+        // Only entries owned by this root (the LiveShare transport alias) bypass inherited-tool masking.
+        if ((!own.has(name) && isMaskedName(name, rules, view)) || !isToolVisible(tool, scope)) masked.push(name)
         else {
           visible.push(tool)
           visibleNames.push(name)

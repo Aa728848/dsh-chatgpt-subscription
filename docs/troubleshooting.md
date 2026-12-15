@@ -114,10 +114,11 @@ Kimi 的 `/compact` 即使紧接上一轮，也可能产生新的输入费用。
 
 ## 8. Code Mode 与第三方 PTC shell 插件
 
-`direct` / `dispatch` / `explore` / `reverse` 使用本插件自带的 Code Mode 根工具 `code_run`，不是内核 PTC 的 `run_code`。这是有意设计：自定义根工具同时承载 native 白名单与程序内工具发现，改名会破坏既有会话、工具卡片和缓存前缀。第三方 PTC 插件应按“工具面中出现 `run_code` 或 `code_run`”识别根工具，而不是要求工具面只能有一个 `run_code`。
+`direct` / `dispatch` / `explore` / `reverse` 在普通轮次使用本插件自带的 Code Mode 根工具 `code_run`，不是内核 PTC 的 `run_code`。这是有意设计：自定义根工具同时承载 native 白名单与程序内工具发现，改名会破坏既有会话、工具卡片和缓存前缀。官方 LiveShare 只让访客轮次调用名为 `run_code` 的程序入口，因此本插件在根注册表中保留同一执行器的访客专用别名，仅在 `share-viewer` 发起或插话的轮次显示，并同时给出受限能力说明；普通轮次不显示该别名。第三方 PTC 插件应按“工具面中出现 `run_code` 或 `code_run`”识别根工具，而不是要求工具面只能有一个 `run_code`。
 
 | 现象 | 原因分析 | 解决方法 |
 | --- | --- | --- |
+| **用官方 LiveShare 分享会话后，访客说预设不适配或无法处理文件** | LiveShare 对访客轮次只放行 `run_code` 等白名单工具，旧版预设只暴露 `code_run`，程序入口会在执行前被拒绝 | 升级到包含本修复的版本；新会话中访客自动获得兼容入口与边界说明。访客仍不能使用终端、子代理或预设编排工具，应由宿主运行这些能力；宿主轮次保持原有工具与提示词 |
 | **Git Bash Shell 已加载，但会话里没有它注入的 `bash`** | `dsh-gitbash-shell` 0.59.0 及更早只接受唯一的 `run_code` 根工具，因此不识别 `code_run` 加 native 白名单的工具面 | 升级到 **0.59.1 或更高版本**；该版本会识别 `code_run` 并读取预设组成，无需修改预设或插件设置 |
-| **`win_bash` 已加载，但 `pwsh` 仍被保留，或没有形成 `win_bash` 优先** | `dsh-win-bash` 0.4.26 及更早版本只用 `tools.get('run_code')` 判断是否处于 PTC 根；本插件的自定义根工具名是 `code_run`。该项目的源码已加入 `code_run` 识别，但需等新版本发布并升级后才会在运行环境生效 | 升级到包含该修复的 `dsh-win-bash` 版本；在此之前，在 `code_run` 程序内直接调用 `await tools.win_bash({...})`。本插件不注册隐藏的 `run_code` 别名，以免改变插件撤下 `pwsh` 的行为 |
+| **`win_bash` 已加载，但 `pwsh` 仍被保留，或没有形成 `win_bash` 优先** | `dsh-win-bash` 0.4.26 及更早版本只用 `tools.get('run_code')` 判断是否处于 PTC 根；本插件的自定义根工具名是 `code_run`。该项目的源码已加入 `code_run` 识别，但需等新版本发布并升级后才会在运行环境生效 | 升级到包含该修复的 `dsh-win-bash` 版本；在此之前，在 `code_run` 程序内直接调用 `await tools.win_bash({...})`。普通轮次不显示 `run_code` 别名，只有 LiveShare 访客轮次才提供它；该访客轮次中的 Shell 调用本来就会被共享白名单拒绝，不影响宿主的 Shell 选择 |
 | **自研 PTC 插件或预设无法识别本插件四个预设** | 只匹配唯一的 `run_code`，或把 native 白名单中的其他工具误判成非 PTC 根 | 用 `getAll(agent)` / `get(name, agent)` 检查工具面中是否存在 `run_code` 或 `code_run`；发现已有 `bash` / `pwsh` / `win_bash` 等原生 Shell 时不要重复注入 |

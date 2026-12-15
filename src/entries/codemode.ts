@@ -12,7 +12,7 @@ import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../host/common/llm-compat.ts'
 import { derivesFromTool, executionHostOf, withToolEnvironment } from '../host/common/tool-environment-compat.ts'
-import { isToolNameVisible, isToolVisible, setToolVisibility, toolVisibilityOf } from '../host/runtime/advisor/tool-visibility.ts'
+import { isToolNameVisible, isToolVisible, removeToolVisibility, setToolVisibility, toolVisibilityOf } from '../host/runtime/advisor/tool-visibility.ts'
 import { candidatePackageRoots } from '../host/runtime/presets/preset-sync.ts'
 import { createDiscoveryDefinitions } from '../host/runtime/codemode/discovery.ts'
 import {
@@ -22,9 +22,11 @@ import {
   type CodemodeRootRegistry,
 } from '../host/runtime/codemode/executor.ts'
 import { createRetention } from '../host/runtime/codemode/retention.ts'
+import { LiveShareTurnState } from '../host/runtime/codemode/live-share.ts'
 import {
   buildCodemodeSectionText,
   createRules,
+  liveShareTransportAlias,
   summarizeHidden,
   type CodemodeConfig,
   type CodemodeView,
@@ -516,6 +518,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   }
 
   const rules = createRules(config)
+  const liveShareTurns = new LiveShareTurnState()
+  let liveShareAlias: { readonly name: string; readonly definition: object; readonly dispose: () => void } | undefined
   const initialRuntime = runtimeOf()
   if (initialRuntime !== undefined) void loadPtcRuntimeClassesFor(initialRuntime, ctx)
   const retention = createRetention(runtimeOf)
@@ -942,9 +946,10 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
           if (typeof decision !== 'object' || decision === null || (decision as { readonly kind?: unknown }).kind !== 'enter') {
             return decision
           }
-          const payload = args[0] as { readonly agent?: unknown } | undefined
+          const payload = args[0] as { readonly agent?: unknown; readonly turn?: unknown } | undefined
           const agent = payload?.agent
           if (typeof agent !== 'object' || agent === null) return decision
+          liveShareTurns.note(agent, payload?.turn, (decision as { readonly messages?: unknown }).messages)
           await retention.awaitIdleRelease(agent)
           const st = retainedStates.get(agent)
           const firstLiveSeq = (agent as { readonly session?: { readonly firstLiveSeq?: unknown } }).session?.firstLiveSeq
@@ -1009,6 +1014,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       nativeToolsOnly: rules.options.nativeToolsOnly,
       nativeTools: rules.options.nativeTools.filter(nativeToolVisible),
       compactSection: rules.options.compactSection,
+      liveShareViewer: liveShareTurns.isViewerDriven(context),
     })
   }
 
@@ -1075,6 +1081,27 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       isProbing: () => probingSetRoot,
       reset: resetEnvironment,
     })
+    const aliasName = liveShareTransportAlias(rules.options)
+    if (aliasName !== undefined) {
+      try {
+        const aliasRules = createRules({ ...rules.options, runToolName: aliasName })
+        const definition = createTransportDefinition(host, aliasRules)
+        const dispose = rootRegistry.register(definition)
+        setToolVisibility(transportDef, agent => !liveShareTurns.isViewerDriven(agent))
+        setToolVisibility(definition, agent => liveShareTurns.isViewerDriven(agent))
+        liveShareAlias = { name: aliasName, definition, dispose }
+      } catch (error: unknown) {
+        log('warn', '[codemode] LiveShare transport alias unavailable: ' + messageOf(error))
+      }
+    }
+    context.effect?.(() => () => {
+      liveShareTurns.clear()
+      if (liveShareAlias !== undefined) {
+        removeToolVisibility(liveShareAlias.definition)
+        liveShareAlias.dispose()
+        removeToolVisibility(transportDef)
+      }
+    })
     probingSetRoot = true
     try {
       tools.setRoot(rootRegistry)
@@ -1100,7 +1127,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
           const step = assembleCtx?.toolStep
           if (step !== undefined) {
             if (Array.isArray(step.declarations)) {
-              return step.declarations.some((declared) => derivesFromTool(declared, transportDef))
+              return step.declarations.some((declared) => derivesFromTool(declared, transportDef)
+                || (liveShareAlias !== undefined && derivesFromTool(declared, liveShareAlias.definition)))
                 ? sectionText(assembleCtx)
                 : ''
             }
@@ -1109,7 +1137,10 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
             }
           }
           try {
-            return derivesFromTool(tools.get(rules.options.runToolName, assembleCtx?.scope), transportDef)
+            const viewerDriven = liveShareTurns.isViewerDriven(assembleCtx)
+            const activeName = viewerDriven && liveShareAlias !== undefined ? liveShareAlias.name : rules.options.runToolName
+            const activeDefinition = viewerDriven && liveShareAlias !== undefined ? liveShareAlias.definition : transportDef
+            return derivesFromTool(tools.get(activeName, assembleCtx?.scope), activeDefinition)
               ? sectionText(assembleCtx)
               : ''
           } catch {
@@ -1119,7 +1150,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       })
     }
     const scopeNote = scopeKey === undefined ? '' : ', everything outside this preset scope'
-    log('info', '[codemode] active (root registry): transport [' + rules.options.runToolName + '], discovery ['
+    log('info', '[codemode] active (root registry): transport [' + rules.options.runToolName
+      + (liveShareAlias === undefined ? '' : ', LiveShare alias ' + liveShareAlias.name) + '], discovery ['
       + rules.options.metaTools.join(', ') + '], hiding [' + rules.options.hiddenPrefixes.join(', ') + ']' + scopeNote)
     return
   }
