@@ -1,10 +1,11 @@
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { MinimaxCodeQuotaWindow, MinimaxCodeWebStatus } from '../../../shared/minimax-code-contracts.ts'
+import type { MinimaxCodeWebStatus } from '../../../shared/minimax-code-contracts.ts'
 import { ComposerQuotaBadge, quotaLevel, type ComposerQuotaFacts } from '../../common/ComposerQuotaBadge.tsx'
 import { createLineApi } from '../../common/line-api.ts'
 import type { SnapshotStore } from '../codex-chatgpt/store.ts'
-import { NS_MINIMAX_CODE } from './locales.ts'
+import { en, NS_MINIMAX_CODE, type MinimaxCodeLocaleKey } from './locales.ts'
+import { minimaxQuotaReadings } from './quota.ts'
 
 const api = createLineApi('/minimax-code/api', 'MiniMax Code')
 
@@ -13,47 +14,34 @@ type Props = PropsRuntime<'conversation.input.right'> & PropsLocale<typeof NS_MI
   loadModelDirectory: () => void
 }
 
-/** Pick the badge facts for one status answer, or nothing at all. Callers must treat null as "hide
- * the badge".
- */
-export function selectBadgeFacts(status: MinimaxCodeWebStatus | null): ComposerQuotaFacts | null {
+const remainingLabels = {
+  interval: 'quotaIntervalLeft',
+  weekly: 'quotaWeeklyLeft',
+  main: 'quotaLeft',
+} as const
+
+export function selectBadgeFacts(
+  status: MinimaxCodeWebStatus | null,
+  lookup: (key: MinimaxCodeLocaleKey) => string = key => en[key],
+): ComposerQuotaFacts | null {
   const quota = status?.quota
   if (quota === undefined) return null
 
-  // The badge can show only one number, so it follows the window nearest to
-  // exhaustion. The tooltip names both so the weekly allowance is still visible.
-  const measured = (quota.windows ?? []).filter(
-    (window): window is MinimaxCodeQuotaWindow & { remainingPercent: number } =>
-      typeof window.remainingPercent === 'number' && Number.isFinite(window.remainingPercent),
-  )
-  if (measured.length > 0) {
-    const ordered = [...measured].sort((a, b) =>
-      (a.key === 'weekly' ? 10_080 : 300) - (b.key === 'weekly' ? 10_080 : 300))
-    const tightest = ordered.reduce((best, window) =>
-      window.remainingPercent < best.remainingPercent ? window : best)
-    const remaining = Math.max(0, Math.round(tightest.remainingPercent))
-    const detail = ordered
-      .map((window) => `${window.key === 'weekly' ? 'weekly' : '5-hour'} ${Math.max(0, Math.round(window.remainingPercent))}% left`)
-      .join(' · ')
-    return {
-      text: `${remaining}%`,
-      tooltip: `[MiniMax Code] ${quota.label}: ${detail}`,
-      level: quotaLevel(remaining),
-    }
+  const readings = minimaxQuotaReadings(quota)
+  const title = `[${lookup('title')}] ${quota.label}`
+  if (readings.length === 0) {
+    return { text: quota.label, tooltip: title, level: 'normal' }
   }
 
-  if (quota.usedPercent !== undefined && Number.isFinite(quota.usedPercent)) {
-    const remaining = Math.max(0, Math.round(100 - quota.usedPercent))
-    return {
-      text: `${remaining}%`,
-      tooltip: `[MiniMax Code] ${quota.label}: ${remaining}% left`,
-      level: quotaLevel(remaining),
-    }
+  const remaining = Math.min(...readings.map(win => win.remainingPercent))
+  const detail = readings.map(win =>
+    lookup(remainingLabels[win.key]).replace('{percent}', String(Math.round(win.remainingPercent))),
+  ).join(' · ')
+  return {
+    text: `${Math.round(remaining)}%`,
+    tooltip: `${title}: ${detail}`,
+    level: quotaLevel(remaining),
   }
-
-  // A quota without a percentage still names something (a plan, a window), so
-  // it is shown as text instead of a number.
-  return { text: quota.label, tooltip: `[MiniMax Code] ${quota.label}`, level: 'normal' }
 }
 
 export function MinimaxCodeComposerQuota({ directory, loadModelDirectory, t }: Props): React.JSX.Element | null {
@@ -67,7 +55,7 @@ export function MinimaxCodeComposerQuota({ directory, loadModelDirectory, t }: P
     // stale number is visible at a glance, so it asks for the fresher read —
     // which is also why a click asks for nothing more than a re-read.
     readStatus={() => api.get<MinimaxCodeWebStatus>('/quota')}
-    selectFacts={selectBadgeFacts}
+    selectFacts={status => selectBadgeFacts(status, t)}
     label={t('composerLabel')}
   />
 }

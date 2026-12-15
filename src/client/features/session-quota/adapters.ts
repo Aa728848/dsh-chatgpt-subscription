@@ -53,6 +53,7 @@ import { SubscriptionApi } from '../../providers/codex-chatgpt/api.ts'
 import { quotaWindows } from '../../providers/codex-chatgpt/quota.ts'
 import * as glmApi from '../../providers/glm-coding-plan/api.ts'
 import { QUOTA_WINDOW_MINUTES as GLM_WINDOW_MINUTES } from '../../providers/glm-coding-plan/locales.ts'
+import { minimaxQuotaReadings } from '../../providers/minimax-code/quota.ts'
 import { OpenDesignApi } from '../../providers/opendesign/api.ts'
 import * as qianwenApi from '../../providers/qianwen-token-plan/api.ts'
 import { qianwenCacheHitRatio } from '../../providers/qianwen-token-plan/useQianwenSection.ts'
@@ -249,8 +250,6 @@ export function kimiToSnapshot(
   }
 }
 
-const MINIMAX_QUOTA_WINDOW_MINUTES = { interval: 300, weekly: 10_080 } as const
-
 export function minimaxToSnapshot(
   status: MinimaxCodeWebStatus,
   _modelId: string | undefined,
@@ -259,54 +258,30 @@ export function minimaxToSnapshot(
 ): SessionQuotaSnapshot | null {
   if (!status.authenticated || status.quota === undefined) return null
   const quota = status.quota
-  const bars: QuotaBarItem[] = []
+  const readings = minimaxQuotaReadings(quota)
+  const labels = { interval: dict.windowFiveHour, weekly: dict.windowWeekly, main: quota.label }
+  const bars: QuotaBarItem[] = readings.map(win => ({
+    key: `minimax-${win.key}`,
+    label: labels[win.key],
+    remainingPercent: win.remainingPercent,
+    resetText: formatResetCountdown(win.resetsAtMs, dict, nowMs),
+    ...(win.used !== undefined && win.total !== undefined
+      ? { detailText: `${dict.quotaUsed} ${win.used} / ${win.total}` }
+      : {}),
+    level: quotaLevel(win.remainingPercent),
+  }))
   const facts: QuotaFactItem[] = []
-  const windows = [...(quota.windows ?? [])].sort(
-    (a, b) => MINIMAX_QUOTA_WINDOW_MINUTES[a.key] - MINIMAX_QUOTA_WINDOW_MINUTES[b.key],
-  )
-  for (const win of windows) {
-    const reported = win.remainingPercent !== null && Number.isFinite(win.remainingPercent)
-      ? win.remainingPercent
-      : win.usedPercent !== undefined && Number.isFinite(win.usedPercent) ? 100 - win.usedPercent : null
-    if (reported === null) continue
-    const remaining = Math.max(0, reported)
-    const detail = win.used !== undefined && win.total !== undefined
-      ? `${dict.quotaUsed} ${win.used} / ${win.total}`
-      : undefined
-    bars.push({
-      key: `minimax-${win.key}`,
-      label: formatWindowDurationLabel(MINIMAX_QUOTA_WINDOW_MINUTES[win.key], win.key, dict),
-      remainingPercent: remaining,
-      resetText: formatResetCountdown(win.resetsAtMs, dict, nowMs),
-      ...(detail === undefined ? {} : { detailText: detail }),
-      level: quotaLevel(remaining),
-    })
-  }
-  const hasWindowBars = bars.length > 0
-  // Older hosts report only the 5-hour headline. Keep that single figure visible
-  // instead of drawing no meter when the window list is absent.
   if (bars.length === 0) {
-    if (quota.usedPercent !== undefined && Number.isFinite(quota.usedPercent)) {
-      const remaining = clampPercent(100 - quota.usedPercent)
-      bars.push({
-        key: 'minimax-main',
-        label: quota.label,
-        remainingPercent: remaining,
-        resetText: formatResetCountdown(quota.resetsAtMs, dict, nowMs),
-        level: quotaLevel(remaining),
-      })
-    } else if (quota.label) {
-      facts.push({ key: 'plan', label: dict.planTier, value: quota.label })
-    }
+    if (!quota.label) return null
+    facts.push({ key: 'plan', label: dict.planTier, value: quota.label })
   }
-  if (bars.length === 0 && facts.length === 0) return null
   const summary = bars.length > 0
     ? summarizeBars(bars)
     : { summaryText: facts[0]!.value, summaryLevel: 'normal' as const, summaryPercent: null }
   return {
     providerId: 'minimax-code',
     providerName: 'MiniMax Code',
-    ...(hasWindowBars && quota.label ? { planBadge: quota.label } : {}),
+    ...(readings.length && readings[0]?.key !== 'main' && quota.label ? { planBadge: quota.label } : {}),
     ...summary,
     bars,
     facts,
@@ -1117,5 +1092,6 @@ function codeartsToSnapshot(status: CodeartsStatusDto, _modelId: string | undefi
 }
 
 export function formatRemainingPercent(value: number): string {
-  return `${formatPercent(clampPercent(value), 0)}%`
+  // A boosted allowance can exceed 100%; only the gauge width is bounded by its track.
+  return `${formatPercent(Math.max(0, value), 0)}%`
 }

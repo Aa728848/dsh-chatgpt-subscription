@@ -4,6 +4,7 @@ import type { SnapshotStore } from '../../providers/codex-chatgpt/store.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { formatRemainingPercent, type SessionQuotaAdapter } from './adapters.ts'
 import { NS_SESSION_QUOTA, zh } from './locales.ts'
+import { clampPercent } from './model.ts'
 import { useSessionQuota } from './session-quota-store.ts'
 
 export interface SessionQuotaSlotProps {
@@ -83,7 +84,7 @@ function SessionQuotaSectionBody({
                 </span>
               </div>
               <div className="dsh-sq-track" aria-hidden="true">
-                <span className="dsh-sq-fill" style={{ width: `${bar.remainingPercent}%` }} />
+                <span className="dsh-sq-fill" style={{ width: `${clampPercent(bar.remainingPercent)}%` }} />
               </div>
               {bar.detailText ? <span className="dsh-sq-bar-detail">{bar.detailText}</span> : null}
             </div>
@@ -134,7 +135,7 @@ function SessionQuotaReadingBody({
     <span>{snapshot.summaryText}</span>
     {pct !== null
       ? <span className="dsh-sq-reading-mini" aria-hidden="true">
-          <span style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+          <span style={{ width: `${clampPercent(pct)}%` }} />
         </span>
       : null}
   </span>

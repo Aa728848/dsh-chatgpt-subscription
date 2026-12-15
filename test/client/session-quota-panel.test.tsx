@@ -218,6 +218,31 @@ describe('session quota panel', () => {
     expect(readStatus).toHaveBeenCalledWith(true)
   })
 
+  it('shows the full MiniMax weekly boost in both readings while the gauge stops at 100%', async () => {
+    const status = {
+      authenticated: true,
+      quota: {
+        label: 'Token Plan',
+        windows: [{ key: 'weekly', remainingPercent: 120, usedPercent: 0 }],
+      },
+    }
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, value: status }))
+    try {
+      const directory = createDirectoryStore('minimax-code')
+      await act(async () => {
+        root.render(<>
+          <SessionQuotaSection directory={directory} />
+          <SessionQuotaReading directory={directory} />
+        </>)
+      })
+      expect(container.querySelector('.dsh-sq-bar-pct')?.textContent).toBe('120%')
+      expect(container.querySelector('.dsh-sq-reading')?.textContent).toBe('120%')
+      expect(container.querySelector<HTMLElement>('.dsh-sq-fill')?.style.width).toBe('100%')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('shows the active OpenCode Go account and shares refreshes between the section and its summary', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-15T00:00:00Z'))
