@@ -1,6 +1,6 @@
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { MinimaxCodeWebStatus } from '../../../shared/minimax-code-contracts.ts'
+import type { MinimaxCodeQuotaWindow, MinimaxCodeWebStatus } from '../../../shared/minimax-code-contracts.ts'
 import { ComposerQuotaBadge, quotaLevel, type ComposerQuotaFacts } from '../../common/ComposerQuotaBadge.tsx'
 import { createLineApi } from '../../common/line-api.ts'
 import type { SnapshotStore } from '../codex-chatgpt/store.ts'
@@ -19,6 +19,28 @@ type Props = PropsRuntime<'conversation.input.right'> & PropsLocale<typeof NS_MI
 export function selectBadgeFacts(status: MinimaxCodeWebStatus | null): ComposerQuotaFacts | null {
   const quota = status?.quota
   if (quota === undefined) return null
+
+  // The badge can show only one number, so it follows the window nearest to
+  // exhaustion. The tooltip names both so the weekly allowance is still visible.
+  const measured = (quota.windows ?? []).filter(
+    (window): window is MinimaxCodeQuotaWindow & { remainingPercent: number } =>
+      typeof window.remainingPercent === 'number' && Number.isFinite(window.remainingPercent),
+  )
+  if (measured.length > 0) {
+    const ordered = [...measured].sort((a, b) =>
+      (a.key === 'weekly' ? 10_080 : 300) - (b.key === 'weekly' ? 10_080 : 300))
+    const tightest = ordered.reduce((best, window) =>
+      window.remainingPercent < best.remainingPercent ? window : best)
+    const remaining = Math.max(0, Math.round(tightest.remainingPercent))
+    const detail = ordered
+      .map((window) => `${window.key === 'weekly' ? 'weekly' : '5-hour'} ${Math.max(0, Math.round(window.remainingPercent))}% left`)
+      .join(' · ')
+    return {
+      text: `${remaining}%`,
+      tooltip: `[MiniMax Code] ${quota.label}: ${detail}`,
+      level: quotaLevel(remaining),
+    }
+  }
 
   if (quota.usedPercent !== undefined && Number.isFinite(quota.usedPercent)) {
     const remaining = Math.max(0, Math.round(100 - quota.usedPercent))
