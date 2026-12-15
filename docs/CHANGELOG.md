@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## 1.43.0 - 2026-12-15
+
+- **[千问 Token Plan] 可选择默认生图模型和视频模型**：设置页新增两个下拉框，工具调用未指定模型时使用所选默认值，显式指定的模型仍优先；保持自动时会继续按原规则选择，视频仍会根据纯文本、首帧或参考图选用对应模型。
+
 ## 1.42.0 - 2026-12-15
 
 - **[DeepSeek V4.1 Flash 1214] 各订阅线路已跟进新快照**：阿里 Token Plan、百度千帆、千问 Token Plan 与 OpenDesign 已加入 1214 条目，OpenCode、Command Code、腾讯 TokenHub、RelayOne 与 Sub2API 也会按各自的实际模型名识别，旧快照入口保留兼容；WorkBuddy、Qoder、火山方舟等继续使用滚动别名。
