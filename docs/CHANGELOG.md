@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## 1.42.0 - 2026-12-15
+
+- **[DeepSeek V4.1 Flash 1214] 各订阅线路已跟进新快照**：阿里 Token Plan、百度千帆、千问 Token Plan 与 OpenDesign 已加入 1214 条目，OpenCode、Command Code、腾讯 TokenHub、RelayOne 与 Sub2API 也会按各自的实际模型名识别，旧快照入口保留兼容；WorkBuddy、Qoder、火山方舟等继续使用滚动别名。
+- **[DeepSeek V4.1 Flash 1214] 自动拉取目录的线路补齐能力支持**：OpenCode Zen 保留上游返回的最高思考档并更新冷启动快照；Command Code 的新 Ultrafast 变体补全图片输入与完整思考档位；Qoder 与 WorkBuddy 自动发现新快照或新变体后，仍保留同一模型的思考历史。
 - **[LiveShare 访客] 四个内置预设可在共享会话里继续处理权限内的任务**：官方实验性 LiveShare 只向访客轮次开放它认可的程序入口，过去与预设的入口名称不一致，模型容易误报为“预设不适配”。升级后访客轮次会自动使用兼容入口并获知能力边界，宿主自己使用会话时保持原样；访客仍不能使用终端、子代理或预设编排工具，这类工作需由宿主完成。
 - **[千问 Token Plan] 新增原生生图与视频生成工具**：配置套餐 Key 后可直接调用千问图像模型以及 HappyHorse、HappyWan 等视频模型，生成结果分别保存为会话图片或工作区视频，无需另配按量计费 Key。生图工具在设置页单独开启，视频工具随线路启用。
 
