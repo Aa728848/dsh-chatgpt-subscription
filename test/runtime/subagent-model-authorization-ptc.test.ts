@@ -291,6 +291,7 @@ describe('subagent authorization covers the run_code transport', () => {
     expect(observed.message).toContain('claude — Claude')
     expect(observed.message).toContain('Authorized child routes for this Session')
     expect(observed.message).toContain('- claude/claude-sonnet-4-6 -> provider: "claude", model: "claude-sonnet-4-6"')
+    expect(observed.message).toContain('Reasoning effort:')
 
     let assembleContext: Record<string, unknown> = { scope: agent }
     if (mode === 'registry') {

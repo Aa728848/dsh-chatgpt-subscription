@@ -522,23 +522,6 @@ describe('the dispatch workflow disciplines', () => {
     expect(text).toContain('integrate-and-verify')
   })
 
-  it('requires an explicit reasoning effort when the chosen route advertises one', () => {
-    const text = section('## R2 · Model Routing', '## R3 · Subagent Autonomy')
-    for (const token of [
-      '[Reasoning Effort]', 'list_subagent_models({provider, model})',
-      'If efforts are listed, explicitly pass a task-fit ID as the reasoning_effort with provider/model to subagent; otherwise omit it',
-    ]) {
-      expect(text).toContain(token)
-    }
-    const guide = DISPATCH_GUIDES.roles
-    for (const token of [
-      '[Reasoning Effort]', 'list_subagent_models({provider, model})', 'task-fit reasoning_effort',
-      'task difficulty', 'otherwise omit it',
-    ]) {
-      expect(guide).toContain(token)
-    }
-  })
-
   it('gates the dependency frontier on Lead acceptance and prior approvals', () => {
     const text = section('## R5 · Dispatch Discipline', '## R6 · Lead Acceptance')
     expect(text).toContain('Blocked by')

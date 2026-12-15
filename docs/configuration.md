@@ -100,7 +100,7 @@
 | `fetchMaxBodyChars` | 正安全整数 | `100000` | 重载插件 | 插件抓取解码后交给工具的最大字符数 |
 | `fetchMaxResponseBytes` | 正安全整数 | `2097152` | 重载插件 | 插件抓取解码前截断的响应字节上限 |
 | `syncAgentPresets` | `boolean` | `true` | 重启 / 重载 | 是否自动注册或同步内置 `dispatch`、`explore`、`reverse` Agent Preset |
-| `subagentModelAuthorization` | `boolean` | `true` | 重载插件 | 是否启用子代理路由白名单单调守卫 |
+| `subagentModelAuthorization` | `boolean` | `true` | 重载插件 | 是否启用子代理路由白名单单调守卫；启用时，`list_subagent_models` 的反馈还会提示按任务需要为选中的模型显式选择思考强度 |
 | `subagentModelTools` | `string[]` | `[]`（内置含 `subagent`） | 重载插件 | 需要强制成对提供 `{ provider, model }` 的额外委派工具 |
 | `subagentModelInheritTools` | `string[]` | `['subagent_fork', 'spawn_teammate']` | 重载插件 | 继承调用者路由的委派工具校验清单；设 `[]` 关闭继承校验 |
 | `subagentModelScope` | `'session' \| 'preference'` | `'session'` | 重载插件 | `session` 仅约束记录了策略的会话；`preference` 额外约束旧会话 |

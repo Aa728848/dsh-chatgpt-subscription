@@ -173,7 +173,7 @@ describe('dispatch role routing', () => {
 
   it('publishes the role guide on demand', () => {
     expect(resolveDispatchGuideTopic('roles')).toBe('roles')
-    for (const token of ['Executor', 'UIUX', 'Optimizer', 'Reviewer', 'immutable final diff', 'generic pool', 'subagent_fork', '[Reasoning Effort]', 'reasoning_effort']) {
+    for (const token of ['Executor', 'UIUX', 'Optimizer', 'Reviewer', 'immutable final diff', 'generic pool', 'subagent_fork']) {
       expect(DISPATCH_GUIDES.roles).toContain(token)
     }
   })

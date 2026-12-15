@@ -669,6 +669,16 @@ function appendRoleRoutesNotice(output: string, notice: string): string {
   return notice.length === 0 || output.includes(notice) ? output : `${output}\n\n${notice}`
 }
 
+// Shared discovery feedback for every preset: teach the model to read a route's effort IDs and choose one before delegating.
+export const REASONING_EFFORT_DISCOVERY_GUIDANCE = 'Reasoning effort: after choosing a route, call list_subagent_models({provider, model}) to see its effort IDs. If efforts are listed, choose a task-fit ID and pass it as reasoning_effort with provider and model to subagent instead of leaving it blank to the default; if none are listed, omit reasoning_effort.'
+export const REASONING_EFFORT_DETAIL_GUIDANCE = 'Reasoning effort: if effort IDs are listed above, choose a task-fit ID and pass it as reasoning_effort with provider and model to subagent instead of leaving it blank to the default; if none are listed, omit reasoning_effort.'
+
+function appendReasoningEffortGuidance(output: string): string {
+  if (output.includes(REASONING_EFFORT_DISCOVERY_GUIDANCE) || output.includes(REASONING_EFFORT_DETAIL_GUIDANCE)) return output
+  const guidance = output.includes('\nReasoning efforts:\n') ? REASONING_EFFORT_DETAIL_GUIDANCE : REASONING_EFFORT_DISCOVERY_GUIDANCE
+  return output + '\n\n' + guidance
+}
+
 export function enrichListSubagentModelsOutput(
   output: string,
   allowed: readonly AllowedModelRoute[] | undefined,
@@ -684,13 +694,13 @@ export function enrichListSubagentModelsOutput(
       : output.trim().length === 0
         ? NO_ALLOWLIST_ROUTING_NOTICE
         : `${output}\n\n${NO_ALLOWLIST_ROUTING_NOTICE}`
-    return appendRoleRoutesNotice(enriched, roleNotice)
+    return appendReasoningEffortGuidance(appendRoleRoutesNotice(enriched, roleNotice))
   }
   if (allowed.length === 0) {
     const empty = fork?.available === true
       ? 'Generic child routes for this Session: (none). Use a Dispatch role preference above or subagent_fork.'
       : 'Authorized child routes for this Session: (none)\n' + NO_COMPATIBLE_ROUTES_REASON
-    return appendRoleRoutesNotice(empty, roleNotice)
+    return appendReasoningEffortGuidance(appendRoleRoutesNotice(empty, roleNotice))
   }
   const authorizedDefault = authorizedDefaultRoute(defaultModel, allowed)
   const header = authorizedDefault === undefined
@@ -699,14 +709,15 @@ export function enrichListSubagentModelsOutput(
     : 'Authorized child routes for this Session (already filtered by the Session allowlist; '
       + `only these routes are accepted — omit \`provider\`, \`model\`, and \`reasoning_effort\` to use the authorized default ${authorizedDefault.provider}/${authorizedDefault.model}, `
       + 'or pass `provider` and `model` as separate fields):'
-  if (output.includes(header)) return appendRoleRoutesNotice(output, roleNotice)
+  if (output.includes(header)) return appendReasoningEffortGuidance(appendRoleRoutesNotice(output, roleNotice))
   const filtered = filterListSubagentModelsOutput(output, allowed)
   const lines = allowed.map(
     route => `- ${route.provider}/${route.model} -> provider: "${route.provider}", model: "${route.model}"`,
   )
   if (fork !== undefined) lines.push(parentForkPostureLine(fork))
   const suffix = appendRoleRoutesNotice(`${header}\n${lines.join('\n')}`, roleNotice)
-  return filtered.trim().length === 0 ? suffix : `${filtered}\n\n${suffix}`
+  const result = filtered.trim().length === 0 ? suffix : `${filtered}\n\n${suffix}`
+  return appendReasoningEffortGuidance(result)
 }
 
 export interface ParentForkPosture {

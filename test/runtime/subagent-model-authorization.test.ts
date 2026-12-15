@@ -9,6 +9,8 @@ import {
   DEFAULT_PARENT_FORK_TOOLS,
   DEFAULT_SUBAGENT_INHERIT_TOOLS,
   NO_ALLOWLIST_ROUTING_NOTICE,
+  REASONING_EFFORT_DETAIL_GUIDANCE,
+  REASONING_EFFORT_DISCOVERY_GUIDANCE,
   authorizedRoutesFor,
   createSubagentAuthorization,
   delegationDenialReason,
@@ -586,7 +588,8 @@ describe('subagent model authorization', () => {
     expect(unlisted).not.toContain('routing is unrestricted')
     expect(unlisted).not.toContain('Authorized child routes for this Session')
     expect(enrichListSubagentModelsOutput(unlisted, undefined)).toBe(unlisted)
-    expect(enrichListSubagentModelsOutput('', undefined)).toBe(NO_ALLOWLIST_ROUTING_NOTICE)
+    expect(enrichListSubagentModelsOutput('', undefined)).toContain(NO_ALLOWLIST_ROUTING_NOTICE)
+    expect(enrichListSubagentModelsOutput('', undefined)).toContain(REASONING_EFFORT_DISCOVERY_GUIDANCE)
     expect(enrichListSubagentModelsOutput('', [MINIMAX])).not.toContain('No allowlist is in force')
     // The notice stays a statement of two facts. This listener is host-level and
     // reaches Sessions that never touch the dispatch preset, so a recommendation
@@ -707,6 +710,36 @@ describe('subagent model authorization', () => {
 
     dispose()
     expect(disposedEvents).toBe(2)
+  })
+
+  it('teaches the model to choose a listed reasoning effort from every discovery result', () => {
+    const providerList = enrichListSubagentModelsOutput('minimax-code — MiniMax Code', [MINIMAX])
+    expect(providerList).toContain(REASONING_EFFORT_DISCOVERY_GUIDANCE)
+    expect(providerList).toContain('list_subagent_models({provider, model})')
+    expect(providerList).toContain('If efforts are listed, choose a task-fit ID and pass it as reasoning_effort with provider and model to subagent')
+    expect(providerList).toContain('if none are listed, omit reasoning_effort.')
+    expect(enrichListSubagentModelsOutput(providerList, [MINIMAX])).toBe(providerList)
+
+    const detailed = enrichListSubagentModelsOutput(
+      'minimax-code/MiniMax-M3.1-Flash — MiniMax\nReasoning efforts:\nhigh (default) — High\nlow — Low',
+      [MINIMAX],
+    )
+    expect(detailed).toContain('Reasoning efforts:')
+    expect(detailed).toContain(REASONING_EFFORT_DETAIL_GUIDANCE)
+    expect(detailed).not.toContain('call list_subagent_models({provider, model})')
+    expect(enrichListSubagentModelsOutput(detailed, [MINIMAX])).toBe(detailed)
+
+    const noEfforts = enrichListSubagentModelsOutput(
+      'minimax-code/MiniMax-M3.1-Flash — MiniMax\nReasoning efforts:\n(no advertised reasoning efforts)',
+      [MINIMAX],
+    )
+    expect(noEfforts).toContain(REASONING_EFFORT_DETAIL_GUIDANCE)
+    expect(noEfforts).toContain('if none are listed, omit reasoning_effort.')
+
+    // Every enrichment branch carries the discovery guidance: active allowlist,
+    // no allowlist, and an empty authorized pool (which may still use a role route).
+    expect(enrichListSubagentModelsOutput('', undefined)).toContain(REASONING_EFFORT_DISCOVERY_GUIDANCE)
+    expect(enrichListSubagentModelsOutput('', [])).toContain(REASONING_EFFORT_DISCOVERY_GUIDANCE)
   })
 })
 
