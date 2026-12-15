@@ -39,6 +39,12 @@ export const zh = {
   visionHint: '普通截图建议使用 auto/low；OCR 或细小文字可切换 high。显式 max_pixels 优先。',
   imageTools: '启用生图工具',
   imageToolsHint: '仅当本线路已启用且此开关开启时才提供千问生图工具；视频工具随线路启用。修改后重载插件生效，默认关闭。',
+  imageModel: '生图模型',
+  imageModelAuto: '自动（qwen-image-3.0-pro）',
+  imageModelHint: '工具调用未指定模型时使用；选择自动会使用 qwen-image-3.0-pro。',
+  videoModel: '视频模型',
+  videoModelAuto: '自动（按输入类型）',
+  videoModelHint: '工具调用未指定模型时使用；自动会按纯文本、首帧或参考图选择对应模型。',
   dashboard: '打开千问用量控制台',
   composerLabel: 'Qwen 缓存',
   proxy: '代理',
@@ -54,6 +60,8 @@ export const en: Record<QianwenLocaleKey, string> = {
   contextSection: 'Model context windows', contextHint: 'Overrides guide DSH compaction and overflow planning. The default is 1M; values such as 256K, 512K and 1M are accepted.', contextEmpty: 'No models are checked.', tokens: 'tokens', save: 'Save', saving: 'Saving...', reset: 'Restore default', resetAll: 'Restore all defaults', invalidCapacity: 'Invalid capacity: {value}',
   visionSection: 'Visual budget', imageDetail: 'Image detail', detailLow: 'low (lower cost)', detailAuto: 'auto (default cap)', detailHigh: 'high (more detail)', maxPixels: 'max_pixels (optional)', maxPixelsPlaceholder: 'Blank uses the line default', maxPixelsSave: 'Save visual budget', maxPixelsReset: 'Restore default', invalidPixels: 'max_pixels must be an integer from 65536 through 16777216.', visionHint: 'Use auto/low for ordinary screenshots and high for OCR or small text. Explicit max_pixels wins.',
   imageTools: 'Enable image generation', imageToolsHint: 'Offer the Qwen image tool only while this line is enabled and this switch is on. The video tool follows the line switch. Reload the plugin after changing it; off by default.',
+  imageModel: 'Image model', imageModelAuto: 'Auto (qwen-image-3.0-pro)', imageModelHint: 'Used when a tool call omits the model; Auto uses qwen-image-3.0-pro.',
+  videoModel: 'Video model', videoModelAuto: 'Auto (follow input)', videoModelHint: 'Used when a tool call omits the model; Auto picks the model for text, a first frame, or reference images.',
   dashboard: 'Open Qianwen usage console', composerLabel: 'Qwen cache', noQuota: 'No quota data', proxy: 'Proxy',
 }
 

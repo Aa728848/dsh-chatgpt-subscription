@@ -2,7 +2,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { QIANWEN_VIDEO_TOOL_NAME } from '../../../shared/qianwen-token-plan-contracts.ts'
+import {
+  QIANWEN_DEFAULT_VIDEO_MODEL,
+  QIANWEN_VIDEO_MODELS,
+  QIANWEN_VIDEO_TOOL_NAME,
+  type QianwenVideoModel,
+} from '../../../shared/qianwen-token-plan-contracts.ts'
 import {
   SHARED_VIDEO_TOOL_OUTPUT,
   downloadGeneratedVideo,
@@ -11,6 +16,7 @@ import {
 import {
   qianwenMediaCredential,
   qianwenMediaError,
+  qianwenMediaSettings,
   qianwenRecord,
   qianwenSafeDetail,
   qianwenSleep,
@@ -19,14 +25,7 @@ import {
 } from './media-shared.ts'
 import { QIANWEN_TASKS_URL, QIANWEN_VIDEO_SYNTHESIS_URL, qianwenHeaders } from './types.ts'
 
-export const QIANWEN_VIDEO_MODELS = [
-  'happyhorse-1.1-t2v',
-  'happyhorse-1.1-i2v',
-  'happyhorse-1.1-r2v',
-  'wan3.0-video',
-  'happywan',
-] as const
-export const QIANWEN_DEFAULT_VIDEO_MODEL = 'happyhorse-1.1-t2v'
+export { QIANWEN_DEFAULT_VIDEO_MODEL, QIANWEN_VIDEO_MODELS }
 export const QIANWEN_VIDEO_MEDIA_TYPES = ['first_frame', 'last_frame', 'reference_image', 'reference_video', 'reference_audio'] as const
 export type QianwenVideoMediaType = typeof QIANWEN_VIDEO_MEDIA_TYPES[number]
 const REFERENCE_TASK_TYPES = ['auto', 'reference', 'edit', 'extend'] as const
@@ -73,7 +72,7 @@ function parseMedia(value: unknown): QianwenVideoMedia[] {
   })
 }
 
-function defaultVideoModel(media: readonly QianwenVideoMedia[]): string {
+function defaultVideoModel(media: readonly QianwenVideoMedia[]): QianwenVideoModel {
   if (media.length === 1 && media[0]?.type === 'first_frame') return 'happyhorse-1.1-i2v'
   if (media.length > 0 && media.every(item => item.type === 'reference_image')) return 'happyhorse-1.1-r2v'
   return QIANWEN_DEFAULT_VIDEO_MODEL
@@ -140,10 +139,10 @@ export function createQianwenVideoTool(ctx: Context, stores: QianwenMediaStores,
   const now = options.now ?? Date.now
   return defineTool({
     name: QIANWEN_VIDEO_TOOL_NAME,
-    description: 'Generate a video through the configured Qwen Token Plan key using its plan-native asynchronous endpoint. Choose happyhorse-1.1-t2v (default text-to-video), happyhorse-1.1-i2v (first-frame image), happyhorse-1.1-r2v (reference images), wan3.0-video, or happywan (multimodal references; set media and optional referenceTaskType/audio). Submit once, poll the returned task, then save the video into the session workspace. Do not create a subagent for a bare video generation call.',
+    description: 'Generate a video through the configured Qwen Token Plan key using its plan-native asynchronous endpoint. When model is omitted, uses the video model selected in plugin settings; on automatic it chooses happyhorse-1.1-t2v for text, happyhorse-1.1-i2v for one first_frame, or happyhorse-1.1-r2v for reference_image media. Other choices include wan3.0-video and happywan (multimodal references; set media and optional referenceTaskType/audio). Submit once, poll the returned task, then save the video into the session workspace. Do not create a subagent for a bare video generation call.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Detailed video prompt including subject, action, camera and style.' },
-      model: { type: 'string', description: 'Optional Qwen Token Plan video model. Defaults to happyhorse-1.1-t2v for text, happyhorse-1.1-i2v for one first_frame, or happyhorse-1.1-r2v for reference_image media.' },
+      model: { type: 'string', description: 'Optional Qwen Token Plan video model. Overrides the default chosen in settings; the automatic default follows the media input.' },
       resolution: { type: 'string', description: 'Optional output resolution; documented plan models support 480P, 720P or 1080P.' },
       ratio: { type: 'string', description: 'Optional aspect ratio such as 16:9, 9:16, 1:1 or adaptive; availability depends on the selected model.' },
       durationSeconds: { type: 'integer', description: 'Optional duration in seconds; availability depends on the selected model. happywan also accepts -1 for its intelligent duration.' },
@@ -169,9 +168,10 @@ export function createQianwenVideoTool(ctx: Context, stores: QianwenMediaStores,
     presentResult: (_args, result) => ({ card: 'generic', title: result.isError ? 'Qwen video generation failed' : 'Qwen video generated', content: result.content }),
     async execute(args, exec) {
       const media = parseMedia(args.media)
+      const settings = await qianwenMediaSettings(stores)
       const requestedModel = typeof args.model === 'string' ? args.model.trim() : ''
       if (args.model !== undefined && requestedModel === '') throw new HarnessError('Video model cannot be empty.', 'QIANWEN_VIDEO_MODEL_EMPTY')
-      const model = requestedModel || defaultVideoModel(media)
+      const model = requestedModel || settings.videoModel || defaultVideoModel(media)
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
       if (prompt === '' && !(model === 'happywan' && media.length > 0)) {
         throw new HarnessError('Video prompt cannot be empty.', 'QIANWEN_VIDEO_PROMPT_EMPTY')

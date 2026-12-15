@@ -2,9 +2,11 @@ import type {
   QianwenCacheStatsDto,
   QianwenConnectionDto,
   QianwenImageDetail,
+  QianwenImageModel,
   QianwenReasoningEffort,
   QianwenSettingsUpdateDto,
   QianwenStatusDto,
+  QianwenVideoModel,
 } from '../../../shared/qianwen-token-plan-contracts.ts'
 import { apiKeyCacheHitRatio, useApiKeyLineWithPixels } from '../../common/useApiKeyLineSection.ts'
 import * as api from './api.ts'
@@ -28,5 +30,7 @@ export function useQianwenSection({ onModelChange }: QianwenSectionProps = {}) {
     setDefaultEffort: (defaultReasoningEffort: QianwenReasoningEffort | null) => base.update({ defaultReasoningEffort }, 'effort'),
     setImageDetail: (imageDetail: QianwenImageDetail) => base.update({ imageDetail }, 'vision'),
     setImageTools: (imageTools: boolean) => base.update({ imageTools }, 'media'),
+    setImageModel: (imageModel: QianwenImageModel | null) => base.update({ imageModel }, 'media'),
+    setVideoModel: (videoModel: QianwenVideoModel | null) => base.update({ videoModel }, 'media'),
   }
 }

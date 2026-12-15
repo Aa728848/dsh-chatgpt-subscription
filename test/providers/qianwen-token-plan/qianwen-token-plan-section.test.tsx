@@ -18,7 +18,7 @@ function makeStatus(): QianwenStatusDto {
     storagePath: 'Keychain: test', models: catalogModelOptions(settings), contextWindowOverrides: {},
     defaultReasoningEffort: null, cacheEnabled: true, cacheTtl: '5m', thinkingSummary: true,
     imageDetail: 'auto', maxPixels: null, serving: true, conflict: null,
-    imageTools: false,
+    imageTools: false, imageModel: null, videoModel: null,
   }
 }
 let container: HTMLDivElement
@@ -99,6 +99,31 @@ describe('Qwen Token Plan settings UI', () => {
     const bodies = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).endsWith('/settings')).map(call => JSON.parse(String(call[1]?.body)))
     expect(bodies).toContainEqual({ imageTools: true })
     expect(current.imageTools).toBe(true)
+  })
+  it('chooses default image and video models and can return both to automatic', async () => {
+    await render()
+    const image = [...container.querySelectorAll('select')].find(node => node.getAttribute('aria-label') === '生图模型')!
+    const video = [...container.querySelectorAll('select')].find(node => node.getAttribute('aria-label') === '视频模型')!
+    expect([...image.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'qwen-image-3.0-pro', 'qwen-image-2.0-pro', 'qwen-image-2.0', 'wan2.7-image', 'wan2.7-image-pro'])
+    expect([...video.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'happyhorse-1.1-t2v', 'happyhorse-1.1-i2v', 'happyhorse-1.1-r2v', 'wan3.0-video', 'happywan'])
+    expect(image.value).toBe('')
+    expect(video.value).toBe('')
+    await act(async () => { image.value = 'wan2.7-image-pro'; image.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { video.value = 'happywan'; video.dispatchEvent(new Event('change', { bubbles: true })) })
+    const bodies = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).endsWith('/settings')).map(call => JSON.parse(String(call[1]?.body)))
+    expect(bodies).toContainEqual({ imageModel: 'wan2.7-image-pro' })
+    expect(bodies).toContainEqual({ videoModel: 'happywan' })
+    expect(current.imageModel).toBe('wan2.7-image-pro')
+    expect(current.videoModel).toBe('happywan')
+    expect(image.value).toBe('wan2.7-image-pro')
+    expect(video.value).toBe('happywan')
+    await act(async () => { image.value = ''; image.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { video.value = ''; video.dispatchEvent(new Event('change', { bubbles: true })) })
+    const cleared = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).endsWith('/settings')).map(call => JSON.parse(String(call[1]?.body)))
+    expect(cleared).toContainEqual({ imageModel: null })
+    expect(cleared).toContainEqual({ videoModel: null })
+    expect(current.imageModel).toBeNull()
+    expect(current.videoModel).toBeNull()
   })
   it('keeps an explicitly empty model selection as all-off', async () => {
     await render()

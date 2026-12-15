@@ -99,6 +99,20 @@ describe('Qwen Token Plan image tool', () => {
     })
   })
 
+  it('uses the configured default image model when the call omits model, while an explicit model still wins', async () => {
+    const { stores, fetchFn } = await setup(async url => {
+      if (url === QIANWEN_IMAGE_GENERATION_URL) return Response.json({ output: { choices: [{ message: { content: [{ image: 'https://example.com/default.png' }] } }] } })
+      return new Response(PNG, { headers: { 'content-type': 'image/png' } })
+    }, { ...defaultQianwenSettings(), imageTools: true, imageModel: 'wan2.7-image-pro' })
+    const tool = createQianwenImageTool(attachments(), stores, { fetchFn }) as unknown as Executable
+    expect((await tool.execute({ prompt: 'configured default' }, imageExec())).model).toBe('wan2.7-image-pro')
+    expect((await tool.execute({ prompt: 'explicit override', model: 'qwen-image-2.0' }, imageExec())).model).toBe('qwen-image-2.0')
+    const submitted = (fetchFn as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .filter(([url]) => String(url) === QIANWEN_IMAGE_GENERATION_URL)
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)).model)
+    expect(submitted).toEqual(['wan2.7-image-pro', 'qwen-image-2.0'])
+  })
+
   it('rejects before spending a request when the line is disabled or the response has no image', async () => {
     const disabled = await setup(async () => { throw new Error('must not fetch') }, { ...defaultQianwenSettings(), enabled: false })
     const disabledTool = createQianwenImageTool(attachments(), disabled.stores, { fetchFn: disabled.fetchFn }) as unknown as Executable
@@ -172,6 +186,32 @@ describe('Qwen Token Plan video tool', () => {
       parameters: { resolution: '480P', ratio: 'adaptive', duration: -1, audio: false, reference_task_type: 'reference' },
     })
     expect(value).toMatchObject({ model: 'happywan', taskId: 'task-happy', durationSeconds: -1, mediaType: 'video/mp4' })
+  })
+
+  it('uses the configured default video model when model is omitted, while an explicit model still wins', async () => {
+    const configured = await setup(async url => {
+      if (url === QIANWEN_VIDEO_SYNTHESIS_URL) return Response.json({ output: { video_url: 'https://example.com/configured.mp4' } })
+      if (url === 'https://example.com/configured.mp4') return new Response(Buffer.from('configured'), { headers: { 'content-type': 'video/mp4' } })
+      throw new Error('unexpected URL ' + url)
+    }, { ...defaultQianwenSettings(), videoModel: 'wan3.0-video' })
+    const configuredTool = createQianwenVideoTool({ get: () => undefined } as unknown as Context, configured.stores, { fetchFn: configured.fetchFn, now: () => 1_000 }) as unknown as Executable
+    const configuredValue = await configuredTool.execute({ prompt: 'configured default' }, videoExec())
+    expect(configuredValue.model).toBe('wan3.0-video')
+    expect(JSON.parse(String((configured.fetchFn as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]?.body))).toMatchObject({ model: 'wan3.0-video', input: { prompt: 'configured default' } })
+
+    let overrideBody: unknown
+    const override = await setup(async (url, init) => {
+      if (url === QIANWEN_VIDEO_SYNTHESIS_URL) {
+        overrideBody = JSON.parse(String(init?.body))
+        return Response.json({ output: { video_url: 'https://example.com/override.mp4' } })
+      }
+      if (url === 'https://example.com/override.mp4') return new Response(Buffer.from('override'), { headers: { 'content-type': 'video/mp4' } })
+      throw new Error('unexpected URL ' + url)
+    }, { ...defaultQianwenSettings(), videoModel: 'happywan' })
+    const overrideTool = createQianwenVideoTool({ get: () => undefined } as unknown as Context, override.stores, { fetchFn: override.fetchFn, now: () => 2_000 }) as unknown as Executable
+    const overrideValue = await overrideTool.execute({ prompt: 'explicit override', model: 'happyhorse-1.1-t2v' }, videoExec())
+    expect(overrideValue.model).toBe('happyhorse-1.1-t2v')
+    expect(overrideBody).toMatchObject({ model: 'happyhorse-1.1-t2v' })
   })
 
   it('selects the image-to-video model for a lone first frame and rejects incompatible media before fetching', async () => {

@@ -11,7 +11,7 @@ import {
   parseQianwenSettings,
   type QianwenCredentials,
 } from '../../../src/host/providers/qianwen-token-plan/token-store.ts'
-import { getQianwenTokenPlanWebStatus } from '../../../src/host/providers/qianwen-token-plan/routes.ts'
+import { getQianwenTokenPlanWebStatus, parseQianwenSettingsPatch } from '../../../src/host/providers/qianwen-token-plan/routes.ts'
 import { cacheWarmupBudget } from '../../../src/host/runtime/cache-warmup/budget.ts'
 import { isWarmupHitReport, recordCacheWarmupUsage, resetCacheWarmupForTests } from '../../../src/host/runtime/cache-warmup/usage.ts'
 
@@ -44,15 +44,19 @@ describe('Qwen settings persistence', () => {
   it('preserves TTL, exact effort, visual settings and null context override semantics', () => {
     const current = { ...defaultQianwenSettings(), contextWindowOverrides: { 'qwen4-max': 512_000 } }
     expect(current.imageTools).toBe(false)
-    const next = mergeQianwenSettings(current, { cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, imageTools: true, contextWindowOverrides: { 'qwen4-max': null } })
-    expect(next).toMatchObject({ cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, imageTools: true, contextWindowOverrides: {} })
+    expect(current.imageModel).toBeNull()
+    expect(current.videoModel).toBeNull()
+    const next = mergeQianwenSettings(current, { cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, imageTools: true, imageModel: 'wan2.7-image-pro', videoModel: 'wan3.0-video', contextWindowOverrides: { 'qwen4-max': null } })
+    expect(next).toMatchObject({ cacheTtl: '1h', defaultReasoningEffort: 'minimal', imageDetail: 'high', maxPixels: 1_048_576, imageTools: true, imageModel: 'wan2.7-image-pro', videoModel: 'wan3.0-video', contextWindowOverrides: {} })
+    expect(parseQianwenSettings({ imageModel: 'not-a-model', videoModel: 'auto' })).toMatchObject({ imageModel: null, videoModel: null })
+    expect(mergeQianwenSettings(next, { imageModel: null })).toMatchObject({ imageModel: null, videoModel: 'wan3.0-video' })
   })
   it('round-trips the production writer, including an explicit empty selection', async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'qwen-settings-')); temporary.push(directory)
     const store = new QianwenSettingsStore(path.join(directory, 'settings.json'))
-    await store.updateSettings({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max', imageTools: true })
+    await store.updateSettings({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max', imageTools: true, imageModel: 'wan2.7-image', videoModel: 'happywan' })
     const restarted = new QianwenSettingsStore(path.join(directory, 'settings.json'))
-    expect(await restarted.read()).toMatchObject({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max', imageTools: true })
+    expect(await restarted.read()).toMatchObject({ enabledModelIds: [], cacheTtl: '1h', defaultReasoningEffort: 'max', imageTools: true, imageModel: 'wan2.7-image', videoModel: 'happywan' })
   })
   it('uses the observed Qwen TTL and never applies Kimi block heuristics', () => {
     resetCacheWarmupForTests()
@@ -87,6 +91,15 @@ describe('Qwen settings persistence', () => {
     const status = await getQianwenTokenPlanWebStatus(credentials, settings)
     expect(status.authenticated).toBe(true)
     expect(status.imageTools).toBe(false)
+    expect(status.imageModel).toBeNull()
+    expect(status.videoModel).toBeNull()
     expect(JSON.stringify(status)).not.toContain('sk-sp-never-public')
+  })
+  it('accepts only declared media models or automatic defaults on the settings route', () => {
+    expect(parseQianwenSettingsPatch({ imageModel: 'wan2.7-image-pro', videoModel: 'happywan' })).toMatchObject({ imageModel: 'wan2.7-image-pro', videoModel: 'happywan' })
+    expect(parseQianwenSettingsPatch({ imageModel: null, videoModel: null })).toMatchObject({ imageModel: null, videoModel: null })
+    for (const body of [{ imageModel: '' }, { imageModel: 'qwen-image-99' }, { videoModel: 'auto' }, { videoModel: 7 }]) {
+      expect(() => parseQianwenSettingsPatch(body as Record<string, unknown>), JSON.stringify(body)).toThrow(/invalid (image|video) model/)
+    }
   })
 })

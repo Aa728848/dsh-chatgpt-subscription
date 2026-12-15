@@ -2,7 +2,11 @@
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { QIANWEN_IMAGE_TOOL_NAME } from '../../../shared/qianwen-token-plan-contracts.ts'
+import {
+  QIANWEN_DEFAULT_IMAGE_MODEL,
+  QIANWEN_IMAGE_MODELS,
+  QIANWEN_IMAGE_TOOL_NAME,
+} from '../../../shared/qianwen-token-plan-contracts.ts'
 import {
   GENERATED_IMAGE_OUTPUT_SCHEMA,
   fetchPublicGeneratedImage,
@@ -13,6 +17,7 @@ import {
 import {
   qianwenMediaCredential,
   qianwenMediaError,
+  qianwenMediaSettings,
   qianwenRecord,
   qianwenSafeDetail,
   qianwenText,
@@ -20,14 +25,7 @@ import {
 } from './media-shared.ts'
 import { QIANWEN_IMAGE_GENERATION_URL, qianwenHeaders } from './types.ts'
 
-export const QIANWEN_IMAGE_MODELS = [
-  'qwen-image-3.0-pro',
-  'qwen-image-2.0-pro',
-  'qwen-image-2.0',
-  'wan2.7-image',
-  'wan2.7-image-pro',
-] as const
-export const QIANWEN_DEFAULT_IMAGE_MODEL = 'qwen-image-3.0-pro'
+export { QIANWEN_DEFAULT_IMAGE_MODEL, QIANWEN_IMAGE_MODELS }
 
 export interface QianwenImageToolOptions {
   fetchFn?: typeof fetch
@@ -58,10 +56,10 @@ export function createQianwenImageTool(
   const fetchFn = options.fetchFn ?? fetch
   return defineTool({
     name: QIANWEN_IMAGE_TOOL_NAME,
-    description: 'Generate an image through the configured Qwen Token Plan key. Uses the plan-native image endpoint and models such as qwen-image-3.0-pro (default), qwen-image-2.0-pro, qwen-image-2.0, wan2.7-image and wan2.7-image-pro. The result is saved as a DSH image attachment. Do not create a subagent for a bare image generation call.',
+    description: 'Generate an image through the configured Qwen Token Plan key. Uses the plan-native image endpoint. When model is omitted, uses the default image model selected in the plugin settings, or qwen-image-3.0-pro when set to automatic. The result is saved as a DSH image attachment. Do not create a subagent for a bare image generation call.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Detailed image description.' },
-      model: { type: 'string', description: 'Optional Qwen Token Plan image model; defaults to qwen-image-3.0-pro. Team-only models require a team subscription.' },
+      model: { type: 'string', description: 'Optional Qwen Token Plan image model. Overrides the default chosen in settings. Team-only models require a team subscription.' },
       size: { type: 'string', description: 'Optional output size accepted by the selected model, for example 1024*1024. Omit it to let the model choose.' },
     },
     output: {
@@ -79,8 +77,9 @@ export function createQianwenImageTool(
       if (args.model !== undefined && requestedModel === '') throw new HarnessError('Image model cannot be empty.', 'QIANWEN_IMAGE_MODEL_EMPTY')
       const size = typeof args.size === 'string' ? args.size.trim() : ''
       if (args.size !== undefined && size === '') throw new HarnessError('Image size cannot be empty.', 'QIANWEN_IMAGE_SIZE_EMPTY')
+      const settings = await qianwenMediaSettings(stores)
       const apiKey = await qianwenMediaCredential(stores)
-      const model = requestedModel || QIANWEN_DEFAULT_IMAGE_MODEL
+      const model = requestedModel || settings.imageModel || QIANWEN_DEFAULT_IMAGE_MODEL
       const body: Record<string, unknown> = {
         model,
         input: { messages: [{ role: 'user', content: [{ text: prompt }] }] },

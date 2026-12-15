@@ -22,6 +22,33 @@ export const QIANWEN_TOKEN_PLAN_ROUTE_PREFIX = '/qianwen-token-plan/api'
 export const QIANWEN_IMAGE_TOOL_NAME = 'qwen_generate_image'
 export const QIANWEN_VIDEO_TOOL_NAME = 'qwen_generate_video'
 
+/** Models available to the plan-native media tools. Also the settings-page choices. */
+export const QIANWEN_IMAGE_MODELS = [
+  'qwen-image-3.0-pro',
+  'qwen-image-2.0-pro',
+  'qwen-image-2.0',
+  'wan2.7-image',
+  'wan2.7-image-pro',
+] as const
+export type QianwenImageModel = typeof QIANWEN_IMAGE_MODELS[number]
+export const QIANWEN_DEFAULT_IMAGE_MODEL: QianwenImageModel = 'qwen-image-3.0-pro'
+export function isQianwenImageModel(value: unknown): value is QianwenImageModel {
+  return typeof value === 'string' && (QIANWEN_IMAGE_MODELS as readonly string[]).includes(value)
+}
+
+export const QIANWEN_VIDEO_MODELS = [
+  'happyhorse-1.1-t2v',
+  'happyhorse-1.1-i2v',
+  'happyhorse-1.1-r2v',
+  'wan3.0-video',
+  'happywan',
+] as const
+export type QianwenVideoModel = typeof QIANWEN_VIDEO_MODELS[number]
+export const QIANWEN_DEFAULT_VIDEO_MODEL: QianwenVideoModel = 'happyhorse-1.1-t2v'
+export function isQianwenVideoModel(value: unknown): value is QianwenVideoModel {
+  return typeof value === 'string' && (QIANWEN_VIDEO_MODELS as readonly string[]).includes(value)
+}
+
 export type QianwenReasoningEffort = FullReasoningEffort
 export const QIANWEN_REASONING_EFFORTS: readonly QianwenReasoningEffort[] = FULL_REASONING_EFFORTS
 export const isQianwenReasoningEffort = isFullReasoningEffort
@@ -41,6 +68,8 @@ export interface QianwenModelOption extends RichTokenPlanModelOption<QianwenReas
 
 export interface QianwenSettingsUpdateDto extends RichCacheSettingsUpdateBase<QianwenReasoningEffort> {
   imageTools?: boolean
+  imageModel?: QianwenImageModel | null
+  videoModel?: QianwenVideoModel | null
 }
 export interface QianwenCacheStatsDto extends ExtendedCacheStatsDto {}
 
@@ -50,6 +79,8 @@ export interface QianwenStatusDto extends RichCacheStatusBase<
   QianwenReasoningEffort
 > {
   imageTools: boolean
+  imageModel: QianwenImageModel | null
+  videoModel: QianwenVideoModel | null
 }
 
 export interface QianwenConnectionDto extends SingleKeyConnectionDto {}

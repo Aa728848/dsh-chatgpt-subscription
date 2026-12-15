@@ -1,7 +1,7 @@
 import React from 'react'
 import {
-  QIANWEN_CACHE_TTLS, QIANWEN_IMAGE_DETAILS, QIANWEN_REASONING_EFFORTS,
-  isQianwenCacheTtl, isQianwenImageDetail, isQianwenReasoningEffort,
+  QIANWEN_CACHE_TTLS, QIANWEN_IMAGE_DETAILS, QIANWEN_IMAGE_MODELS, QIANWEN_REASONING_EFFORTS, QIANWEN_VIDEO_MODELS,
+  isQianwenCacheTtl, isQianwenImageDetail, isQianwenImageModel, isQianwenReasoningEffort, isQianwenVideoModel,
   type QianwenReasoningEffort,
 } from '../../../shared/qianwen-token-plan-contracts.ts'
 import { ApiKeyCacheTtlCard, ApiKeyLineSection, ApiKeyMaxPixelsControl, ApiKeySwitchRow } from '../../common/ApiKeyLineSection.tsx'
@@ -75,6 +75,38 @@ export function QianwenTokenPlanSection(props: QianwenSectionProps = {}): React.
               disabled={busy !== null || status?.enabled === false}
               onChange={imageTools => void view.setImageTools(imageTools).catch(() => undefined)}
             />
+            <div className="dsha-pref-row">
+              <div><strong>{t.imageModel}</strong><p className="dsha-muted">{t.imageModelHint}</p></div>
+              <select
+                className="dsha-select"
+                aria-label={t.imageModel}
+                value={status?.imageModel ?? ''}
+                disabled={busy !== null}
+                onChange={event => {
+                  const value = event.currentTarget.value
+                  void view.setImageModel(isQianwenImageModel(value) ? value : null).catch(() => undefined)
+                }}
+              >
+                <option value="">{t.imageModelAuto}</option>
+                {QIANWEN_IMAGE_MODELS.map(model => <option key={model} value={model}>{model}</option>)}
+              </select>
+            </div>
+            <div className="dsha-pref-row">
+              <div><strong>{t.videoModel}</strong><p className="dsha-muted">{t.videoModelHint}</p></div>
+              <select
+                className="dsha-select"
+                aria-label={t.videoModel}
+                value={status?.videoModel ?? ''}
+                disabled={busy !== null}
+                onChange={event => {
+                  const value = event.currentTarget.value
+                  void view.setVideoModel(isQianwenVideoModel(value) ? value : null).catch(() => undefined)
+                }}
+              >
+                <option value="">{t.videoModelAuto}</option>
+                {QIANWEN_VIDEO_MODELS.map(model => <option key={model} value={model}>{model}</option>)}
+              </select>
+            </div>
           </>
         ),
       }}

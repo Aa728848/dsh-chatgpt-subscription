@@ -13,10 +13,14 @@ import {
 import {
   isQianwenCacheTtl,
   isQianwenImageDetail,
+  isQianwenImageModel,
   isQianwenReasoningEffort,
+  isQianwenVideoModel,
   type QianwenCacheTtl,
   type QianwenImageDetail,
+  type QianwenImageModel,
   type QianwenReasoningEffort,
+  type QianwenVideoModel,
 } from '../../../shared/qianwen-token-plan-contracts.ts'
 import { PROVIDER_ID, QIANWEN_MAX_PIXELS, QIANWEN_MIN_PIXELS } from './types.ts'
 
@@ -39,6 +43,8 @@ export interface QianwenSettings {
   imageDetail: QianwenImageDetail
   maxPixels: number | null
   imageTools: boolean
+  imageModel: QianwenImageModel | null
+  videoModel: QianwenVideoModel | null
 }
 
 export interface QianwenSettingsPatch {
@@ -52,6 +58,8 @@ export interface QianwenSettingsPatch {
   imageDetail?: QianwenImageDetail
   maxPixels?: number | null
   imageTools?: boolean
+  imageModel?: QianwenImageModel | null
+  videoModel?: QianwenVideoModel | null
 }
 
 export function parseQianwenCredentials(value: unknown): QianwenCredentials {
@@ -90,6 +98,8 @@ export function defaultQianwenSettings(): QianwenSettings {
     imageDetail: 'auto',
     maxPixels: null,
     imageTools: false,
+    imageModel: null,
+    videoModel: null,
   }
 }
 
@@ -108,6 +118,8 @@ export function parseQianwenSettings(value: unknown): QianwenSettings {
     thinkingSummary: value.thinkingSummary !== false,
     maxPixels: value.maxPixels === null ? null : validPixelBudget(value.maxPixels, QIANWEN_MIN_PIXELS, QIANWEN_MAX_PIXELS),
     imageTools: value.imageTools === true,
+    imageModel: isQianwenImageModel(value.imageModel) ? value.imageModel : null,
+    videoModel: isQianwenVideoModel(value.videoModel) ? value.videoModel : null,
   }
 }
 

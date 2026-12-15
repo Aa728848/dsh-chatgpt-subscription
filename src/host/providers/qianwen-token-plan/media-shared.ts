@@ -7,11 +7,16 @@ export interface QianwenMediaStores {
 }
 
 /** Media generation spends plan credits, so the line and its credential must be usable at call time. */
-export async function qianwenMediaCredential(stores: QianwenMediaStores): Promise<string> {
+export async function qianwenMediaSettings(stores: QianwenMediaStores) {
   const settings = await stores.settingsStore.read()
   if (!settings.enabled) {
     throw new HarnessError('Qwen Token Plan is disabled. Enable the line before using its media tools.', 'QIANWEN_LINE_DISABLED')
   }
+  return settings
+}
+
+export async function qianwenMediaCredential(stores: QianwenMediaStores): Promise<string> {
+  await qianwenMediaSettings(stores)
   const credentials = await stores.store.read()
   if (credentials === null) {
     throw new HarnessError('Configure a Qwen Token Plan API key in the subscription hub first.', 'QIANWEN_NOT_CONFIGURED')

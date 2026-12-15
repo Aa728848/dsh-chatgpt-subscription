@@ -12,7 +12,9 @@ import {
   QIANWEN_TOKEN_PLAN_ROUTE_PREFIX,
   isQianwenCacheTtl,
   isQianwenImageDetail,
+  isQianwenImageModel,
   isQianwenReasoningEffort,
+  isQianwenVideoModel,
   type QianwenStatusDto,
 } from '../../../shared/qianwen-token-plan-contracts.ts'
 import { catalogModelOptions, QIANWEN_MODEL_CATALOG } from './model-catalog.ts'
@@ -49,6 +51,8 @@ export async function getQianwenTokenPlanWebStatus(
     imageDetail: settings.imageDetail,
     maxPixels: settings.maxPixels,
     imageTools: settings.imageTools === true,
+    imageModel: settings.imageModel,
+    videoModel: settings.videoModel,
     ...(cacheStats === undefined ? {} : { cacheStats }),
     ...(cacheHint === null ? {} : { cacheHint }),
     serving: readRouteOption(options.serving, true),
@@ -56,7 +60,7 @@ export async function getQianwenTokenPlanWebStatus(
   }
 }
 
-function parseSettingsPatch(body: Record<string, unknown>): QianwenSettingsPatch {
+export function parseQianwenSettingsPatch(body: Record<string, unknown>): QianwenSettingsPatch {
   const patch: QianwenSettingsPatch = {
     ...parseBaseSettingsPatch(body, {
       knownModelIds: () => KNOWN_MODEL_IDS,
@@ -73,6 +77,16 @@ function parseSettingsPatch(body: Record<string, unknown>): QianwenSettingsPatch
   if (body.imageTools !== undefined) {
     if (typeof body.imageTools !== 'boolean') throw new Error('imageTools must be a boolean')
     patch.imageTools = body.imageTools
+  }
+  if (body.imageModel !== undefined) {
+    const value = body.imageModel
+    if (value !== null && !isQianwenImageModel(value)) throw new Error('invalid image model')
+    patch.imageModel = value
+  }
+  if (body.videoModel !== undefined) {
+    const value = body.videoModel
+    if (value !== null && !isQianwenVideoModel(value)) throw new Error('invalid video model')
+    patch.videoModel = value
   }
   return patch
 }
@@ -92,7 +106,7 @@ export function registerQianwenTokenPlanRoutes(
     resetCacheStats: resetQianwenCacheStats,
     invalidApiKeyError: () => t('qwen.invalidApiKey'),
     buildCredentials: apiKey => ({ apiKey, authenticatedAt: Date.now() }),
-    parseSettingsPatch,
+    parseSettingsPatch: parseQianwenSettingsPatch,
     testConnection: () => testQianwenConnection(store, options.fetchFn ?? fetch),
   })
 }
