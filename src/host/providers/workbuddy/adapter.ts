@@ -51,7 +51,6 @@ import {
   getCachedQuotaFor,
   gzipChatBody,
   loadConfigCatalog,
-  accountFromCredentials,
   refreshCredentials,
   workBuddyHeaders,
 } from './client.ts'
@@ -90,7 +89,7 @@ import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
-import type { WorkBuddyCredentials } from './token-store.ts'
+import { workBuddyAccountProtocolMode, type WorkBuddyCredentials } from './token-store.ts'
 import { resolveOutboundProduct } from './outbound-identity.ts'
 import { refusesPromptCacheKey, withPromptCacheKey, workBuddyPromptCacheKey } from './cache-key.ts'
 import type { MessagesStreamState, WorkBuddyStreamState } from './mapper.ts'
@@ -630,11 +629,10 @@ export class WorkBuddyAdapter extends LlmAdapter {
 
       const autoRoute = workBuddyModelRoute(options.model, credentials.region)
       // A user lock changes the wire shape only: it never widens the catalog or rewrites the model's route.
-      const protocolAccountId = accountId ?? accountFromCredentials(credentials).id
       const resolvedProtocol = resolveProtocol(
         autoRoute.protocol,
         settings.protocol,
-        settings.accountProtocols?.[protocolAccountId],
+        settings.accountProtocols === undefined ? undefined : workBuddyAccountProtocolMode(settings.accountProtocols, credentials, accountId),
       )
       const route: WorkBuddyModelRouteDto = {
         ...autoRoute,

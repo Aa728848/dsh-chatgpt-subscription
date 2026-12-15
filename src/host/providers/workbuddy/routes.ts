@@ -15,6 +15,7 @@ import {
   FileModelSettingsStore,
   sealedCredentialDiagnostics,
   workBuddyAccountIdAliases,
+  workBuddyAccountProtocolMode,
   type WorkBuddyAtRestKeyStore,
   type WorkBuddyModelSettings,
   type WorkBuddyPreferenceStore,
@@ -201,6 +202,16 @@ export async function getWorkBuddyWebStatus(
   const pool = options.accountPool === undefined
     ? undefined
     : await options.accountPool.poolState().catch(() => undefined)
+  const storedAccountProtocols = parseAccountProtocolOverrides(settings.accountProtocols, WORKBUDDY_PROTOCOLS)
+  const accountProtocols: Record<string, AccountProtocolMode<WorkBuddyModelProtocol>> = {}
+  if (poolData === null) {
+    Object.assign(accountProtocols, storedAccountProtocols)
+  } else {
+    for (const account of poolData.accounts) {
+      const mode = workBuddyAccountProtocolMode(storedAccountProtocols, account.credentials, account.id)
+      if (mode !== undefined) accountProtocols[account.id] = mode
+    }
+  }
   const hiddenIds = new Set(settings.hiddenAccountIds)
   // A hide can predate the identity fix, when the account was addressed by its
   // display name; matching only the current id would render it as restored.
@@ -247,7 +258,7 @@ export async function getWorkBuddyWebStatus(
     checkin,
     outboundIdentity: normalizeOutboundSetting(settings.outboundIdentity),
     protocol: parseProtocolMode(settings.protocol, WORKBUDDY_PROTOCOLS) ?? 'auto',
-    accountProtocols: parseAccountProtocolOverrides(settings.accountProtocols, WORKBUDDY_PROTOCOLS),
+    accountProtocols,
     guardrails: normalizeGuardrails(settings.guardrails),
     features: normalizeWorkBuddyFeatures(settings.features),
     automation,
@@ -598,10 +609,16 @@ export function registerWorkBuddyRoutes(
           }
           if (body.accountProtocols !== undefined) {
             if (!isRecord(body.accountProtocols)) throw new Error('accountProtocols must be an object.')
-            const knownAccounts = new Set((await store.list()).map((candidate) => accountFromCredentials(candidate).id))
+            const accountAliases = new Map<string, string>()
+            for (const candidate of await store.list()) {
+              const current = accountFromCredentials(candidate).id
+              for (const alias of workBuddyAccountIdAliases(candidate)) accountAliases.set(alias, current)
+              accountAliases.set(current, current)
+            }
             const overrides: Record<string, AccountProtocolMode<WorkBuddyModelProtocol>> = {}
-            for (const [accountId, mode] of Object.entries(body.accountProtocols)) {
-              if (!knownAccounts.has(accountId)) throw new Error('accountProtocols contains an account that does not exist.')
+            for (const [requestedAccountId, mode] of Object.entries(body.accountProtocols)) {
+              const accountId = accountAliases.get(requestedAccountId)
+              if (accountId === undefined) throw new Error('accountProtocols contains an account that does not exist.')
               if (!isAccountProtocolMode(mode, WORKBUDDY_PROTOCOLS)) {
                 throw new Error('accountProtocols values must be inherit, auto, chat-completions, or anthropic-messages.')
               }

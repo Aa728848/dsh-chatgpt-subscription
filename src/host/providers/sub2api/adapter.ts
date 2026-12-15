@@ -458,8 +458,10 @@ export class Sub2ApiAdapter extends LlmAdapter {
       let checkpoint = storedCompaction?.checkpoint ?? null
       let freshCompaction: Sub2ApiRemoteCompactionCheckpoint | null = null
       if (protocol !== 'responses') {
-        this.unsupportedRemoteCompaction.add(remotePair)
         noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
+      } else if (!this.unsupportedRemoteCompaction.has(remotePair)) {
+        // A protocol switch makes Responses eligible again unless this pair actually refused compaction.
+        noteSub2ApiRemoteCompactionResult(sessionId, entry.id, true)
       }
       let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey)
       const payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
@@ -517,7 +519,6 @@ export class Sub2ApiAdapter extends LlmAdapter {
           protocol = 'chat'
           checkpoint = null
           freshCompaction = null
-          this.unsupportedRemoteCompaction.add(remotePair)
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           noteSub2ApiModelProtocol(entry.id, 'chat')
           noteSub2ApiSessionProtocol(sessionId, entry.id, 'chat')

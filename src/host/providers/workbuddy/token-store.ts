@@ -215,6 +215,19 @@ function normalizeAccountProtocols(value: unknown): Record<string, AccountProtoc
   return parseAccountProtocolOverrides(value, WORKBUDDY_PROTOCOLS)
 }
 
+/** Resolve an override through every id the account was addressable under; the current id always wins. */
+export function workBuddyAccountProtocolMode(
+  overrides: Readonly<Record<string, AccountProtocolMode<WorkBuddyModelProtocol>>>,
+  credentials: Pick<WorkBuddyCredentials, 'region' | 'uid' | 'uin' | 'nickname' | 'domain'>,
+  accountId?: string,
+): AccountProtocolMode<WorkBuddyModelProtocol> | undefined {
+  if (accountId !== undefined && Object.prototype.hasOwnProperty.call(overrides, accountId)) return overrides[accountId]
+  for (const id of workBuddyAccountIdAliases(credentials)) {
+    if (Object.prototype.hasOwnProperty.call(overrides, id)) return overrides[id]
+  }
+  return undefined
+}
+
 /**
  * Bind the model selection to the DSH settings document when the harness still
  * offers one, and to the JSON file beside it otherwise; a harness without the

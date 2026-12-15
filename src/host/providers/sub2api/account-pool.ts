@@ -98,12 +98,22 @@ export class Sub2ApiAccountPool extends EndpointKeyAccountPool<
         baseUrl,
         protocol: 'auto',
       }),
+      // Keep the legacy mirror until the caller has durably recorded the replacement override.
       buildUpdated: (existing, apiKey, baseUrl) => ({
         apiKey: apiKey ?? existing.apiKey,
         authenticatedAt: apiKey === undefined ? existing.authenticatedAt : Date.now(),
         baseUrl,
-        protocol: 'auto',
+        protocol: existing.protocol,
       }),
+    })
+  }
+
+  /** Clear only the legacy credential mirror; the explicit override table is now authoritative. */
+  async clearLegacyProtocol(accountId: string): Promise<void> {
+    await this.updatePool((data) => {
+      const target = data.accounts.find(account => account.id === accountId)
+      if (target === undefined || target.credentials.protocol === 'auto') return
+      target.credentials = { ...target.credentials, protocol: 'auto' }
     })
   }
 }

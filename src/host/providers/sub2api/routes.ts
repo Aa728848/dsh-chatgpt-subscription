@@ -147,6 +147,7 @@ export function registerSub2ApiRoutes(
           const knownAccountIds = new Set((await pool.read()).accounts.map(account => account.id))
           const patch = parseSettingsPatch(await readJson(request), catalog, knownAccountIds)
           await settingsStore.update(patch)
+          for (const accountId of Object.keys(patch.accountProtocols ?? {})) await pool.clearLegacyProtocol(accountId)
           if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.contextWindowOverrides !== undefined || patch.defaultReasoningEffort !== undefined
             || patch.protocol !== undefined || patch.accountProtocols !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
@@ -166,7 +167,6 @@ export function registerSub2ApiRoutes(
             const baseUrl = normalizeSub2ApiBaseUrl(body.baseUrl)
             if (!baseUrl.ok) throw new Error('Invalid baseUrl (' + baseUrl.reason + ').')
             const existing = accountId === undefined ? null : (await pool.read()).accounts.find(account => account.id === accountId) ?? null
-            // Capture the legacy mirror before saveAccount rewrites it to auto; some backends expose the live row here.
             const legacyProtocol = existing?.credentials.protocol === 'auto' ? undefined : existing?.credentials.protocol
             const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
             const keyToVerify = apiKey !== '' ? apiKey : existing?.credentials.apiKey
@@ -183,14 +183,20 @@ export function registerSub2ApiRoutes(
               ...(apiKey === '' ? {} : { apiKey }),
             })
             let nextSettings = await settingsStore.read()
-            if (requestedProtocol !== undefined) {
-              nextSettings = await settingsStore.update({ accountProtocols: { [saved.id]: requestedProtocol } })
-            } else if (legacyProtocol !== undefined
+            let override: Sub2ApiProtocol | undefined = requestedProtocol
+            if (override === undefined && legacyProtocol !== undefined
               && !Object.prototype.hasOwnProperty.call(nextSettings.accountProtocols, saved.id)) {
-              // Editing a legacy account through an uneducated old client preserves its
-              // inline choice as an explicit override before clearing the mirror.
-              nextSettings = await settingsStore.update({ accountProtocols: { [saved.id]: legacyProtocol } })
+              // An old client that edits a legacy account keeps its inline choice as an explicit override.
+              override = legacyProtocol
             }
+            try {
+              if (override !== undefined) nextSettings = await settingsStore.update({ accountProtocols: { [saved.id]: override } })
+            } catch (error) {
+              // A newly added row has no pre-save state to restore; remove it so a retry does not duplicate the key.
+              if (existing === null) await pool.deleteAccount(saved.id).catch(() => undefined)
+              throw error
+            }
+            if (Object.prototype.hasOwnProperty.call(nextSettings.accountProtocols, saved.id)) await pool.clearLegacyProtocol(saved.id)
             for (const entry of entries) {
               noteSub2ApiModelProtocol(entry.id, sub2ApiEffectiveProtocol(nextSettings, saved.credentials, saved.id, entry.protocol).protocol)
             }

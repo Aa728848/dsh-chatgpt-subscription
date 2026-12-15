@@ -1160,4 +1160,33 @@ describe('RelayOne selected chat protocols', () => {
     expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
     expect(bodies[1]!.input).toContainEqual(compaction)
   })
+
+  it('re-enables Responses remote compaction after an earlier request used another protocol', async () => {
+    const urls: string[] = []
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-switch', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn = catalogFetch(async (url, init) => {
+      urls.push(url)
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      if (url !== RELAYONE_RESPONSES_URL) return chatResponse('plain')
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [{ type: 'response.output_item.done', item: compaction }, { type: 'response.completed', response: { output: [] } }]
+        : [{ type: 'response.output_text.delta', delta: 'compacted' }, { type: 'response.completed', response: { output: [] } }]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    })
+    const stores = fakeStores('sk-test', { ...defaultRelayOneSettings(), protocol: 'openai-chat', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options('gpt-6-astra'), sessionId: 'relay-protocol-switch', messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(500) }] }] } as unknown as GenerateOptions
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('plain')
+    stores.setSettings({ ...defaultRelayOneSettings(), protocol: 'openai-responses', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('compacted')
+    expect(urls).toEqual([RELAYONE_CHAT_URL, RELAYONE_RESPONSES_URL, RELAYONE_RESPONSES_URL])
+    expect((bodies[1]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[2]!.input).toContainEqual(compaction)
+    expect(relayOneRemoteCompactionOwns('relay-protocol-switch', 'gpt-6-astra')).toBe(true)
+  })
 })

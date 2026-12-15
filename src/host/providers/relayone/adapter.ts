@@ -409,8 +409,10 @@ export class RelayOneAdapter extends LlmAdapter {
     // Reused checkpoints already have a durable origin; only a fresh one may be recorded again.
     let freshCompaction: RelayOneRemoteCompactionCheckpoint | null = null
     if (protocol !== 'openai-responses') {
-      this.unsupportedRemoteCompaction.add(remotePair)
       noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
+    } else if (!this.unsupportedRemoteCompaction.has(remotePair)) {
+      // A protocol switch makes Responses eligible again unless this pair actually refused compaction.
+      noteRelayOneRemoteCompactionResult(sessionId, entry.id, true)
     }
     let body = this.buildRequest(protocol, requestOptions, images, entry, settings, scope, sessionKey, forcedAdaptive)
     const payloadTokens = protocol === 'openai-responses' && requestOptions.purpose === undefined
@@ -487,7 +489,6 @@ export class RelayOneAdapter extends LlmAdapter {
         protocol = fallback
         nativeCompaction = null
         freshCompaction = null
-        this.unsupportedRemoteCompaction.add(remotePair)
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
         body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey, forcedAdaptive)
         response = await open()
