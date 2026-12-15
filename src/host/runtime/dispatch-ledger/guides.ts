@@ -4,9 +4,10 @@
  * byte-stable when requested at the tail of a session.
  */
 
-export type DispatchGuideTopic = 'interview' | 'review' | 'wayfinding' | 'retro' | 'plan'
+export type DispatchGuideTopic = 'roles' | 'interview' | 'review' | 'wayfinding' | 'retro' | 'plan'
 
 export const DISPATCH_GUIDE_TOPICS: readonly DispatchGuideTopic[] = Object.freeze([
+  'roles',
   'interview',
   'review',
   'wayfinding',
@@ -15,6 +16,16 @@ export const DISPATCH_GUIDE_TOPICS: readonly DispatchGuideTopic[] = Object.freez
 ])
 
 export const DISPATCH_GUIDES: Readonly<Record<DispatchGuideTopic, string>> = Object.freeze({
+  roles: [
+    '## On-Demand Guide · Dispatch Roles & Routes',
+    '- [Role Contract] A dispatch Mandate may carry executor, uiux, optimizer, or reviewer; start the body with the identical `Role: <role>` line. No role keeps the generic subagent contract. Keep one role per child; a new role needs a fresh child.',
+    '- [Role Routes] Role preferences are Dispatch-only additions to the Host upper bound, never generic-pool additions. Prefer the configured role route; when unset or unavailable, use the generic pool; when no generic route works, use subagent_fork if allowed. Never fall back to another role\'s model. Other presets and unroled delegation use only the generic pool.',
+    '- [Executor] Implement one bounded slice and its tests inside Boundary; report real diffs and verification. Parallelize only disjoint slices.',
+    '- [UIUX] Own UI/UX design and implementation for a bounded visual slice: preserve the existing design system, keep copy concise, cover responsive and accessible states, and provide Before/After evidence for visual regressions. Do not share write ownership with another role on the same files.',
+    '- [Optimizer] Optional, only after a correct green baseline. Freeze a measurable objective and the same or narrower Boundary; never change requirements, external contracts, tests, or thresholds to hide a defect. Report before/after measurements and hand_back when no defensible improvement exists.',
+    '- [Reviewer] Use a fresh spawn after all Executor/Optimizer mutations finish. Review one immutable final diff, stay read-only, and report findings with evidence; never edit deliverables or accept the work. Any later mutation invalidates the review.',
+    '- [Lead Acceptance] Use Executor or UIUX → optional Optimizer → Reviewer only when each stage earns its cost; this is not a fixed pipeline. Return defects to the responsible role and keep final integration and R6 acceptance with Lead.',
+  ].join('\n'),
   interview: [
     '## On-Demand Guide · R-G Clarification Interview (L2-Governed)',
     '- G1/G2 Design Tree & Frontier: Ask the entire current open decision frontier in one `tools.ask_user_question(...)` call, wait, then recompute; never ask one question per round or bundle dependent questions together.',
@@ -57,7 +68,8 @@ export function resolveDispatchGuideTopic(raw: unknown): DispatchGuideTopic | un
   if (typeof raw !== 'string') return undefined
   const normalized = raw.trim().toLowerCase()
   if (
-    normalized === 'interview'
+    normalized === 'roles'
+    || normalized === 'interview'
     || normalized === 'review'
     || normalized === 'wayfinding'
     || normalized === 'retro'

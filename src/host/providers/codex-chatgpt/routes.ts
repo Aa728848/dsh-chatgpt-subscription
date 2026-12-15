@@ -24,6 +24,7 @@ import {
   isCompactionRouteTarget,
   mergeSubagentAllowParentForkByMainModel,
   mergeSubagentModelsByMainModel,
+  mergeSubagentRoleModels,
   normalizeNoProxyList,
   mergeLineProxies,
   normalizeSubagentModelRoutes,
@@ -663,6 +664,13 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
       throw new PreferenceError('subagentModelsByMainModel must map "provider/model" keys to arrays of { provider, model } routes, or null to clear one.')
     }
     patch.subagentModelsByMainModel = value.subagentModelsByMainModel as SubscriptionPreferencesUpdateDto['subagentModelsByMainModel']
+  }
+  if ('subagentRoleModels' in value) {
+    // Forward the patch so the live store applies each role's set/clear exactly once.
+    if (mergeSubagentRoleModels(current.subagentRoleModels, value.subagentRoleModels) === null) {
+      throw new PreferenceError('subagentRoleModels must map executor, optimizer, or reviewer to { provider, model }, or null to clear one.')
+    }
+    patch.subagentRoleModels = value.subagentRoleModels as SubscriptionPreferencesUpdateDto['subagentRoleModels']
   }
   if ('subagentDefaultAllowParentFork' in value) {
     if (typeof value.subagentDefaultAllowParentFork !== 'boolean') {

@@ -1,5 +1,5 @@
 import { DEFAULT_VISIBLE_CODEX_MODEL_IDS } from './model-catalog.ts'
-import { LINE_PROXY_PROVIDER_IDS } from './contracts.ts'
+import { LINE_PROXY_PROVIDER_IDS, SUBAGENT_ROLE_IDS } from './contracts.ts'
 import type {
   CodexOutputVerbosity,
   CodexReasoningSummary,
@@ -9,6 +9,8 @@ import type {
   ProxyMode,
   SearchProviderPreference,
   SubagentAllowParentForkByMainModelDto,
+  SubagentRole,
+  SubagentRoleModelsDto,
   SubagentModelRouteDto,
   SubagentModelsByMainModelDto,
   SubscriptionPreferencesDto,
@@ -45,6 +47,7 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   compactionRoutes: {},
   subagentDefaultModels: [],
   subagentModelsByMainModel: {},
+  subagentRoleModels: {},
   subagentDefaultAllowParentFork: false,
   subagentAllowParentForkByMainModel: {},
 }
@@ -206,6 +209,33 @@ export function mergeSubagentModelsByMainModel(
     const routes = normalizeSubagentModelRoutes(rawRoutes)
     if (routes === null) return null
     merged[key] = routes
+  }
+  return merged
+}
+
+/** Merge one role at a time; null clears only that role's configured route. */
+export function mergeSubagentRoleModels(
+  current: SubagentRoleModelsDto | undefined,
+  patch: unknown,
+): SubagentRoleModelsDto | null {
+  const patchRecord = asRecord(patch)
+  if (patchRecord === undefined) return null
+  const merged: SubagentRoleModelsDto = {}
+  for (const [role, route] of Object.entries(current ?? {})) {
+    if (!SUBAGENT_ROLE_IDS.includes(role as SubagentRole)) continue
+    const normalized = normalizeSubagentModelRoutes([route])
+    if (normalized?.length === 1) merged[role as SubagentRole] = normalized[0]
+  }
+  for (const [role, rawRoute] of Object.entries(patchRecord)) {
+    if (!SUBAGENT_ROLE_IDS.includes(role as SubagentRole)) return null
+    const id = role as SubagentRole
+    if (rawRoute === null) {
+      delete merged[id]
+      continue
+    }
+    const normalized = normalizeSubagentModelRoutes([rawRoute])
+    if (normalized?.length !== 1) return null
+    merged[id] = normalized[0]
   }
   return merged
 }

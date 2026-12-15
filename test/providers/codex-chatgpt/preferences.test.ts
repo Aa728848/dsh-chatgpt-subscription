@@ -183,6 +183,24 @@ describe('subscription preferences', () => {
       .rejects.toThrow('Unsupported subagentModelsByMainModel preference.')
   })
 
+  it('sets and clears role model routes independently without dropping unrelated preferences', async () => {
+    const store = createPreferenceStore({})
+    const executor = { provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }
+    const reviewer = { provider: 'claude', model: 'claude-sonnet-4-6' }
+    const optimizer = { provider: 'claude', model: 'claude-opus-4-6' }
+    const uiux = { provider: 'qoder', model: 'DeepSeek-Flash' }
+    await store.update({ subagentRoleModels: { executor, reviewer, uiux } })
+    expect(store.status().subagentRoleModels).toEqual({ executor, reviewer, uiux })
+    await store.update({ subagentRoleModels: { optimizer, reviewer: null } })
+    expect(store.status().subagentRoleModels).toEqual({ executor, optimizer, uiux })
+    await store.update({ fastMode: true })
+    expect(store.status().subagentRoleModels).toEqual({ executor, optimizer, uiux })
+    await expect(store.update({ subagentRoleModels: { unknown: executor } as never }))
+      .rejects.toThrow('Unsupported subagentRoleModels preference.')
+    await expect(store.update({ subagentRoleModels: { executor: { provider: 'x' } } as never }))
+      .rejects.toThrow('Unsupported subagentRoleModels preference.')
+  })
+
   it('merges one line\'s proxy choice, leaves the other twelve alone, and clears one back to auto', async () => {
     const store = createPreferenceStore({})
     expect(await store.update({ lineProxies: { 'codex-chatgpt': { mode: 'custom', customProxyUrl: '127.0.0.1:7890' } } }))

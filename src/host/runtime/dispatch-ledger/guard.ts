@@ -608,6 +608,15 @@ export function createDispatchLedgerGuard(
           + MANDATE_KIND_FIELDS.dispatch + ' (copy the ready-to-send block from dispatch_ledger {action:"self"}).',
         )
       }
+      if (header.role !== undefined) {
+        const firstLine = (parsed.body ?? '').split(/\r?\n/, 1)[0]
+        if (firstLine !== `Role: ${header.role}`) {
+          return dispatchDenial(
+            'MANDATE_MALFORMED',
+            `dispatch role ${header.role} requires the first body line to be exactly "Role: ${header.role}".`,
+          )
+        }
+      }
       const session = sessionOfAgent(execution?.agent)
       const state = session === undefined ? initialDispatchLedgerState() : cache.fold(session)
       const policy = options.policyFor?.(session ?? { id: '' })

@@ -23,6 +23,7 @@ import {
   isCompactionRouteTarget,
   mergeSubagentAllowParentForkByMainModel,
   mergeSubagentModelsByMainModel,
+  mergeSubagentRoleModels,
   normalizeSubagentModelRoutes,
 } from '../../../shared/preferences.ts'
 import type {
@@ -105,6 +106,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     // agent to another, with one fallback list for every other main model.
     subagentDefaultModels: subagentModelRoutes.default([]),
     subagentModelsByMainModel: z.dict(subagentModelRoutes).default({}),
+    subagentRoleModels: z.dict(z.object({ provider: z.string(), model: z.string() })).default({}),
     subagentDefaultAllowParentFork: z.boolean().default(DEFAULT_PREFERENCES.subagentDefaultAllowParentFork ?? false),
     subagentAllowParentForkByMainModel: z.dict(z.boolean()).default({}),
   })
@@ -263,6 +265,11 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
       )
       if (merged === null) throw new PreferenceError('Unsupported subagentModelsByMainModel preference.')
       normalized.subagentModelsByMainModel = merged
+    }
+    if (patch.subagentRoleModels !== undefined) {
+      const merged = mergeSubagentRoleModels(this.scope.get().subagentRoleModels, patch.subagentRoleModels)
+      if (merged === null) throw new PreferenceError('Unsupported subagentRoleModels preference.')
+      normalized.subagentRoleModels = merged
     }
     if (patch.subagentDefaultAllowParentFork !== undefined) {
       if (typeof patch.subagentDefaultAllowParentFork !== 'boolean') {

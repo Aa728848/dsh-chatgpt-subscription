@@ -1,6 +1,7 @@
 // 纯函数解析 Mandate v2 头部；命名空间 (brief_id, run_id, idem) 一经派发永久占用。
 
 import { z } from 'zod'
+import { SUBAGENT_ROLE_IDS, type SubagentRole } from '../../../shared/contracts.ts'
 
 export const MANDATE_PROTOCOL_ID = 'dsh-mandate-v2'
 
@@ -45,6 +46,7 @@ export interface MandateHeader {
   readonly mandate_version: number
   readonly prompt_ref: string
   readonly policy: MandatePolicyRef
+  readonly role?: SubagentRole
   readonly task?: readonly string[]
   readonly boundary?: readonly string[]
   readonly followup?: readonly string[]
@@ -92,6 +94,7 @@ const HEADER_SCHEMA = z.strictObject({
   mandate_version: z.literal(MANDATE_SUPPORTED_MANDATE_VERSION),
   prompt_ref: ID_SCHEMA,
   policy: POLICY_SCHEMA,
+  role: z.enum(SUBAGENT_ROLE_IDS).optional(),
   task: z.array(TASK_REFERENCE_SCHEMA).max(4).optional(),
   boundary: z.array(BOUNDARY_SCHEMA).max(16).optional(),
   followup: z.array(CONTEXT_SCHEMA).max(8).optional(),
@@ -101,7 +104,7 @@ const HEADER_SCHEMA = z.strictObject({
 })
 
 export const MANDATE_KIND_FIELDS: Readonly<Record<MandateKind, string>> = {
-  dispatch: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, task, boundary, followup, parent_mandate',
+  dispatch: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, role, task, boundary, followup, parent_mandate',
   report: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, status',
   steer: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, grant',
 }
@@ -130,6 +133,7 @@ function kindViolation(header: MandateHeader): string | undefined {
     if (header.followup !== undefined) return 'a report header must not carry followup' + kindRepairHint('report')
     if (carriedParent) return 'a report header must not carry parent_mandate' + kindRepairHint('report')
     if (carriedGrant) return 'a report header must not carry grant' + kindRepairHint('report')
+    if (header.role !== undefined) return 'a report header must not carry role' + kindRepairHint('report')
     return undefined
   }
   if (header.grant === undefined) return 'a steer header must carry grant' + kindRepairHint('steer')
@@ -138,6 +142,7 @@ function kindViolation(header: MandateHeader): string | undefined {
   if (header.boundary !== undefined) return 'a steer header must not carry boundary' + kindRepairHint('steer')
   if (header.followup !== undefined) return 'a steer header must not carry followup' + kindRepairHint('steer')
   if (carriedParent) return 'a steer header must not carry parent_mandate' + kindRepairHint('steer')
+  if (header.role !== undefined) return 'a steer header must not carry role' + kindRepairHint('steer')
   return undefined
 }
 

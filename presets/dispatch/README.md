@@ -10,7 +10,7 @@
 > `code-mode.config.nativeToolsOnly: true` 是这一白名单模式的开关，默认关闭以保持其他调用方的旧行为；dispatch 另用 `nativeTools` 显式冻结五个辅助工具（含只读顾问 `consult_advisor`，让模型不必先 `code_tools_search` 就能看到并调用它），避免继承通用默认值里的原生 Shell。白名单外的顶层直呼会被拒绝，但带嵌套标记的程序内调用放行。比如 `ask_user_question` 仍由 `tool-ask-user` 注册，主控只是不再直接调用它，而是在一个 `code_run` 程序中执行 `return await tools.ask_user_question({ questions: [...] })`。全局指令点名 `read` / `glob` / `grep` / `edit` / `write` / `bash` / `pwsh` 时，同样指程序内的 `tools.*`，不是顶层工具。
 
 > **缓存与轻量化前提**：Code Mode 的说明段是**恒定文本**（不含任何遮蔽计数或 namespace 清单），
-> 加上既有的 `ptc-sdk-cache-guard`，kimi-code / minimax-code 的前缀缓存不因 MCP 增删而失效。顶部 persona 只保留核心骨架与硬边界，低频治理细则（`interview`、`review`、`wayfinding`、`retro`、`plan`）通过 `dispatch_ledger { action: "guide", topic }` 按需拉取，L0/L1 与明确需求默认优先由主代理直接完成，无需仪式化流程；纯单代理极简开发可直接选用 `direct` 预设。
+> 加上既有的 `ptc-sdk-cache-guard`，kimi-code / minimax-code 的前缀缓存不因 MCP 增删而失效。顶部 persona 只保留核心骨架与硬边界，低频治理细则（`roles`、`interview`、`review`、`wayfinding`、`retro`、`plan`）通过 `dispatch_ledger { action: "guide", topic }` 按需拉取，L0/L1 与明确需求默认优先由主代理直接完成，无需仪式化流程；纯单代理极简开发可直接选用 `direct` 预设。
 
 ## 运行骨架
 
@@ -35,16 +35,23 @@
 | ~~R0.5~~ | **已移除**：harness 0.2.1-rc.2 起旧代 team 运行时整体消失，调度模式不再按代检测，persona 里没有这条探测；与代次无关的任务板记账规则改由 `[Agent Teams Board]` 段承载，编排能力以 harness ≥ 0.2.1-rc.2 为下限 |
 | R-G | 仅 L2-Governed 在 R9 前做澄清访谈：设计树 / 前沿 / 轮次，直接使用工具 schema 字段（推荐答案标在首项，不在问题正文里重复拼接标题与选项），事实与先例自己查（本地仓库、`AGENTS.md` 以及联网检索 GitHub 文档/仓库、官方文档、研究论文/技术规范等外部先例，避免闭门造车与重复造轮子）、决策交用户；前沿清空（开放决策全部答完）即收敛进入 R9，无需在提交计划前再多问一轮“确认共识” |
 | R1 | 执行拓扑按「耦合度 × 并行收益」三选一：`Lead-Core`（紧耦合跨模块由主代理连续直执）、`Hybrid`（主代理先冻结公共契约再并行外包下游）、`Fan-out`（3+ 正交子任务并行编排）；委派任务优先按可独立验证的端到端行为切片并自带测试，宽重构采用 expand → migrate → contract；L2-Governed 先完成 R-G/R9，L2-Clear 用简短计划直接进入 |
-| R2 | 仅在需要委派时检查 `list_subagent_models`（唯一真源，`{}` 即返回授权路由，需要某提供方模型详情时再查 `{ provider }`）；派发必须显式给出拆开的 `provider` 与 `model`，直接采信工具返回值，无需去翻本地配置或代码核对；`[State: Unlisted]` 下不在对用户的交付总结中附带内部免责声明 |
+| R2 | 仅在需要委派时检查 `list_subagent_models`（唯一真源，`{}` 即返回授权路由，需要某提供方模型详情时再查 `{ provider }`）；派发必须显式给出拆开的 `provider` 与 `model`，直接采信工具返回值，无需去翻本地配置或代码核对；角色模型优先，未设置或不可用时回退公共池，再按权限回退 `subagent_fork`，角色配置不进入公共池；`[State: Unlisted]` 下不在对用户的交付总结中附带内部免责声明 |
 | R3 | 子代理对自己的模块拥有规划、执行和收集验证证据的自治权；报告只给最小充分证据，不叙述过程或粘贴整文件 |
 | R4 | 子代理使用 DSH 默认子代理角色；选模型的权力只在主代理 |
-| R5 | 任务书含目标/边界/约束/验收标准/证据，可选 `Blocked by` 声明依赖；只有 Lead 完成 R6 验收且所需审批已满足才释放后继任务，每次验收后重算 frontier。独立任务仍并行派发；同一 brief 的返修复用子代理，无关新 ticket 使用 fresh context，fork 仅用于确需继承上下文的场景 |
-| R6 | Lead 统一单层验收：读最终 diff、逐项核对并做风险相关验证；默认不派 reviewer，委派或 L2 本身不构成触发条件。只有具名且主代理无法可靠验证的风险才派 1 个 fresh reviewer；涉及外部契约、安全/凭据、不可逆数据或重大影响面的高风险 L2，且独立审查确有收益时才启用 Standards / Spec 双轴。两轴只提供证据，Lead 独占验收权。修复后默认由 Lead 直接复验，只有高风险面变化或此前有 blocker/high finding 才重派 reviewer。每个 brief 含首次最多 3 次运行；UI Before/After 与缺陷复验仍然强制 |
+| R5 | 任务书含目标/边界/约束/验收标准/证据，可选 `Blocked by` 声明依赖；角色任务的 Mandate `role` 与正文首行 `Role: <role>` 必须一致，未写角色保持通用行为。只有 Lead 完成 R6 验收且所需审批已满足才释放后继任务，每次验收后重算 frontier。独立任务仍并行派发；同一 brief、同一角色的返修复用子代理，无关新 ticket 或新角色使用 fresh context，fork 仅用于确需继承上下文且路由匹配的场景 |
+| R6 | Lead 统一单层验收：读最终 diff、逐项核对并做风险相关验证；默认不派 reviewer，委派或 L2 本身不构成触发条件。只有具名且主代理无法可靠验证的风险才派 1 个 fresh reviewer；涉及外部契约、安全/凭据、不可逆数据或重大影响面的高风险 L2，且独立审查确有收益时才启用 Standards / Spec 双轴。审查针对所有执行与优化修改完成后的不可变 diff，后续修改使其失效。两轴只提供证据，Lead 独占验收权。修复后默认由 Lead 直接复验，只有高风险面变化或此前有 blocker/high finding 才重派 reviewer。每个 brief 含首次最多 3 次运行；UI Before/After 与缺陷复验仍然强制 |
 | R7 | 多步工作（L1/L2；L0 免除）由主代理维护任务清单、决策记录与访谈结论，委派项记运行次数和依赖；三次运行未验收、重复 hand_back/工具误用/集成缺陷触发复盘，机械问题优先转成测试、lint、schema、ledger 或 CI 检查，不继续堆砌提示词 |
 | R8 | 兜底需说明原因；**任务级、非会话级**——只覆盖触发它的那一个任务，下一个任务按 R0 重新分诊并恢复派发 |
 | R-W | 回合边界纪律：等待靠完成通知而非 sleep/轮询；不主动建目标（清单走 `todo_write`）；需要拍板一律用提问工具 |
 | R9 | 计划模式管线：仅 L2-Governed 且 R-G 已收敛（前沿为空）时立刻在一个 `code_run` 中调用 `tools.enter_plan_mode`；进入这一步只完成进入，紧接着在同回合的下一步（next step，不断回合）做只读探索并在计划模式内写出 decision-complete 计划，审批是该轮唯一且最后的顶层 `code_run`，程序中只调用一次 `tools.exit_plan_mode`；打回（Keep planning）= 按反馈修订后再呈交，放弃计划须用户明确表示并带 reason 在程序内调 `tools.leave_plan_mode`（它不是审批出口）；旧代或开关关闭时降级为在一个 `code_run` 中调用 `tools.ask_user_question` 请用户输入 `/plan` |
 | R-V | 长周期 Wayfinding 只规划不施工：用现有 tracker 或本地 Markdown 维护 Destination / Notes / Decisions so far / Not yet specified / Out of scope；精确问题才建 decision/research/prototype ticket，模糊工作留在 fog。地图确认不是实施批准，施工前重新 R0，治理任务仍须完整 R-G/R9 |
+
+## 角色模型与按需优化/审查
+
+- 「子智能体」设置可分别给执行、UI/UX、优化、审查子代理指定默认模型；主代理仍使用会话当前模型。角色配置是 Dispatch 专属偏好，不会把模型加入公共冷启动池，其他预设和普通派遣仍只使用公共池。
+- 角色路由只作用于显式写出 Mandate `role` 的派遣，旧任务与普通子代理不变。头部角色和正文首行必须一致；换角色要新开子代理。
+- 按需链路是 Executor 或 UIUX → 可选 Optimizer → Reviewer → Lead 验收，不是每个任务都走一遍。角色模型未设置或不可用时回退公共池，公共池不可用时在允许分叉的前提下回退 `subagent_fork`，不会退到其他角色的模型。优化要有绿色基线和前后测量，审查针对最终不可变 diff。
+- Reviewer 的只读是角色行为约束，不是独立安全沙箱；Lead 始终拥有最终验收权。完整任务模板通过 `dispatch_ledger { action: "guide", topic: "roles" }` 按需读取。
 
 ## 依赖、评审与长周期边界
 
@@ -175,7 +182,7 @@ Kimi 线路按请求内容前缀命中缓存：**同一会话内 system 段或�
 调度模式多了一个只读工具 `dispatch_ledger`：它记下每一次委派的运行（工作项 / 运行 / 幂等键），
 用来防重、验所有权、留血缘。它**不派发、也不写账本**——账本是会话日志的**只读折叠视图**（首版没有登记 session projection，折叠直接读会话日志）。
 
-preset 的 persona 为此只加**一行**短引导：首次委派前调用一次 `dispatch_ledger {action:"self"}`，
+preset 的 persona 只保留短引导：首次委派前调用一次 `dispatch_ledger {action:"self"}`，
 并按该次结果**尾部**打印的 v2 协议行事。
 
 ### 怎么用
@@ -186,7 +193,7 @@ preset 的 persona 为此只加**一行**短引导：首次委派前调用一次
    协调者拿到的是 dispatch 骨架（`policy` 与 `prompt_ref` 已填好，三个 id 每次渲染现造）；
    子代理若收到的任务书已带合法 `dsh-mandate-v2` 头部，可直接复用其中的 `brief_id` / `run_id` / `idem` / `mandate_version` / `prompt_ref` / `policy`（无需额外调用一次 `self`，仅在头部缺失或需核验时调用）。
    骨架生成后先用真解析器自检，判不出 `ok` 就不打印，所以它永远是合法头部。
-3. 手写也行，但**每个 kind 只带自己的字段**：`dispatch` 带 task/boundary/followup/parent_mandate，
+3. 手写也行，但**每个 kind 只带自己的字段**：`dispatch` 带可选 role、task/boundary/followup/parent_mandate，
    `report` 只带 status，`steer` 只带 grant。多带一个字段就是"抄错了角色"。
 4. 头部里的 `policy` 与 `prompt_ref` **原样抄** `self` 的返回——模型不能自拟：策略块抄错会被
    判成 `MANDATE_POLICY_STALE`，修订号抄错会被判成 `MANDATE_VERSION`。
@@ -197,7 +204,7 @@ preset 的 persona 为此只加**一行**短引导：首次委派前调用一次
 
 ### 缓存约束
 
-- **协议正文不进 persona**：正文有 4KB 上下（上限 4096 字符），而 persona 的预算是 18500 字符。
+- **协议正文不进 persona**：正文有 4KB 上下（上限 4096 字符），而 persona 的预算是 9000 字符。
   正文按需通过**尾部工具结果**返回，不进入每步常驻的前缀。
 - **`dispatch_ledger` 不是 preset 行**：它在宿主**根**注册面上由 `tools.register` 一次性注册，
   是全局静态工具。（所以 preset 里**不要**再加一行挂它的工具行。）

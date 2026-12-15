@@ -195,6 +195,11 @@ export interface SubagentModelRouteDto {
   model: string
 }
 
+export const SUBAGENT_ROLE_IDS = ['executor', 'uiux', 'optimizer', 'reviewer'] as const
+export type SubagentRole = typeof SUBAGENT_ROLE_IDS[number]
+export type SubagentRoleModelsDto = Partial<Record<SubagentRole, SubagentModelRouteDto>>
+export type SubagentRoleModelsUpdateDto = Partial<Record<SubagentRole, SubagentModelRouteDto | null>>
+
 /**
  * Child routes keyed by the MAIN model's `provider/model`; a session whose
  * main route matches no entry uses `subagentDefaultModels`.
@@ -241,6 +246,7 @@ export interface SubscriptionPreferencesDto {
   compactionRoutes?: CompactionRoutes
   subagentDefaultModels?: SubagentModelRouteDto[]
   subagentModelsByMainModel?: SubagentModelsByMainModelDto
+  subagentRoleModels?: SubagentRoleModelsDto
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: SubagentAllowParentForkByMainModelDto
   writable: boolean
@@ -277,6 +283,8 @@ export interface SubscriptionPreferencesUpdateDto {
   compactionRoutes?: CompactionRoutesPatch
   subagentDefaultModels?: SubagentModelRouteDto[]
   subagentModelsByMainModel?: SubagentModelsByMainModelUpdateDto
+  /** Patch one role; null restores the normal dispatch-time model choice. */
+  subagentRoleModels?: SubagentRoleModelsUpdateDto
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: SubagentAllowParentForkByMainModelUpdateDto
 }

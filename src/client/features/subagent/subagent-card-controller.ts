@@ -1,6 +1,12 @@
 /** State and actions for the subagent settings card that replaces the host's same-id card at priority -10. One save writes three stores: host `subagent` limits, host model-selection settings, and this plugin's per-primary-model preferences. */
 
 import { ROUTE_PREFIX } from '../../../compat.ts'
+import {
+  SUBAGENT_ROLE_IDS,
+  type SubagentRole,
+  type SubagentRoleModelsDto,
+  type SubagentRoleModelsUpdateDto,
+} from '../../../shared/contracts.ts'
 import type { SnapshotStore } from '../../providers/codex-chatgpt/store.ts'
 
 export const SUBAGENT_LIMITS_NS = 'subagent'
@@ -24,6 +30,13 @@ export interface SubagentModelCandidate extends SubagentModelRoute {
   modelName: string
   available: boolean
   selected: boolean
+}
+
+export interface SubagentRoleModelCandidate extends SubagentModelRoute {
+  key: string
+  providerName: string
+  modelName: string
+  available: boolean
 }
 
 export interface SubagentMainModelGroup {
@@ -53,6 +66,8 @@ export interface SubagentSettingsState {
   enabled: boolean
   defaultModelKey: string | undefined
   defaultModelCandidates: readonly SubagentModelCandidate[]
+  roleModels: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>
+  roleModelCandidates: readonly SubagentRoleModelCandidate[]
   activeTarget: string
   defaultCount: number
   overridesByMainModel: Readonly<Record<string, readonly SubagentModelRoute[]>>
@@ -76,6 +91,7 @@ export interface SubagentSettingsActions {
   editLimit: (field: 'maxDepth' | 'maxActiveSubagents', text: string) => void
   resetLimit: (field: 'maxDepth' | 'maxActiveSubagents') => void
   selectDefaultModel: (key: string | undefined) => void
+  selectRoleModel: (role: SubagentRole, key: string | undefined) => void
   toggleEnabled: () => void
   toggleModel: (key: string) => void
   toggleAllowParentFork: () => void
@@ -100,8 +116,13 @@ export interface SubagentCatalogGroup {
 export interface SubagentModelPreferences {
   subagentDefaultModels?: SubagentModelRoute[]
   subagentModelsByMainModel?: Record<string, SubagentModelRoute[] | null>
+  subagentRoleModels?: SubagentRoleModelsDto
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: Record<string, boolean | null>
+}
+
+export type SubagentModelPreferencesPatch = Omit<SubagentModelPreferences, 'subagentRoleModels'> & {
+  subagentRoleModels?: SubagentRoleModelsUpdateDto
 }
 
 export type SubagentFormOp =
@@ -143,7 +164,7 @@ export interface SubagentSettingsControllerOptions {
   modelSelection?: SubagentFormScope<SubagentModelSelectionSettings>
   loadCatalog?: () => Promise<{ ok: boolean; groups: readonly SubagentCatalogGroup[]; partial?: boolean }>
   loadPreferences?: () => Promise<SubagentModelPreferences | undefined>
-  savePreferences?: (patch: SubagentModelPreferences) => Promise<void>
+  savePreferences?: (patch: SubagentModelPreferencesPatch) => Promise<void>
 }
 
 export function routeKey(route: SubagentModelRoute): string {
@@ -157,29 +178,68 @@ export function parseRouteKey(key: string): SubagentModelRoute | undefined {
   return { provider: key.slice(0, cut), model: key.slice(cut + 1) }
 }
 
+function cloneRoute(raw: unknown): SubagentModelRoute | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const route = raw as Record<string, unknown>
+  if (typeof route.provider !== 'string' || typeof route.model !== 'string') return undefined
+  const provider = route.provider.trim()
+  const model = route.model.trim()
+  if (provider.length === 0 || model.length === 0) return undefined
+  if (provider === 'undefined' || model === 'undefined') return undefined
+  return { provider, model }
+}
+
 function cloneRoutes(routes: readonly SubagentModelRoute[]): SubagentModelRoute[] {
   const out: SubagentModelRoute[] = []
   const seen = new Set<string>()
   for (const route of routes) {
-    if (typeof route?.provider !== 'string' || typeof route?.model !== 'string') continue
-    const provider = route.provider.trim()
-    const model = route.model.trim()
-    if (provider.length === 0 || model.length === 0) continue
-    if (provider === 'undefined' || model === 'undefined') continue
-    const key = `${provider}/${model}`
+    const cloned = cloneRoute(route)
+    if (cloned === undefined) continue
+    const key = routeKey(cloned)
     if (seen.has(key)) continue
     seen.add(key)
-    out.push({ provider, model })
+    out.push(cloned)
   }
   return out
 }
 
-/** The host snapshot uses the union of global settings and per-primary-model settings. */
+function normalizeRoleModels(raw: unknown): Partial<Record<SubagentRole, SubagentModelRoute>> {
+  const out: Partial<Record<SubagentRole, SubagentModelRoute>> = {}
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  const record = raw as Record<string, unknown>
+  for (const role of SUBAGENT_ROLE_IDS) {
+    const route = cloneRoute(record[role])
+    if (route !== undefined) out[role] = route
+  }
+  return out
+}
+
+function cloneRoleModels(
+  source: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>,
+): Partial<Record<SubagentRole, SubagentModelRoute>> {
+  const out: Partial<Record<SubagentRole, SubagentModelRoute>> = {}
+  for (const role of SUBAGENT_ROLE_IDS) {
+    const route = source[role]
+    if (route !== undefined) out[role] = { provider: route.provider, model: route.model }
+  }
+  return out
+}
+
+function sameRoleModels(
+  left: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>,
+  right: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>,
+): boolean {
+  return SUBAGENT_ROLE_IDS.every(role => sameDefaultModel(left[role], right[role]))
+}
+
+/** Host upper bound: generic routes plus Dispatch-only role preferences. */
 function nativeAllowedRoutes(
   defaults: readonly SubagentModelRoute[],
   overrides: Readonly<Record<string, readonly SubagentModelRoute[]>>,
+  roleModels: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>> = {},
 ): SubagentModelRoute[] {
-  return cloneRoutes([...defaults, ...Object.values(overrides).flat()])
+  const roleRoutes = Object.values(roleModels).filter((route): route is SubagentModelRoute => route !== undefined)
+  return cloneRoutes([...defaults, ...Object.values(overrides).flat(), ...roleRoutes])
 }
 
 function sameDefaultModel(
@@ -301,6 +361,7 @@ function readLocalBackup(): SubagentModelPreferences | undefined {
     return {
       subagentDefaultModels: Array.isArray(parsed.subagentDefaultModels) ? cloneRoutes(parsed.subagentDefaultModels) : [],
       subagentModelsByMainModel: parsed.subagentModelsByMainModel ?? {},
+      subagentRoleModels: normalizeRoleModels(parsed.subagentRoleModels),
       subagentDefaultAllowParentFork: parsed.subagentDefaultAllowParentFork === true,
       subagentAllowParentForkByMainModel: normalizeForkOverrides(parsed.subagentAllowParentForkByMainModel),
     }
@@ -309,7 +370,7 @@ function readLocalBackup(): SubagentModelPreferences | undefined {
   }
 }
 
-function writeLocalBackup(patch: SubagentModelPreferences): void {
+function writeLocalBackup(patch: SubagentModelPreferencesPatch): void {
   try {
     if (typeof localStorage === 'undefined') return
     const prev = readLocalBackup()
@@ -324,9 +385,21 @@ function writeLocalBackup(patch: SubagentModelPreferences): void {
       if (v === null) delete mergedForkOverrides[trimmed]
       else if (typeof v === 'boolean' && parseRouteKey(trimmed) !== undefined) mergedForkOverrides[trimmed] = v
     }
+    const mergedRoleModels = normalizeRoleModels(prev?.subagentRoleModels)
+    for (const [role, value] of Object.entries(patch.subagentRoleModels ?? {})) {
+      if (!SUBAGENT_ROLE_IDS.includes(role as SubagentRole)) continue
+      const id = role as SubagentRole
+      if (value === null) {
+        delete mergedRoleModels[id]
+        continue
+      }
+      const route = cloneRoute(value)
+      if (route !== undefined) mergedRoleModels[id] = route
+    }
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({
       subagentDefaultModels: Array.isArray(patch.subagentDefaultModels) ? cloneRoutes(patch.subagentDefaultModels) : (prev?.subagentDefaultModels ?? []),
       subagentModelsByMainModel: mergedOverrides,
+      subagentRoleModels: mergedRoleModels,
       subagentDefaultAllowParentFork: typeof patch.subagentDefaultAllowParentFork === 'boolean'
         ? patch.subagentDefaultAllowParentFork
         : (prev?.subagentDefaultAllowParentFork === true),
@@ -337,41 +410,61 @@ function writeLocalBackup(patch: SubagentModelPreferences): void {
   }
 }
 
+/** Keep the browser fallback in step with loaded preferences so later sparse patches retain every role. */
+function rememberLocalPreferences(preferences: SubagentModelPreferences | undefined): SubagentModelPreferences | undefined {
+  if (preferences === undefined || typeof localStorage === 'undefined') return preferences
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({
+      subagentDefaultModels: cloneRoutes(preferences.subagentDefaultModels ?? []),
+      subagentModelsByMainModel: preferences.subagentModelsByMainModel ?? {},
+      subagentRoleModels: normalizeRoleModels(preferences.subagentRoleModels),
+      subagentDefaultAllowParentFork: preferences.subagentDefaultAllowParentFork === true,
+      subagentAllowParentForkByMainModel: normalizeForkOverrides(preferences.subagentAllowParentForkByMainModel),
+    }))
+  } catch {
+    // ignore storage errors
+  }
+  return preferences
+}
+
 export async function readSubagentPreferences(): Promise<SubagentModelPreferences | undefined> {
   const local = readLocalBackup()
   try {
     const response = await fetch(`${ROUTE_PREFIX}/status`, { credentials: 'same-origin' })
-    if (!response.ok) return local
+    if (!response.ok) return rememberLocalPreferences(local)
     const envelope = await response.json() as { ok?: boolean; value?: { preferences?: SubagentModelPreferences } }
     const preferences = envelope?.value?.preferences
-    if (preferences === undefined || preferences === null) return local
+    if (preferences === undefined || preferences === null) return rememberLocalPreferences(local)
     const serverDefaults = Array.isArray(preferences.subagentDefaultModels)
       ? cloneRoutes(preferences.subagentDefaultModels)
       : []
     const serverByMain = preferences.subagentModelsByMainModel ?? {}
+    const serverRoleModels = normalizeRoleModels(preferences.subagentRoleModels)
     const serverDefaultFork = preferences.subagentDefaultAllowParentFork === true
     const serverForkByMain = normalizeForkOverrides(preferences.subagentAllowParentForkByMainModel)
     if (
       serverDefaults.length === 0
       && Object.keys(serverByMain).length === 0
+      && Object.keys(serverRoleModels).length === 0
       && !serverDefaultFork
       && Object.keys(serverForkByMain).length === 0
       && local !== undefined
     ) {
-      return local
+      return rememberLocalPreferences(local)
     }
-    return {
+    return rememberLocalPreferences({
       subagentDefaultModels: serverDefaults,
       subagentModelsByMainModel: serverByMain,
+      subagentRoleModels: serverRoleModels,
       subagentDefaultAllowParentFork: serverDefaultFork,
       subagentAllowParentForkByMainModel: serverForkByMain,
-    }
+    })
   } catch {
-    return local
+    return rememberLocalPreferences(local)
   }
 }
 
-export async function writeSubagentPreferences(patch: SubagentModelPreferences): Promise<void> {
+export async function writeSubagentPreferences(patch: SubagentModelPreferencesPatch): Promise<void> {
   writeLocalBackup(patch)
   const response = await fetch(`${ROUTE_PREFIX}/preferences/update`, {
     method: 'POST',
@@ -379,9 +472,29 @@ export async function writeSubagentPreferences(patch: SubagentModelPreferences):
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(patch),
   })
-  const envelope = await response.json().catch(() => undefined) as { ok?: boolean; error?: { message?: string } } | undefined
+  const envelope = await response.json().catch(() => undefined) as {
+    ok?: boolean
+    value?: { subagentRoleModels?: SubagentRoleModelsDto }
+    error?: { message?: string }
+  } | undefined
   if (!response.ok || envelope?.ok === false) {
     throw new Error(envelope?.error?.message ?? 'The deployment rejected the subagent model preferences.')
+  }
+  const rolePatch = patch.subagentRoleModels
+  if (rolePatch !== undefined && Object.keys(rolePatch).length > 0) {
+    // A legacy Host can answer ok while silently dropping an unknown field. Require
+    // the returned preferences to prove every role set/clear before reporting success.
+    if (typeof envelope?.value !== 'object' || envelope.value === null) {
+      throw new Error('The deployment did not confirm the subagent role model preferences.')
+    }
+    const accepted = normalizeRoleModels(envelope.value.subagentRoleModels)
+    for (const [role, expected] of Object.entries(rolePatch)) {
+      const id = role as SubagentRole
+      const expectedRoute = expected === null ? undefined : cloneRoute(expected)
+      if (!sameDefaultModel(accepted[id], expectedRoute)) {
+        throw new Error('The deployment did not confirm the subagent role model preferences.')
+      }
+    }
   }
 }
 
@@ -461,7 +574,7 @@ export class SubagentSettingsController {
   private readonly modelSelection: SubagentFormScope<SubagentModelSelectionSettings>
   private readonly loadCatalog: () => Promise<{ ok: boolean; groups: readonly SubagentCatalogGroup[]; partial?: boolean }>
   private readonly loadPreferences: () => Promise<SubagentModelPreferences | undefined>
-  private readonly savePreferences: (patch: SubagentModelPreferences) => Promise<void>
+  private readonly savePreferences: (patch: SubagentModelPreferencesPatch) => Promise<void>
   private readonly store = createStore<SubagentSettingsState>(undefined as unknown as SubagentSettingsState)
   private readonly unsubscribes: Array<() => void> = []
 
@@ -479,6 +592,7 @@ export class SubagentSettingsController {
   private draftDefaultModel: SubagentModelRoute | undefined
   private draftDefault: SubagentModelRoute[] | undefined
   private draftOverrides: Record<string, SubagentModelRoute[]> | undefined
+  private draftRoleModels: Partial<Record<SubagentRole, SubagentModelRoute>> | undefined
   private draftDefaultFork: boolean | undefined
   private draftForkOverrides: Record<string, boolean> | undefined
   private draftRevision: number | undefined
@@ -537,6 +651,7 @@ export class SubagentSettingsController {
       editLimit: (field, text) => { this.editLimit(field, text) },
       resetLimit: (field) => { this.resetLimit(field) },
       selectDefaultModel: (key) => { this.selectDefaultModel(key) },
+      selectRoleModel: (role, key) => { this.selectRoleModel(role, key) },
       toggleEnabled: () => { this.toggleEnabled() },
       toggleModel: (key) => { this.toggleModel(key) },
       toggleAllowParentFork: () => { this.toggleAllowParentFork() },
@@ -600,7 +715,10 @@ private currentEnabled(): boolean {
   /** Backward-compatible seed: when preferences have no global list yet, the host's `allowedModels` is the initial default. */
   private currentDefault(): SubagentModelRoute[] {
     const stored = this.preferences?.subagentDefaultModels
-    if (Array.isArray(stored) && stored.length > 0) return cloneRoutes(stored)
+    // New stores distinguish an explicit empty pool from legacy data with no role field.
+    if (Array.isArray(stored) && (stored.length > 0 || this.preferences?.subagentRoleModels !== undefined)) {
+      return cloneRoutes(stored)
+    }
     const allowed = this.modelSelection.getSnapshot().value?.allowedModels
     if (Array.isArray(allowed) && allowed.length > 0) return cloneRoutes(allowed)
     return []
@@ -617,6 +735,10 @@ private currentEnabled(): boolean {
       out[key] = cloned
     }
     return out
+  }
+
+  private currentRoleModels(): Partial<Record<SubagentRole, SubagentModelRoute>> {
+    return normalizeRoleModels(this.preferences?.subagentRoleModels)
   }
 
   private currentDefaultFork(): boolean {
@@ -646,6 +768,25 @@ private enabled(): boolean {
     return out
   }
 
+  private roleModels(): Partial<Record<SubagentRole, SubagentModelRoute>> {
+    return cloneRoleModels(this.draftRoleModels ?? this.currentRoleModels())
+  }
+
+  private hostRoleModels(
+    desired: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>,
+  ): Partial<Record<SubagentRole, SubagentModelRoute>> {
+    // Unknown catalogs must not tighten existing access. Once ready, an unavailable
+    // role preference stays editable but falls back instead of re-entering the Host upper bound.
+    if (this.catalogStatus !== 'ready') return cloneRoleModels(desired)
+    const available = new Set(this.roleModelCandidates().filter(candidate => candidate.available).map(candidate => candidate.key))
+    const out: Partial<Record<SubagentRole, SubagentModelRoute>> = {}
+    for (const role of SUBAGENT_ROLE_IDS) {
+      const route = desired[role]
+      if (route !== undefined && available.has(routeKey(route))) out[role] = { provider: route.provider, model: route.model }
+    }
+    return out
+  }
+
   private defaultAllowParentFork(): boolean {
     return this.draftDefaultFork ?? this.currentDefaultFork()
   }
@@ -672,6 +813,7 @@ private enabled(): boolean {
     this.draftDefaultModel = this.currentDefaultModel()
     this.draftDefault = this.currentDefault()
     this.draftOverrides = this.currentOverrides()
+    this.draftRoleModels = this.currentRoleModels()
     this.draftDefaultFork = this.currentDefaultFork()
     this.draftForkOverrides = this.currentForkOverrides()
     this.draftRevision = this.modelSelection.getSnapshot().revision
@@ -686,6 +828,7 @@ private enabled(): boolean {
     this.draftDefaultModel = undefined
     this.draftDefault = undefined
     this.draftOverrides = undefined
+    this.draftRoleModels = undefined
     this.draftDefaultFork = undefined
     this.draftForkOverrides = undefined
     this.draftRevision = undefined
@@ -740,6 +883,30 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     if (route === undefined) return
     this.ensureDraft()
     this.draftDefaultModel = route
+    this.failed = false
+    this.publish()
+  }
+
+  private selectRoleModel(role: SubagentRole, key: string | undefined): void {
+    const snapshot = this.modelSelection.getSnapshot()
+    if (this.saving || snapshot.status !== 'ready' || !snapshot.writable) return
+    if (!SUBAGENT_ROLE_IDS.includes(role)) return
+    if (key !== undefined && key !== '') {
+      const candidate = this.roleModelCandidates().find(item => item.key === key)
+      const route = candidate !== undefined
+        ? { provider: candidate.provider, model: candidate.model }
+        : parseRouteKey(key)
+      if (route === undefined) return
+      this.ensureDraft()
+      const next = cloneRoleModels(this.roleModels())
+      next[role] = route
+      this.draftRoleModels = next
+    } else {
+      this.ensureDraft()
+      const next = cloneRoleModels(this.roleModels())
+      delete next[role]
+      this.draftRoleModels = next
+    }
     this.failed = false
     this.publish()
   }
@@ -870,6 +1037,45 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     return rows
   }
 
+  /** Catalog models plus saved or drafted role routes that are no longer advertised. */
+  private roleModelCandidates(): SubagentRoleModelCandidate[] {
+    const retained = new Map<string, SubagentModelRoute>()
+    for (const source of [this.currentRoleModels(), this.roleModels()]) {
+      for (const role of SUBAGENT_ROLE_IDS) {
+        const route = source[role]
+        if (route !== undefined) retained.set(routeKey(route), route)
+      }
+    }
+    const rows: SubagentRoleModelCandidate[] = []
+    for (const group of this.catalogGroups) {
+      if (!group.provider || group.provider === 'undefined') continue
+      for (const model of group.models) {
+        if (!model.id || model.id === 'undefined') continue
+        const key = `${group.provider}/${model.id}`
+        retained.delete(key)
+        rows.push({
+          provider: group.provider,
+          model: model.id,
+          key,
+          providerName: group.providerName,
+          modelName: model.name,
+          available: true,
+        })
+      }
+    }
+    for (const [key, route] of retained) {
+      rows.push({
+        provider: route.provider,
+        model: route.model,
+        key,
+        providerName: route.provider,
+        modelName: route.model,
+        available: false,
+      })
+    }
+    return rows
+  }
+
   /** Candidate rows for the current target: catalog, saved and drafted routes. */
   private candidates(): SubagentModelCandidate[] {
     const selected = new Set(this.activeRoutes().map(routeKey))
@@ -948,6 +1154,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     const desiredDefaultModel = this.desiredDefaultModel()
     const desiredDefault = this.defaultRoutes()
     const desiredOverrides = this.overrides()
+    const desiredRoleModels = this.roleModels()
     const desiredDefaultFork = this.defaultAllowParentFork()
     const desiredForkOverrides = this.forkOverrides()
     const generation = this.saveGeneration
@@ -955,7 +1162,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     this.failed = false
     this.publish()
     try {
-      // Plugin preferences: default list, per-primary patches (`null` deletes a key), and fork policy.
+      // Plugin preferences: default list, per-primary patches (`null` deletes a key), role routes, and fork policy.
       const initial = this.currentOverrides()
       const patch: Record<string, SubagentModelRoute[] | null> = {}
       for (const key of new Set([...Object.keys(initial), ...Object.keys(desiredOverrides)])) {
@@ -968,12 +1175,21 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
         const flag = desiredForkOverrides[key]
         forkPatch[key] = typeof flag === 'boolean' ? flag : null
       }
-      await this.savePreferences({
+      const initialRoleModels = this.currentRoleModels()
+      const rolePatch: SubagentRoleModelsUpdateDto = {}
+      for (const role of SUBAGENT_ROLE_IDS) {
+        const route = desiredRoleModels[role]
+        if (sameDefaultModel(initialRoleModels[role], route)) continue
+        rolePatch[role] = route === undefined ? null : { provider: route.provider, model: route.model }
+      }
+      const preferencePatch: SubagentModelPreferencesPatch = {
         subagentDefaultModels: cloneRoutes(desiredDefault),
         subagentModelsByMainModel: patch,
         subagentDefaultAllowParentFork: desiredDefaultFork,
         subagentAllowParentForkByMainModel: forkPatch,
-      })
+      }
+      if (Object.keys(rolePatch).length > 0) preferencePatch.subagentRoleModels = rolePatch
+      await this.savePreferences(preferencePatch)
       if (this.disposed || generation !== this.saveGeneration) return
       const nextOverrides: Record<string, SubagentModelRoute[] | null> = {}
       for (const [k, v] of Object.entries(desiredOverrides)) {
@@ -986,13 +1202,14 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
       this.preferences = {
         subagentDefaultModels: cloneRoutes(desiredDefault),
         subagentModelsByMainModel: nextOverrides,
+        subagentRoleModels: cloneRoleModels(desiredRoleModels),
         subagentDefaultAllowParentFork: desiredDefaultFork,
         subagentAllowParentForkByMainModel: nextForkOverrides,
       }
       this.preferencesStatus = 'ready'
 
       // Host allowlist and default model: union the lists, dedupe in order, and write the default only when it changed.
-      const unionRoutes = nativeAllowedRoutes(desiredDefault, desiredOverrides)
+      const unionRoutes = nativeAllowedRoutes(desiredDefault, desiredOverrides, this.hostRoleModels(desiredRoleModels))
       const scope = this.modelSelection
       const modelSnapshot = scope.getSnapshot()
       const defaultModelDirty = !sameDefaultModel(this.currentDefaultModel(), desiredDefaultModel)
@@ -1106,9 +1323,11 @@ private limitField(
     const currentDefaultModel = this.currentDefaultModel()
     const desiredDefault = this.defaultRoutes()
     const desiredOverrides = this.overrides()
+    const desiredRoleModels = this.roleModels()
     const desiredDefaultFork = this.defaultAllowParentFork()
     const desiredForkOverrides = this.forkOverrides()
     const currentOverrides = this.currentOverrides()
+    const currentRoleModels = this.currentRoleModels()
     const currentDefault = this.currentDefault()
     const currentDefaultFork = this.currentDefaultFork()
     const currentForkOverrides = this.currentForkOverrides()
@@ -1117,7 +1336,7 @@ private limitField(
     // The two settings write independently; reopening the card still allows retrying a list the host did not accept.
     const pendingRouteSync = modelsAvailable
       && (this.draftDefault !== undefined || (enabled && this.preferencesStatus === 'ready'))
-      && !sameRouteSet(hostAllowed, nativeAllowedRoutes(desiredDefault, desiredOverrides))
+      && !sameRouteSet(hostAllowed, nativeAllowedRoutes(desiredDefault, desiredOverrides, this.hostRoleModels(desiredRoleModels)))
     const modelsDirty = this.currentEnabled() !== enabled
       || !sameDefaultModel(currentDefaultModel, desiredDefaultModel)
       || !sameRouteSet(currentDefault, desiredDefault)
@@ -1125,6 +1344,7 @@ private limitField(
       || currentDefaultFork !== desiredDefaultFork
       || !sameForkOverrides(currentForkOverrides, desiredForkOverrides)
       || pendingRouteSync
+    const roleModelsDirty = !sameRoleModels(currentRoleModels, desiredRoleModels)
 
     const depthPersistedOverridden = userHas(limitsSnapshot.user, 'maxDepth')
     const activePersistedOverridden = userHas(limitsSnapshot.user, 'maxActiveSubagents')
@@ -1136,10 +1356,13 @@ private limitField(
       : (this.draftActive !== undefined && maxActive.value !== String(readNumber(limitsSnapshot.value, 'maxActiveSubagents', 8)))
     const limitsDirty = depthDirty || activeDirty
 
-    // An empty list is invalid only while the switch is on; an off switch never applies the list.
-    const emptyOverride = Object.values(desiredOverrides).some(list => list.length === 0)
+    // Empty generic pools are valid when a Dispatch role or an allowed fork can take over.
+    const hasRoleFallback = Object.keys(desiredRoleModels).length > 0
+    const emptyDefault = desiredDefault.length === 0 && !hasRoleFallback && !desiredDefaultFork
+    const emptyOverride = Object.entries(desiredOverrides).some(([target, list]) =>
+      list.length === 0 && !hasRoleFallback && !(desiredForkOverrides[target] ?? desiredDefaultFork))
     const invalid = maxDepth.invalid || maxActive.invalid
-      || (enabled && (desiredDefault.length === 0 || emptyOverride))
+      || (enabled && (emptyDefault || emptyOverride))
 
     const defaultModelUncovered: string[] = []
     if (enabled && desiredDefaultModel !== undefined) {
@@ -1156,7 +1379,7 @@ private limitField(
     return {
       available: limitsAvailable || modelsAvailable,
       writable: (limitsAvailable ? limitsSnapshot.writable : true) && (modelsAvailable ? modelSnapshot.writable : true),
-      dirty: limitsDirty || modelsDirty,
+      dirty: limitsDirty || modelsDirty || roleModelsDirty,
       invalid,
       saving: this.saving,
       failed: this.failed,
@@ -1165,6 +1388,8 @@ private limitField(
       enabled,
       defaultModelKey: desiredDefaultModel === undefined ? undefined : routeKey(desiredDefaultModel),
       defaultModelCandidates: this.defaultModelCandidates(),
+      roleModels: cloneRoleModels(desiredRoleModels),
+      roleModelCandidates: this.roleModelCandidates(),
       activeTarget: this.activeTarget,
       defaultCount: desiredDefault.length,
       overridesByMainModel: desiredOverrides,

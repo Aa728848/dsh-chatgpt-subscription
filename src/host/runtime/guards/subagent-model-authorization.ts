@@ -4,6 +4,8 @@ import { asString } from '../../common/json-utils.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { hasRegister } from '../../common/settings-compat.ts'
+import { SUBAGENT_ROLE_IDS, type SubagentRole, type SubagentRoleModelsDto } from '../../../shared/contracts.ts'
+import { parseMandateHeader } from '../dispatch-ledger/header.ts'
 
 export const SUBAGENT_MODEL_SELECTION_NAMESPACE = 'subagent-model-selection'
 
@@ -38,6 +40,7 @@ export interface SubagentRoutingOverrides {
   readonly byMainModel?: Readonly<Record<string, readonly AllowedModelRoute[]>>
   readonly defaultAllowParentFork?: boolean
   readonly allowParentForkByMainModel?: Readonly<Record<string, boolean>>
+  readonly roleModels?: Readonly<SubagentRoleModelsDto>
 }
 
 export interface SubagentModelSelectionPreference {
@@ -49,6 +52,7 @@ export interface SubagentModelSelectionPreference {
   readonly byMainModel?: Readonly<Record<string, readonly AllowedModelRoute[]>>
   readonly defaultAllowParentFork?: boolean
   readonly allowParentForkByMainModel?: Readonly<Record<string, boolean>>
+  readonly roleModels?: Readonly<SubagentRoleModelsDto>
 }
 
 export interface PolicySession {
@@ -56,6 +60,7 @@ export interface PolicySession {
   readonly header?: {
     readonly origin?: unknown
     readonly parentSession?: unknown
+    readonly agentPreset?: unknown
   }
   requestHeader?(): { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined
 }
@@ -636,20 +641,56 @@ export function parentForkDisabledReason(
   return `${head} Delegate through ${explicitToolsText(explicitTools)} instead, passing one of ${authorizedRoutesText(allowed)} as separate provider and model fields.`
 }
 
+export function dispatchRoleRoutesNotice(
+  roleModels: Readonly<SubagentRoleModelsDto> | undefined,
+  genericAllowed: readonly AllowedModelRoute[] | undefined,
+  hostAllowed?: readonly AllowedModelRoute[],
+  fork?: ParentForkPosture,
+): string {
+  const lines: string[] = []
+  for (const role of SUBAGENT_ROLE_IDS) {
+    const route = roleModels?.[role]
+    if (route === undefined) continue
+    const unavailable = hostAllowed !== undefined && !routesInclude(hostAllowed, route.provider, route.model)
+    lines.push(`- ${role} -> provider: "${route.provider}", model: "${route.model}"`
+      + (unavailable ? ' (unavailable; use the generic pool or fork)' : ''))
+  }
+  if (lines.length === 0) return ''
+  const fallback = genericAllowed !== undefined && genericAllowed.length === 0
+    ? fork?.available === true
+      ? 'The generic pool is empty; use subagent_fork after the role preference is unset or unavailable.'
+      : 'The generic pool is empty and fork is unavailable, so there is no fallback route.'
+    : 'If a role is unset or its model is unavailable, use a generic route above; if none works, use subagent_fork.'
+  return 'Dispatch-only role preferences (not candidates for other presets or unroled delegation):\n'
+    + lines.join('\n') + '\n' + fallback
+}
+
+function appendRoleRoutesNotice(output: string, notice: string): string {
+  return notice.length === 0 || output.includes(notice) ? output : `${output}\n\n${notice}`
+}
+
 export function enrichListSubagentModelsOutput(
   output: string,
   allowed: readonly AllowedModelRoute[] | undefined,
   defaultModel?: AllowedModelRoute,
   fork?: ParentForkPosture,
+  roleModels?: Readonly<SubagentRoleModelsDto>,
+  hostAllowed?: readonly AllowedModelRoute[],
 ): string {
+  const roleNotice = dispatchRoleRoutesNotice(roleModels, allowed, hostAllowed, fork)
   if (allowed === undefined) {
-    if (output.includes(NO_ALLOWLIST_ROUTING_NOTICE)) return output
-    return output.trim().length === 0
-      ? NO_ALLOWLIST_ROUTING_NOTICE
-      : `${output}\n\n${NO_ALLOWLIST_ROUTING_NOTICE}`
+    const enriched = output.includes(NO_ALLOWLIST_ROUTING_NOTICE)
+      ? output
+      : output.trim().length === 0
+        ? NO_ALLOWLIST_ROUTING_NOTICE
+        : `${output}\n\n${NO_ALLOWLIST_ROUTING_NOTICE}`
+    return appendRoleRoutesNotice(enriched, roleNotice)
   }
   if (allowed.length === 0) {
-    return 'Authorized child routes for this Session: (none)\n' + NO_COMPATIBLE_ROUTES_REASON
+    const empty = fork?.available === true
+      ? 'Generic child routes for this Session: (none). Use a Dispatch role preference above or subagent_fork.'
+      : 'Authorized child routes for this Session: (none)\n' + NO_COMPATIBLE_ROUTES_REASON
+    return appendRoleRoutesNotice(empty, roleNotice)
   }
   const authorizedDefault = authorizedDefaultRoute(defaultModel, allowed)
   const header = authorizedDefault === undefined
@@ -658,13 +699,13 @@ export function enrichListSubagentModelsOutput(
     : 'Authorized child routes for this Session (already filtered by the Session allowlist; '
       + `only these routes are accepted — omit \`provider\`, \`model\`, and \`reasoning_effort\` to use the authorized default ${authorizedDefault.provider}/${authorizedDefault.model}, `
       + 'or pass `provider` and `model` as separate fields):'
-  if (output.includes(header)) return output
+  if (output.includes(header)) return appendRoleRoutesNotice(output, roleNotice)
   const filtered = filterListSubagentModelsOutput(output, allowed)
   const lines = allowed.map(
     route => `- ${route.provider}/${route.model} -> provider: "${route.provider}", model: "${route.model}"`,
   )
   if (fork !== undefined) lines.push(parentForkPostureLine(fork))
-  const suffix = `${header}\n${lines.join('\n')}`
+  const suffix = appendRoleRoutesNotice(`${header}\n${lines.join('\n')}`, roleNotice)
   return filtered.trim().length === 0 ? suffix : `${filtered}\n\n${suffix}`
 }
 
@@ -736,24 +777,28 @@ export function mergePreferenceOverrides(
   const hasByMain = overrides?.byMainModel !== undefined
   const hasDefaultFork = overrides?.defaultAllowParentFork !== undefined
   const hasForkByMain = overrides?.allowParentForkByMainModel !== undefined
+  const hasRoleModels = overrides?.roleModels !== undefined
   if (base === undefined) {
-    if (!hasDefault && !hasByMain && !hasDefaultFork && !hasForkByMain) return undefined
+    if (!hasDefault && !hasByMain && !hasDefaultFork && !hasForkByMain && !hasRoleModels) return undefined
     return {
-      enabled: true,
+      // Role defaults alone must not activate an empty allowlist and block every child.
+      enabled: hasDefault || hasByMain || hasDefaultFork || hasForkByMain,
       allowedModels: overrides?.defaultAllowedModels ?? [],
       ...hasDefault ? { defaultAllowedModels: overrides?.defaultAllowedModels } : {},
       ...hasByMain ? { byMainModel: overrides?.byMainModel } : {},
       ...hasDefaultFork ? { defaultAllowParentFork: overrides?.defaultAllowParentFork } : {},
       ...hasForkByMain ? { allowParentForkByMainModel: overrides?.allowParentForkByMainModel } : {},
+      ...hasRoleModels ? { roleModels: overrides?.roleModels } : {},
     }
   }
-  if (!hasDefault && !hasByMain && !hasDefaultFork && !hasForkByMain) return base
+  if (!hasDefault && !hasByMain && !hasDefaultFork && !hasForkByMain && !hasRoleModels) return base
   return {
     ...base,
     ...hasDefault ? { defaultAllowedModels: overrides?.defaultAllowedModels } : {},
     ...hasByMain ? { byMainModel: overrides?.byMainModel } : {},
     ...hasDefaultFork ? { defaultAllowParentFork: overrides?.defaultAllowParentFork } : {},
     ...hasForkByMain ? { allowParentForkByMainModel: overrides?.allowParentForkByMainModel } : {},
+    ...hasRoleModels ? { roleModels: overrides?.roleModels } : {},
   }
 }
 
@@ -950,6 +995,76 @@ export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>
   }
 }
 
+interface ConfiguredRoleRoute {
+  readonly role: SubagentRole
+  readonly route: AllowedModelRoute
+}
+
+export function dispatchRoleModelsFor(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+): Readonly<SubagentRoleModelsDto> | undefined {
+  const preset = asString(agent?.session?.header?.agentPreset)
+  // Missing preset ids only occur in legacy/test sessions; a known non-Dispatch
+  // preset must never inherit Dispatch-only role preferences.
+  return preset === undefined || preset === 'dispatch' ? preference?.roleModels : undefined
+}
+
+function configuredRoleRouteOf(
+  args: unknown,
+  preference: SubagentModelSelectionPreference | undefined,
+  agent: AuthorizationAgent | undefined,
+): ConfiguredRoleRoute | undefined {
+  if (dispatchRoleModelsFor(agent, preference) === undefined) return undefined
+  const request = asRecord(args)
+  const parsed = parseMandateHeader(request?.['prompt'])
+  if (parsed.state !== 'ok' || parsed.header?.kind !== 'dispatch' || parsed.header.role === undefined) return undefined
+  const route = preference?.roleModels?.[parsed.header.role]
+  return route === undefined ? undefined : { role: parsed.header.role, route }
+}
+
+function genericFilterFor(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+): readonly AllowedModelRoute[] | undefined {
+  const { mainRoute } = resolveRootSessionAndMainRoute(agent, sessions, undefined, true)
+  const override = mainRoute === undefined ? undefined : preference?.byMainModel?.[`${mainRoute.provider}/${mainRoute.model}`]
+  const fallback = preference?.defaultAllowedModels
+  return override?.length ? override : fallback?.length ? fallback : undefined
+}
+
+function genericAllowedRoutes(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  scope: AuthorizationScope,
+  lockSnapshot: boolean,
+): readonly AllowedModelRoute[] | undefined {
+  const allowed = effectiveAllowedRoutes(agent, preference, sessions, scope, lockSnapshot)
+  if (allowed === undefined) return undefined
+  const generic = genericFilterFor(agent, preference, sessions)
+  const roleOnly = Object.values(preference?.roleModels ?? {}).filter((route): route is AllowedModelRoute =>
+    route !== undefined && (generic === undefined || !routesInclude(generic, route.provider, route.model)))
+  return allowed.filter(route => !roleOnly.some(exclusive =>
+    exclusive.provider === route.provider && exclusive.model === route.model))
+}
+
+function roleRouteNativeAllowed(
+  configured: ConfiguredRoleRoute,
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  scope: AuthorizationScope,
+): boolean {
+  if (preference?.enabled === false) return false
+  const recorded = authorizedRoutesFor(agent, sessions)
+  const hostRoutes = recorded ?? (preference?.liveService === true
+    ? preference.allowedModels
+    : scope === 'preference' ? preference?.allowedModels : undefined)
+  return hostRoutes !== undefined && routesInclude(hostRoutes, configured.route.provider, configured.route.model)
+}
+
 export function delegationDenialReason(
   agent: AuthorizationAgent | undefined,
   toolName: string,
@@ -974,11 +1089,20 @@ export function delegationDenialReason(
   // A denial is answered from the same routes the Session will keep: locking the
   // snapshot here is what stops the reason from advertising a list the next call
   // would not be judged against.
-  const allowed = effectiveAllowedRoutes(agent, preference, sessions, scope, lockSnapshot)
-  if (allowed === undefined) return undefined
+  let allowed = genericAllowedRoutes(agent, preference, sessions, scope, lockSnapshot)
   const request = asRecord(args) ?? {}
   const requestedProvider = asString(request['provider'])
   const requestedModel = asString(request['model'])
+  const configuredRole = configuredRoleRouteOf(request, preference, agent)
+  if (configuredRole !== undefined
+    && roleRouteNativeAllowed(configuredRole, agent, preference, sessions, scope)) {
+    // A role preference adds one Dispatch-only candidate to the Host upper bound;
+    // every other route still falls back to the generic pool or to fork.
+    allowed = allowed !== undefined && routesInclude(allowed, configuredRole.route.provider, configuredRole.route.model)
+      ? allowed
+      : [...(allowed ?? []), configuredRole.route]
+  }
+  if (allowed === undefined) return undefined
   if (mode === 'inherit') {
     // An inherit-mode tool has no route parameters, so a named pair (or half of
     // one) can only be an attempt to re-route the child away from the route the
@@ -1258,13 +1382,14 @@ export function installSubagentModelAuthorization(
         return decision
       }
       const pref = currentPreference()
-      const allowed = effectiveAllowedRoutes(
+      const hostAllowed = effectiveAllowedRoutes(
         exec.agent as AuthorizationAgent | undefined,
         pref,
         sessions,
         scope,
         true,
       )
+      const allowed = genericAllowedRoutes(exec.agent as AuthorizationAgent | undefined, pref, sessions, scope, true)
       // Both postures are stated: a governed Session gets its routes, and one
       // without a recorded allowlist gets that fact plus the host-policy caveat.
       const forkTool = DEFAULT_PARENT_FORK_TOOLS.find(name => inheritToolNames.includes(name))
@@ -1273,7 +1398,7 @@ export function installSubagentModelAuthorization(
         : undefined
       const currentValue = decision.value !== undefined ? decision.value : result.value
       if (typeof currentValue === 'string') {
-        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel, fork)
+        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel, fork, dispatchRoleModelsFor(exec.agent as AuthorizationAgent | undefined, pref), hostAllowed)
         if (enriched === currentValue) return decision
         return {
           kind: 'accept' as const,
@@ -1284,7 +1409,7 @@ export function installSubagentModelAuthorization(
       const currentContent = decision.content ?? result.content
       const firstBlock = Array.isArray(currentContent) ? currentContent[0] : undefined
       if (firstBlock?.type === 'text' && typeof firstBlock.text === 'string') {
-        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel, fork)
+        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel, fork, dispatchRoleModelsFor(exec.agent as AuthorizationAgent | undefined, pref), hostAllowed)
         if (enriched === firstBlock.text) return decision
         return {
           kind: 'accept' as const,

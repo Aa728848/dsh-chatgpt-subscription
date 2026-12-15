@@ -83,6 +83,7 @@ export type DispatchLedgerMandateValue = {
   mandate_version: number
   prompt_ref: string
   policy: { id: string; version: string; sha256: string }
+  role?: 'executor' | 'uiux' | 'optimizer' | 'reviewer'
   task: string[]
   boundary: string[]
   followup: string[]
@@ -103,6 +104,7 @@ export type DispatchLedgerRow = {
   attempts: number
   prompt_ref: string
   mandate_version: number
+  role: string | null
   childId: string | null
   report: { status: string; seq: number; at: number } | null
   parent_run: string | null
@@ -124,6 +126,7 @@ function mandateValueOf(header: MandateHeader | undefined): DispatchLedgerMandat
     mandate_version: header.mandate_version,
     prompt_ref: header.prompt_ref,
     policy: { id: header.policy.id, version: header.policy.version, sha256: header.policy.sha256 },
+    ...(header.role === undefined ? {} : { role: header.role }),
     task: [...(header.task ?? [])],
     boundary: [...(header.boundary ?? [])],
     followup: [...(header.followup ?? [])],
@@ -194,6 +197,7 @@ function rowOf(run: LedgerRun, childId: string | undefined): DispatchLedgerRow {
     attempts: run.attemptTotals.total,
     prompt_ref: run.prompt_ref,
     mandate_version: run.mandate_version,
+    role: run.role ?? null,
     childId: childId ?? null,
     report: run.report === undefined ? null : { ...run.report },
     parent_run: run.parent_run ?? null,
@@ -274,7 +278,7 @@ function dispatchSkeletonOf(
   if (typeof promptRef !== 'string' || promptRef === '') return undefined
   return readyToSendBlock(
     'dispatch header - give every dispatch NEW brief_id / run_id / idem, make task, boundary and'
-    + ' followup name your own work, and write the task text after the closing fence:',
+    + ' followup name your own work, set role, and start the body with the matching Role line:',
     {
       v: 2,
       kind: 'dispatch',
@@ -284,6 +288,7 @@ function dispatchSkeletonOf(
       mandate_version: 1,
       prompt_ref: promptRef,
       policy: block,
+      role: 'executor',
       task: ['task://what-this-dispatch-delivers'],
       boundary: ['files or module this child may touch'],
       followup: ['ctx://context-it-may-ask-for-later'],

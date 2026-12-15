@@ -1,12 +1,13 @@
-/** Subagent settings card: run limits and model selection (global default plus per-primary-model overrides). The save bar keeps drafts until saved and discards them on unmount. */
+/** Subagent settings card: run limits and model selection (global, per-main-model, and role routes). The save bar keeps drafts until saved and discards them on unmount. */
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import { GLOBAL_TARGET, type SubagentSettingsInjected, type SubagentSettingsState } from './subagent-card-controller.ts'
-import { NS_SUBAGENT } from './locales.ts'
+import { GLOBAL_TARGET, routeKey, type SubagentSettingsInjected, type SubagentSettingsState } from './subagent-card-controller.ts'
+import { NS_SUBAGENT, type SubagentLocaleKey } from './locales.ts'
+import { SUBAGENT_ROLE_IDS, type SubagentRole } from '../../../shared/contracts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
@@ -24,6 +25,20 @@ export type SubagentCardProps = PropsRuntime<'plugins.item'>
 
 function withCount(template: string, count: number): string {
   return template.replace('{count}', String(count))
+}
+
+const ROLE_LABEL_KEYS: Record<SubagentRole, SubagentLocaleKey> = {
+  executor: 'subagentRoleExecutor',
+  uiux: 'subagentRoleUiux',
+  optimizer: 'subagentRoleOptimizer',
+  reviewer: 'subagentRoleReviewer',
+}
+
+const ROLE_DESCRIPTION_KEYS: Record<SubagentRole, SubagentLocaleKey> = {
+  executor: 'subagentRoleExecutorHint',
+  uiux: 'subagentRoleUiuxHint',
+  optimizer: 'subagentRoleOptimizerHint',
+  reviewer: 'subagentRoleReviewerHint',
 }
 
 function InfoIcon(): ReactNode {
@@ -214,6 +229,8 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
   const limitsHeadingId = headingId + '-limits'
   const modelsHeadingId = headingId + '-models'
   const defaultModelId = headingId + '-default-model'
+  const roleHeadingId = headingId + '-role-heading'
+  const roleHintId = headingId + '-role-hint'
   const mainModelId = headingId + '-main-model'
   const spawnTitleId = headingId + '-spawn-title'
   const blocked = !state.dirty || state.invalid || state.saving || !state.writable
@@ -227,6 +244,18 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
     }
     const group = defaultGroups.get(candidate.provider)
     if (group === undefined) defaultGroups.set(candidate.provider, { providerName: candidate.providerName, rows: [candidate] })
+    else group.rows.push(candidate)
+  }
+
+  const roleGroups = new Map<string, { providerName: string; rows: SubagentSettingsState['roleModelCandidates'][number][] }>()
+  const roleUnavailable: SubagentSettingsState['roleModelCandidates'][number][] = []
+  for (const candidate of state.roleModelCandidates) {
+    if (!candidate.available) {
+      roleUnavailable.push(candidate)
+      continue
+    }
+    const group = roleGroups.get(candidate.provider)
+    if (group === undefined) roleGroups.set(candidate.provider, { providerName: candidate.providerName, rows: [candidate] })
     else group.rows.push(candidate)
   }
 
@@ -379,6 +408,59 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
               )
               : null}
           </select>
+        </div>
+        <div className="dsh-subagent-role-models" data-dsh-part="subagent-role-models" role="group" aria-labelledby={roleHeadingId}>
+          <span className="dsh-subagent-block-title" id={roleHeadingId}>{t('subagentRoleModelsTitle')}</span>
+          <p className="dsh-subagent-hint" id={roleHintId}>{t('subagentRoleModelsHint')}</p>
+          {SUBAGENT_ROLE_IDS.map(role => {
+            const id = headingId + '-role-' + role
+            const label = t(ROLE_LABEL_KEYS[role])
+            const selected = state.roleModels[role]
+            const value = selected === undefined ? '' : routeKey(selected)
+            return (
+              <div key={role} className="dsh-subagent-setting-row">
+                <div className="dsh-subagent-setting-meta">
+                  <label className="dsh-subagent-label" htmlFor={id}>{label}</label>
+                  <p className="dsh-subagent-hint">{t(ROLE_DESCRIPTION_KEYS[role])}</p>
+                </div>
+                <select
+                  id={id}
+                  className="dsh-subagent-select dsh-subagent-setting-select"
+                  data-dsh-part={'subagent-role-' + role + '-model'}
+                  aria-label={label}
+                  aria-describedby={roleHintId}
+                  value={value}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    props.selectRoleModel(role, next === '' ? undefined : next)
+                  }}
+                >
+                  <option value="">{t('subagentRoleModelInherit')}</option>
+                  {[...roleGroups].map(([provider, group]) => (
+                    <optgroup key={provider} label={group.providerName}>
+                      {group.rows.map(candidate => (
+                        <option key={candidate.key} value={candidate.key}>
+                          {candidate.modelName + ' · ' + group.providerName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  {roleUnavailable.length > 0
+                    ? (
+                      <optgroup label={t('subagentModelSelectionUnavailableGroup')}>
+                        {roleUnavailable.map(candidate => (
+                          <option key={candidate.key} value={candidate.key}>
+                            {candidate.provider + '/' + candidate.model}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                    : null}
+                </select>
+              </div>
+            )
+          })}
         </div>
         {state.defaultModelUncovered.length > 0
           ? (

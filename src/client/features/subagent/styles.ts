@@ -234,6 +234,16 @@ export const SUBAGENT_CSS = `
   max-width: 55%;
 }
 
+.dsh-subagent-role-models {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 8px 0 4px;
+  padding: 14px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-lg, 10px);
+}
+
 .dsh-subagent-warning {
   margin: 0 0 4px;
   padding: 8px 10px;

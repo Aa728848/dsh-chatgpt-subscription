@@ -2,6 +2,7 @@
 
 import { isRecord } from '../../common/json-utils.ts'
 import { z } from 'zod'
+import { SUBAGENT_ROLE_IDS, type SubagentRole } from '../../../shared/contracts.ts'
 import {
   mandateNamespaceKey,
   mandateNamespaceKeyOf,
@@ -71,6 +72,7 @@ export interface LedgerRun {
   readonly mandate_version: number
   readonly prompt_ref: string
   readonly policy: { readonly id: string; readonly version: string; readonly sha256: string }
+  readonly role?: SubagentRole
   readonly task: readonly string[]
   readonly boundary: readonly string[]
   readonly followup: readonly string[]
@@ -185,6 +187,7 @@ const RUN_SCHEMA = z.strictObject({
   mandate_version: z.number(),
   prompt_ref: z.string(),
   policy: POLICY_REF_SCHEMA,
+  role: z.enum(SUBAGENT_ROLE_IDS).optional(),
   task: z.array(z.string()),
   boundary: z.array(z.string()),
   followup: z.array(z.string()),
@@ -386,6 +389,7 @@ function createRun(
     mandate_version: header.mandate_version,
     prompt_ref: header.prompt_ref,
     policy: { id: header.policy.id, version: header.policy.version, sha256: header.policy.sha256 },
+    ...(header.role === undefined ? {} : { role: header.role }),
     task: [...(header.task ?? [])],
     boundary: [...(header.boundary ?? [])],
     followup: [...(header.followup ?? [])],
@@ -459,6 +463,7 @@ function recordAttempt(
       ...existing,
       mandate_version: header.mandate_version,
       prompt_ref: header.prompt_ref,
+      role: header.role,
       body_sha256: sha256Hex(body),
       tool,
     }

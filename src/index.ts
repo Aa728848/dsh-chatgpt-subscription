@@ -1433,10 +1433,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const current = preferences.status()
     const defaultAllowedModels = current.subagentDefaultModels ?? []
     const byMainModel = current.subagentModelsByMainModel ?? {}
+    const roleModels = current.subagentRoleModels ?? {}
     const allowParentForkByMainModel = current.subagentAllowParentForkByMainModel ?? {}
     return {
       ...defaultAllowedModels.length > 0 ? { defaultAllowedModels } : {},
       ...Object.keys(byMainModel).length > 0 ? { byMainModel } : {},
+      ...Object.keys(roleModels).length > 0 ? { roleModels } : {},
       ...current.subagentDefaultAllowParentFork === true ? { defaultAllowParentFork: true } : {},
       ...Object.keys(allowParentForkByMainModel).length > 0 ? { allowParentForkByMainModel } : {},
     }
