@@ -113,9 +113,9 @@ describe('Sub2ApiAdapter', () => {
     expect(JSON.stringify(bodies[0])).not.toContain('Practice round 1')
   })
 
-  it('injects the seed after a native protocol falls back to Chat', async () => {
+  it('injects the seed after a native protocol falls back to Chat in auto mode', async () => {
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
-    await pool.addAccount({ ...credentials(), protocol: 'responses' }, '回退协议账号')
+    await pool.addAccount({ ...credentials(), protocol: 'auto' }, '回退协议账号')
     const entry = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'responses' })
     const bodies: Array<{ messages: Array<{ role?: string; reasoning_content?: unknown }> }> = []
     let calls = 0

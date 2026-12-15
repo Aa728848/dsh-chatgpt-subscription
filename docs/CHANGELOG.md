@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **多协议线路可自选 API 协议**：Sub2API、OpenCode Go、OpenCode Zen、MOSBRIDGE 和 WorkBuddy 的设置页现在可以统一选择自动或具体协议，账号池线路还支持单账号覆盖。默认保持原有自动路由；手动选择后会严格按所选协议发送，上游不支持时直接报错，不再自动切换。
+
 ## 1.44.0 - 2026-12-15
 
 - **[MiniMax Code] 套餐目录加入 DeepSeek V4.1 Flash**：MiniMax M Plan 全档位提供的自托管 DeepSeek 模型现在会出现在模型选择器中，上行名为 `DeepSeek-Flash`，支持图片输入、可关闭思考及低/高/最高思考档位；原来未手动改过模型勾选的用户会自动看到第六款模型，显式选择保持不变。

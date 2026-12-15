@@ -336,10 +336,10 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 1, inputTokens: 3, cacheReadTokens: 2, outputTokens: 1 })
   })
 
-  it('falls back to Chat when a native endpoint is not served and remembers the fallback', async () => {
+  it('falls back to Chat in auto mode when a native endpoint is not served and remembers the fallback', async () => {
     const entry = modelEntry({ id: 'gpt-6-astra', vendor: 'openai', protocol: 'responses' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
-    await pool.addAccount(nativeCredentials('responses'), '回退账号')
+    await pool.addAccount(nativeCredentials('auto'), '回退账号')
     const urls: string[] = []
     const calls: Array<{ headers: Headers; body: Record<string, unknown> }> = []
     const fetchFn: typeof fetch = async (input, init) => {
@@ -357,8 +357,8 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(calls[2]?.body.prompt_cache_key).toBeTypeOf('string')
     expect(calls[2]?.headers.get('x-session-affinity')).toBe(calls[2]?.body.prompt_cache_key)
     expect(sub2ApiRemoteCompactionOwns('fallback-session', 'gpt-6-astra')).toBe(false)
-    expect(sub2ApiEffectiveProtocol(nativeCredentials('responses'), 'chat')).toBe('responses')
-    expect(sub2ApiEffectiveProtocol(nativeCredentials('auto'), 'messages')).toBe('messages')
+    expect(sub2ApiEffectiveProtocol(settings(), nativeCredentials('responses'), 'acc_1', 'chat')).toMatchObject({ protocol: 'responses', strict: true, source: 'account' })
+    expect(sub2ApiEffectiveProtocol(settings(), nativeCredentials('auto'), 'acc_1', 'messages')).toMatchObject({ protocol: 'messages', strict: false, source: 'model' })
   })
 
   it('releases local compaction only for a session actually served by Responses', () => {

@@ -13,7 +13,7 @@ import { isOpenCodeZenProtocolUnsupported } from '../../../src/host/providers/op
 import { readOpenCodeZenUsageMetadata } from '../../../src/host/providers/opencode-zen/mapper-shared.ts'
 
 function settings(): OpenCodeZenSettings {
-  return { enabled: true, enabledModelIds: null, selectionVersion: 2, contextWindowOverrides: {}, defaultReasoningEffort: null }
+  return { enabled: true, enabledModelIds: null, selectionVersion: 2, contextWindowOverrides: {}, defaultReasoningEffort: null, protocol: 'auto' }
 }
 
 function entry(overrides: Partial<OpenCodeZenModelEntry> = {}): OpenCodeZenModelEntry {

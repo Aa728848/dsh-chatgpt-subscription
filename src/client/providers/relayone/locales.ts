@@ -1,6 +1,7 @@
 export const NS_RELAYONE = 'dsh-relayone'
 export const zh = {
   title: 'MOSBRIDGE', pageDesc: '一个 MOSBRIDGE API Key，接入当前分组的对话与媒体模型。',
+  protocolSection: 'API 协议', protocolLabel: '线路默认协议', accountProtocol: '账号协议', protocolHint: '自动沿用目录为各模型选择的路由；手动锁定仅作用于聊天请求，上游拒绝所选协议时直接报错，不会自动回退。', protocolAuto: '自动（沿用目录路由）', protocolResponses: 'Responses', protocolChat: 'Chat Completions', protocolAnthropic: 'Anthropic Messages', accountProtocolInherit: '继承线路设置',
   keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
   keyConfigured: '密钥已安全保存；不会显示在页面或日志中。', keyMissing: '尚未配置 API Key。请在 MOSBRIDGE 控制台创建令牌后粘贴到这里。',
   storagePath: '加密存储', testConnection: '测试连接', testingConnection: '测试中…', refreshCatalog: '刷新目录', refreshingCatalog: '刷新中…',
@@ -14,7 +15,7 @@ export const zh = {
   mediaSection: '媒体生成', mediaHint: '生图与视频使用同一个 Key，并受插件“媒体工具”总开关控制；修改开关后重载插件生效。',
   imageModel: '默认生图模型', videoModel: '默认视频模型',
   imageTools: '启用生图工具', imageToolsHint: '仅当本线路已启用且此开关开启时才提供生图工具；修改后重载插件生效。默认关闭。', mediaAuto: '自动选择第一个可用模型', mediaEmpty: '当前 Key 没有可用媒体模型。',
-  moreNotes: '协议与接入说明', protocolNote: 'OpenAI 优先 Responses，Claude 优先 Anthropic Messages，其余模型使用 Chat Completions。只有上游明确拒绝协议时才回退。',
+  moreNotes: '协议与接入说明', protocolNote: '自动模式下，OpenAI 优先 Responses，Claude 优先 Anthropic Messages，其余模型使用 Chat Completions；只有上游明确拒绝协议时才回退。手动锁定的协议不会自动回退。',
   mediaNote: '支持 URL/base64 生图、参考图编辑及异步任务；视频轮询可取消，失败不会重复提交任务。', docs: 'MOSBRIDGE 文档', dashboard: '打开控制台',
   composerLabel: '额度', quotaLabel: '当前 Key 剩余额度', quotaAvailable: '剩余', quotaUsed: '已用', quotaGranted: '授予', quotaUnlimited: '当前 Key 为无限额度', quotaStale: '额度数据可能已过期', composerTooltip: '{count} 个当前可用对话模型{groups}', composerGroups: ' · 分组：', unknownGroup: '自动分组',
   invalidCapacity: '上下文窗口必须是正整数。', errorGeneric: 'MOSBRIDGE 操作失败。',
@@ -37,6 +38,7 @@ export const zh = {
 export type RelayOneLocaleKey = keyof typeof zh
 export const en: Record<RelayOneLocaleKey, string> = {
   title: 'MOSBRIDGE', pageDesc: 'One MOSBRIDGE API key for the chat and media models in its current group.',
+  protocolSection: 'API protocol', protocolLabel: 'Line default protocol', accountProtocol: 'Account protocol', protocolHint: 'Auto follows the route the catalog declares for each model. A manual lock applies only to chat requests; if upstream rejects it, the request fails instead of falling back automatically.', protocolAuto: 'Auto (follow catalog)', protocolResponses: 'Responses', protocolChat: 'Chat Completions', protocolAnthropic: 'Anthropic Messages', accountProtocolInherit: 'Inherit line setting',
   keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
   keyConfigured: 'The key is stored securely and never rendered or logged.', keyMissing: 'No API key is configured. Create a token in the MOSBRIDGE console and paste it here.',
   storagePath: 'Encrypted storage', testConnection: 'Test connection', testingConnection: 'Testing…', refreshCatalog: 'Refresh catalog', refreshingCatalog: 'Refreshing…',
@@ -50,7 +52,7 @@ export const en: Record<RelayOneLocaleKey, string> = {
   mediaSection: 'Media generation', mediaHint: 'Images and video use the same key and obey the plugin\'s Media tools switch; reload the plugin after changing that switch.',
   imageModel: 'Default image model', videoModel: 'Default video model',
   imageTools: 'Enable image generation', imageToolsHint: 'Offer the image tool only while this line is enabled and this switch is on. Reload the plugin after changing it. Off by default.', mediaAuto: 'First available model', mediaEmpty: 'This key has no accessible media models.',
-  moreNotes: 'Protocol and integration notes', protocolNote: 'OpenAI prefers Responses, Claude prefers Anthropic Messages, and other models use Chat Completions. Fallback occurs only after an explicit protocol refusal.',
+  moreNotes: 'Protocol and integration notes', protocolNote: 'In auto mode, OpenAI prefers Responses, Claude prefers Anthropic Messages, and other models use Chat Completions; fallback occurs only after an explicit protocol refusal. A manually locked protocol never falls back automatically.',
   mediaNote: 'URL/base64 images, reference-image edits and asynchronous tasks are supported. Video polling is cancellable and failures never resubmit a task.', docs: 'MOSBRIDGE documentation', dashboard: 'Open console',
   composerLabel: 'Quota', quotaLabel: 'Effective quota remaining on this key', quotaAvailable: 'Available', quotaUsed: 'Used', quotaGranted: 'Granted', quotaUnlimited: 'This key has unlimited quota', quotaStale: 'Quota data may be stale', composerTooltip: '{count} accessible chat models{groups}', composerGroups: ' · Groups: ', unknownGroup: 'Automatic group',
   invalidCapacity: 'Context window must be a positive integer.', errorGeneric: 'MOSBRIDGE operation failed.',

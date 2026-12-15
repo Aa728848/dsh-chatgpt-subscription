@@ -7,6 +7,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { flushCatalogSnapshots } from '../../../src/host/common/catalog-snapshot.ts'
 import { RelayOneCatalogManager } from '../../../src/host/providers/relayone/catalog-manager.ts'
+import { RelayOneAccountPool, type RelayOnePoolAccount } from '../../../src/host/providers/relayone/account-pool.ts'
+import type { PoolData } from '../../../src/host/common/account-pool.ts'
 import { registerRelayOneRoutes } from '../../../src/host/providers/relayone/routes.ts'
 import { RelayOneCredentialStore, RelayOneSettingsStore, type RelayOneCredentials } from '../../../src/host/providers/relayone/token-store.ts'
 import { RelayOneQuotaReader } from '../../../src/host/providers/relayone/quota.ts'
@@ -32,7 +34,7 @@ afterEach(async () => {
 })
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void>
-async function fixture() {
+async function fixture(options: { pool?: boolean } = {}) {
   let credentials: RelayOneCredentials | null = null
   const backend = {
     load: async () => credentials,
@@ -51,13 +53,21 @@ async function fixture() {
   }) as unknown as typeof fetch
   const catalog = new RelayOneCatalogManager(store, { fetchFn })
   const quota = new RelayOneQuotaReader(store, { fetchFn })
+  let poolData: PoolData<RelayOnePoolAccount> | null = null
+  const accountPool = options.pool === true
+    ? new RelayOneAccountPool({ store: null, backend: {
+        load: async () => poolData === null ? null : structuredClone(poolData),
+        save: async value => { poolData = structuredClone(value) },
+        clear: async () => { poolData = null },
+      } })
+    : null
   let handler: Handler | undefined
   const emit = vi.fn()
   const ctx = {
     webServer: { register: (config: { handler: Handler }) => { handler = config.handler; return () => undefined } },
     emit,
   } as unknown as Context
-  const dispose = registerRelayOneRoutes(ctx, store, settings, catalog, { quota })
+  const dispose = registerRelayOneRoutes(ctx, store, settings, catalog, { quota, accountPool })
   async function invoke(method: string, suffix: string, body?: unknown, origin = 'http://localhost') {
     const request = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as IncomingMessage
     request.method = method
@@ -72,7 +82,7 @@ async function fixture() {
     await handler!(request, response)
     return { status, body: responseBody, json: responseBody ? JSON.parse(responseBody) as any : undefined }
   }
-  return { store, settings, catalog, fetchFn, emit, dispose, invoke, getCredentials: () => credentials }
+  return { store, settings, catalog, fetchFn, emit, dispose, invoke, accountPool, getCredentials: () => credentials }
 }
 
 describe('RelayOne HTTP routes', () => {
@@ -122,6 +132,65 @@ describe('RelayOne HTTP routes', () => {
     expect(response.json.value.catalog.state).toBe('idle')
     release?.(Response.json({ data: [] }))
     await f.catalog.refresh(true)
+    f.dispose()
+  })
+
+  it('publishes protocol defaults, persists a valid line lock and emits adapter updates', async () => {
+    const f = await fixture()
+    const initial = await f.invoke('GET', '/status')
+    expect(initial.json.value).toMatchObject({ protocol: 'auto', accountProtocols: {} })
+    expect(await f.settings.read()).toMatchObject({ protocol: 'auto', accountProtocols: {} })
+
+    const saved = await f.invoke('PATCH', '/settings', { protocol: 'openai-chat' })
+    expect(saved.status).toBe(200)
+    expect(saved.json.value).toMatchObject({ protocol: 'openai-chat', accountProtocols: {} })
+    expect(await f.settings.read()).toMatchObject({ protocol: 'openai-chat', accountProtocols: {} })
+    expect(f.emit).toHaveBeenCalledWith('llm/adapters-updated')
+
+    for (const invalid of ['made-up', null, 1, {}]) {
+      const response = await f.invoke('PATCH', '/settings', { protocol: invalid })
+      expect(response.status).toBe(400)
+    }
+    for (const invalid of [[], 'openai-chat', null, 1, { acc_missing: 'openai-chat' }]) {
+      const response = await f.invoke('PATCH', '/settings', { accountProtocols: invalid })
+      expect(response.status).toBe(400)
+    }
+    expect((await f.settings.read()).protocol).toBe('openai-chat')
+    f.dispose()
+  })
+
+  it('merges account overrides, rejects invalid modes and cleans overrides when accounts leave', async () => {
+    const f = await fixture({ pool: true })
+    const pool = f.accountPool!
+    const first = await pool.addAccount({ apiKey: 'sk-alpha', authenticatedAt: 1 }, 'alpha')
+    const second = await pool.addAccount({ apiKey: 'sk-beta', authenticatedAt: 1 }, 'beta')
+    const saved = await f.invoke('PATCH', '/settings', { protocol: 'anthropic', accountProtocols: { [first.id]: 'openai-chat' } })
+    expect(saved.status).toBe(200)
+    expect(saved.json.value).toMatchObject({ protocol: 'anthropic', accountProtocols: { [first.id]: 'openai-chat' } })
+    expect(f.emit).toHaveBeenCalledWith('llm/adapters-updated')
+
+    const merged = await f.invoke('PATCH', '/settings', { accountProtocols: { [second.id]: 'auto' } })
+    expect(merged.status).toBe(200)
+    expect(merged.json.value.accountProtocols).toEqual({ [first.id]: 'openai-chat', [second.id]: 'auto' })
+    expect(merged.json.value.protocol).toBe('anthropic')
+
+    for (const mode of ['made-up', 'inherit-ish', null, 1]) {
+      const response = await f.invoke('PATCH', '/settings', { accountProtocols: { [first.id]: mode } })
+      expect(response.status).toBe(400)
+    }
+    const unknown = await f.invoke('PATCH', '/settings', { accountProtocols: { acc_missing: 'openai-chat' } })
+    expect(unknown.status).toBe(400)
+    expect((await f.settings.read()).accountProtocols).toEqual({ [first.id]: 'openai-chat', [second.id]: 'auto' })
+
+    const removed = await f.invoke('POST', '/accounts', { action: 'delete', accountId: first.id })
+    expect(removed.status).toBe(200)
+    expect(removed.json.value.accountProtocols).toEqual({ [second.id]: 'auto' })
+    expect((await f.settings.read()).accountProtocols).toEqual({ [second.id]: 'auto' })
+
+    const cleared = await f.invoke('DELETE', '/credentials')
+    expect(cleared.status).toBe(200)
+    expect(cleared.json.value.accountProtocols).toEqual({})
+    expect((await f.settings.read()).accountProtocols).toEqual({})
     f.dispose()
   })
 })

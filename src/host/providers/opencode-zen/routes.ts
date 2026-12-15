@@ -2,11 +2,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import {
+  OPENCODE_ZEN_PROTOCOLS,
   OPENCODE_ZEN_PROVIDER_ID,
   OPENCODE_ZEN_ROUTE_PREFIX,
   isOpenCodeZenReasoningEffort,
   type OpenCodeZenStatusDto,
 } from '../../../shared/opencode-zen-contracts.ts'
+import { isProtocolMode } from '../../../shared/protocol-preference.ts'
 import { openCodeZenModelOptions, type OpenCodeZenCatalogManager } from './model-catalog.ts'
 import { OpenCodeZenCredentialStore, OpenCodeZenSettingsStore, type OpenCodeZenSettingsPatch } from './token-store.ts'
 import { readOpenCodeZenCacheStats, resetOpenCodeZenCacheStats } from './cache-stats.ts'
@@ -42,6 +44,7 @@ export async function getOpenCodeZenWebStatus(
     freeModelCount: models.filter(model => model.free).length,
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
+    protocol: settings.protocol,
     ...(cacheStats === undefined ? {} : { cacheStats }),
     ...(cacheHint === null ? {} : { cacheHint }),
     serving: readOption(options.serving, true),
@@ -50,12 +53,17 @@ export async function getOpenCodeZenWebStatus(
 }
 
 function parseSettingsPatch(body: Record<string, unknown>): OpenCodeZenSettingsPatch {
-  return parseCommonSettingsPatch(body, {
+  const patch = parseCommonSettingsPatch(body, {
     maxContextWindow: null,
     invalidOverrideError: 'contextWindowOverrides values must be positive integers or null',
     isReasoningEffort: isOpenCodeZenReasoningEffort,
     invalidReasoningError: 'defaultReasoningEffort is not a known effort',
   }) as OpenCodeZenSettingsPatch
+  if (body.protocol !== undefined) {
+    if (!isProtocolMode(body.protocol, OPENCODE_ZEN_PROTOCOLS)) throw new Error('protocol must be auto, chat-completions, responses, or messages')
+    patch.protocol = body.protocol
+  }
+  return patch
 }
 
 /**
@@ -85,7 +93,7 @@ export function registerOpenCodeZenRoutes(
           if (!isSameOriginMutation(request)) return crossOrigin(response)
           const patch = parseSettingsPatch(await readJson(request))
           await settingsStore.updateSettings(patch)
-          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined) ctx.emit?.('llm/adapters-updated')
+          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined || patch.protocol !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }
         if (path === 'credentials') {

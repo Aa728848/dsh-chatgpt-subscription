@@ -1,4 +1,5 @@
 import type { AccountRotationStrategy, PoolAccountQuotaDto, PoolAccountSummaryDto } from './account-pool-contracts.ts'
+import type { AccountProtocolMode, ProtocolMode } from './protocol-preference.ts'
 
 /** Public settings contracts for the OpenCode Go subscription line. No secrets cross this module. */
 export const OPENCODE_GO_PROVIDER_ID = 'opencode-go'
@@ -12,7 +13,8 @@ export function isOpenCodeGoReasoningEffort(value: unknown): value is OpenCodeGo
   return typeof value === 'string' && (OPENCODE_GO_REASONING_EFFORTS as readonly string[]).includes(value)
 }
 
-export type OpenCodeGoProtocol = 'chat-completions' | 'responses' | 'messages' | 'generate-content'
+export const OPENCODE_GO_PROTOCOLS = ['chat-completions', 'responses', 'messages', 'generate-content'] as const
+export type OpenCodeGoProtocol = typeof OPENCODE_GO_PROTOCOLS[number]
 export type OpenCodeGoPlanId = 'go' | 'go-plus' | 'go-teams'
 export type OpenCodeGoMonthlyUsage = Partial<Record<OpenCodeGoPlanId, number>>
 
@@ -72,6 +74,8 @@ export interface OpenCodeGoWebStatus {
   activeAccountId?: string
   rotationStrategy: AccountRotationStrategy
   selectedAccountId: string | null
+  protocol: ProtocolMode<OpenCodeGoProtocol>
+  accountProtocols: Record<string, AccountProtocolMode<OpenCodeGoProtocol>>
   models: OpenCodeGoModelOption[]
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: OpenCodeGoReasoningEffort | null
@@ -87,6 +91,8 @@ export interface OpenCodeGoSettingsUpdateDto {
   contextWindowOverrides?: Record<string, number | null>
   defaultReasoningEffort?: OpenCodeGoReasoningEffort | null
   selectedAccountId?: string | null
+  protocol?: ProtocolMode<OpenCodeGoProtocol>
+  accountProtocols?: Record<string, AccountProtocolMode<OpenCodeGoProtocol>>
 }
 
 export type { AccountRotationStrategy, PoolAccountQuotaDto }

@@ -1,5 +1,7 @@
 // Wire contract for the OpenCode Zen line: one provider id, one optional key,
 // and a catalog that the public listing serves without credentials.
+import type { ProtocolMode } from './protocol-preference.ts'
+
 export const OPENCODE_ZEN_PROVIDER_ID = 'opencode-zen'
 export const OPENCODE_ZEN_PROVIDER_NAME = 'OpenCode Zen'
 export const OPENCODE_ZEN_ROUTE_PREFIX = '/opencode-zen/api'
@@ -42,6 +44,7 @@ export interface OpenCodeZenSettingsDto {
   selectionVersion: number
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: OpenCodeZenReasoningEffort | null
+  protocol?: ProtocolMode<OpenCodeZenProtocol>
 }
 
 export interface OpenCodeZenSettingsPatchDto {
@@ -49,6 +52,7 @@ export interface OpenCodeZenSettingsPatchDto {
   enabledModelIds?: string[]
   contextWindowOverrides?: Record<string, number | null>
   defaultReasoningEffort?: OpenCodeZenReasoningEffort | null
+  protocol?: ProtocolMode<OpenCodeZenProtocol>
 }
 
 export interface OpenCodeZenCacheStatsDto {
@@ -79,6 +83,7 @@ export interface OpenCodeZenStatusDto {
   freeModelCount: number
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: OpenCodeZenReasoningEffort | null
+  protocol: ProtocolMode<OpenCodeZenProtocol>
   /** Absent until a request has been measured; absent is unknown, never a zero. */
   cacheStats?: OpenCodeZenCacheStatsDto
   cacheHint?: OpenCodeZenCacheHintDto

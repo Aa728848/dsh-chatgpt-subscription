@@ -9,13 +9,16 @@ import type {
   WorkBuddyAccountSummaryDto,
   WorkBuddyPoolStateDto,
   WorkBuddyModelCredits,
+  WorkBuddyModelProtocol,
   WorkBuddyModelOption,
   WorkBuddyOutboundSetting,
   WorkBuddyReasoningEffort,
   WorkBuddyRegion,
 } from '../../../shared/workbuddy-contracts.ts'
-import { liveWorkBuddyModelCooldowns } from '../../../shared/workbuddy-contracts.ts'
+import { WORKBUDDY_PROTOCOLS, liveWorkBuddyModelCooldowns } from '../../../shared/workbuddy-contracts.ts'
+import { isAccountProtocolMode, isProtocolMode } from '../../../shared/protocol-preference.ts'
 import { AccountPoolSection } from '../../common/AccountPoolSection.tsx'
+import { AccountProtocolSelect, LineProtocolSection } from '../../common/LineProtocolSection.tsx'
 import { AccountQuota } from '../../common/account-quota.tsx'
 import { formatPoolLabel } from '../../common/account-pool-labels.ts'
 import { ContextWindowEditor } from '../../common/ContextWindowEditor.tsx'
@@ -194,7 +197,7 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
     login, rescan, accountAction, deleteAccount, setStrategy, testConnection, refreshQuota,
     checkinNow, updateCheckin, toggleModel, setAllModels, setModelGroup, updateEffort, refreshCatalog,
     saveContextWindow, resetContextWindow, resetAllContextWindows, updateContextDraft,
-    updateOutboundIdentity, saveAtRestKey, clearAtRestKey, updateGuardrails, updateFeatures, runAutomation,
+    updateOutboundIdentity, updateProtocol, updateAccountProtocol, saveAtRestKey, clearAtRestKey, updateGuardrails, updateFeatures, runAutomation,
   } = actions
   const features = status?.features ?? null
 
@@ -218,6 +221,10 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
   }, [pausedUntil])
 
   const t = useLineDict(NS_WORKBUDDY, zh)
+  const protocolOptions: readonly { value: WorkBuddyModelProtocol; label: string }[] = [
+    { value: 'chat-completions', label: t.protocolChatCompletions },
+    { value: 'anthropic-messages', label: t.protocolAnthropicMessages },
+  ]
   const poolState = poolStateLines(pool, t, now)
   const storageLine = poolStorageLine(pool?.storage, t)
   const storageUnavailable = pool?.storage === undefined ? null : poolStorageUnavailableLabel(pool.storage, t)
@@ -310,6 +317,20 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
               {restrictionLines(candidate.restriction, t).map((line) => (
                 <span key={line} className="dsh-wb-flag">{line}</span>
               ))}
+              <AccountProtocolSelect
+                lineLabel={t.accountProtocol}
+                accountLabel={candidate.nickname || candidate.id}
+                inheritLabel={t.accountProtocolInherit}
+                autoLabel={t.protocolAuto}
+                value={status?.accountProtocols?.[candidate.id] ?? 'inherit'}
+                options={protocolOptions}
+                disabled={busy !== null}
+                onChange={(value) => {
+                  if (isAccountProtocolMode(value, WORKBUDDY_PROTOCOLS)) {
+                    void updateAccountProtocol(candidate.id, value)
+                  }
+                }}
+              />
             </>
           )
         }}
@@ -347,6 +368,19 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
           </button>
         </div>
       </AccountPoolSection>
+
+      <LineProtocolSection
+        heading={t.protocolSection}
+        label={t.protocolLabel}
+        hint={t.protocolHint}
+        autoLabel={t.protocolAuto}
+        value={status?.protocol ?? 'auto'}
+        options={protocolOptions}
+        disabled={busy !== null}
+        onChange={(value) => {
+          if (isProtocolMode(value, WORKBUDDY_PROTOCOLS)) void updateProtocol(value)
+        }}
+      />
 
       {/* No new `h3` here: the card's heading order is pinned by a test and by
           the shared settings-page layout, so these two controls join the card as

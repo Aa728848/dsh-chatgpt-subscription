@@ -51,6 +51,7 @@ import {
   getCachedQuotaFor,
   gzipChatBody,
   loadConfigCatalog,
+  accountFromCredentials,
   refreshCredentials,
   workBuddyHeaders,
 } from './client.ts'
@@ -76,11 +77,14 @@ import {
   type ResolvedRequestImages,
 } from './mapper.ts'
 import {
+  WORKBUDDY_PROTOCOL_REASONING,
   WORKBUDDY_RESTRICTED_ACCOUNT_CODE,
   workBuddyModelRoute,
   type WorkBuddyAccountRestrictionDto,
+  type WorkBuddyModelProtocol,
   type WorkBuddyModelRouteDto,
 } from '../../../shared/workbuddy-contracts.ts'
+import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { requestImageTargetOrOriginal } from '../../common/request-images.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
@@ -102,6 +106,25 @@ import {
  * backend instead of disabling the field for every account in the process.
  */
 const promptCacheKeyRefused = new Set<string>()
+
+/**
+ * Attach the locked protocol and upstream verdict to a final refusal. 401 and 429 keep their existing
+ * classification untouched; every other explicit failure preserves its code and cause but must not
+ * report a protocol refusal as an invalid credential.
+ */
+function lockedProtocolFailure(
+  error: LlmError,
+  protocol: WorkBuddyModelProtocol,
+  status: number,
+  detail: string,
+): LlmError {
+  if (status === 401 || status === 429) return error
+  return new LlmError(
+    lockedProtocolMessage(protocol, status, detail),
+    error.code === 'INVALID_CREDENTIAL' ? 'PROVIDER_ERROR' : error.code,
+    { cause: error, status },
+  )
+}
 
 /**
  * Transient-failure retry policy for the `workbuddy` route. The subscription proxies to several
@@ -417,7 +440,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
     // The effort is resolved INSIDE the request, per protocol: the chat endpoint
     // wants a ladder-filtered reasoning_effort, the Messages endpoint wants the
     // caller's level verbatim in output_config.effort, and which one applies
-    // depends on the serving account's region.
+    // depends on the protocol resolved for the effective account's settings.
 
     yield* wrapStreamWithWatchdog(
       (watchdogSignal, activity) => this.requestStream(followed, watchdogSignal, activity),
@@ -516,9 +539,9 @@ export class WorkBuddyAdapter extends LlmAdapter {
     const turnKey = userTurnKey(requestOptions)
     const maxTokens = requestOptions.maxTokens ?? maxOutputTokensFor(options.model, catalog)
 
-    // Bodies are built per PROTOCOL and memoized: the protocol depends on the
-    // serving account's region, which is only known once an account is picked,
-    // and a rotation across regions must not re-serialize the whole history.
+    // Bodies are built per PROTOCOL and memoized: the protocol can differ by
+    // the effective account's settings, region and any user override, so a
+    // rotation across accounts must not re-serialize the whole history.
     const bodies = new Map<string, { body: string; encoding: string | undefined }>()
     const bodyFor = (route: WorkBuddyModelRouteDto): { body: string; encoding: string | undefined } => {
       const cached = bodies.get(route.protocol)
@@ -605,7 +628,20 @@ export class WorkBuddyAdapter extends LlmAdapter {
         credentials = effective.credentials
       }
 
-      const route = workBuddyModelRoute(options.model, credentials.region)
+      const autoRoute = workBuddyModelRoute(options.model, credentials.region)
+      // A user lock changes the wire shape only: it never widens the catalog or rewrites the model's route.
+      const protocolAccountId = accountId ?? accountFromCredentials(credentials).id
+      const resolvedProtocol = resolveProtocol(
+        autoRoute.protocol,
+        settings.protocol,
+        settings.accountProtocols?.[protocolAccountId],
+      )
+      const route: WorkBuddyModelRouteDto = {
+        ...autoRoute,
+        protocol: resolvedProtocol.protocol,
+        reasoning: WORKBUDDY_PROTOCOL_REASONING[resolvedProtocol.protocol],
+      }
+      const strictProtocol = resolvedProtocol.strict
       servedProtocol = route.protocol
       const built = bodyFor(route)
       // A system prompt this process already saw refused goes as the user's
@@ -778,25 +814,28 @@ export class WorkBuddyAdapter extends LlmAdapter {
       }
 
       const failure = classifyFailure(refusedStatus, refusedDetail, response.headers)
+      const finalFailure = strictProtocol
+        ? lockedProtocolFailure(failure, route.protocol, refusedStatus, refusedDetail)
+        : failure
 
       if (pool !== null && accountId !== undefined) {
         // A full queue or an overloaded vendor is a fact about the CHANNEL: every
         // account meets the same queue, so nothing is parked and nothing rotates.
-        if (isUpstreamBusy(refusedDetail)) throw failure
+        if (isUpstreamBusy(refusedDetail)) throw finalFailure
         // Exhausted credits are an ACCOUNT fact that lifts with the next daily
         // grant, not a model window: the whole account rests until then.
         if (isCreditExhausted(refusedStatus, refusedDetail)) {
           await pool.markCooldown(accountId, failure.failure.providerRetryAfterMs ?? POOL_COOLDOWN_MS, `${PROVIDER_NAME} credits exhausted`)
             .catch(() => undefined)
           if (await pool.hasAnotherAvailableAccount(tried)) continue
-          throw failure
+          throw finalFailure
         }
         // 11158: this account's TYPE may not use the model, while another account
         // type may. Park the pair, keep the account for every other model.
         if (readErrorCode(refusedDetail) === MODEL_NOT_ENTITLED_CODE) {
           pool.markModelCooldown(accountId, options.model, MODEL_NOT_ENTITLED_PARK_MS)
           if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
-          throw failure
+          throw finalFailure
         }
         // The classifier already resolved this: header first, then the reset
         // instant the body named. Reading the header alone would park a 24h
@@ -825,7 +864,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
         }
       }
 
-      throw failure
+      throw finalFailure
     }
 
     if (response === undefined) throw new LlmError('WorkBuddy produced no response', 'PROVIDER_ERROR')

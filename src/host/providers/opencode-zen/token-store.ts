@@ -10,7 +10,8 @@ import {
 import { dshHomeDir } from '../../common/home.ts'
 import { t } from '../../common/i18n/index.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { isOpenCodeZenReasoningEffort, type OpenCodeZenReasoningEffort } from '../../../shared/opencode-zen-contracts.ts'
+import { OPENCODE_ZEN_PROTOCOLS, isOpenCodeZenReasoningEffort, type OpenCodeZenProtocol, type OpenCodeZenReasoningEffort } from '../../../shared/opencode-zen-contracts.ts'
+import { parseProtocolMode, type ProtocolMode } from '../../../shared/protocol-preference.ts'
 import { PROVIDER_ID, type OpenCodeZenCredentials } from './types.ts'
 
 export interface OpenCodeZenSettings {
@@ -20,6 +21,7 @@ export interface OpenCodeZenSettings {
   selectionVersion: number
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: OpenCodeZenReasoningEffort | null
+  protocol: ProtocolMode<OpenCodeZenProtocol>
 }
 
 export interface OpenCodeZenSettingsPatch {
@@ -27,6 +29,7 @@ export interface OpenCodeZenSettingsPatch {
   enabledModelIds?: string[]
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: OpenCodeZenReasoningEffort | null
+  protocol?: ProtocolMode<OpenCodeZenProtocol>
 }
 
 export function parseOpenCodeZenCredentials(value: unknown): OpenCodeZenCredentials {
@@ -58,7 +61,7 @@ export class OpenCodeZenCredentialStore extends VerifiedCredentialStore<OpenCode
 export const OPENCODE_ZEN_SELECTION_VERSION = 1
 
 export function defaultOpenCodeZenSettings(): OpenCodeZenSettings {
-  return { enabled: true, enabledModelIds: null, selectionVersion: OPENCODE_ZEN_SELECTION_VERSION, contextWindowOverrides: {}, defaultReasoningEffort: null }
+  return { enabled: true, enabledModelIds: null, selectionVersion: OPENCODE_ZEN_SELECTION_VERSION, contextWindowOverrides: {}, defaultReasoningEffort: null, protocol: 'auto' }
 }
 
 export function parseOpenCodeZenSettings(value: unknown): OpenCodeZenSettings {
@@ -69,6 +72,7 @@ export function parseOpenCodeZenSettings(value: unknown): OpenCodeZenSettings {
     selectionVersion: OPENCODE_ZEN_SELECTION_VERSION,
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides),
     defaultReasoningEffort: isOpenCodeZenReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
+    protocol: parseProtocolMode(value.protocol, OPENCODE_ZEN_PROTOCOLS) ?? 'auto',
   }
 }
 
@@ -81,6 +85,7 @@ export function mergeOpenCodeZenSettings(current: OpenCodeZenSettings, patch: Op
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
     defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
+    protocol: patch.protocol === undefined ? current.protocol : patch.protocol,
   })
 }
 

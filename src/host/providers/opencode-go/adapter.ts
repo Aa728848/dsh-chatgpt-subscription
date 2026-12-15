@@ -20,6 +20,7 @@ import { OPENCODE_GO_COOLDOWN_MS, PROVIDER_ID, PROVIDER_NAME, opencodeGoHeaders,
 import { offloadOldestOpenCodeGoRequestImages, openCodeGoPlanFromBillingSource } from './mapper.ts'
 import { streamOpenCodeGoResponses } from './mapper-responses.ts'
 import { streamOpenCodeGoGeminiResponse } from './mapper-gemini.ts'
+import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { createOpenCodeGoLineDriver, isOpenCodeGoProtocolUnsupported, openCodeGoProtocolTarget } from './protocol.ts'
 
 const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'SERVER_ERROR', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.opencode-go.retry')
@@ -138,8 +139,10 @@ export class OpenCodeGoAdapter extends LlmAdapter {
       const entries = await this.catalog.warm(picked, this.options.fetchFn ?? fetch)
       const entry = resolveOpenCodeGoModel(entries, options.model)
       const sessionId = opencodeGoSessionId(options.sessionId, picked.account.id)
-      let protocol = entry.protocol
+      const resolved = resolveProtocol(entry.protocol, settings.protocol, settings.accountProtocols[picked.account.id])
+      let protocol = resolved.protocol
       let response: Response
+      let lockedFailure: LlmError | null = null
       try {
         for (;;) {
           const target = openCodeGoProtocolTarget(protocol, requestOptions, images, entry, settings)
@@ -151,7 +154,16 @@ export class OpenCodeGoAdapter extends LlmAdapter {
           }))
           if (protocol !== 'chat-completions' && !response.ok) {
             const detail = await response.clone().text().catch(() => '')
-            if (isOpenCodeGoProtocolUnsupported(response.status, detail)) { protocol = 'chat-completions'; continue }
+            if (isOpenCodeGoProtocolUnsupported(response.status, detail)) {
+              if (resolved.strict) {
+                const failure = classifyOpenCodeGoFailure(response.status, detail)
+                const safeDetail = picked.credentials.apiKey === '' ? detail : detail.split(picked.credentials.apiKey).join('[REDACTED]')
+                lockedFailure = new LlmError(lockedProtocolMessage(protocol, response.status, safeDetail), failure.code, { status: response.status })
+                break
+              }
+              protocol = 'chat-completions'
+              continue
+            }
           }
           break
         }
@@ -160,6 +172,7 @@ export class OpenCodeGoAdapter extends LlmAdapter {
         if (signal.aborted) throw new LlmError('OpenCode Go request was aborted.', 'ABORTED', { cause: error })
         throw new LlmError('OpenCode Go request failed: ' + (error instanceof Error ? error.message : String(error)), 'TRANSPORT', { cause: error })
       }
+      if (lockedFailure !== null) throw lockedFailure
 
       if (!response.ok) {
         const detail = (await response.text().catch(() => '')).slice(0, 600)

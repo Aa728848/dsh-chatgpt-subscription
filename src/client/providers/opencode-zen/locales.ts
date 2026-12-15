@@ -43,7 +43,14 @@ export const zh = {
   refreshingModels: '刷新中…',
   dashboard: '打开 OpenCode Zen',
   keyNote: '免费模型不需要 Key；保存 Key 后付费模型才会被计费并把用量记到该 Key 上。',
-  catalogNote: '目录里既有 chat-completions 模型，也有只提供 responses / messages 形状的模型；按目录声明的形状选择协议。',
+  apiProtocol: 'API 协议',
+  lineProtocol: '线路默认协议',
+  apiProtocolHint: '自动沿用目录为各模型声明的协议，并保留兼容回退；手动锁定后严格按所选协议发送，上游拒绝时直接报错，不会自动回退。',
+  protocolAuto: '自动',
+  protocolChatCompletions: 'Chat Completions',
+  protocolResponses: 'Responses',
+  protocolMessages: 'Anthropic Messages',
+  catalogNote: '目录里既有 chat-completions 模型，也有只提供 responses / messages 形状的模型；自动模式跟随目录声明的协议，也可在上方手动固定。',
   freeModelCount: '免费模型 {count} 个',
 } as const
 
@@ -90,7 +97,14 @@ export const en: Record<ZenLocaleKey, string> = {
   dashboard: 'Open OpenCode Zen',
   moreNotes: 'More',
   keyNote: 'Free models need no key; a stored key is what lets the paid models be billed to it.',
-  catalogNote: 'The catalog carries chat-completions models and models served only in the responses or messages shape; the protocol follows the shape the catalog declares.',
+  apiProtocol: 'API protocol',
+  lineProtocol: 'Line default protocol',
+  apiProtocolHint: 'Automatic follows the protocol the catalog declares for each model and keeps its compatibility fallback. A manual lock is sent strictly; if upstream rejects it, the request fails instead of falling back.',
+  protocolAuto: 'Automatic',
+  protocolChatCompletions: 'Chat Completions',
+  protocolResponses: 'Responses',
+  protocolMessages: 'Anthropic Messages',
+  catalogNote: 'The catalog carries chat-completions models and models served only in the responses or messages shape; automatic mode follows the declared shape, and you can pin a protocol above.',
   freeModelCount: '{count} free models',
 }
 

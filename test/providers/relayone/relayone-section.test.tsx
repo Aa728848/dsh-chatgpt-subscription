@@ -12,7 +12,7 @@ import { RELAYONE_PROVIDER_ID, type RelayOneStatusDto } from '../../../src/share
 function status(overrides: Partial<RelayOneStatusDto> = {}): RelayOneStatusDto {
   return {
     providerId: RELAYONE_PROVIDER_ID, enabled: true, authenticated: true, storagePath: 'encrypted',
-    accounts: [], rotationStrategy: 'sequential',
+    accounts: [], rotationStrategy: 'sequential', protocol: 'auto', accountProtocols: {},
     models: [{ id: 'gpt-6-astra', name: 'gpt-6-astra', kind: 'chat', hint: 'OpenAI · Responses · openai', enabled: true, groups: ['openai'], endpoints: ['openai'], protocol: 'openai-responses', vendor: 'OpenAI', description: null, contextWindow: 256000, defaultContextWindow: 256000, maxOutputTokens: 32768, reasoningEfforts: ['low', 'medium', 'high'], supportsImages: true }],
     mediaModels: [{ id: 'image-one', name: 'image-one', kind: 'image', hint: 'OpenAI · Media · images', enabled: false, groups: ['images'], endpoints: ['image-generation'], protocol: null, vendor: 'OpenAI', description: null, contextWindow: 128000, defaultContextWindow: 128000, maxOutputTokens: 8192, reasoningEfforts: [], supportsImages: false }],
     contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false,
@@ -49,6 +49,10 @@ function mockFetch(initial: RelayOneStatusDto) {
       if (Array.isArray(patch.enabledModelIds)) {
         const selected = patch.enabledModelIds as string[]
         current = { ...current, models: current.models.map(model => ({ ...model, enabled: selected.includes(model.id) })) }
+      }
+      if (typeof patch.protocol === 'string') current = { ...current, protocol: patch.protocol as RelayOneStatusDto['protocol'] }
+      if (typeof patch.accountProtocols === 'object' && patch.accountProtocols !== null) {
+        current = { ...current, accountProtocols: { ...current.accountProtocols, ...(patch.accountProtocols as RelayOneStatusDto['accountProtocols']) } }
       }
       return Response.json({ ok: true, value: current })
     }
@@ -227,5 +231,37 @@ describe('RelayOne settings section', () => {
     expect(markup).toContain('data:image/svg+xml;base64,')
     expect(markup).toContain('dsh-hub-brand-image')
     expect(markup).not.toContain('dsh-hub-brand-mono')
+  })
+
+  it('saves the line protocol lock and each account override through the settings route', async () => {
+    const calls = mockFetch(status({
+      accounts: [{ id: 'acc_a', alias: '主号', isPrimary: true }],
+      activeAccountId: 'acc_a',
+      protocol: 'anthropic', accountProtocols: { acc_a: 'openai-chat' },
+    }))
+    await render()
+    const lineSelect = [...container.querySelectorAll<HTMLSelectElement>('select')]
+      .find(select => select.getAttribute('aria-label') === '线路默认协议')!
+    const accountSelect = container.querySelector<HTMLSelectElement>('.dsha-account-protocol select')!
+    expect(lineSelect.value).toBe('anthropic')
+    expect([...lineSelect.options].map(option => option.textContent)).toEqual(['自动（沿用目录路由）', 'Responses', 'Chat Completions', 'Anthropic Messages'])
+    expect([...accountSelect.options].map(option => option.textContent)).toEqual(['继承线路设置', '自动（沿用目录路由）', 'Responses', 'Chat Completions', 'Anthropic Messages'])
+    expect(accountSelect.value).toBe('openai-chat')
+    expect(accountSelect.getAttribute('aria-label')).toBe('账号协议 · 主号')
+
+    const choose = async (select: HTMLSelectElement, value: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+        setter.call(select, value)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    await choose(lineSelect, 'openai-responses')
+    expect(calls.find(call => call.url.endsWith('/relayone/api/settings') && JSON.stringify(call.body) === '{"protocol":"openai-responses"}')).toBeDefined()
+    expect(lineSelect.value).toBe('openai-responses')
+
+    await choose(accountSelect, 'inherit')
+    expect(calls.some(call => call.url.endsWith('/relayone/api/settings') && JSON.stringify(call.body) === '{"accountProtocols":{"acc_a":"inherit"}}')).toBe(true)
+    expect(accountSelect.value).toBe('inherit')
   })
 })

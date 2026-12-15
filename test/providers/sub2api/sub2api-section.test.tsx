@@ -171,10 +171,38 @@ describe('Sub2ApiSection', () => {
     expect(add).toBeDefined()
     await act(async () => { add!.click() })
     expect(container.querySelector('#dshs2-base-url')).not.toBeNull()
-    expect(container.querySelector<HTMLSelectElement>('#dshs2-protocol')?.value).toBe('auto')
-    expect(container.querySelector<HTMLSelectElement>('#dshs2-protocol')?.options).toHaveLength(5)
+    expect(container.querySelector('#dshs2-protocol')).toBeNull()
     const key = container.querySelector<HTMLInputElement>('#dshs2-api-key')
     expect(key?.type).toBe('password')
     expect(key?.value).toBe('')
+  })
+
+  it('offers line default and per-account protocol controls that save through settings', async () => {
+    const bodies: string[] = []
+    const baseline = webStatus({ protocol: 'messages', accountProtocols: { acc_1: 'responses' } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/sub2api/api/settings') && init?.body !== undefined) bodies.push(String(init.body))
+      return response(baseline)
+    }))
+    await act(async () => { root.render(<Sub2ApiSection />); await new Promise(resolve => setTimeout(resolve, 0)) })
+    const line = container.querySelector<HTMLSelectElement>('select[aria-label="线路默认协议"]')!
+    expect(line.value).toBe('messages')
+    expect([...line.options].map(option => option.value)).toEqual(['auto', 'responses', 'chat', 'messages', 'gemini'])
+    const account = container.querySelector<HTMLSelectElement>('select[aria-label="账号协议 · 主力账号"]')!
+    expect(account.value).toBe('responses')
+    expect([...account.options].map(option => option.value)).toEqual(['inherit', 'auto', 'responses', 'chat', 'messages', 'gemini'])
+    expect(container.querySelector('#dshs2-protocol')).toBeNull()
+    await act(async () => {
+      line.value = 'gemini'
+      line.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    await act(async () => {
+      account.value = 'auto'
+      account.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(bodies).toContain(JSON.stringify({ protocol: 'gemini' }))
+    expect(bodies).toContain(JSON.stringify({ accountProtocols: { acc_1: 'auto' } }))
   })
 })

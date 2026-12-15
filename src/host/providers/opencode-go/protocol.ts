@@ -9,12 +9,12 @@ import { createOpenCodeGoChatDriver, type OpenCodeGoLineDriver } from './native-
 import { createOpenCodeGoMessagesDriver } from './mapper-messages.ts'
 import type { OpenCodeGoModelEntry } from './model-catalog.ts'
 import type { OpenCodeGoSettings } from './token-store.ts'
-import { OPENCODE_GO_CHAT_URL } from './types.ts'
+import { OPENCODE_GO_CHAT_URL, OPENCODE_GO_GEMINI_BASE_URL, OPENCODE_GO_MESSAGES_BASE_URL, OPENCODE_GO_OPENAI_BASE_URL } from './types.ts'
 
 export function openCodeGoProtocolTarget(protocol: OpenCodeGoProtocol, options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeGoModelEntry, settings: OpenCodeGoSettings): { url: string; body: Record<string, unknown> } {
-  if (protocol === 'responses') return { url: entry.apiBaseUrl + '/responses', body: buildOpenCodeGoResponsesRequest(options, images, entry, settings) }
-  if (protocol === 'messages') return { url: entry.apiBaseUrl + '/messages', body: buildOpenCodeGoMessagesRequest(options, images, entry, settings) }
-  if (protocol === 'generate-content') return { url: entry.apiBaseUrl + '/models/' + encodeURIComponent(options.model) + ':streamGenerateContent?alt=sse', body: buildOpenCodeGoGeminiRequest(options, images, entry, settings) }
+  if (protocol === 'responses') return { url: OPENCODE_GO_OPENAI_BASE_URL + '/responses', body: buildOpenCodeGoResponsesRequest(options, images, entry, settings) }
+  if (protocol === 'messages') return { url: OPENCODE_GO_MESSAGES_BASE_URL + '/messages', body: buildOpenCodeGoMessagesRequest(options, images, entry, settings) }
+  if (protocol === 'generate-content') return { url: OPENCODE_GO_GEMINI_BASE_URL + '/models/' + encodeURIComponent(options.model) + ':streamGenerateContent?alt=sse', body: buildOpenCodeGoGeminiRequest(options, images, entry, settings) }
   return { url: OPENCODE_GO_CHAT_URL, body: buildOpenCodeGoChatRequest(options, images, entry, settings) }
 }
 

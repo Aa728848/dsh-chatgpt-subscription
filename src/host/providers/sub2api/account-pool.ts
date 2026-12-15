@@ -91,17 +91,18 @@ export class Sub2ApiAccountPool extends EndpointKeyAccountPool<
       invalidKeyMessage: 'A valid Sub2API API key is required.',
       notFoundMessage: 'The Sub2API account was not found.',
       duplicateMessage: 'This deployment URL and API key are already configured.',
-      buildNew: (apiKey, baseUrl, entry) => ({
+      // New saves keep only the legacy mirror; the override table is authoritative.
+      buildNew: (apiKey, baseUrl) => ({
         apiKey,
         authenticatedAt: Date.now(),
         baseUrl,
-        protocol: entry.protocol ?? 'auto',
+        protocol: 'auto',
       }),
-      buildUpdated: (existing, apiKey, baseUrl, entry) => ({
+      buildUpdated: (existing, apiKey, baseUrl) => ({
         apiKey: apiKey ?? existing.apiKey,
         authenticatedAt: apiKey === undefined ? existing.authenticatedAt : Date.now(),
         baseUrl,
-        protocol: entry.protocol ?? existing.protocol,
+        protocol: 'auto',
       }),
     })
   }

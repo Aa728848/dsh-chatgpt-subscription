@@ -10,6 +10,8 @@ import type { Sub2ApiSettings } from './token-store.ts'
 
 const OPENCODE_GO_SETTINGS: OpenCodeGoSettings = {
   enabled: true,
+  protocol: 'auto',
+  accountProtocols: {},
   enabledModelIds: null,
   contextWindowOverrides: {},
   defaultReasoningEffort: null,

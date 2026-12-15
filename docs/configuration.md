@@ -228,6 +228,12 @@ promptCacheOverrides:
   - macOS：登录钥匙串条目（如 `security delete-generic-password -s dsh-chatgpt-subscription -a oauth`）；
   - Linux：`$DSH_HOME/storages/`（默认 `~/.dsh/storages/`）下的 `0600` 凭据文件或 Secret Service 对应条目。
 
+### 多协议线路的协议选择
+
+- 协议偏好不写进 API Key 或账号密文，而是随各线路自己的设置存储保存：一个线路级默认值（缺省为 `auto`），以及池化线路按稳定账号 id 保存的覆盖值（缺省为跟随线路，即 `inherit`）。
+- 账号覆盖为具体协议时优先于线路默认；账号显式选 `auto` 会回到按模型自动选路，即使线路已手动锁定。只有具体协议选择是严格模式：上游拒绝时不自动换协议。
+- OpenCode Go、OpenCode Zen、MOSBRIDGE、WorkBuddy 与 Sub2API 的旧设置缺少这些字段时自动按默认处理，无需手工迁移。Sub2API 旧账号凭据中保存的具体协议仍作为账号覆盖生效，并被当作手动锁定。
+
 ---
 
 ## 3. 统一网络代理与网页抓取

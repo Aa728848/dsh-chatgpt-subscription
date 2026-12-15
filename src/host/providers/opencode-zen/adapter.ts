@@ -34,10 +34,11 @@ import {
 } from './model-catalog.ts'
 import { OpenCodeZenCredentialStore, OpenCodeZenSettingsStore, type OpenCodeZenSettings } from './token-store.ts'
 import { PROVIDER_ID, PROVIDER_NAME, openCodeZenHeaders, openCodeZenSessionId } from './types.ts'
-import { classifyOpenCodeZenFailure, offloadOldestOpenCodeZenRequestImages } from './mapper.ts'
+import { classifyOpenCodeZenFailure, offloadOldestOpenCodeZenRequestImages, openCodeZenErrorDetail } from './mapper.ts'
 import { streamOpenCodeZenResponses } from './mapper-responses.ts'
 import type { OpenCodeZenUsageMetadata } from './mapper-shared.ts'
 import { createOpenCodeZenLineDriver, isOpenCodeZenProtocolUnsupported, openCodeZenProtocolTarget } from './protocol.ts'
+import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { openCodeZenPromptTokens, recordOpenCodeZenCacheUsage } from './cache-stats.ts'
 
 const RETRY_POLICY = resolveRetryPolicy({
@@ -139,9 +140,9 @@ export class OpenCodeZenAdapter extends LlmAdapter {
     const startedAt = Date.now()
     const headers = { ...openCodeZenHeaders(credentials, openCodeZenSessionId(options.sessionId)), accept: 'text/event-stream' }
     const tier = credentials?.apiKey == null ? 'keyless' : 'keyed'
-    // The listing names the shape; when an account cannot use it the chat shape still answers
-    // for the same model, so one silent fallback beats a model that looks available and fails.
-    let protocol = entry.protocol
+    // Auto keeps the listing's shape with chat fallback; a concrete line selection is strict.
+    const resolved = resolveProtocol(entry.protocol, settings.protocol)
+    let protocol = resolved.protocol
     let response: Response
     try {
       for (;;) {
@@ -155,12 +156,21 @@ export class OpenCodeZenAdapter extends LlmAdapter {
           ))
         if (protocol !== 'chat-completions' && !response.ok) {
           const detail = await response.clone().text().catch(() => '')
-          if (isOpenCodeZenProtocolUnsupported(response.status, detail)) { protocol = 'chat-completions'; continue }
+          if (isOpenCodeZenProtocolUnsupported(response.status, detail)) {
+            if (resolved.strict) {
+              const failure = classifyOpenCodeZenFailure(response.status, detail)
+              const safeDetail = credentials?.apiKey ? openCodeZenErrorDetail(detail).split(credentials.apiKey).join('[REDACTED]') : openCodeZenErrorDetail(detail)
+              throw new LlmError(lockedProtocolMessage(protocol, response.status, safeDetail), failure.code, { status: response.status })
+            }
+            protocol = 'chat-completions'
+            continue
+          }
         }
         break
       }
       activity?.pulse()
     } catch (error) {
+      if (error instanceof LlmError) throw error
       if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
       throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
     }

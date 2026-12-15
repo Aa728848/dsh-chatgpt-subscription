@@ -236,6 +236,8 @@ export interface ApiKeyLineSectionProps<
   afterKeyState?: React.ReactNode
   afterKeyRow?: React.ReactNode
   accountFooter?: React.ReactNode
+  /** Optional line-level settings shown after credentials and before models. */
+  protocolSlot?: React.ReactNode
   afterAccount?: React.ReactNode
   sectionOrder?: 'thinking-first' | 'models-first'
   thinking: { options: readonly SelectOption[]; onChange: (value: string) => void; extra?: React.ReactNode }
@@ -249,7 +251,7 @@ export interface ApiKeyLineSectionProps<
 export function ApiKeyLineSection<Status extends ApiKeyLineStatusBase, Connection extends ApiKeyLineConnectionBase>({
   provider, prefix, labels: t, view, hasKey, disableTestWithoutKey = true,
   storagePathPosition = 'beforeKeyRow', beforeKeyState, afterKeyState, afterKeyRow,
-  accountFooter, afterAccount, sectionOrder = 'thinking-first', thinking, modelsSlot, vision, cacheStats, afterCache,
+  accountFooter, protocolSlot, afterAccount, sectionOrder = 'thinking-first', thinking, modelsSlot, vision, cacheStats, afterCache,
 }: ApiKeyLineSectionProps<Status, Connection>): React.JSX.Element {
   const { status, busy } = view
   if (view.loading && status === null) return <div className="dsha-empty">{t.loading}</div>
@@ -355,6 +357,7 @@ export function ApiKeyLineSection<Status extends ApiKeyLineStatusBase, Connectio
         {accountFooter}
       </section>
 
+      {protocolSlot}
       {afterAccount}
       {sectionOrder === 'models-first' ? <>{modelsSection}{contextSection}{thinkingSection}</> : <>{thinkingSection}{modelsSection}{contextSection}</>}
 

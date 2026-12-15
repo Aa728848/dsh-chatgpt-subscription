@@ -32,6 +32,7 @@ import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetc
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import { latestCodexContextAnchor } from '../codex-chatgpt/codex-remote-compaction.ts'
 import type { RelayOneProtocol } from '../../../shared/relayone-contracts.ts'
+import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { RelayOneCatalogManager } from './catalog-manager.ts'
 import {
   fallbackRelayOneProtocol,
@@ -121,6 +122,18 @@ function protocolUrl(protocol: RelayOneProtocol): string {
 function requiresRelayOneAdaptiveThinking(error: ClassifiedError): boolean {
   return (error.relayOneStatus ?? error.status ?? 0) === 400
     && /requires\s+adaptive\s+thinking/i.test(error.relayOneDetail ?? '')
+}
+
+function lockedProtocolFailure(error: ClassifiedError, protocol: RelayOneProtocol): ClassifiedError {
+  const status = error.relayOneStatus ?? error.status ?? 0
+  const detail = error.relayOneDetail ?? ''
+  const locked = new LlmError(lockedProtocolMessage(protocol, status, detail), error.code, {
+    cause: error,
+    ...(error.status === undefined ? {} : { status: error.status }),
+  }) as ClassifiedError
+  if (error.relayOneStatus !== undefined) locked.relayOneStatus = error.relayOneStatus
+  if (error.relayOneDetail !== undefined) locked.relayOneDetail = error.relayOneDetail
+  return locked
 }
 
 export async function classifyRelayOneResponse(response: Response, apiKey?: string): Promise<ClassifiedError> {
@@ -382,8 +395,11 @@ export class RelayOneAdapter extends LlmAdapter {
       ? stableSessionId(JSON.stringify([PROVIDER_ID, scope, entry.id, sessionId])) : undefined
     const primary = entry.protocol
     if (primary === null) throw new LlmError('MOSBRIDGE selected a media-only model for a chat request.', 'NOT_FOUND')
+    const resolved = resolveProtocol(primary, settings.protocol, accountId === null ? undefined : settings.accountProtocols?.[accountId])
+    const strict = resolved.strict
     const fallbackKey = scope + ':' + entry.id + ':' + primary
-    let protocol = this.fallbacks.get(fallbackKey) ?? primary
+    // Locks ignore older automatic fallback discoveries; automatic mode keeps its learned fallback.
+    let protocol = strict ? resolved.protocol : this.fallbacks.get(fallbackKey) ?? primary
     const remotePair = scope + ':' + entry.id
     const adaptivePair = scope + ':' + entry.id
     let forcedAdaptive = this.forcedAdaptiveThinking.has(adaptivePair)
@@ -460,9 +476,13 @@ export class RelayOneAdapter extends LlmAdapter {
         body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey, forcedAdaptive)
         response = await open()
       } else {
+        const refusal = isRelayOneProtocolUnsupported(classified.relayOneStatus ?? classified.status ?? 0, classified.relayOneDetail ?? '')
+        if (strict) {
+          if (refusal) throw lockedProtocolFailure(classified, protocol)
+          throw error
+        }
         const fallback = fallbackRelayOneProtocol(entry, protocol)
-        if (fallback === null || protocol !== primary
-          || !isRelayOneProtocolUnsupported(classified.relayOneStatus ?? classified.status ?? 0, classified.relayOneDetail ?? '')) throw error
+        if (fallback === null || protocol !== primary || !refusal) throw error
         this.fallbacks.set(fallbackKey, fallback)
         protocol = fallback
         nativeCompaction = null
