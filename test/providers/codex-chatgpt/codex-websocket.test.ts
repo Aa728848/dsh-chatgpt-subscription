@@ -3,6 +3,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions as MapperGenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import {
   CODEX_WEBSOCKET_LITE_METADATA_KEY,
+  CODEX_WEBSOCKET_STREAM_START_METADATA_KEY,
   CodexWebSocketTransport,
   codexWebSocketEnabled,
   type CodexWebSocketRequest,
@@ -123,8 +124,9 @@ describe('Codex WebSocket transport', () => {
       type: 'response.create',
       model: 'gpt-6.2-sol',
       input: [developer, user('hello')],
-      client_metadata: { [CODEX_WEBSOCKET_LITE_METADATA_KEY]: 'true' },
+      client_metadata: { [CODEX_WEBSOCKET_LITE_METADATA_KEY]: 'true', [CODEX_WEBSOCKET_STREAM_START_METADATA_KEY]: expect.any(String) },
     })
+    expect(Number((full.client_metadata as Record<string, string>)[CODEX_WEBSOCKET_STREAM_START_METADATA_KEY])).toBeGreaterThan(0)
     expect(full).not.toHaveProperty('previous_response_id')
     expect(continuation).toMatchObject({ previous_response_id: 'resp_1', input: [user('and now?')], store: false })
   })
@@ -187,15 +189,14 @@ describe('Codex WebSocket transport', () => {
     expect(await response!.text()).toContain('slow down')
   })
 
-  it('leaves the request to HTTP when the socket closes before a response starts, then cools down', async () => {
-    let now = 1_000_000
+  it('leaves the request to HTTP and disables WebSocket for that conversation for the rest of the session', async () => {
     server.onMessage = (socket) => socket.destroy()
-    const transport = transportFor({ now: () => now })
+    const transport = transportFor()
 
     expect(await transport.open(request([developer, user('hello')]), context)).toBeNull()
-    expect(transport.available()).toBe(false)
-    now += 5 * 60_000
-    expect(transport.available()).toBe(true)
+    expect(transport.available('conversation')).toBe(false)
+    expect(transport.available('another-conversation')).toBe(true)
+    expect(await transport.open(request([developer, user('hello')]), context)).toBeNull()
   })
 
   it('resends on a fresh socket when a kept connection drops before the response starts', async () => {
@@ -217,16 +218,14 @@ describe('Codex WebSocket transport', () => {
     expect(transport.available()).toBe(true)
   })
 
-  it('stops trying after the upgrade keeps failing', async () => {
-    let now = 0
+  it('keeps the HTTP fallback session-scoped after the upgrade fails', async () => {
     server.rejectUpgrades(426)
-    const transport = transportFor({ now: () => now })
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      expect(transport.available()).toBe(true)
-      expect(await transport.open(request([developer, user('hello')]), context)).toBeNull()
-      now += 5 * 60_000 + 1
-    }
-    expect(transport.available()).toBe(false)
+    const transport = transportFor()
+    expect(await transport.open(request([developer, user('hello')]), context)).toBeNull()
+    expect(transport.available('conversation')).toBe(false)
+    expect(transport.available('another-conversation')).toBe(true)
+    expect(await transport.open({ ...request([developer, user('hello')]), key: 'another-conversation' }, context)).toBeNull()
+    expect(transport.available('another-conversation')).toBe(false)
   })
 
   it('bounds images only in the items a request actually sends', async () => {
@@ -354,6 +353,27 @@ describe('Codex client over the WebSocket', () => {
     expect(chunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'over http')).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(unreachable.available()).toBe(false)
+  })
+
+  it('falls back to HTTP in the same request when a new connection never sends its first event', async () => {
+    server.onMessage = () => undefined
+    const fetchFn = vi.fn<typeof fetch>(async () => sse([
+      { type: 'response.output_text.delta', delta: 'over http after timeout' },
+      { type: 'response.completed', response: { id: 'http', output: [] } },
+    ]))
+    const silent = transportFor({ firstEventTimeoutMs: 30 })
+    const client = new ResponsesClient(await signedIn(), { readImage: async () => { throw new Error('unused') } }, {
+      fetchFn,
+      webSocket: silent,
+    })
+
+    const chunks = await collect(client.stream({
+      ...conversation,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    } as unknown as GenerateOptions, capabilities))
+    expect(chunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'over http after timeout')).toBe(true)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(silent.available()).toBe(false)
   })
 })
 

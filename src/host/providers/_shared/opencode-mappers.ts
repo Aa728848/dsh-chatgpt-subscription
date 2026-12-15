@@ -187,6 +187,8 @@ export function buildSharedOpenCodeResponsesRequest(
   defaultReasoningEffort: string | null,
   imageParts: (content: Message['content'], images: ResolvedRequestImages, accepted: boolean) => readonly OpenCodeImagePart[],
   replayProvider?: string,
+  /** Reject output-item replay recorded under another protocol of the same provider. */
+  replayProtocol?: string,
 ): Record<string, unknown> {
   const input: Record<string, unknown>[] = []
   const knownCalls = new Set<string>()
@@ -205,7 +207,12 @@ export function buildSharedOpenCodeResponsesRequest(
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
       continue
     }
+    const recordedProtocol = message.source?.kind === 'model' && isRecord(message.source.replayState)
+      && isRecord(message.source.replayState.response)
+      ? asString(message.source.replayState.response.protocol)
+      : undefined
     const replay = message.role === 'assistant'
+      && (replayProtocol === undefined || recordedProtocol === undefined || recordedProtocol === replayProtocol)
       ? relayOneReplayOutputItems(message, {
         ...(replayProvider === undefined ? {} : { provider: replayProvider }),
         model: options.model,

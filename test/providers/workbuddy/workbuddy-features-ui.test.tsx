@@ -120,7 +120,8 @@ describe('WorkBuddy optional switches', () => {
 describe('WorkBuddy protocol settings UI', () => {
   const protocolKeys = [
     'protocolSection', 'protocolLabel', 'accountProtocol', 'protocolHint', 'protocolAuto',
-    'protocolChatCompletions', 'protocolAnthropicMessages', 'accountProtocolInherit',
+    'protocolChatCompletions', 'protocolAnthropicMessages', 'protocolResponses', 'protocolGenerateContent',
+    'accountProtocolInherit',
   ] as const
 
   it('ships the protocol labels and hints in Chinese, English and Russian', () => {
@@ -147,6 +148,8 @@ describe('WorkBuddy protocol settings UI', () => {
       ['auto', zh.protocolAuto],
       ['chat-completions', zh.protocolChatCompletions],
       ['anthropic-messages', zh.protocolAnthropicMessages],
+      ['responses', zh.protocolResponses],
+      ['generate-content', zh.protocolGenerateContent],
     ])
     await act(async () => {
       select!.value = 'anthropic-messages'
@@ -160,7 +163,7 @@ describe('WorkBuddy protocol settings UI', () => {
     const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${zh.accountProtocol} · cn:u1"]`)
     expect(select).not.toBeNull()
     expect([...select!.options].map((option) => option.value)).toEqual([
-      'inherit', 'auto', 'chat-completions', 'anthropic-messages',
+      'inherit', 'auto', 'chat-completions', 'anthropic-messages', 'responses', 'generate-content',
     ])
     expect(select!.value).toBe('chat-completions')
     await act(async () => {

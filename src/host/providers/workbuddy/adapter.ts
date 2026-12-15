@@ -24,6 +24,8 @@ import {
   ERROR_CODE,
   MESSAGES_PATH,
   PROVIDER_ID,
+  RESPONSES_PATH,
+  generateContentPath,
   PROVIDER_NAME,
   STREAM_IDLE_TIMEOUT_CODE,
   STREAM_IDLE_TIMEOUT_MS,
@@ -75,6 +77,8 @@ import {
   type AttachmentImageReader,
   type ResolvedRequestImages,
 } from './mapper.ts'
+import { buildWorkBuddyGenerateContentRequest, streamWorkBuddyGenerateContent } from './mapper-gemini.ts'
+import { buildWorkBuddyResponsesRequest, createWorkBuddyResponsesState, streamWorkBuddyResponses } from './mapper-responses.ts'
 import {
   WORKBUDDY_PROTOCOL_REASONING,
   WORKBUDDY_RESTRICTED_ACCOUNT_CODE,
@@ -93,6 +97,7 @@ import { workBuddyAccountProtocolMode, type WorkBuddyCredentials } from './token
 import { resolveOutboundProduct } from './outbound-identity.ts'
 import { refusesPromptCacheKey, withPromptCacheKey, workBuddyPromptCacheKey } from './cache-key.ts'
 import type { MessagesStreamState, WorkBuddyStreamState } from './mapper.ts'
+import type { WorkBuddyResponsesState } from './mapper-responses.ts'
 import {
   evaluateGuardrails,
   guardrailsArmed,
@@ -105,6 +110,15 @@ import {
  * backend instead of disabling the field for every account in the process.
  */
 const promptCacheKeyRefused = new Set<string>()
+
+/** A refusal that says this endpoint shape is not served here, not a model or context error. */
+export function isWorkBuddyProtocolUnsupported(status: number, detail: string): boolean {
+  if (status === 404) return !/(?:model|deployment).*(?:not found|does not exist|unknown)|unknown model/i.test(detail)
+  if (status === 405 || status === 415) return true
+  if (status !== 400 && status !== 422) return false
+  if (/context length|maximum context|too many tokens|max_tokens|max_output_tokens/i.test(detail)) return false
+  return /unsupported (?:api|protocol|endpoint)|not supported|unknown (?:api|protocol|endpoint)|no route|route not found|method not allowed/i.test(detail)
+}
 
 /**
  * Attach the locked protocol and upstream verdict to a final refusal. 401 and 429 keep their existing
@@ -516,6 +530,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
     const initial = await this.credentials(settings)
     const catalog = initial === null ? FALLBACK_MODELS : await this.catalog(initial)
     const efforts = workBuddyReasoningEfforts(options.model, catalog)
+    const modelEntry = resolveWorkBuddyModel(options.model, catalog)
 
     // The CHAT endpoint's level is ladder-filtered (an unsupported value is
     // refused with 11150). The Messages endpoint's is not: it carries the
@@ -545,27 +560,40 @@ export class WorkBuddyAdapter extends LlmAdapter {
     const bodyFor = (route: WorkBuddyModelRouteDto): { body: string; encoding: string | undefined } => {
       const cached = bodies.get(route.protocol)
       if (cached !== undefined) return cached
-      const built = route.protocol === 'anthropic-messages'
-        ? {
-            body: JSON.stringify(buildMessagesRequest(requestOptions, {
-              images,
-              efforts,
-              ...(messagesEffortValue === undefined ? {} : { effort: messagesEffortValue }),
-              defaultMaxTokens: maxTokens,
-            })),
-            // The Messages surface keeps plain JSON: the gzip form was verified
-            // on the chat endpoint, and a body coding is not something to guess
-            // on a surface that answers 400 for a shape it did not expect.
-            encoding: undefined,
-          }
-        : {
-            body: JSON.stringify(buildChatRequest({
-              ...requestOptions,
-              maxTokens,
-              reasoningEffort: chatEffort === undefined ? undefined : ReasoningEffortId(chatEffort),
-            }, images)),
-            encoding: GZIP_CONTENT_ENCODING,
-          }
+      let built: { body: string; encoding: string | undefined }
+      if (route.protocol === 'anthropic-messages') {
+        built = {
+          body: JSON.stringify(buildMessagesRequest(requestOptions, {
+            images,
+            efforts,
+            ...(messagesEffortValue === undefined ? {} : { effort: messagesEffortValue }),
+            defaultMaxTokens: maxTokens,
+          })),
+          // The Messages surface keeps plain JSON: the gzip form was verified
+          // on the chat endpoint, and a body coding is not something to guess
+          // on a surface that answers 400 for a shape it did not expect.
+          encoding: undefined,
+        }
+      } else if (route.protocol === 'responses') {
+        built = {
+          body: JSON.stringify(buildWorkBuddyResponsesRequest(requestOptions, images, modelEntry, chatEffort)),
+          encoding: undefined,
+        }
+      } else if (route.protocol === 'generate-content') {
+        built = {
+          body: JSON.stringify(buildWorkBuddyGenerateContentRequest(requestOptions, images, modelEntry)),
+          encoding: undefined,
+        }
+      } else {
+        built = {
+          body: JSON.stringify(buildChatRequest({
+            ...requestOptions,
+            maxTokens,
+            reasoningEffort: chatEffort === undefined ? undefined : ReasoningEffortId(chatEffort),
+          }, images)),
+          encoding: GZIP_CONTENT_ENCODING,
+        }
+      }
       bodies.set(route.protocol, built)
       return built
     }
@@ -577,7 +605,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
     // usage recorded at the end of the stream is attributed to the right row.
     let servedAccountId: string | undefined
     // Which protocol the serving account ended up on, for the stream reader.
-    let servedProtocol: 'chat-completions' | 'anthropic-messages' = 'chat-completions'
+    let servedProtocol: WorkBuddyModelProtocol = 'chat-completions'
     // Guardrail-blocked accounts are excluded exactly like a tried one: the pool
     // skips them, and `hasAnotherAvailableAccount` sees them, so a pool whose
     // every account is blocked fails here rather than hammering the upstream.
@@ -634,14 +662,14 @@ export class WorkBuddyAdapter extends LlmAdapter {
         settings.protocol,
         settings.accountProtocols === undefined ? undefined : workBuddyAccountProtocolMode(settings.accountProtocols, credentials, accountId),
       )
-      const route: WorkBuddyModelRouteDto = {
+      let route: WorkBuddyModelRouteDto = {
         ...autoRoute,
         protocol: resolvedProtocol.protocol,
         reasoning: WORKBUDDY_PROTOCOL_REASONING[resolvedProtocol.protocol],
       }
       const strictProtocol = resolvedProtocol.strict
       servedProtocol = route.protocol
-      const built = bodyFor(route)
+      let built = bodyFor(route)
       // A system prompt this process already saw refused goes as the user's
       // words at once, so the second conversation does not pay the same refusal.
       if (route.protocol === 'chat-completions') {
@@ -658,7 +686,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
         credentials.uid ?? accountId ?? '',
         requestOptions.sessionId === undefined ? undefined : String(requestOptions.sessionId),
       )
-      const cacheKeyScope = `${credentials.backend}\u0000${route.protocol}`
+      let cacheKeyScope = `${credentials.backend}\u0000${route.protocol}`
       const encode = (text: string): string | Uint8Array => {
         const keyed = route.protocol === 'chat-completions' && !promptCacheKeyRefused.has(cacheKeyScope)
           ? withPromptCacheKey(text, cacheKey)
@@ -688,7 +716,13 @@ export class WorkBuddyAdapter extends LlmAdapter {
           turnKey,
           ...(route.protocol === 'anthropic-messages' ? { messages: true } : {}),
         })
-        const path = route.protocol === 'anthropic-messages' ? MESSAGES_PATH : CHAT_PATH
+        const path = route.protocol === 'anthropic-messages'
+          ? MESSAGES_PATH
+          : route.protocol === 'responses'
+            ? RESPONSES_PATH
+            : route.protocol === 'generate-content'
+              ? generateContentPath(options.model)
+              : CHAT_PATH
 
         try {
           response = await fetchWithContextBudgetRecovery(fetchFn)(`${credentials.backend}${path}`, {
@@ -714,6 +748,18 @@ export class WorkBuddyAdapter extends LlmAdapter {
         if (response.ok) break
         refusedStatus = response.status
         refusedDetail = (await response.text().catch(() => '')).slice(0, 600)
+
+        // Automatic routing may try the model's native protocol first. An endpoint that says the
+        // shape is not served here (not a context or model failure) falls back to Chat once on the
+        // same account. A manually selected protocol is strict and never takes this path.
+        if (!strictProtocol && route.protocol !== 'chat-completions' && isWorkBuddyProtocolUnsupported(refusedStatus, refusedDetail)) {
+          route = { ...route, protocol: 'chat-completions', reasoning: WORKBUDDY_PROTOCOL_REASONING['chat-completions'] }
+          servedProtocol = route.protocol
+          built = bodyFor(route)
+          cacheKeyScope = `${credentials.backend}\u0000${route.protocol}`
+          payload = encode(built.body)
+          continue
+        }
 
         // The refusal is scoped to this backend: another deployment in the same pool may still
         // accept the field. `refusesPromptCacheKey` also requires a rejection word, so a 400 that
@@ -871,6 +917,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
     const recorded = { tokens: 0 }
     let chatState: WorkBuddyStreamState | undefined
     let messagesState: MessagesStreamState | undefined
+    let responsesState: WorkBuddyResponsesState | undefined
     try {
       if (servedProtocol === 'anthropic-messages') {
         const state = createMessagesStreamState()
@@ -885,6 +932,18 @@ export class WorkBuddyAdapter extends LlmAdapter {
             (current) => current.finished,
             activity,
           ),
+          recorded,
+        )
+      } else if (servedProtocol === 'responses') {
+        const state = createWorkBuddyResponsesState()
+        responsesState = state
+        yield* this.countedChunks(
+          streamWorkBuddyResponses(response, signal, options.model, state, activity),
+          recorded,
+        )
+      } else if (servedProtocol === 'generate-content') {
+        yield* this.countedChunks(
+          streamWorkBuddyGenerateContent(response, signal, options.model, activity),
           recorded,
         )
       } else {
@@ -904,7 +963,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
         )
       }
     } finally {
-      const usageState = chatState ?? messagesState
+      const usageState = chatState ?? messagesState ?? responsesState
       const credit = usageState?.credit ?? 0
       if (servedAccountId !== undefined && (recorded.tokens > 0 || credit > 0)) {
         // Fire-and-forget: a counter that fails to persist must not fail a

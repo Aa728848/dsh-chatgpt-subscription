@@ -8,6 +8,8 @@
 
 - **多协议线路可自选 API 协议**：Sub2API、OpenCode Go、OpenCode Zen、MOSBRIDGE 和 WorkBuddy 的设置页现在可以统一选择自动或具体协议，账号池线路还支持单账号覆盖。默认保持原有自动路由；手动选择后会严格按所选协议发送，上游不支持时直接报错，不再自动切换。
 - **[Codex 订阅] 改用 WebSocket 增量传输，图片不再反复重发、缓存不再反复失效**：与官方 Codex 客户端一样，同一对话的后续请求只发送新增内容，已经发出的历史和图片保留在连接中，不再每轮重新上传，也不再计入图片上限。连接保持期间，长对话里的截图不会再因为合计超限被换成占位文字，模型也不必一遍遍重新读图；历史前缀不再因省略图片而改写，缓存也就不会跟着失效。连接失败时自动改用 HTTP，设置页可以关闭。
+- **[WorkBuddy] 国际区补齐 GPT、Gemini 与 Claude 系列的原生协议**：GPT 系列走 OpenAI Responses，Gemini 系列走 Gemini Generate Content，Claude 系列走 Anthropic Messages；设置页的 API 协议选项同步扩充，手动锁定仍按所选协议严格发送。
+- **[Codex 订阅] Codex CLI 版本自动同步**：默认上报版升到经官方 0.177.4 源码核验的版本，后台读取 npm latest，只采纳已核验的版本，线路空闲后再切换；可用 `DSH_CODEX_CLIENT_VERSION` 固定。另修复 WebSocket 新连接无首事件时没有回退 HTTP 的问题。
 
 ## 1.44.0 - 2026-12-15
 

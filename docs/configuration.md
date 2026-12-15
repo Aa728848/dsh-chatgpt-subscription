@@ -234,6 +234,8 @@ promptCacheOverrides:
 - 账号覆盖为具体协议时优先于线路默认；账号显式选 `auto` 会回到按模型自动选路，即使线路已手动锁定。只有具体协议选择是严格模式：上游拒绝时不自动换协议。
 - OpenCode Go、OpenCode Zen、MOSBRIDGE、WorkBuddy 与 Sub2API 的旧设置缺少这些字段时自动按默认处理，无需手工迁移。Sub2API 旧账号凭据中保存的具体协议仍作为账号覆盖生效，并被当作手动锁定。
 
+- WorkBuddy 的自动协议按模型系列选择：Claude 系列为 Anthropic Messages，国际区 GPT 系列为 OpenAI Responses，国际区 Gemini 系列为 Gemini Generate Content，其余模型保持 Chat Completions；设置页可选协议同步列出这四种。
+
 ---
 
 ## 3. 统一网络代理与网页抓取
@@ -364,6 +366,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **Sub2API** | `DSH_SUB2API_REMOTE_COMPACTION` | 默认开启 GPT/Codex Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩。原生端点不可用时自动回退 Chat |
 | **Claude API** | `DSH_CLAUDE_API_CLI_VERSION` | 两条 Claude 线路共享版本的兼容别名；与订阅变量冲突会报错。仅自动采用已有 cch 种子的 npm 版本，双方均超过各自缓存 TTL 后切换 |
 | | `DSH_CLAUDE_CCH_SEED` | 与未知版本的显式 pin 成对提供 cch 种子（64 位 hex）；没有种子的 pin 不会发出可能错误的签名 |
+| **Codex 订阅** | `DSH_CODEX_CLIENT_VERSION` | 固定上报的 Codex CLI 版本（纯 x.y.z）；未设置时由 npm latest 的已核验版本自动同步，新版本等线路空闲 5 分钟后切换；缓存 `$DSH_HOME/storages/codex-client-version.json` |
 
 ---
 
@@ -387,3 +390,7 @@ MOSBRIDGE 在设置卡粘贴 API Key，可添加多个并在账号卡片里手�
 Claude API 在设置卡管理加密账号池，每个账号独立填写 API Key 与 http/https 端点；旧单 Key 自动成为主账号。默认主账号优先，故障时使用备用账号，也可选择轮询或粘性调度。模型目录由主账号刷新并全线路共享。可配置模型勾选（未设置跟随目录、显式空选为全不启用）、上下文窗口覆盖、默认推理等级、主对话与子代理/后台请求各自的 5m/1h 缓存、快速模式、服务端压缩与独立代理。两条 Claude 线路的“子代理完成后自动压缩”均默认开启，只压缩子代理自己的上下文，失败不影响任务结果。
 
 客户端版本由两条 Claude 线路共享。后台仍读取 npm latest，但只有代码已登记对应 cch 种子的版本才进入候选；未知版本继续使用最后的已验证组合。两条线路各自最近一次活动都超过其记住的缓存 TTL 后才切换，活跃线路会阻止另一线路单独升级。`DSH_CLAUDE_CLI_VERSION` / `DSH_CLAUDE_API_CLI_VERSION` 是同一 pin 的兼容别名，冲突时明确报错；未知 pin 需成对设置 `DSH_CLAUDE_CCH_SEED`。压缩块、版本缓存与模型能力记忆（`claude-api-capability-memory.json`，端点+模型为键、7 天过期）位于 `$DSH_HOME/storages`，属主可读写；服务端压缩对任何路由到本线路的压缩请求生效（含其他线路改派），上游拒绝时同调用退回客户端压缩。
+
+## Codex 订阅
+
+Codex 订阅的客户端版本默认是经官方 rust-v0.177.4 源码核验的 `0.177.4`，用于请求 `user-agent` 与模型列表的 `client_version`。后台每日读取 `@openai/codex` 的 npm latest，只把已登记为已核验的版本当候选；有活动时先显示为待切换，线路空闲 5 分钟后才切换。`DSH_CODEX_CLIENT_VERSION` 可显式固定，缓存位于 `$DSH_HOME/storages/codex-client-version.json`。

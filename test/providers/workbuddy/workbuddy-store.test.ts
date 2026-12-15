@@ -511,19 +511,24 @@ describe('WorkBuddy line-private pool contracts', () => {
     expect(ERROR_CODE.MODEL_UNAVAILABLE).toBe(11102)
   })
 
-  it('routes only claude models on the domestic deployment to Messages', () => {
+  it('routes each model family to its wire protocol on both deployments', () => {
     expect(workBuddyModelRoute('claude-opus-5.5', 'cn')).toEqual({
       model: 'claude-opus-5.5',
       region: 'cn',
       protocol: 'anthropic-messages',
       reasoning: 'anthropic-thinking',
     })
-    // The international deployment serves no Messages route at all, so a Claude
-    // model there stays on chat completions rather than 404ing.
-    expect(workBuddyModelRoute('claude-opus-5.5', 'intl').protocol).toBe('chat-completions')
-    expect(workBuddyModelRoute('glm-5.3', 'cn').protocol).toBe('chat-completions')
-    expect(workBuddyModelRoute('glm-5.3', 'cn').reasoning).toBe('chat-effort')
-    expect(WORKBUDDY_MESSAGES_REGIONS).toEqual(['cn'])
+    expect(workBuddyModelRoute('claude-opus-5.5', 'intl').protocol).toBe('anthropic-messages')
+    expect(workBuddyModelRoute('gpt-6-astra', 'intl')).toMatchObject({ protocol: 'responses', reasoning: 'responses-reasoning' })
+    expect(workBuddyModelRoute('gemini-3.8-flash', 'intl')).toMatchObject({ protocol: 'generate-content', reasoning: 'gemini-thinking' })
+    expect(workBuddyModelRoute('glm-5.3', 'cn')).toMatchObject({ protocol: 'chat-completions', reasoning: 'chat-effort' })
+    expect(workBuddyModelRoute('glm-5.3', 'intl').protocol).toBe('chat-completions')
+    // Dynamic aliases and unknown ids stay on the original Chat path; a family
+    // prefix is exact, not a loose substring or a suffix.
+    for (const id of ['default-model', 'fast-model', 'not-gpt-6', 'gemini', 'claude']) {
+      expect(workBuddyModelRoute(id, 'intl').protocol, id).toBe('chat-completions')
+    }
+    expect(WORKBUDDY_MESSAGES_REGIONS).toEqual(['cn', 'intl'])
   })
 })
 

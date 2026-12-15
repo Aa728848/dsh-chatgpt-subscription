@@ -41,6 +41,7 @@ import type { SearchProviderSwitcher } from '../../infra/network/search-provider
 import { UsageService, UsageServiceError } from './usage-service.ts'
 import { CODEX_CLI_CREDENTIAL_SOURCE, codexCliCredentialPaths, codexCliCredentialPresence, readCodexCliCredentials } from './codex-adopt.ts'
 import { CodexCredentialImportError, MAX_CREDENTIAL_IMPORT_BYTES, parseCodexCredentialFile } from './codex-file-import.ts'
+import type { CodexClientVersionResolver } from './client-version.ts'
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -58,6 +59,8 @@ export interface RouteAdoptOptions {
    * /storage` — it answers that in the handler itself, because a bare `Error` thrown from there
    * is mapped to `internal` and would report a 500 for a route that simply does not exist here. */
   storage?: PoolStorageSettings
+  /** Shared Codex CLI client-version selection shown by the settings card. */
+  version?: CodexClientVersionResolver
 }
 
 export function registerRoutes(
@@ -104,6 +107,7 @@ export function registerRoutes(
         preferences: preferences.status(),
         codexCliSignInAvailable,
         codexCliSignInPath,
+        ...(adopt?.version === undefined ? {} : { clientVersion: adopt.version.current() }),
         detectedProxy: proxyManager?.getSystemProxy() ?? null,
         activeProxy: proxyManager?.resolveActiveProxyUrl() ?? null,
         activeProxies: proxyManager === undefined

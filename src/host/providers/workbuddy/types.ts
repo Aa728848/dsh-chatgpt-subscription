@@ -31,13 +31,18 @@ export const DEFAULT_DOMAIN = 'www.codebuddy.cn'
 /** Chat surface, appended to a region backend. */
 export const CHAT_PATH = '/v2/chat/completions'
 /**
- * Anthropic Messages surface, appended to a region backend. Only the domestic deployment serves it,
- * and only for the Claude models — see `workBuddyModelRoute` in the shared contracts, which is what
- * decides whether a request may be built against this path at all. Source:
- * `magpie-community/plugins@1e7122e1` `packages/workbuddy/index.mjs` L141 (`apiMessages =
- * <endpoint>/v1`) and L132-157.
+ * Anthropic Messages surface, appended to a region backend. Both deployments serve it for the
+ * Claude models — see `workBuddyModelRoute` in the shared contracts, which is what decides whether
+ * a request may be built against this path at all. The path keeps the official Anthropic SDK base
+ * (`<endpoint>/v1`) that the original client uses.
  */
 export const MESSAGES_PATH = '/v1/messages'
+/** OpenAI Responses surface, appended to the international backend. Its OpenAI SDK base is `<endpoint>/v2`; offline-adapted, not live-verified. */
+export const RESPONSES_PATH = '/v2/responses'
+/** Google Generate Content surface, appended to the international backend (the Google SDK base is `/v1beta`); offline-adapted, not live-verified. */
+export function generateContentPath(model: string): string {
+  return '/v1beta/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse'
+}
 /**
  * Gateway configuration/catalog surface.
  *

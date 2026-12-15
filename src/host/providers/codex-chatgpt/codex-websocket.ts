@@ -15,8 +15,8 @@ import { CODEX_RESPONSES_URL } from '../../../compat.ts'
  * As in the official client, a request continues the previous one only when every non-input
  * field is unchanged and its input starts with the previous input plus the previous response's
  * output; anything else is sent in full. The state lives in the connection (`store` stays
- * false), so a new connection always starts with a full request. Failures fall back to HTTP for
- * five minutes.
+ * false), so a new connection always starts with a full request. A failed session permanently falls
+ * back to HTTP for its remaining turns, matching codex-rs/core/src/client.rs (rust-v0.177.4).
  */
 
 export const CODEX_RESPONSES_WEBSOCKET_URL = CODEX_RESPONSES_URL.replace(/^http/, 'ws')
@@ -24,17 +24,10 @@ export const CODEX_RESPONSES_WEBSOCKET_URL = CODEX_RESPONSES_URL.replace(/^http/
 export const CODEX_RESPONSES_WEBSOCKET_BETA = 'responses_websockets=2026-02-06'
 /** Lite is a per-request header; a WebSocket request carries it in `client_metadata`. */
 export const CODEX_WEBSOCKET_LITE_METADATA_KEY = 'ws_request_header_x_openai_internal_codex_responses_lite'
-/** The official client's cooldown before it tries a WebSocket again after a failure. */
-export const CODEX_WEBSOCKET_FALLBACK_MS = 5 * 60_000
+/** Official 0.177.4 stamps every response.create with its send time in client_metadata. */
+export const CODEX_WEBSOCKET_STREAM_START_METADATA_KEY = 'x-codex-ws-stream-request-start-ms'
 /** The official client's connect timeout. */
 export const CODEX_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000
-/** The backend ends a connection after 60 minutes; reconnect between requests before that. */
-export const CODEX_WEBSOCKET_MAX_AGE_MS = 55 * 60_000
-/** An unused connection is closed after this long; the next request reconnects and sends in full. */
-export const CODEX_WEBSOCKET_IDLE_CLOSE_MS = 30 * 60_000
-export const CODEX_WEBSOCKET_MAX_CONNECTIONS = 32
-/** Upgrades that keep failing (a proxy without WebSocket support, an HTTP 426) stop being tried. */
-export const CODEX_WEBSOCKET_HANDSHAKE_FAILURE_LIMIT = 3
 
 const MAX_MESSAGE_BYTES_HEADER = 'x-codex-websocket-max-message-bytes'
 const CONNECTION_LIMIT_CODE = 'websocket_connection_limit_reached'
@@ -67,10 +60,6 @@ export interface CodexWebSocketTransportOptions {
   connectTimeoutMs?: number
   /** Budget for the first event after a request is sent. */
   firstEventTimeoutMs?: number
-  idleCloseMs?: number
-  maxAgeMs?: number
-  maxConnections?: number
-  fallbackMs?: number
   logger?: Pick<Console, 'info' | 'warn'>
 }
 
@@ -100,12 +89,10 @@ interface Connection {
   readonly key: string
   readonly socket: WebSocket
   readonly openedAt: number
-  lastUsedAt: number
   busy: boolean
   closed: boolean
   baseline: Baseline | null
   exchange: ActiveExchange | undefined
-  idleTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 interface Frame {
@@ -148,9 +135,8 @@ export class CodexWebSocketTransport {
   private readonly options: CodexWebSocketTransportOptions
   private readonly url: string
   private readonly now: () => number
-  private cooldownUntil = 0
-  private handshakeFailures = 0
-  private disabled = false
+  /** Official Codex fallback is session-scoped: once a session falls back, its later turns stay on HTTP. */
+  private readonly disabledSessions = new Set<string>()
   private announced = false
 
   constructor(options: CodexWebSocketTransportOptions = {}) {
@@ -160,14 +146,25 @@ export class CodexWebSocketTransport {
     watchHandshakes()
   }
 
-  /** Whether a request may try the WebSocket now. */
-  available(): boolean {
-    if (this.disabled || this.now() < this.cooldownUntil) return false
-    return this.options.enabled?.() ?? true
+  /** Whether a request of this session may try the WebSocket now. */
+  available(sessionKey?: string): boolean {
+    if (this.options.enabled?.() === false) return false
+    if (sessionKey === undefined) return this.disabledSessions.size === 0
+    return !this.disabledSessions.has(sessionKey)
+  }
+
+  private sessionKey(key: string): string { return key.split('\0')[0] ?? key }
+
+  private disableSession(key: string, reason: string): void {
+    const session = this.sessionKey(key)
+    if (this.disabledSessions.has(session)) return
+    this.disabledSessions.add(session)
+    this.options.logger?.warn(`[dsh-chatgpt-subscription] Codex WebSocket unavailable for this conversation (${reason}); using HTTP for the remainder of the session.`)
   }
 
   /** Whether this request would continue its connection, so it needs no cold-start coordination. */
   continues(request: CodexWebSocketRequest): boolean {
+    if (!this.available(this.sessionKey(request.key))) return false
     const connection = this.connections.get(request.key)
     if (connection === undefined || !this.reusable(connection)) return false
     const start = continuationStart(connection.baseline, request.payload)
@@ -180,14 +177,15 @@ export class CodexWebSocketTransport {
    * Send one request. The Response streams the backend's events as SSE, so the HTTP parser reads
    * it unchanged; an error the backend states before the response starts comes back as an HTTP
    * status, so the caller's 401/429/404 handling applies too. `null` means use HTTP for this
-   * request: the WebSocket is off or cooling down, the connection is busy, the upgrade failed,
+   * request: the WebSocket is off or this conversation is in HTTP fallback, the connection is busy,
+   * the upgrade failed,
    * or the socket closed before the response started.
    */
   async open(
     request: CodexWebSocketRequest,
     context: { readonly headers: Record<string, string>; readonly signal?: AbortSignal },
   ): Promise<Response | null> {
-    if (!this.available()) return null
+    if (!this.available(this.sessionKey(request.key))) return null
     for (let attempt = 0; attempt < 2; attempt += 1) {
       throwIfAborted(context.signal)
       let connection = this.connections.get(request.key)
@@ -213,7 +211,7 @@ export class CodexWebSocketTransport {
       }
       const limit = maxMessageBytesBySocket.get(connection.socket)
       if (limit !== undefined && Buffer.byteLength(frame.text) > limit) {
-        this.idle(connection)
+        this.release(connection)
         return null
       }
       const outcome = await this.exchange(connection, frame, context.signal, reused)
@@ -229,9 +227,7 @@ export class CodexWebSocketTransport {
   }
 
   private reusable(connection: Connection): boolean {
-    return !connection.closed
-      && connection.socket.readyState === WebSocket.OPEN
-      && this.now() - connection.openedAt < (this.options.maxAgeMs ?? CODEX_WEBSOCKET_MAX_AGE_MS)
+    return !connection.closed && connection.socket.readyState === WebSocket.OPEN
   }
 
   private async connect(
@@ -239,13 +235,12 @@ export class CodexWebSocketTransport {
     headers: Record<string, string>,
     signal: AbortSignal | undefined,
   ): Promise<Connection | undefined> {
-    if (!this.makeRoom()) return undefined
     const dispatcher = this.options.dispatcher?.(this.url)
     let socket: WebSocket
     try {
       socket = new WebSocket(this.url, { headers, ...(dispatcher === undefined ? {} : { dispatcher }) })
     } catch (error) {
-      this.noteHandshakeFailure(error)
+      this.disableSession(key, error instanceof Error ? error.message : 'upgrade failed')
       return undefined
     }
     trackedSockets.add(socket)
@@ -276,10 +271,9 @@ export class CodexWebSocketTransport {
     })
     if (!opened) {
       closeQuietly(socket)
-      this.noteHandshakeFailure()
+      this.disableSession(key, 'upgrade failed')
       return undefined
     }
-    this.handshakeFailures = 0
     if (!this.announced) {
       this.announced = true
       this.options.logger?.info('[dsh-chatgpt-subscription] Codex requests now continue over WebSocket: each conversation sends only what its connection does not hold.')
@@ -288,12 +282,10 @@ export class CodexWebSocketTransport {
       key,
       socket,
       openedAt: this.now(),
-      lastUsedAt: this.now(),
       busy: false,
       closed: false,
       baseline: null,
       exchange: undefined,
-      idleTimer: undefined,
     }
     socket.addEventListener('message', (event) => {
       if (typeof event.data !== 'string') {
@@ -307,26 +299,10 @@ export class CodexWebSocketTransport {
     socket.addEventListener('close', (event) => {
       connection.closed = true
       if (this.connections.get(key) === connection) this.connections.delete(key)
-      if (connection.idleTimer !== undefined) clearTimeout(connection.idleTimer)
       connection.exchange?.closed(event.code, event.reason)
     })
     this.connections.set(key, connection)
     return connection
-  }
-
-  /** Room for one more connection: the least recently used idle one is closed if needed. */
-  private makeRoom(): boolean {
-    const limit = this.options.maxConnections ?? CODEX_WEBSOCKET_MAX_CONNECTIONS
-    while (this.connections.size >= limit) {
-      let oldest: Connection | undefined
-      for (const connection of this.connections.values()) {
-        if (connection.busy) continue
-        if (oldest === undefined || connection.lastUsedAt < oldest.lastUsedAt) oldest = connection
-      }
-      if (oldest === undefined) return false
-      this.retire(oldest)
-    }
-    return true
   }
 
   private exchange(
@@ -336,11 +312,6 @@ export class CodexWebSocketTransport {
     reused: boolean,
   ): Promise<ExchangeOutcome> {
     connection.busy = true
-    connection.lastUsedAt = this.now()
-    if (connection.idleTimer !== undefined) {
-      clearTimeout(connection.idleTimer)
-      connection.idleTimer = undefined
-    }
     const encoder = new TextEncoder()
     return new Promise<ExchangeOutcome>((resolve, reject) => {
       let controller: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -352,8 +323,9 @@ export class CodexWebSocketTransport {
         if (started) return
         settle()
         this.retire(connection)
-        this.noteStreamFailure(1006, 'no event in time')
-        reject(new Error('Codex WebSocket sent no event in time.'))
+        this.noteStreamFailure(connection.key, 1006, 'no event in time')
+        // Same as a connection that closed before its first event: let this request use HTTP.
+        resolve({ kind: 'http' })
       }, this.options.firstEventTimeoutMs ?? 300_000)
       const onAbort = (): void => {
         if (finished) return
@@ -420,7 +392,7 @@ export class CodexWebSocketTransport {
           settle()
           connection.baseline = type === 'response.completed' ? nextBaseline(frame, event!) : null
           controller?.close()
-          this.idle(connection)
+          this.release(connection)
         },
         closed: (code, reason) => {
           if (finished) return
@@ -431,6 +403,7 @@ export class CodexWebSocketTransport {
             // to HTTP. A kept socket the backend let go of while idle is retried on a fresh one;
             // a fresh one that fails is the transport's fault, so HTTP carries on for a while.
             if (code === CLOSE_MESSAGE_TOO_BIG) {
+              this.disableSession(connection.key, 'message too large')
               resolve({ kind: 'http' })
               return
             }
@@ -438,11 +411,11 @@ export class CodexWebSocketTransport {
               resolve({ kind: 'resend-full' })
               return
             }
-            this.noteStreamFailure(code, reason)
+            this.noteStreamFailure(connection.key, code, reason)
             resolve({ kind: 'http' })
             return
           }
-          this.noteStreamFailure(code, reason)
+          this.noteStreamFailure(connection.key, code, reason)
           controller?.error(new TypeError(
             `Codex WebSocket closed before the response finished (code ${code}${reason === '' ? '' : `: ${reason}`}).`,
           ))
@@ -453,49 +426,27 @@ export class CodexWebSocketTransport {
       } catch (error) {
         settle()
         this.retire(connection)
-        this.noteStreamFailure(1006, error instanceof Error ? error.message : String(error))
+        this.noteStreamFailure(connection.key, 1006, error instanceof Error ? error.message : String(error))
         resolve({ kind: 'http' })
       }
     })
   }
 
-  /** The connection waits for the next request, and closes itself if none comes. */
-  private idle(connection: Connection): void {
+  /** Release a completed exchange; the official client keeps the connection for the session. */
+  private release(connection: Connection): void {
     connection.busy = false
-    connection.lastUsedAt = this.now()
-    if (connection.closed) return
-    if (connection.idleTimer !== undefined) clearTimeout(connection.idleTimer)
-    connection.idleTimer = setTimeout(() => {
-      if (!connection.busy) this.retire(connection)
-    }, this.options.idleCloseMs ?? CODEX_WEBSOCKET_IDLE_CLOSE_MS)
-    connection.idleTimer.unref?.()
   }
 
   private retire(connection: Connection): void {
     connection.closed = true
     connection.busy = false
     connection.baseline = null
-    if (connection.idleTimer !== undefined) clearTimeout(connection.idleTimer)
-    connection.idleTimer = undefined
     if (this.connections.get(connection.key) === connection) this.connections.delete(connection.key)
     closeQuietly(connection.socket)
   }
 
-  private noteHandshakeFailure(error?: unknown): void {
-    this.handshakeFailures += 1
-    if (this.handshakeFailures >= CODEX_WEBSOCKET_HANDSHAKE_FAILURE_LIMIT) {
-      this.disabled = true
-      this.options.logger?.warn(`[dsh-chatgpt-subscription] Codex WebSocket upgrade failed ${this.handshakeFailures} times in a row; using HTTP until the plugin restarts.`)
-      return
-    }
-    this.cooldownUntil = this.now() + (this.options.fallbackMs ?? CODEX_WEBSOCKET_FALLBACK_MS)
-    const detail = error instanceof Error ? `: ${error.message}` : ''
-    this.options.logger?.warn(`[dsh-chatgpt-subscription] Codex WebSocket upgrade failed${detail}; using HTTP for 5 minutes.`)
-  }
-
-  private noteStreamFailure(code: number, reason: string): void {
-    this.cooldownUntil = this.now() + (this.options.fallbackMs ?? CODEX_WEBSOCKET_FALLBACK_MS)
-    this.options.logger?.warn(`[dsh-chatgpt-subscription] Codex WebSocket closed (code ${code}${reason === '' ? '' : `: ${reason}`}); using HTTP for 5 minutes.`)
+  private noteStreamFailure(key: string, code: number, reason: string): void {
+    this.disableSession(key, `closed (code ${code}${reason === '' ? '' : `: ${reason}`})`)
   }
 }
 
@@ -533,6 +484,10 @@ function buildFrame(request: CodexWebSocketRequest, baseline: Baseline | null, k
   // Bounding never touches the prefix, so its hashes stand; what is sent is hashed after it.
   const hashes = [...(continued?.hashes ?? []), ...input.slice(from).map(itemHash)]
   const { model, stream, service_tier: serviceTier, input: _input, ...rest } = payload
+  const clientMetadata: Record<string, string> = {
+    [CODEX_WEBSOCKET_STREAM_START_METADATA_KEY]: String(Date.now()),
+    ...(request.useResponsesLite ? { [CODEX_WEBSOCKET_LITE_METADATA_KEY]: 'true' } : {}),
+  }
   // Routing fields first, as the official client orders them for gateways that read ahead.
   const message: Record<string, unknown> = {
     type: 'response.create',
@@ -542,7 +497,7 @@ function buildFrame(request: CodexWebSocketRequest, baseline: Baseline | null, k
     ...(continued === null ? {} : { previous_response_id: baseline!.responseId }),
     input: continued === null ? input : input.slice(from),
     ...rest,
-    ...(request.useResponsesLite ? { client_metadata: { [CODEX_WEBSOCKET_LITE_METADATA_KEY]: 'true' } } : {}),
+    client_metadata: clientMetadata,
   }
   return {
     text: JSON.stringify(message),

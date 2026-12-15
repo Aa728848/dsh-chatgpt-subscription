@@ -135,9 +135,11 @@ export const dictionary: Record<string, string> = {
   protocolSection: 'Протокол API',
   protocolLabel: 'Протокол линии по умолчанию',
   accountProtocol: 'Протокол аккаунта',
-  protocolHint: 'Авто следует маршруту, выбранному для модели и региона. Ручной выбор отправляет запросы по указанному протоколу и при отказе upstream завершается ошибкой без автоматического отката. Сейчас Anthropic Messages нативно поддерживают только модели Claude в регионе Китай; принудительный выбор для других сочетаний может быть отклонён upstream.',
+  protocolHint: 'Авто выбирает протокол по семейству модели: Claude — Anthropic Messages, международные GPT — OpenAI Responses, международные Gemini — Gemini Generate Content, остальные — Chat Completions. Ручной выбор отправляет запросы по указанному протоколу и при отказе upstream завершается ошибкой без автоматического отката.',
   protocolAuto: 'Авто (по маршруту модели)',
   protocolChatCompletions: 'Chat Completions',
   protocolAnthropicMessages: 'Anthropic Messages',
+  protocolResponses: 'OpenAI Responses',
+  protocolGenerateContent: 'Gemini Generate Content',
   accountProtocolInherit: 'Как у линии',
 }

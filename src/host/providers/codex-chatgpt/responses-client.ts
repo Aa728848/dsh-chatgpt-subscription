@@ -13,7 +13,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { ResponsesSummary } from '../_shared/responses-summary.ts'
 import { inBandResponsesCode } from '../../common/stream-error.ts'
-import { CODEX_RESPONSES_URL } from '../../../compat.ts'
+import { CODEX_RESPONSES_URL, CODEX_UPSTREAM_VERSION } from '../../../compat.ts'
 import { VIDEO_READ_TOOL_NAME } from '../../common/video-read-tool.ts'
 import { codexModelUsesResponsesLite, resolveCodexCatalogEntry, resolveCodexFallbackModel, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
@@ -30,6 +30,7 @@ import {
   type ResponsesPayload,
 } from './responses-mapper.ts'
 import { CODEX_RESPONSES_WEBSOCKET_BETA, type CodexWebSocketRequest, type CodexWebSocketTransport } from './codex-websocket.ts'
+import type { CodexClientVersionResolver } from './client-version.ts'
 import { StickyImageBudgetStore } from '../../common/sticky-image-budget.ts'
 import { disableCodexToolUpdate } from './model-catalog.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
@@ -102,6 +103,8 @@ export interface ResponsesClientOptions {
    * connection instead of travelling again. Absent keeps every request on HTTP.
    */
   webSocket?: CodexWebSocketTransport
+  /** Codex CLI client-version selection, shared with the settings status. Absent keeps the shipped version. */
+  version?: CodexClientVersionResolver
 }
 
 /** How one request may travel. */
@@ -165,6 +168,7 @@ export class ResponsesClient {
   private readonly capabilities: CodexWireCapabilityResolver | undefined
   private readonly maxImageBytes: () => number | null
   private readonly webSocket: CodexWebSocketTransport | undefined
+  private readonly version: CodexClientVersionResolver | undefined
   /** Opaque backend routing state, keyed by a unique model-request nonce. The host does not
    * expose a reliable human-turn identity, so this is the conservative no-cross-request-reuse
    * fallback, not full turn continuity. It is a client/server contract with a one-turn scope:
@@ -187,6 +191,7 @@ export class ResponsesClient {
     this.capabilities = options.capabilities
     this.maxImageBytes = options.maxImageBytes ?? (() => null)
     this.webSocket = options.webSocket
+    this.version = options.version
   }
 
   private readonly localRawImages: LocalRawImageOptions
@@ -206,7 +211,7 @@ export class ResponsesClient {
     // Only the conversation's own turns continue its connection: a side request (a title, a
     // summary) would put its exchange into the chain the next turn has to extend. While the
     // WebSocket is off or cooling down, the request is built exactly as the HTTP line builds it.
-    const viaWebSocket = this.webSocket?.available() === true && options.purpose === undefined
+    const viaWebSocket = this.webSocket?.available(sessionId) === true && options.purpose === undefined
       && typeof options.sessionId === 'string' && options.sessionId !== ''
     let currentModel = options.model
     let attemptOptions = options
@@ -571,12 +576,15 @@ export class ResponsesClient {
     useResponsesLite: boolean = false,
     route: RequestRoute = {},
   ): Promise<Response> {
+    await this.version?.warm()
+    const clientVersion = this.version?.current().value ?? CODEX_UPSTREAM_VERSION
+    this.version?.noteActivity()
     const cachePolicy = promptCachePolicyOf('codex-chatgpt', this.options.promptCache)
     const routingHint = codexRoutingHint(
       String(payload.model ?? ''),
       typeof payload.service_tier === 'string' ? payload.service_tier : undefined,
     )
-    const webSocket = route.webSocket === true && this.webSocket?.available() === true ? this.webSocket : undefined
+    const webSocket = route.webSocket === true && this.webSocket?.available(sessionId) === true ? this.webSocket : undefined
     const socketRequest: CodexWebSocketRequest | undefined = webSocket === undefined ? undefined : {
       // One connection per conversation, signer and routing target: the backend state it holds
       // belongs to all three.
@@ -594,7 +602,7 @@ export class ResponsesClient {
         const transport = async (url: Parameters<FetchLike>[0], init?: Parameters<FetchLike>[1]): Promise<Response> => {
           if (socketRequest !== undefined && attempt === 0) {
             const opened = await webSocket!.open(socketRequest, {
-              headers: webSocketHeaders(credentials, sessionId, routingHint),
+              headers: webSocketHeaders(credentials, sessionId, routingHint, clientVersion),
               ...(signal === undefined ? {} : { signal }),
             })
             if (opened !== null) return opened
@@ -612,7 +620,7 @@ export class ResponsesClient {
           {
           method: 'POST',
           headers: {
-            ...codexHeaders(credentials, sessionId, { turnState: this.turnStateFor(turnKey, credentials) }),
+            ...codexHeaders(credentials, sessionId, { turnState: this.turnStateFor(turnKey, credentials), clientVersion }),
             'content-type': 'application/json',
             accept: 'text/event-stream',
             // The routing hint tells the backend which model (and tier) this
@@ -672,9 +680,10 @@ function webSocketHeaders(
   credentials: Awaited<ReturnType<OAuthService['credentials']>>,
   sessionId: string,
   routingHint: string,
+  clientVersion: string,
 ): Record<string, string> {
   return {
-    ...codexHeaders(credentials, sessionId),
+    ...codexHeaders(credentials, sessionId, { clientVersion }),
     'openai-beta': CODEX_RESPONSES_WEBSOCKET_BETA,
     'x-client-request-id': sessionId,
     [CODEX_ROUTING_HINT_HEADER]: routingHint,

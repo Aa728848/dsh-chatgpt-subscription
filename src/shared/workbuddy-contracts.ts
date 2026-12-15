@@ -572,36 +572,34 @@ export function liveWorkBuddyModelCooldowns(
 }
 
 /**
- * Which wire protocol one model is served on. The subscription speaks two. OpenAI chat completions serves its own models;
- * Anthropic's Messages shape serves the Claude models of the CHINA deployment, beside them on the same host. Everything
- * downstream — routes, adapter, mapper — picks its path and its reasoning field from here, never from a model name spelled
- * out again, so the two vocabularies cannot drift apart.
+ * Which wire protocol one model is served on. The subscription speaks four. OpenAI Chat Completions serves the
+ * domestic models; Anthropic Messages serves Claude on both deployments; OpenAI Responses serves the international
+ * GPT series; Google Generate Content serves the international Gemini series. Everything downstream — routes,
+ * adapter, mapper — picks its path and its reasoning field from here, never from a model name spelled out again.
  */
-export const WORKBUDDY_PROTOCOLS = ['chat-completions', 'anthropic-messages'] as const
+export const WORKBUDDY_PROTOCOLS = ['chat-completions', 'anthropic-messages', 'responses', 'generate-content'] as const
 
 /** One API protocol WorkBuddy can present; derived from the wire vocabulary so validation and types stay aligned. */
 export type WorkBuddyModelProtocol = (typeof WORKBUDDY_PROTOCOLS)[number]
 
-/**
- * Regions that answer `/v1/messages`. Measured on 2026-10-24: only the China deployment (`copilot.tencent.com`) serves
- * Messages. The international deployment answers "404 Route Not Found" to `/v1/messages`, `/v2/messages` and
- * `/v1/messages?beta=true` whatever the model, so a Claude model there stays on chat completions. Source:
- * `magpie-community/plugins@1e7122e1`, `packages/workbuddy/index.mjs` L132-157 (`apiMessages` = `<endpoint>/v1`,
- * `nativeOf`, and the 404 note).
- */
-export const WORKBUDDY_MESSAGES_REGIONS: readonly WorkBuddyRegion[] = ['cn']
+/** Regions whose deployment serves the Anthropic Messages surface. Both deployments now serve the Claude series. */
+export const WORKBUDDY_MESSAGES_REGIONS: readonly WorkBuddyRegion[] = ['cn', 'intl']
 
 /**
- * How each protocol accepts a reasoning level. This difference is why a Claude model is not merely a path change: chat
- * completions takes a `reasoning_effort` field, while Anthropic's shape asks for thinking (`thinking.type: adaptive` plus
- * `output_config.effort`). The upstream client measured the chat endpoint answering the same at every level, which is the
- * other half of the same fact. Source: same file, L134-139.
+ * How each protocol accepts a reasoning level. Chat completions takes `reasoning_effort`, Anthropic's shape asks for
+ * thinking (`thinking.type: adaptive` plus `output_config.effort`), OpenAI Responses takes its own `reasoning.effort`
+ * object, and Gemini Generate Content takes its thinking controls in its own declared protocol payload. The four values
+ * name the protocol-owned field family so a caller never substitutes one protocol's spelling for another's.
  */
+export type WorkBuddyProtocolReasoning = 'chat-effort' | 'anthropic-thinking' | 'responses-reasoning' | 'gemini-thinking'
+
 export const WORKBUDDY_PROTOCOL_REASONING: Readonly<
-  Record<WorkBuddyModelProtocol, 'chat-effort' | 'anthropic-thinking'>
+  Record<WorkBuddyModelProtocol, WorkBuddyProtocolReasoning>
 > = {
   'chat-completions': 'chat-effort',
   'anthropic-messages': 'anthropic-thinking',
+  responses: 'responses-reasoning',
+  'generate-content': 'gemini-thinking',
 }
 
 /** One model's route on one region, frozen for the mapper wave to consume. */
@@ -611,7 +609,7 @@ export interface WorkBuddyModelRouteDto {
   region: WorkBuddyRegion
   protocol: WorkBuddyModelProtocol
   /** Reasoning field this protocol honours (see {@link WORKBUDDY_PROTOCOL_REASONING}). */
-  reasoning: 'chat-effort' | 'anthropic-thinking'
+  reasoning: WorkBuddyProtocolReasoning
 }
 
 /** Whether a model id is Anthropic's own, which is what Messages routability keys on. */
@@ -619,19 +617,29 @@ export function isWorkBuddyClaudeModel(model: string): boolean {
   return /^claude-/i.test(model.trim())
 }
 
+/** Whether a model id belongs to the OpenAI GPT series served by the international deployment. */
+export function isWorkBuddyGptModel(model: string): boolean {
+  return /^gpt-/i.test(model.trim())
+}
+
+/** Whether a model id belongs to Google's Gemini series served by the international deployment. */
+export function isWorkBuddyGeminiModel(model: string): boolean {
+  return /^gemini-/i.test(model.trim())
+}
+
 /**
- * Route one model on one region. The rule is the upstream client's own (`nativeOf`): a Claude model on a deployment that
- * serves Messages goes to Messages; everything else — and every model on the international deployment — stays on chat
- * completions. Total and pure, so the mapper wave never has to ask the network which path a model takes or re-derive the
- * rule privately.
+ * Route one model on one region. Each model family has its own wire protocol: Claude speaks Anthropic Messages on
+ * both deployments, the international GPT series speaks OpenAI Responses, and the international Gemini series speaks
+ * Google Generate Content. Everything else, including dynamic routing aliases, keeps the original Chat Completions
+ * route; an unknown model is never guessed into a new protocol from a loose suffix.
  */
 export function workBuddyModelRoute(
   model: string,
   region: WorkBuddyRegion,
 ): WorkBuddyModelRouteDto {
-  const protocol: WorkBuddyModelProtocol = isWorkBuddyClaudeModel(model)
-    && WORKBUDDY_MESSAGES_REGIONS.includes(region)
-    ? 'anthropic-messages'
-    : 'chat-completions'
+  let protocol: WorkBuddyModelProtocol = 'chat-completions'
+  if (isWorkBuddyClaudeModel(model) && WORKBUDDY_MESSAGES_REGIONS.includes(region)) protocol = 'anthropic-messages'
+  else if (region === 'intl' && isWorkBuddyGptModel(model)) protocol = 'responses'
+  else if (region === 'intl' && isWorkBuddyGeminiModel(model)) protocol = 'generate-content'
   return { model, region, protocol, reasoning: WORKBUDDY_PROTOCOL_REASONING[protocol] }
 }

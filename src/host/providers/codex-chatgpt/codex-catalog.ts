@@ -1,5 +1,5 @@
 import { catalogSnapshotName, readCatalogSnapshot, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
-import { CODEX_MODELS_URL } from '../../../compat.ts'
+import { codexModelsUrl } from '../../../compat.ts'
 import { CODEX_MODEL_CATALOG, type CodexModelModality } from '../../../shared/model-catalog.ts'
 import { codexAccountIdentity } from './codex-identity.ts'
 import type { StoredOAuthCredentials } from '../../infra/storage/token-store.ts'
@@ -87,6 +87,8 @@ export function isCatalogFallback(): boolean {
 export interface CodexCatalogLoadOptions {
   fetchFn?: FetchLike
   signal?: AbortSignal
+  /** Codex CLI release to report on the listing URL and request identity. */
+  clientVersion?: string
   /** Bypass the cached listing and read the server again. */
   force?: boolean
 }
@@ -152,9 +154,9 @@ async function performCatalogLoad(
   let models: readonly CodexCatalogEntry[]
   let live = false
   try {
-    const response = await fetchFn(CODEX_MODELS_URL, {
+    const response = await fetchFn(codexModelsUrl(options.clientVersion), {
       method: 'GET',
-      headers: { ...codexHeaders(credentials), accept: 'application/json' },
+      headers: { ...codexHeaders(credentials, undefined, options.clientVersion === undefined ? {} : { clientVersion: options.clientVersion }), accept: 'application/json' },
       signal: options.signal,
     })
     if (!response.ok) throw new Error(`Codex model listing failed (${response.status}).`)

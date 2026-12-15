@@ -224,6 +224,8 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
   const protocolOptions: readonly { value: WorkBuddyModelProtocol; label: string }[] = [
     { value: 'chat-completions', label: t.protocolChatCompletions },
     { value: 'anthropic-messages', label: t.protocolAnthropicMessages },
+    { value: 'responses', label: t.protocolResponses },
+    { value: 'generate-content', label: t.protocolGenerateContent },
   ]
   const poolState = poolStateLines(pool, t, now)
   const storageLine = poolStorageLine(pool?.storage, t)

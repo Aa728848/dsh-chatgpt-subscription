@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { CodexReasoningSummary, DeviceLoginDto, PluginStatusDto, PoolStorageDto, PoolStorageMode, QuotaBucketDto, QuotaWindowDto, SearchProviderPreference, SubscriptionPreferencesUpdateDto } from '../../../shared/contracts.ts'
+import type { CodexClientVersionSource, CodexReasoningSummary, DeviceLoginDto, PluginStatusDto, PoolStorageDto, PoolStorageMode, QuotaBucketDto, QuotaWindowDto, SearchProviderPreference, SubscriptionPreferencesUpdateDto } from '../../../shared/contracts.ts'
 import { CODEX_MODEL_CATALOG, DEFAULT_VISIBLE_CODEX_MODEL_IDS, GPT_56_MAX_CONTEXT_WINDOW, contextWindowLimitForModel, resolveCodexCatalogEntry } from '../../../shared/model-catalog.ts'
 import { DEFAULT_CODEX_MAX_IMAGE_BYTES } from '../../../shared/codex-image-budget.ts'
 import type { CodexModelId } from '../../../shared/model-catalog.ts'
@@ -15,6 +15,9 @@ import { NS } from './locales.ts'
 import { quotaWindows } from './quota.ts'
 
 type Props = PropsRuntime<'settings.section'> & PropsLocale<typeof NS>
+const VERSION_SOURCE_KEYS: Record<CodexClientVersionSource, 'versionSourceEnv' | 'versionSourceNpm' | 'versionSourceCached' | 'versionSourceDefault'> = {
+  env: 'versionSourceEnv', npm: 'versionSourceNpm', cached: 'versionSourceCached', default: 'versionSourceDefault',
+}
 type BusyAction = 'login' | 'device-login' | 'token' | 'quota' | 'reset-credit' | 'test' | 'logout' | 'preferences'
   | 'set-primary' | 'delete' | 'clear-cooldown' | 'strategy' | 'adopt' | 'adopt-disable' | 'file-import' | 'storage' | null
 type Translate = Props['t']
@@ -547,6 +550,11 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
       <h2 id="dsh-codex-title" className="dsh-codex-title">{t('title')}</h2>
       <p className="dsh-codex-intro">{t('intro')}</p>
     </header>
+    {status?.clientVersion !== undefined ? <div className="dsha-row">
+      <span className="dsha-label">{t('clientVersion')}</span>
+      <span className="dsha-value">{status.clientVersion.value + ' · ' + t(VERSION_SOURCE_KEYS[status.clientVersion.source])
+        + (status.clientVersion.pending !== null ? ' · ' + t('versionPending').replace('{version}', status.clientVersion.pending) : '')}</span>
+    </div> : null}
 
     {error !== null ? <div className="dsh-codex-errorbar" role="alert">
       <span>{error}</span>

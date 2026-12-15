@@ -307,6 +307,10 @@ function extractOwnReasoning(message: Message, model: string): string | null {
     if (response?.provider !== PROVIDER_ID || response.model !== model || !Array.isArray(replayState.blocks)) {
       return null
     }
+    // Messages from another wire protocol share the provider/model pair but their blocks use a
+    // different shape; only a Chat Completions replay may re-enter the chat endpoint's reasoning field.
+    const responseProtocol = asString(response.protocol)
+    if (responseProtocol !== undefined && responseProtocol !== 'chat-completions') return null
     const markers = replayState.blocks as unknown[]
     for (const [index, block] of message.content.entries()) {
       if (!isRecord(block) || block.type !== 'reasoning') continue
@@ -665,7 +669,7 @@ export function readUsageQuota(value: unknown): WorkBuddyUsageQuota | null {
 }
 
 /** Read `usage.credit`; anything non-finite or negative is dropped rather than counted. */
-function readUsageCredit(value: unknown): number | undefined {
+export function readUsageCredit(value: unknown): number | undefined {
   const credit = typeof value === 'number' ? value : Number(value)
   return value !== undefined && Number.isFinite(credit) && credit >= 0 ? credit : undefined
 }

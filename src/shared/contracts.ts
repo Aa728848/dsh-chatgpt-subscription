@@ -102,6 +102,8 @@ export interface PluginStatusDto {
    * be explained. A path, never a credential; one candidate by design.
    */
   codexCliSignInPath?: string
+  /** Codex CLI release this line reports on the wire; follows the verified npm release. */
+  clientVersion?: CodexClientVersionDto
   detectedProxy?: string | null
   activeProxy?: string | null
   /**
@@ -129,6 +131,16 @@ export type CodexContextWindowOverridesDto = Record<string, number>
 
 /** A number sets an override; null restores the catalog default. */
 export type CodexContextWindowOverridesUpdateDto = Record<string, number | null>
+
+/** Where the reported Codex CLI version came from: operator pin, npm, cached npm, shipped default. */
+export type CodexClientVersionSource = 'env' | 'npm' | 'cached' | 'default'
+export interface CodexClientVersionDto {
+  value: string
+  source: CodexClientVersionSource
+  fetchedAt: number | null
+  /** A verified npm version waiting for the line to become idle before it is adopted. */
+  pending: string | null
+}
 
 export type ProxyMode = 'auto' | 'custom' | 'direct'
 

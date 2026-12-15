@@ -28,6 +28,8 @@ export function codexRoutingHint(model: string, serviceTier?: string): string {
 
 export interface CodexHeaderOptions {
   turnState?: string
+  /** Codex CLI release reported in the user-agent; defaults to the shipped version. */
+  clientVersion?: string
 }
 
 export function codexHeaders(
@@ -44,7 +46,7 @@ export function codexHeaders(
     originator: CODEX_ORIGINATOR,
     // Match the official client identity/version first; keep the plugin version as
     // a suffix so this build stays identifiable.
-    'user-agent': `codex_cli_rs/${CODEX_UPSTREAM_VERSION} (${dshAgent}) dsh-chatgpt-subscription/${PLUGIN_VERSION}`,
+    'user-agent': `codex_cli_rs/${options.clientVersion ?? CODEX_UPSTREAM_VERSION} (${dshAgent}) dsh-chatgpt-subscription/${PLUGIN_VERSION}`,
     ...(sessionId ? { 'session-id': sessionId } : {}),
     ...(options.turnState ? { [CODEX_TURN_STATE_HEADER]: options.turnState } : {}),
   }

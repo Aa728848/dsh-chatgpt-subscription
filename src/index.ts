@@ -65,6 +65,7 @@ import { createDiagnosticFetch } from './host/common/request-diagnostics.ts'
 import { registerPreferenceStore } from './host/providers/codex-chatgpt/preferences.ts'
 import { ResponsesClient } from './host/providers/codex-chatgpt/responses-client.ts'
 import { CodexWebSocketTransport, codexWebSocketEnabled } from './host/providers/codex-chatgpt/codex-websocket.ts'
+import { CodexClientVersionResolver } from './host/providers/codex-chatgpt/client-version.ts'
 import { registerHubOverviewRoutes, type HubSummarySource } from './host/infra/hub/hub-overview.ts'
 import { registerUpdateRoutes } from './host/infra/hub/update-check.ts'
 import { registerRoutes } from './host/providers/codex-chatgpt/routes.ts'
@@ -2851,6 +2852,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         },
       },
     })
+    // Codex CLI client version: npm latest is only adopted when it is a source-verified release.
+    const codexClientVersion = new CodexClientVersionResolver({ fetchFn: proxyFetchFor('codex-chatgpt') })
+    const stopCodexClientVersion = codexClientVersion.start()
     // Main-turn requests continue their conversation over a WebSocket, as the official client
     // does, so history and images already sent are not uploaded again on every request.
     const codexWebSocket = new CodexWebSocketTransport({
@@ -2871,11 +2875,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       codexStreamIdleTimeoutMs: pluginConfig.codexStreamIdleTimeoutMs,
       promptCache: promptCacheOverrides['codex-chatgpt'],
       webSocket: codexWebSocket,
+      version: codexClientVersion,
     })
     // The live listing is authoritative; without a credential the shipped table stands in.
     const adapter = new CodexChatGptAdapter(responses, preferences, (options) => (
       oauth.credentials(undefined, { purpose: 'tool' })
-        .then((credentials) => loadCodexCatalog(credentials, { fetchFn: proxyFetch, signal: options?.signal }))
+        .then((credentials) => loadCodexCatalog(credentials, { fetchFn: proxyFetch, signal: options?.signal, clientVersion: codexClientVersion.current().value }))
         .catch(() => [])
     ))
 
@@ -2948,7 +2953,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ctx, oauth, usage, preferences, proxyManager, searchSwitcher, readRouteAudit, codexAccountPool, fetchConfiguration,
       // The one mutable deployment choice: the object is the writer, so a mode cannot be
       // stored without invalidating pools.
-      { storage: poolStorageSettings })
+      { storage: poolStorageSettings, version: codexClientVersion })
 
     // Overview summary: read closures stay beside their stores, all reads are local
     // snapshots, and opening settings never triggers an upstream call.
@@ -3548,6 +3553,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       glmCodingPlanClaim.dispose()
       oauth.dispose()
       codexWebSocket.dispose()
+      stopCodexClientVersion()
       proxyManager.dispose()
       disposeStepCodeRoutes()
       stepCodeClaim.dispose()
@@ -3808,6 +3814,7 @@ export { createCodexSearchProvider } from './host/providers/codex-chatgpt/codex-
 export { createCodexFetchProvider } from './host/providers/codex-chatgpt/codex-fetch.ts'
 export { SearchProviderSwitcher, type SearchProviderSwitcherStatus } from './host/infra/network/search-provider-switcher.ts'
 export { ResponsesClient, parseResponsesStream } from './host/providers/codex-chatgpt/responses-client.ts'
+export { CodexClientVersionResolver } from './host/providers/codex-chatgpt/client-version.ts'
 export { UsageService, mapCodexUsage, parseCodexUsage } from './host/providers/codex-chatgpt/usage-service.ts'
 export { createPlatformTokenStore } from './host/infra/storage/platform-token-store.ts'
 export { MacKeychainTokenStore } from './host/infra/storage/token-store-macos.ts'

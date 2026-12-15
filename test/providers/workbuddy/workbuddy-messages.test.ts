@@ -7,7 +7,9 @@ import { WorkBuddyAdapter, isAccountRestriction, type WorkBuddyAccountPool } fro
 import { refusesPromptCacheKey } from '../../../src/host/providers/workbuddy/cache-key.ts'
 import { FileCredentialStore, FileModelSettingsStore, type WorkBuddyCredentials } from '../../../src/host/providers/workbuddy/token-store.ts'
 import { backendForDomain, isIntlDomain } from '../../../src/host/providers/workbuddy/types.ts'
-import type { WorkBuddyModelEntry } from '../../../src/host/providers/workbuddy/model-catalog.ts'
+import { resolveWorkBuddyModel, type WorkBuddyModelEntry } from '../../../src/host/providers/workbuddy/model-catalog.ts'
+import { buildWorkBuddyResponsesRequest } from '../../../src/host/providers/workbuddy/mapper-responses.ts'
+import { buildWorkBuddyGenerateContentRequest } from '../../../src/host/providers/workbuddy/mapper-gemini.ts'
 import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -32,6 +34,16 @@ const CATALOG: WorkBuddyModelEntry[] = [
     id: 'glm-5.3', name: 'GLM-5.3', contextWindow: 1_000_000, maxContextWindow: 1_000_000, maxTokens: 48_000,
     regions: ['cn', 'intl'], supportsImage: true, reasoningEfforts: ['low', 'high'],
     defaultReasoningEffort: 'high', canDisableThinking: true, description: '',
+  },
+  {
+    id: 'gpt-6-astra', name: 'GPT-6-Astra', contextWindow: 400_000, maxContextWindow: 1_000_000, maxTokens: 128_000,
+    regions: ['intl'], supportsImage: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultReasoningEffort: 'high', canDisableThinking: true, description: '',
+  },
+  {
+    id: 'gemini-3.8-flash', name: 'Gemini-3.8-Flash', contextWindow: 300_000, maxContextWindow: 300_000, maxTokens: 65_536,
+    regions: ['intl'], supportsImage: true, reasoningEfforts: ['low', 'medium', 'high'],
+    defaultReasoningEffort: 'medium', canDisableThinking: false, description: '',
   },
 ]
 
@@ -227,18 +239,16 @@ describe('domestic Claude models go to /v1/messages', () => {
     expect(body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'hello' }] }])
   })
 
-  it('keeps the chat endpoint for an international account', async () => {
+  it('uses the Messages endpoint for Claude on the international account too', async () => {
     const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
     const urls: string[] = []
     const fetchFn: typeof fetch = async (url) => {
       urls.push(String(url))
-      return chatOk()
+      return sseResponse(messagesStream())
     }
     const adapter = makeAdapter(store, fetchFn)
     await drain(adapter, options())
-    // Only the China deployment serves Messages; a Claude model on the
-    // international one stays on chat completions.
-    expect(urls).toEqual(['https://www.workbuddy.ai/v2/chat/completions'])
+    expect(urls).toEqual(['https://www.workbuddy.ai/v1/messages'])
   })
 
   it('maps thinking, text, tool calls and usage off the Messages stream', async () => {
@@ -914,5 +924,144 @@ describe('WorkBuddy protocol preference resolution', () => {
     expect(rateFailure.code).toBe('RATE_LIMIT')
     expect(rateFailure.message).not.toContain('selected manually')
     expect((await settings.read()).protocol).toBe('anthropic-messages')
+  })
+})
+
+describe('WorkBuddy international GPT Responses protocol', () => {
+  const responsesStream = () => [
+    'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'hel' }) + '\n\n',
+    'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'lo' }) + '\n\n',
+    'data: ' + JSON.stringify({
+      type: 'response.completed',
+      response: {
+        status: 'completed',
+        output: [{ type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: 'hello' }] }],
+        usage: { input_tokens: 5, output_tokens: 2, input_tokens_details: { cached_tokens: 1 }, credit: 0.12, quota: { model: 'gpt-6-astra', percent: 20, reset_at: 1_900_000_000 } },
+      },
+    }) + '\n\n',
+  ].join('')
+
+  it('auto-routes international GPT to Responses with its native request body and stream parser', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const seen: Array<{ url: string; body: any }> = []
+    const adapter = makeAdapter(store, async (url, init) => {
+      seen.push({ url: String(url), body: requestBody(init) })
+      return sseResponse(responsesStream())
+    })
+    const chunks = await drain(adapter, options({ model: 'gpt-6-astra', system: 'Be precise', maxTokens: 4096, reasoningEffort: 'high' as any }))
+    expect(seen).toHaveLength(1)
+    expect(new URL(seen[0]!.url).pathname).toBe('/v2/responses')
+    const body = seen[0]!.body
+    expect(body.model).toBe('gpt-6-astra')
+    expect(body.stream).toBe(true)
+    expect(body.instructions).toBe('Be precise')
+    expect(body.reasoning).toEqual({ effort: 'high', summary: 'auto' })
+    expect(body.max_output_tokens).toBe(4096)
+    expect(body.input).toEqual([{ role: 'user', content: [{ type: 'input_text', text: 'hello' }] }])
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('hello')
+    const finish = chunks.find((chunk) => chunk.type === 'finish')
+    expect(finish?.replayState?.response).toMatchObject({ provider: 'workbuddy-subscription', model: 'gpt-6-astra', protocol: 'responses' })
+    expect(chunks.find((chunk) => chunk.type === 'usage')?.usage).toMatchObject({ inputTokens: 4, outputTokens: 2, cacheReadTokens: 1 })
+  })
+
+  it('falls back to Chat once on the same account when auto-selected Responses is not served there', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const urls: string[] = []
+    const adapter = makeAdapter(store, async (url) => {
+      urls.push(String(url))
+      if (urls.length === 1) return new Response(JSON.stringify({ error: { message: 'Route Not Found' } }), { status: 404 })
+      return chatOk()
+    })
+    const chunks = await drain(adapter, options({ model: 'gpt-6-astra' }))
+    expect(urls).toEqual(['https://www.workbuddy.ai/v2/responses', 'https://www.workbuddy.ai/v2/chat/completions'])
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('ok')
+  })
+})
+
+describe('WorkBuddy international Gemini Generate Content protocol', () => {
+  const geminiStream = () => [
+    'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }) + '\n\n',
+    'data: ' + JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [] } }], usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 1 } }) + '\n\n',
+  ].join('')
+
+  it('auto-routes international Gemini to Generate Content with its native path, payload and parser', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const seen: Array<{ url: string; body: any }> = []
+    const adapter = makeAdapter(store, async (url, init) => {
+      seen.push({ url: String(url), body: requestBody(init) })
+      return sseResponse(geminiStream())
+    })
+    const chunks = await drain(adapter, options({ model: 'gemini-3.8-flash', system: 'Be precise', maxTokens: 123 }))
+    expect(seen).toHaveLength(1)
+    const parsedUrl = new URL(seen[0]!.url)
+    expect(parsedUrl.pathname).toBe('/v1beta/models/gemini-3.8-flash:streamGenerateContent')
+    expect(parsedUrl.searchParams.get('alt')).toBe('sse')
+    const body = seen[0]!.body
+    expect(Array.isArray(body.contents)).toBe(true)
+    expect(body.systemInstruction).toEqual({ parts: [{ text: 'Be precise' }] })
+    expect(body.generationConfig.maxOutputTokens).toBe(123)
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('OK')
+    expect(chunks.find((chunk) => chunk.type === 'finish')?.replayState?.response).toMatchObject({ provider: 'workbuddy-subscription', model: 'gemini-3.8-flash', protocol: 'generate-content' })
+  })
+})
+
+describe('WorkBuddy protocol replay round trip', () => {
+  it('round-trips a prior Responses output item and rejects another protocol\'s replay state', () => {
+    const entry = resolveWorkBuddyModel('gpt-6-astra')
+    const replayState = {
+      response: {
+        provider: 'workbuddy-subscription', model: 'gpt-6-astra', protocol: 'responses',
+        outputItems: [
+          { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'pondering' }] },
+          { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: 'hello' }] },
+        ],
+      },
+      blocks: [],
+    }
+    const assistant: any = {
+      id: 'a1', role: 'assistant', content: [{ type: 'reasoning', text: 'pondering' }, { type: 'text', text: 'hello' }],
+      source: { kind: 'model', provider: 'workbuddy-subscription', model: 'gpt-6-astra', replayState },
+    }
+    const messages = [createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }), assistant]
+    const ok = buildWorkBuddyResponsesRequest(options({ model: 'gpt-6-astra', messages }) as any, new Map() as any, entry)
+    const okInput = ok.input as Array<Record<string, unknown>>
+    expect(okInput.some((item) => item.type === 'reasoning' && item.id === 'rs_1')).toBe(true)
+    expect(okInput.some((item) => item.type === 'message' && item.id === 'msg_1')).toBe(true)
+
+    const wrong: any = { ...assistant, source: { ...assistant.source, replayState: { ...replayState, response: { ...replayState.response, protocol: 'anthropic' } } } }
+    const rejected = buildWorkBuddyResponsesRequest(options({ model: 'gpt-6-astra', messages: [messages[0]!, wrong] }) as any, new Map() as any, entry)
+    const rejectedInput = rejected.input as Array<Record<string, unknown>>
+    expect(rejectedInput.some((item) => item.id === 'rs_1' || item.id === 'msg_1')).toBe(false)
+  })
+
+  it('round-trips Gemini thoughtSignature only for a WorkBuddy generate-content replay', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const stream = [
+      'data: ' + JSON.stringify({ candidates: [{ content: { parts: [
+        { text: 'checking' },
+        { functionCall: { id: 'call_1', name: 'probe', args: { x: 1 } }, thoughtSignature: 'sig-1' },
+      ] } }] }) + '\n\n',
+      'data: ' + JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [] } }], usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 1 } }) + '\n\n',
+    ].join('')
+    const adapter = makeAdapter(store, async () => sseResponse(stream))
+    const first = await drain(adapter, options({ model: 'gemini-3.8-flash' }))
+    const finish = first.find((chunk) => chunk.type === 'finish')
+    expect(finish?.replayState?.blocks).toEqual([
+      { type: 'text' },
+      { type: 'tool-call', thoughtSignature: 'sig-1' },
+    ])
+    const blocks = first.filter((chunk) => chunk.type === 'block-end').map((chunk) => chunk.block)
+    const assistant: any = {
+      id: 'a1', role: 'assistant', content: blocks,
+      source: { kind: 'model', provider: 'workbuddy-subscription', model: 'gemini-3.8-flash', replayState: finish?.replayState },
+    }
+    const text = createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } })
+    const out = buildWorkBuddyGenerateContentRequest(options({ model: 'gemini-3.8-flash', messages: [text, assistant] }) as any, new Map() as any, resolveWorkBuddyModel('gemini-3.8-flash'))
+    const modelContent = (out.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>).find((part) => part.role === 'model')!
+    expect(modelContent.parts[1]).toMatchObject({ functionCall: { name: 'probe', args: { x: 1 } }, thoughtSignature: 'sig-1' })
+    const wrong: any = { ...assistant, source: { ...assistant.source, replayState: { ...finish?.replayState, response: { ...finish?.replayState?.response, protocol: 'responses' } } } }
+    const rejected = buildWorkBuddyGenerateContentRequest(options({ model: 'gemini-3.8-flash', messages: [text, wrong] }) as any, new Map() as any, resolveWorkBuddyModel('gemini-3.8-flash'))
+    const rejectedContent = (rejected.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>).find((part) => part.role === 'model')!
+    expect(rejectedContent.parts[1]?.thoughtSignature).toBe('skip_thought_signature_validator')
   })
 })
