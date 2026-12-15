@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { WorkBuddySection } from '../../../src/client/providers/workbuddy/WorkBuddySection.tsx'
-import { zh } from '../../../src/client/providers/workbuddy/locales.ts'
+import { en, zh } from '../../../src/client/providers/workbuddy/locales.ts'
+import { dictionary as ru } from '../../../src/client/locales-ru/workbuddy.ts'
 import { DEFAULT_WORKBUDDY_FEATURES } from '../../../src/shared/workbuddy-contracts.ts'
 
 const ACCOUNT = {
@@ -17,6 +18,7 @@ function statusPayload(overrides: Record<string, unknown> = {}) {
     account: ACCOUNT, quota: null, lastFetchedAt: null, models: [], contextWindowOverrides: {},
     defaultReasoningEffort: null, selectedAccountId: 'cn:u1', accounts: [ACCOUNT], activeAccountId: 'cn:u1',
     rotationStrategy: 'sequential', enabled: true, serving: true, conflict: null,
+    protocol: 'auto', accountProtocols: {},
     checkin: { enabled: true, totalAccounts: 1, doneToday: 0, skippedToday: 0, failedToday: 0, lastRunAt: null },
     guardrails: { reserveCredits: 0, dailyTokens: 0, modelDailyTokens: 0, dailyCredits: 0, quotaSkipPercent: 0 },
     features: { ...DEFAULT_WORKBUDDY_FEATURES },
@@ -113,5 +115,61 @@ describe('WorkBuddy optional switches', () => {
     expect(run).toBeDefined()
     await act(async () => { run!.click() })
     expect(posts.at(-1)?.url).toBe('/workbuddy/api/automation/now')
+  })
+})
+describe('WorkBuddy protocol settings UI', () => {
+  const protocolKeys = [
+    'protocolSection', 'protocolLabel', 'accountProtocol', 'protocolHint', 'protocolAuto',
+    'protocolChatCompletions', 'protocolAnthropicMessages', 'accountProtocolInherit',
+  ] as const
+
+  it('ships the protocol labels and hints in Chinese, English and Russian', () => {
+    for (const key of protocolKeys) {
+      expect(typeof zh[key], 'zh.' + key).toBe('string')
+      expect(typeof en[key], 'en.' + key).toBe('string')
+      expect(typeof ru[key], 'ru.' + key).toBe('string')
+      expect(zh[key].length, 'zh.' + key).toBeGreaterThan(0)
+      expect(en[key].length, 'en.' + key).toBeGreaterThan(0)
+      expect(ru[key].length, 'ru.' + key).toBeGreaterThan(0)
+    }
+    expect(ru.protocolHint).not.toBe(en.protocolHint)
+    expect(ru.accountProtocolInherit).not.toBe(en.accountProtocolInherit)
+    expect(zh.protocolHint).toContain('Anthropic Messages')
+    expect(en.protocolHint).toContain('Anthropic Messages')
+    expect(ru.protocolHint).toContain('Anthropic Messages')
+  })
+
+  it('saves the line protocol with the user-visible protocol options', async () => {
+    await render({ protocol: 'auto', accountProtocols: {} })
+    const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${zh.protocolLabel}"]`)
+    expect(select).not.toBeNull()
+    expect([...select!.options].map((option) => [option.value, option.textContent])).toEqual([
+      ['auto', zh.protocolAuto],
+      ['chat-completions', zh.protocolChatCompletions],
+      ['anthropic-messages', zh.protocolAnthropicMessages],
+    ])
+    await act(async () => {
+      select!.value = 'anthropic-messages'
+      select!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(posts.at(-1)).toEqual({ url: '/workbuddy/api/settings', body: { protocol: 'anthropic-messages' } })
+  })
+
+  it('shows an account override in its details row and saves inherit back to the line', async () => {
+    await render({ protocol: 'anthropic-messages', accountProtocols: { 'cn:u1': 'chat-completions' } })
+    const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${zh.accountProtocol} · cn:u1"]`)
+    expect(select).not.toBeNull()
+    expect([...select!.options].map((option) => option.value)).toEqual([
+      'inherit', 'auto', 'chat-completions', 'anthropic-messages',
+    ])
+    expect(select!.value).toBe('chat-completions')
+    await act(async () => {
+      select!.value = 'inherit'
+      select!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(posts.at(-1)).toEqual({
+      url: '/workbuddy/api/settings',
+      body: { accountProtocols: { 'cn:u1': 'inherit' } },
+    })
   })
 })

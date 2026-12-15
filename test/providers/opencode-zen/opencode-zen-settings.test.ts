@@ -27,6 +27,23 @@ describe('opencode-zen settings', () => {
     expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'max' }).defaultReasoningEffort).toBe('max')
   })
 
+  it('defaults the line protocol to auto and sanitizes legacy or invalid stored values', () => {
+    expect(defaultOpenCodeZenSettings().protocol).toBe('auto')
+    expect(parseOpenCodeZenSettings({}).protocol).toBe('auto')
+    expect(parseOpenCodeZenSettings({ protocol: 'legacy-gemini' }).protocol).toBe('auto')
+    expect(parseOpenCodeZenSettings({ protocol: 1 }).protocol).toBe('auto')
+    expect(parseOpenCodeZenSettings({ protocol: null }).protocol).toBe('auto')
+    expect(parseOpenCodeZenSettings({ protocol: 'messages' }).protocol).toBe('messages')
+  })
+
+  it('updates the line protocol in a merge without changing other settings', () => {
+    const current = { ...defaultOpenCodeZenSettings(), enabledModelIds: ['big-pickle'], protocol: 'responses' as const }
+    expect(mergeOpenCodeZenSettings(current, {}).protocol).toBe('responses')
+    expect(mergeOpenCodeZenSettings(current, { enabled: false })).toMatchObject({ enabled: false, enabledModelIds: ['big-pickle'], protocol: 'responses' })
+    expect(mergeOpenCodeZenSettings(current, { protocol: 'messages' })).toMatchObject({ enabledModelIds: ['big-pickle'], protocol: 'messages' })
+    expect(mergeOpenCodeZenSettings(current, { protocol: 'auto' }).protocol).toBe('auto')
+  })
+
   it('accepts a credential with no key, which is the free tier', () => {
     expect(parseOpenCodeZenCredentials({}).apiKey).toBeNull()
     expect(parseOpenCodeZenCredentials({ apiKey: '  ' }).apiKey).toBeNull()

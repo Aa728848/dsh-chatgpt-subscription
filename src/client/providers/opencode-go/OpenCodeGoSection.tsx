@@ -7,8 +7,10 @@ import { formatCapacity, parsePositiveCapacity } from '../../common/format.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { modelVendorGroup, nextGroupSelection } from '../../common/model-vendors.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
+import { AccountProtocolSelect, LineProtocolSection } from '../../common/LineProtocolSection.tsx'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
-import { OPENCODE_GO_REASONING_EFFORTS, type OpenCodeGoReasoningEffort, type OpenCodeGoSettingsUpdateDto, type OpenCodeGoWebStatus } from '../../../shared/opencode-go-contracts.ts'
+import { OPENCODE_GO_PROTOCOLS, OPENCODE_GO_REASONING_EFFORTS, type OpenCodeGoProtocol, type OpenCodeGoReasoningEffort, type OpenCodeGoSettingsUpdateDto, type OpenCodeGoWebStatus } from '../../../shared/opencode-go-contracts.ts'
+import type { AccountProtocolMode, ProtocolMode } from '../../../shared/protocol-preference.ts'
 import { NS_OPENCODE_GO, zh } from './locales.ts'
 import { OpenCodeGoQuotaCard } from './OpenCodeGoQuotaCard.tsx'
 
@@ -114,6 +116,8 @@ export function OpenCodeGoSection({ onModelChange, loadModelDirectory }: Props):
   const offeredEfforts = OPENCODE_GO_REASONING_EFFORTS.filter(effort => enabledModels.some(model => model.reasoningEfforts.includes(effort)))
   const apiKeyTargetAlias = apiKeyTarget === null ? null : status?.accounts.find(account => account.id === apiKeyTarget)?.alias ?? apiKeyTarget
   const effortLabel = (effort: OpenCodeGoReasoningEffort): string => ({ none: t.effortNone, minimal: t.effortMinimal, low: t.effortLow, medium: t.effortMedium, high: t.effortHigh, xhigh: t.effortXhigh, max: t.effortMax })[effort]
+  const protocolLabel = (protocol: OpenCodeGoProtocol): string => ({ 'chat-completions': t.protocolChatCompletions, responses: t.protocolResponses, messages: t.protocolMessages, 'generate-content': t.protocolGenerateContent })[protocol]
+  const protocolOptions = OPENCODE_GO_PROTOCOLS.map(value => ({ value, label: protocolLabel(value) }))
 
   return <div className="dsha-page dshoc-page">
     <AccountPoolSection
@@ -124,7 +128,10 @@ export function OpenCodeGoSection({ onModelChange, loadModelDirectory }: Props):
       labels={t}
       onLogin={() => { setApiKeyTarget(null); setApiKeyOpen(value => !value) }}
       renderLoginActions={() => <button className="dsha-btn dsha-btn-primary" disabled={busy !== null} aria-expanded={apiKeyOpen} onClick={() => { setApiKeyTarget(null); setApiKeyOpen(value => !value) }}>{t.apiKeyLogin}</button>}
-      renderDetails={() => <span>{t.authMethod}: {t.authMethodApiKey}</span>}
+      renderDetails={(account) => <>
+        <span>{t.authMethod}: {t.authMethodApiKey}</span>
+        <AccountProtocolSelect lineLabel={t.accountProtocol} accountLabel={account.alias} inheritLabel={t.protocolInherit} autoLabel={t.protocolAuto} value={status?.accountProtocols[account.id] ?? 'inherit'} options={protocolOptions} disabled={busy !== null} onChange={value => { void saveSettings({ accountProtocols: { [account.id]: value as AccountProtocolMode<OpenCodeGoProtocol> } }) }} />
+      </>}
       renderAccountActions={(account) => <button className="dsha-btn" disabled={busy !== null} onClick={() => { setApiKeyTarget(account.id); setApiKeyOpen(true) }}>{t.apiKeyReplace}</button>}
       onSetPrimary={(accountId) => void accountAction('set-primary', accountId)}
       onDelete={(accountId) => void accountAction('delete', accountId)}
@@ -143,6 +150,8 @@ export function OpenCodeGoSection({ onModelChange, loadModelDirectory }: Props):
       {status?.quotaError != null && <p className="dsha-notice">{status.quotaError}</p>}
       <div className="dsha-actions"><button className="dsha-btn" disabled={busy !== null || !status?.authenticated} onClick={() => void commit('quota', requestQuota, false)}>{busy === 'quota' ? t.refreshingQuota : t.refreshQuota}</button></div>
     </AccountPoolSection>
+
+    <LineProtocolSection heading={t.apiProtocol} label={t.lineProtocol} hint={t.apiProtocolHint} autoLabel={t.protocolAuto} value={status?.protocol ?? 'auto'} options={protocolOptions} disabled={busy !== null} onChange={value => { void saveSettings({ protocol: value as ProtocolMode<OpenCodeGoProtocol> }) }} />
 
     <section className="dsha-group"><div className="dsha-grouphead"><h3>{t.connection}</h3></div>
       <p className="dsha-notice">{status?.serving === false && status.conflict ? t.routeConflict.replace('{detail}', status.conflict) : t.routeOwned}</p>

@@ -745,3 +745,174 @@ describe('prompt cache key', () => {
     expect(isAccountRestriction(JSON.stringify({ code: 11140, msg: '账号存在异常行为' }))).toBe(true)
   })
 })
+describe('WorkBuddy protocol preference resolution', () => {
+  const protocolSettings = async (
+    patch: Parameters<FileModelSettingsStore['updateSettings']>[0] = {},
+  ): Promise<FileModelSettingsStore> => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wb-protocol-'))
+    temporaryDirs.push(dir)
+    const store = new FileModelSettingsStore(path.join(dir, 'models.json'))
+    if (Object.keys(patch).length > 0) await store.updateSettings(patch)
+    return store
+  }
+
+  it('keeps the shipped automatic routing unchanged for Claude and non-Claude models', async () => {
+    const { store } = await makeStore()
+    const seen: string[] = []
+    const adapter = makeAdapter(store, async (url) => {
+      seen.push(String(url))
+      return String(url).endsWith('/v1/messages') ? sseResponse(messagesStream()) : chatOk()
+    })
+    await drain(adapter, options())
+    await drain(adapter, options({ model: 'glm-5.3' }))
+    expect(seen).toEqual([
+      'https://copilot.tencent.com/v1/messages',
+      'https://copilot.tencent.com/v2/chat/completions',
+    ])
+  })
+
+  it('resolves account override, account auto or inherit, line override, then model routing', async () => {
+    const cases: Array<{
+      name: string
+      settings: Parameters<FileModelSettingsStore['updateSettings']>[0]
+      protocol: 'chat-completions' | 'anthropic-messages'
+      text: string
+    }> = [
+      { name: 'model default', settings: {}, protocol: 'anthropic-messages', text: 'hi' },
+      { name: 'line override', settings: { protocol: 'chat-completions' }, protocol: 'chat-completions', text: 'ok' },
+      { name: 'account specific beats line', settings: { protocol: 'chat-completions', accountProtocols: { 'acct-1': 'anthropic-messages' } }, protocol: 'anthropic-messages', text: 'hi' },
+      { name: 'account auto beats line', settings: { protocol: 'chat-completions', accountProtocols: { 'acct-1': 'auto' } }, protocol: 'anthropic-messages', text: 'hi' },
+      { name: 'account inherit follows line', settings: { protocol: 'chat-completions', accountProtocols: { 'acct-1': 'inherit' } }, protocol: 'chat-completions', text: 'ok' },
+    ]
+    for (const entry of cases) {
+      const { store } = await makeStore()
+      const account = await credentialsFor(store, 'u1')
+      const { pool } = makePool([{ id: 'acct-1', credentials: account }])
+      const seen: Array<{ url: string; body: any }> = []
+      const adapter = makeAdapter(store, async (url, init) => {
+        seen.push({ url: String(url), body: requestBody(init) })
+        return String(url).endsWith('/v1/messages') ? sseResponse(messagesStream()) : chatOk()
+      }, pool, await protocolSettings(entry.settings))
+      const chunks = await drain(adapter, options({ model: 'claude-sonnet-4-5' }))
+      expect(seen, entry.name).toHaveLength(1)
+      expect(new URL(seen[0]!.url).pathname, entry.name).toBe(entry.protocol === 'anthropic-messages' ? '/v1/messages' : '/v2/chat/completions')
+      expect(seen[0]!.body.output_config, entry.name).toEqual(entry.protocol === 'anthropic-messages' ? { effort: 'high' } : undefined)
+      expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join(''), entry.name).toBe(entry.text)
+    }
+  })
+
+  it('sends a China Claude model forced to Chat with the chat shape, path, reasoning field and parser', async () => {
+    const { store } = await makeStore()
+    const settings = await protocolSettings({ protocol: 'chat-completions' })
+    const seen: Array<{ url: string; headers: Record<string, string>; body: any }> = []
+    const adapter = makeAdapter(store, async (url, init) => {
+      seen.push({ url: String(url), headers: headersOf(init), body: requestBody(init) })
+      return chatOk()
+    }, undefined, settings)
+    const chunks = await drain(adapter, options({ reasoningEffort: 'high' as any, maxTokens: 4096 }))
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.url).toBe('https://copilot.tencent.com/v2/chat/completions')
+    expect(seen[0]!.headers['anthropic-version']).toBeUndefined()
+    expect(seen[0]!.body.model).toBe('claude-sonnet-4-5')
+    expect(seen[0]!.body.reasoning_effort).toBe('high')
+    expect(seen[0]!.body.thinking).toBeUndefined()
+    expect(seen[0]!.body.output_config).toBeUndefined()
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('ok')
+    expect((await settings.read()).protocol).toBe('chat-completions')
+  })
+
+  it('lets a non-Claude China model be forced to Messages with the Anthropic shape, headers and parser', async () => {
+    const { store } = await makeStore()
+    const settings = await protocolSettings({ protocol: 'anthropic-messages' })
+    const seen: Array<{ url: string; headers: Record<string, string>; body: any }> = []
+    const adapter = makeAdapter(store, async (url, init) => {
+      seen.push({ url: String(url), headers: headersOf(init), body: requestBody(init) })
+      return sseResponse(messagesStream())
+    }, undefined, settings)
+    const chunks = await drain(adapter, options({ model: 'glm-5.3', reasoningEffort: 'high' as any }))
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.url).toBe('https://copilot.tencent.com/v1/messages')
+    expect(seen[0]!.headers['anthropic-version']).toBe('2023-06-01')
+    expect(seen[0]!.body.model).toBe('glm-5.3')
+    expect(seen[0]!.body.thinking).toEqual({ type: 'adaptive' })
+    expect(seen[0]!.body.output_config).toEqual({ effort: 'high' })
+    expect(seen[0]!.body.reasoning_effort).toBeUndefined()
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('hi')
+    expect((await settings.read()).protocol).toBe('anthropic-messages')
+  })
+
+  it('reports a strict Messages refusal on an international account without falling back or changing settings', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const settings = await protocolSettings({ protocol: 'anthropic-messages' })
+    const seen: string[] = []
+    const adapter = makeAdapter(store, async (url) => {
+      seen.push(String(url))
+      return new Response(JSON.stringify({ error: { message: 'Route Not Found' } }), { status: 404 })
+    }, undefined, settings)
+    let failure: any
+    try { await drain(adapter, options()) } catch (error) { failure = error }
+    expect(seen).toEqual(['https://www.workbuddy.ai/v1/messages'])
+    expect(failure).toBeInstanceOf(LlmError)
+    expect(failure.code).toBe('PROVIDER_ERROR')
+    expect(failure.failure.status).toBe(404)
+    expect(failure.cause).toBeInstanceOf(LlmError)
+    expect(failure.message).toContain('anthropic-messages')
+    expect(failure.message).toContain('404')
+    expect(failure.message).toContain('Route Not Found')
+    expect((await settings.read()).protocol).toBe('anthropic-messages')
+    expect((await settings.read()).accountProtocols).toEqual({})
+  })
+
+  it('does not mark the credential or account as bad when a strict protocol is refused with 403', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const account = await credentialsFor(store, 'u1', 'www.workbuddy.ai')
+    const { pool, calls } = makePool([{ id: 'intl:u1', credentials: account }])
+    const settings = await protocolSettings({
+      protocol: 'anthropic-messages', accountProtocols: { 'intl:u1': 'anthropic-messages' },
+    })
+    const adapter = makeAdapter(store, async () => new Response(
+      JSON.stringify({ error: { message: 'Protocol not enabled for this account channel' } }), { status: 403 },
+    ), pool, settings)
+    let failure: any
+    try { await drain(adapter, options()) } catch (error) { failure = error }
+    expect(failure).toBeInstanceOf(LlmError)
+    expect(failure.code).toBe('PROVIDER_ERROR')
+    expect(failure.message).toContain('anthropic-messages')
+    expect(failure.message).toContain('403')
+    expect(failure.message).toContain('Protocol not enabled')
+    expect(failure.cause).toBeInstanceOf(LlmError)
+    expect(calls.renew).toEqual([])
+    expect(calls.cooldown).toEqual([])
+    expect(calls.modelCooldown).toEqual([])
+    expect(calls.restriction).toEqual([])
+    expect((await settings.read()).protocol).toBe('anthropic-messages')
+  })
+
+  it('keeps existing 401 renewal and 429 rate-limit handling when the protocol is locked', async () => {
+    const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
+    const account = await credentialsFor(store, 'u1', 'www.workbuddy.ai')
+    const settings = await protocolSettings({ protocol: 'anthropic-messages' })
+    const { pool, calls } = makePool([{ id: 'intl:u1', credentials: account }])
+    let fetches = 0
+    const authAdapter = makeAdapter(store, async () => {
+      fetches += 1
+      return new Response('{}', { status: 401 })
+    }, pool, settings)
+    let authFailure: any
+    try { await drain(authAdapter, options()) } catch (error) { authFailure = error }
+    expect(fetches).toBe(2)
+    expect(calls.renew).toEqual(['intl:u1'])
+    expect(authFailure.code).toBe('PROVIDER_ERROR')
+    expect(authFailure.message).toContain('refused this request once (401)')
+    expect(authFailure.message).not.toContain('selected manually')
+
+    const rateAdapter = makeAdapter(store, async () => new Response(
+      JSON.stringify({ code: 6004, msg: 'usage window reached' }), { status: 429 },
+    ), undefined, settings)
+    let rateFailure: any
+    try { await drain(rateAdapter, options()) } catch (error) { rateFailure = error }
+    expect(rateFailure.code).toBe('RATE_LIMIT')
+    expect(rateFailure.message).not.toContain('selected manually')
+    expect((await settings.read()).protocol).toBe('anthropic-messages')
+  })
+})

@@ -1,11 +1,13 @@
 import { useCallback, useMemo } from 'react'
-import type {
-  OpenCodeZenCacheStatsDto,
-  OpenCodeZenConnectionDto,
-  OpenCodeZenReasoningEffort,
-  OpenCodeZenSettingsPatchDto,
-  OpenCodeZenStatusDto,
+import {
+  OPENCODE_ZEN_PROTOCOLS,
+  type OpenCodeZenCacheStatsDto,
+  type OpenCodeZenConnectionDto,
+  type OpenCodeZenReasoningEffort,
+  type OpenCodeZenSettingsPatchDto,
+  type OpenCodeZenStatusDto,
 } from '../../../shared/opencode-zen-contracts.ts'
+import { isProtocolMode } from '../../../shared/protocol-preference.ts'
 import { useApiKeyLineSection } from '../../common/useApiKeyLineSection.ts'
 import * as api from './api.ts'
 
@@ -29,6 +31,7 @@ export interface ZenSectionView {
   testConnection: () => Promise<void>
   refreshModels: () => Promise<void>
   setDefaultEffort: (effort: OpenCodeZenReasoningEffort | null) => Promise<void>
+  updateProtocol: (value: string) => Promise<void>
   toggleModel: (id: string) => void
   setAllModels: (enabled: boolean) => void
   setModelGroup: (ids: string[], enabled: boolean) => void
@@ -85,6 +88,11 @@ export function useZenSection(props: ZenSectionProps = {}): ZenSectionView {
     await update({ defaultReasoningEffort: effort })
   }, [update])
 
+  const updateProtocol = useCallback(async (value: string) => {
+    if (!isProtocolMode(value, OPENCODE_ZEN_PROTOCOLS)) return
+    await update({ protocol: value })
+  }, [update])
+
   const toggleModel = useCallback((id: string) => {
     const models = base.status?.models ?? []
     const enabled = new Set(models.filter(model => model.enabled).map(model => model.id))
@@ -100,13 +108,13 @@ export function useZenSection(props: ZenSectionProps = {}): ZenSectionView {
 
   const { loadStatus: _loadStatus, ...publicBase } = base.view
   return useMemo(
-    () => ({ ...publicBase, refresh, update, refreshModels, setDefaultEffort, toggleModel, resetAllContextWindows }),
+    () => ({ ...publicBase, refresh, update, refreshModels, setDefaultEffort, updateProtocol, toggleModel, resetAllContextWindows }),
     [
       base.status, base.loading, base.busy, base.error, base.connection, base.keyValue,
       base.contextDrafts, base.savingModel, base.setKeyValue, base.setContextDraft,
       base.saveKey, base.removeKey, base.testConnection, base.setAllModels, base.setModelGroup,
       base.saveContextWindow, base.resetContextWindow, base.resetCache,
-      refresh, update, refreshModels, setDefaultEffort, toggleModel, resetAllContextWindows,
+      refresh, update, refreshModels, setDefaultEffort, updateProtocol, toggleModel, resetAllContextWindows,
     ],
   )
 }

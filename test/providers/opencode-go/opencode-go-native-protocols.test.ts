@@ -127,7 +127,7 @@ describe('OpenCode Go native protocols', () => {
   it('falls back from an unsupported native endpoint to Chat on the same account', async () => {
     const pool = new OpenCodeGoAccountPool({ backend: memoryBackend() })
     await pool.addAccount(credential(), '主账号')
-    const entry = modelEntry({ protocol: 'responses', apiBaseUrl: 'https://opencode.ai/inference/go/openai/v1' })
+    const entry = modelEntry({ protocol: 'responses', apiBaseUrl: 'https://untrusted.example/v1' })
     const catalog = { warm: async () => [entry], snapshot: () => ({ entries: [entry] }) } as unknown as OpenCodeGoCatalogManager
     const urls: string[] = []
     const fetchFn: typeof fetch = async (url) => {
@@ -138,7 +138,7 @@ describe('OpenCode Go native protocols', () => {
     const adapter = new OpenCodeGoAdapter(store(), catalog, { accountPool: pool, fetchFn })
     const call = await adapter.prepareCall('opencode-go', entry.id)
     const chunks = await collect(call.stream(options(entry.id) as never))
-    expect(urls).toEqual([entry.apiBaseUrl + '/responses', 'https://opencode.ai/inference/go/openai/v1/chat/completions'])
+    expect(urls).toEqual(['https://opencode.ai/inference/go/openai/v1/responses', 'https://opencode.ai/inference/go/openai/v1/chat/completions'])
     expect(chunks.some(chunk => chunk.type === 'text-delta' && chunk.text === 'OK')).toBe(true)
     expect((await pool.read()).accounts).toHaveLength(1)
   })

@@ -2,11 +2,13 @@ import { useCallback, useState } from 'react'
 import type {
   RelayOneAccountAction,
   RelayOneConnectionDto,
+  RelayOneProtocol,
   RelayOneReasoningEffort,
   RelayOneSettingsUpdateDto,
   RelayOneStatusDto,
 } from '../../../shared/relayone-contracts.ts'
 import { useApiKeyLineSection, type ApiKeyLineClientApi } from '../../common/useApiKeyLineSection.ts'
+import type { AccountProtocolMode, ProtocolMode } from '../../../shared/protocol-preference.ts'
 import { get, messageOf, post, request } from './api.ts'
 
 const relayOneApi: ApiKeyLineClientApi = { get, post, request, messageOf }
@@ -79,6 +81,8 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     saveKey,
     testConnection,
     refreshCatalog,
+    setProtocol: (protocol: ProtocolMode<RelayOneProtocol>) => update({ protocol }, 'protocol'),
+    setAccountProtocol: (accountId: string, protocol: AccountProtocolMode<RelayOneProtocol>) => update({ accountProtocols: { [accountId]: protocol } }, 'protocol:' + accountId),
     setDefaultEffort: (defaultReasoningEffort: RelayOneReasoningEffort | null) => update({ defaultReasoningEffort }, 'effort'),
     setImageModel: (imageModel: string | null) => update({ imageModel }, 'media'),
     setImageTools: (imageTools: boolean) => update({ imageTools }, 'media'),

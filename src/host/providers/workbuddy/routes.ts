@@ -15,6 +15,7 @@ import {
   FileModelSettingsStore,
   sealedCredentialDiagnostics,
   workBuddyAccountIdAliases,
+  workBuddyAccountProtocolMode,
   type WorkBuddyAtRestKeyStore,
   type WorkBuddyModelSettings,
   type WorkBuddyPreferenceStore,
@@ -51,19 +52,23 @@ import type {
   WorkBuddyConnectionDto,
   WorkBuddyAutomationSummary,
   WorkBuddyFeatureSettings,
+  WorkBuddyModelProtocol,
   WorkBuddyModelOption,
   WorkBuddyWebStatus,
 } from '../../../shared/workbuddy-contracts.ts'
 import type { WorkBuddyCheckinService } from './checkin.ts'
 import {
   WORKBUDDY_FEATURE_KEYS,
+  WORKBUDDY_PROTOCOLS,
   WORKBUDDY_REASONING_EFFORTS,
   normalizeWorkBuddyFeatures,
 } from '../../../shared/workbuddy-contracts.ts'
+import { isAccountProtocolMode, isProtocolMode, parseAccountProtocolOverrides, parseProtocolMode, type AccountProtocolMode } from '../../../shared/protocol-preference.ts'
 import { beginWebLogin, getWebLoginStatus, resetWebLogin } from './oauth.ts'
 import type { WorkBuddyAccountPool } from './account-pool.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { sendJson, sendMethodNotAllowed, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
+import { isRecord } from '../../common/json-utils.ts'
 
 /** Membership test for one posted reasoning level; the set is catalog-wide. */
 function isWorkBuddyReasoningEffort(value: unknown): value is (typeof WORKBUDDY_REASONING_EFFORTS)[number] {
@@ -197,6 +202,16 @@ export async function getWorkBuddyWebStatus(
   const pool = options.accountPool === undefined
     ? undefined
     : await options.accountPool.poolState().catch(() => undefined)
+  const storedAccountProtocols = parseAccountProtocolOverrides(settings.accountProtocols, WORKBUDDY_PROTOCOLS)
+  const accountProtocols: Record<string, AccountProtocolMode<WorkBuddyModelProtocol>> = {}
+  if (poolData === null) {
+    Object.assign(accountProtocols, storedAccountProtocols)
+  } else {
+    for (const account of poolData.accounts) {
+      const mode = workBuddyAccountProtocolMode(storedAccountProtocols, account.credentials, account.id)
+      if (mode !== undefined) accountProtocols[account.id] = mode
+    }
+  }
   const hiddenIds = new Set(settings.hiddenAccountIds)
   // A hide can predate the identity fix, when the account was addressed by its
   // display name; matching only the current id would render it as restored.
@@ -242,6 +257,8 @@ export async function getWorkBuddyWebStatus(
     ...(pool === undefined ? {} : { pool }),
     checkin,
     outboundIdentity: normalizeOutboundSetting(settings.outboundIdentity),
+    protocol: parseProtocolMode(settings.protocol, WORKBUDDY_PROTOCOLS) ?? 'auto',
+    accountProtocols,
     guardrails: normalizeGuardrails(settings.guardrails),
     features: normalizeWorkBuddyFeatures(settings.features),
     automation,
@@ -430,7 +447,11 @@ export function registerWorkBuddyRoutes(
             return sendJson(response, 400, { ok: false, error: 'Unsupported account action.' })
           }
           const nextSelected = settings.selectedAccountId === accountId ? null : settings.selectedAccountId
-          const patch = { hiddenAccountIds, selectedAccountId: nextSelected }
+          const patch: Parameters<WorkBuddyPreferenceStore['update']>[0] = {
+            hiddenAccountIds,
+            selectedAccountId: nextSelected,
+            ...(action === 'delete' ? { accountProtocolRemovals: [accountId] } : {}),
+          }
           if (preferences) await preferences.update(patch)
           else await modelSettings.updateSettings(patch)
           store.invalidate()
@@ -580,6 +601,31 @@ export function registerWorkBuddyRoutes(
             }
             patch.outboundIdentity = requested
           }
+          if (body.protocol !== undefined) {
+            if (!isProtocolMode(body.protocol, WORKBUDDY_PROTOCOLS)) {
+              throw new Error('protocol must be auto, chat-completions, or anthropic-messages.')
+            }
+            patch.protocol = body.protocol
+          }
+          if (body.accountProtocols !== undefined) {
+            if (!isRecord(body.accountProtocols)) throw new Error('accountProtocols must be an object.')
+            const accountAliases = new Map<string, string>()
+            for (const candidate of await store.list()) {
+              const current = accountFromCredentials(candidate).id
+              for (const alias of workBuddyAccountIdAliases(candidate)) accountAliases.set(alias, current)
+              accountAliases.set(current, current)
+            }
+            const overrides: Record<string, AccountProtocolMode<WorkBuddyModelProtocol>> = {}
+            for (const [requestedAccountId, mode] of Object.entries(body.accountProtocols)) {
+              const accountId = accountAliases.get(requestedAccountId)
+              if (accountId === undefined) throw new Error('accountProtocols contains an account that does not exist.')
+              if (!isAccountProtocolMode(mode, WORKBUDDY_PROTOCOLS)) {
+                throw new Error('accountProtocols values must be inherit, auto, chat-completions, or anthropic-messages.')
+              }
+              overrides[accountId] = mode
+            }
+            patch.accountProtocols = overrides
+          }
           if (body.selectedAccountId !== undefined) {
             const selected = body.selectedAccountId
             if (selected === null || typeof selected === 'string') {
@@ -599,7 +645,7 @@ export function registerWorkBuddyRoutes(
           }
           if (preferences) await preferences.update(patch)
           else await modelSettings.updateSettings(patch)
-          if (patch.enabledModelIds !== undefined || patch.enabled !== undefined || patch.selectedAccountId !== undefined) ctx.emit?.('llm/adapters-updated')
+          if (patch.enabledModelIds !== undefined || patch.enabled !== undefined || patch.selectedAccountId !== undefined || patch.protocol !== undefined || patch.accountProtocols !== undefined) ctx.emit?.('llm/adapters-updated')
           if (patch.features !== undefined || patch.enabled !== undefined) {
             const saved = preferences ? preferences.status() : await modelSettings.read()
             options.onFeaturesChanged?.(normalizeWorkBuddyFeatures(saved.features))

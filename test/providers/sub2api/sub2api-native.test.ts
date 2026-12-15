@@ -336,10 +336,10 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 1, inputTokens: 3, cacheReadTokens: 2, outputTokens: 1 })
   })
 
-  it('falls back to Chat when a native endpoint is not served and remembers the fallback', async () => {
+  it('falls back to Chat in auto mode when a native endpoint is not served and remembers the fallback', async () => {
     const entry = modelEntry({ id: 'gpt-6-astra', vendor: 'openai', protocol: 'responses' })
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
-    await pool.addAccount(nativeCredentials('responses'), '回退账号')
+    await pool.addAccount(nativeCredentials('auto'), '回退账号')
     const urls: string[] = []
     const calls: Array<{ headers: Headers; body: Record<string, unknown> }> = []
     const fetchFn: typeof fetch = async (input, init) => {
@@ -357,8 +357,8 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(calls[2]?.body.prompt_cache_key).toBeTypeOf('string')
     expect(calls[2]?.headers.get('x-session-affinity')).toBe(calls[2]?.body.prompt_cache_key)
     expect(sub2ApiRemoteCompactionOwns('fallback-session', 'gpt-6-astra')).toBe(false)
-    expect(sub2ApiEffectiveProtocol(nativeCredentials('responses'), 'chat')).toBe('responses')
-    expect(sub2ApiEffectiveProtocol(nativeCredentials('auto'), 'messages')).toBe('messages')
+    expect(sub2ApiEffectiveProtocol(settings(), nativeCredentials('responses'), 'acc_1', 'chat')).toMatchObject({ protocol: 'responses', strict: true, source: 'account' })
+    expect(sub2ApiEffectiveProtocol(settings(), nativeCredentials('auto'), 'acc_1', 'messages')).toMatchObject({ protocol: 'messages', strict: false, source: 'model' })
   })
 
   it('releases local compaction only for a session actually served by Responses', () => {
@@ -366,5 +366,36 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(sub2ApiRemoteCompactionOwns('preflight-session', 'gpt-6-astra')).toBe(true)
     noteSub2ApiSessionProtocol('preflight-session', 'gpt-6-astra', 'chat')
     expect(sub2ApiRemoteCompactionOwns('preflight-session', 'gpt-6-astra')).toBe(false)
+  })
+
+  it('re-enables Responses remote compaction after a session used another protocol', async () => {
+    const entry = modelEntry({ id: 'gpt-6-astra', name: 'GPT 6 Astra', vendor: 'openai', protocol: 'responses' })
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('auto'), '协议切换账号')
+    const urls: string[] = []
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-sub2api-switch', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input)
+      urls.push(url)
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      if (url.endsWith('/v1/chat/completions')) return sse([JSON.stringify({ choices: [{ delta: { content: 'plain' }, finish_reason: 'stop' }] })])
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [{ type: 'response.output_item.done', item: compaction }, { type: 'response.completed', response: { output: [] } }]
+        : [{ type: 'response.output_text.delta', delta: 'compacted' }, { type: 'response.completed', response: { output: [] } }]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    }
+    let currentSettings = settings({ protocol: 'chat', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    const adapter = new Sub2ApiAdapter(pool, { read: async () => currentSettings } as Sub2ApiSettingsStore, catalog([entry]), { accountPool: pool, fetchFn })
+    const turn = { provider: 'sub2api', model: 'gpt-6-astra', sessionId: 'sub2api-protocol-switch', messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(400) }] }] } as unknown as GenerateOptions
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('plain')
+    currentSettings = settings({ protocol: 'responses', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('compacted')
+    expect(urls).toEqual([BASE_URL + '/v1/chat/completions', BASE_URL + '/v1/responses', BASE_URL + '/v1/responses'])
+    expect((bodies[1]?.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[2]?.input).toContainEqual(compaction)
+    expect(sub2ApiRemoteCompactionOwns('sub2api-protocol-switch', 'gpt-6-astra')).toBe(true)
   })
 })

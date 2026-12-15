@@ -8,6 +8,8 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '../../../src/host/common/llm-compat.ts'
 import { RelayOneAdapter } from '../../../src/host/providers/relayone/adapter.ts'
 import { RelayOneCatalogManager } from '../../../src/host/providers/relayone/catalog-manager.ts'
+import { RelayOneAccountPool, type RelayOnePoolAccount } from '../../../src/host/providers/relayone/account-pool.ts'
+import type { PoolData } from '../../../src/host/common/account-pool.ts'
 import {
   defaultRelayOneSettings,
   type RelayOneCredentials,
@@ -985,5 +987,206 @@ describe('RelayOne catalog manager credential scope', () => {
     stores.setKey('sk-b')
     await catalog.warm()
     expect(catalog.snapshot().entries).toEqual([])
+  })
+})
+describe('RelayOne selected chat protocols', () => {
+  const messagesResponse = (text = 'locked') => new Response([
+    { type: 'message_start', message: { usage: { input_tokens: 2 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ].map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join(''), { status: 200 })
+  const responsesText = (text = 'locked') => new Response(
+    'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: text }) + '\n\n'
+    + 'data: ' + JSON.stringify({ type: 'response.completed', response: { output: [] } }) + '\n\n', { status: 200 })
+  const generationReply = (url: string, text = 'locked') => url === RELAYONE_RESPONSES_URL ? responsesText(text)
+    : url === RELAYONE_MESSAGES_URL ? messagesResponse(text) : chatResponse(text)
+
+  it.each([
+    { protocol: 'openai-responses', url: RELAYONE_RESPONSES_URL },
+    { protocol: 'openai-chat', url: RELAYONE_CHAT_URL },
+    { protocol: 'anthropic', url: RELAYONE_MESSAGES_URL },
+  ] as const)('sends a manual $protocol lock to its own endpoint and wire mapping', async ({ protocol, url: expectedUrl }) => {
+    const seen: Array<{ url: string; body: Record<string, unknown> }> = []
+    const fetchFn = catalogFetch(async (url, init) => {
+      seen.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> })
+      return generationReply(url)
+    })
+    const stores = fakeStores('sk-test', { ...defaultRelayOneSettings(), protocol })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const chunks = await collect(adapter.stream(options('gpt-6-astra')))
+    expect(JSON.stringify(chunks)).toContain('locked')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.url).toBe(expectedUrl)
+    if (protocol === 'openai-responses') {
+      expect(Array.isArray(seen[0]!.body.input)).toBe(true)
+      expect(seen[0]!.body).not.toHaveProperty('messages')
+    } else {
+      expect(Array.isArray(seen[0]!.body.messages)).toBe(true)
+    }
+    if (protocol === 'anthropic') expect(seen[0]!.body).toMatchObject({ model: 'gpt-6-astra' })
+  })
+
+  async function pooledAccount(apiKey = 'sk-test'): Promise<{ pool: RelayOneAccountPool; accountId: string }> {
+    let data: PoolData<RelayOnePoolAccount> | null = null
+    const pool = new RelayOneAccountPool({ store: null, backend: {
+      load: async () => data === null ? null : structuredClone(data),
+      save: async value => { data = structuredClone(value) },
+      clear: async () => { data = null },
+    } })
+    const account = await pool.addAccount({ apiKey, authenticatedAt: 1 }, 'main')
+    return { pool, accountId: account.id }
+  }
+
+  it('lets the active account override the line lock and uses its auto mode for learned fallback', async () => {
+    const { pool, accountId } = await pooledAccount()
+    const urls: string[] = []
+    let fallbackOnResponses = false
+    const fetchFn = catalogFetch(async url => {
+      urls.push(url)
+      if (fallbackOnResponses && url === RELAYONE_RESPONSES_URL) {
+        return new Response(JSON.stringify({ error: { message: 'unsupported endpoint: responses' } }), { status: 400 })
+      }
+      return generationReply(url, 'account-selected')
+    })
+    const stores = fakeStores('sk-test', { ...defaultRelayOneSettings(), protocol: 'anthropic', accountProtocols: { [accountId]: 'openai-chat' } })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn, accountPool: pool })
+    expect(JSON.stringify(await collect(adapter.stream(options('gpt-6-astra'))))).toContain('account-selected')
+    expect(urls).toEqual([RELAYONE_CHAT_URL])
+
+    urls.length = 0
+    fallbackOnResponses = true
+    stores.setSettings({ ...defaultRelayOneSettings(), protocol: 'anthropic', accountProtocols: { [accountId]: 'auto' } })
+    expect(JSON.stringify(await collect(adapter.stream(options('gpt-6-astra'))))).toContain('account-selected')
+    expect(urls).toEqual([RELAYONE_RESPONSES_URL, RELAYONE_CHAT_URL])
+  })
+
+  it('ignores a cached fallback under a strict lock, redacts refusals and does not write new fallback state', async () => {
+    const urls: string[] = []
+    let refuseResponses = true
+    const fetchFn = catalogFetch(async url => {
+      urls.push(url)
+      if (url === RELAYONE_RESPONSES_URL) {
+        if (refuseResponses) return new Response(JSON.stringify({ error: { message: 'unsupported endpoint: responses for sk-test' } }), { status: 400 })
+        return responsesText('fresh-responses')
+      }
+      if (url === RELAYONE_MESSAGES_URL) {
+        return new Response(JSON.stringify({ error: { message: 'unsupported endpoint: messages' } }), { status: 404 })
+      }
+      return chatResponse('fallback')
+    })
+    const stores = fakeStores('sk-test')
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    expect(JSON.stringify(await collect(adapter.stream(options('gpt-6-astra'))))).toContain('fallback')
+    expect(urls).toEqual([RELAYONE_RESPONSES_URL, RELAYONE_CHAT_URL])
+
+    urls.length = 0
+    stores.setSettings({ ...defaultRelayOneSettings(), protocol: 'openai-responses' })
+    let failure: (Error & { relayOneStatus?: number; relayOneDetail?: string; code?: string }) | undefined
+    try { await collect(adapter.stream(options('gpt-6-astra'))) } catch (error) { failure = error as typeof failure }
+    expect(failure).toBeDefined()
+    expect(failure?.message).toContain('openai-responses')
+    expect(failure?.message).toContain('selected manually')
+    expect(failure?.relayOneStatus).toBe(400)
+    expect(failure?.relayOneDetail).toContain('unsupported endpoint: responses')
+    expect(failure?.code).toBe('PROVIDER_ERROR')
+    expect(failure?.message).not.toContain('sk-test')
+    expect(failure?.relayOneDetail).not.toContain('sk-test')
+    expect(urls).toEqual([RELAYONE_RESPONSES_URL])
+
+    urls.length = 0
+    stores.setSettings(defaultRelayOneSettings())
+    expect(JSON.stringify(await collect(adapter.stream(options('gpt-6-astra'))))).toContain('fallback')
+    expect(urls).toEqual([RELAYONE_CHAT_URL])
+
+    // A fresh adapter has never learned a fallback for this model. A strict refusal must not seed one.
+    const fresh = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    urls.length = 0
+    stores.setSettings({ ...defaultRelayOneSettings(), protocol: 'anthropic' })
+    await expect(collect(fresh.stream(options('gpt-6-astra')))).rejects.toThrow(/anthropic/)
+    expect(urls).toEqual([RELAYONE_MESSAGES_URL])
+    urls.length = 0
+    refuseResponses = false
+    stores.setSettings(defaultRelayOneSettings())
+    expect(JSON.stringify(await collect(fresh.stream(options('gpt-6-astra'))))).toContain('fresh-responses')
+    expect(urls).toEqual([RELAYONE_RESPONSES_URL])
+  })
+
+  it.each(['openai-chat', 'anthropic'] as const)('never starts Responses remote compaction when %s is forced', async protocol => {
+    const seen: Array<{ url: string; body: Record<string, unknown>; headers: Headers }> = []
+    const fetchFn = catalogFetch(async (url, init) => {
+      seen.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown>, headers: new Headers(init?.headers) })
+      return generationReply(url)
+    })
+    const stores = fakeStores('sk-test', { ...defaultRelayOneSettings(), protocol, contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options('gpt-6-astra'), sessionId: 'locked-compaction', messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(500) }] }] } as unknown as GenerateOptions
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('locked')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.url).toBe(protocol === 'anthropic' ? RELAYONE_MESSAGES_URL : RELAYONE_CHAT_URL)
+    expect(JSON.stringify(seen[0]!.body)).not.toContain('compaction_trigger')
+    expect(seen[0]!.headers.get('x-codex-beta-features')).toBeNull()
+  })
+
+  it('keeps Responses remote compaction enabled when the actual locked protocol is openai-responses', async () => {
+    const urls: string[] = []
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-strict', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn = catalogFetch(async (url, init) => {
+      urls.push(url)
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      const events = bodies.length === 1
+        ? [{ type: 'response.output_item.done', item: compaction }, { type: 'response.completed', response: { output: [] } }]
+        : [{ type: 'response.output_text.delta', delta: 'compacted' }, { type: 'response.completed', response: { output: [] } }]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    })
+    const stores = fakeStores('sk-test', { ...defaultRelayOneSettings(), protocol: 'openai-responses', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options('gpt-6-astra'), sessionId: 'strict-native-compaction', messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(500) }] }] } as unknown as GenerateOptions
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('compacted')
+    expect(urls).toEqual([RELAYONE_RESPONSES_URL, RELAYONE_RESPONSES_URL])
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[1]!.input).toContainEqual(compaction)
+  })
+
+  it('re-enables Responses remote compaction after an earlier request used another protocol', async () => {
+    const urls: string[] = []
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-switch', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn = catalogFetch(async (url, init) => {
+      urls.push(url)
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      if (url !== RELAYONE_RESPONSES_URL) return chatResponse('plain')
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [{ type: 'response.output_item.done', item: compaction }, { type: 'response.completed', response: { output: [] } }]
+        : [{ type: 'response.output_text.delta', delta: 'compacted' }, { type: 'response.completed', response: { output: [] } }]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    })
+    const stores = fakeStores('sk-test', { ...defaultRelayOneSettings(), protocol: 'openai-chat', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options('gpt-6-astra'), sessionId: 'relay-protocol-switch', messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(500) }] }] } as unknown as GenerateOptions
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('plain')
+    stores.setSettings({ ...defaultRelayOneSettings(), protocol: 'openai-responses', contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    expect(JSON.stringify(await collect(adapter.stream(turn)))).toContain('compacted')
+    expect(urls).toEqual([RELAYONE_CHAT_URL, RELAYONE_RESPONSES_URL, RELAYONE_RESPONSES_URL])
+    expect((bodies[1]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[2]!.input).toContainEqual(compaction)
+    expect(relayOneRemoteCompactionOwns('relay-protocol-switch', 'gpt-6-astra')).toBe(true)
   })
 })

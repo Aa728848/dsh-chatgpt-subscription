@@ -1,11 +1,13 @@
 import type { AccountPoolStatusDto, PoolAccountSummaryDto } from './account-pool-contracts.ts'
+import type { AccountProtocolMode, ProtocolMode } from './protocol-preference.ts'
 
 /** Public host/client contract for the MOSBRIDGE line. No API key crosses this boundary. */
 export const RELAYONE_PROVIDER_ID = 'relayone'
 export const RELAYONE_PROVIDER_NAME = 'MOSBRIDGE'
 export const RELAYONE_ROUTE_PREFIX = '/relayone/api'
 
-export type RelayOneProtocol = 'openai-responses' | 'openai-chat' | 'anthropic'
+export const RELAYONE_PROTOCOLS = ['openai-responses', 'openai-chat', 'anthropic'] as const
+export type RelayOneProtocol = typeof RELAYONE_PROTOCOLS[number]
 export type RelayOneModelKind = 'chat' | 'image' | 'video'
 export type RelayOneReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export const RELAYONE_REASONING_EFFORTS: readonly RelayOneReasoningEffort[] = [
@@ -78,6 +80,8 @@ export interface RelayOneStatusDto {
   accounts: RelayOneAccountSummaryDto[]
   activeAccountId?: string
   rotationStrategy: AccountPoolStatusDto['rotationStrategy']
+  protocol: ProtocolMode<RelayOneProtocol>
+  accountProtocols: Readonly<Record<string, AccountProtocolMode<RelayOneProtocol>>>
   models: readonly RelayOneModelDto[]
   mediaModels: readonly RelayOneModelDto[]
   contextWindowOverrides: Readonly<Record<string, number>>
@@ -93,6 +97,8 @@ export interface RelayOneStatusDto {
 
 export interface RelayOneSettingsUpdateDto {
   enabled?: boolean
+  protocol?: ProtocolMode<RelayOneProtocol>
+  accountProtocols?: Readonly<Record<string, AccountProtocolMode<RelayOneProtocol>>>
   /** An empty array is an explicit all-off selection; null is not accepted by a patch. */
   enabledModelIds?: string[]
   contextWindowOverrides?: Record<string, number | null>

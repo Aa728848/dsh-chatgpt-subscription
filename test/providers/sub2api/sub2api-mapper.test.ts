@@ -7,6 +7,7 @@ import {
   processSub2ApiStreamLine,
 } from '../../../src/host/providers/sub2api/mapper.ts'
 import { buildSub2ApiResponsesRequest } from '../../../src/host/providers/sub2api/mapper-responses.ts'
+import { buildSub2ApiGeminiRequest } from '../../../src/host/providers/sub2api/mapper-gemini.ts'
 import { insertReasoningSeed, REASONING_SEED_EXCHANGES } from '../../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { modelEntry, settings } from './helpers.ts'
 
@@ -200,5 +201,13 @@ describe('Sub2API Chat mapper', () => {
     expect(text).toContain('read_file')
     expect(text).toContain('no longer available')
     expect(text).toContain('Continue.')
+  })
+
+  it('rejects forcing Gemini on a reasoning model instead of silently dropping its effort', () => {
+    const entry = modelEntry({ id: 'gpt-6.3-astra', protocol: 'responses', reasoningEfforts: ['low', 'high'] })
+    const options = { provider: 'sub2api', model: entry.id, reasoningEffort: 'high', messages: [] }
+    expect(() => buildSub2ApiGeminiRequest(options as never, new Map(), entry, settings())).toThrow(/cannot use the Gemini protocol with reasoning effort/)
+    const explicitDefault = settings({ defaultReasoningEffort: 'high' })
+    expect(() => buildSub2ApiGeminiRequest({ ...options, reasoningEffort: undefined } as never, new Map(), entry, explicitDefault)).toThrow(/cannot use the Gemini protocol/)
   })
 })

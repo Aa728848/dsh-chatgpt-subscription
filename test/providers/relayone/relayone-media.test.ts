@@ -155,3 +155,24 @@ describe('RelayOne video tool', () => {
     expect(generation.mock.calls.filter(call => call[0] === RELAYONE_VIDEO_URL)).toHaveLength(1)
   })
 })
+
+describe('RelayOne media protocol independence', () => {
+  it('keeps image and video tools on media endpoints despite chat protocol locks', async () => {
+    const settingsValue: RelayOneSettings = {
+      ...defaultRelayOneSettings(), protocol: 'anthropic', accountProtocols: { acc_other: 'openai-responses' },
+    }
+    const urls: string[] = []
+    const { stores: media, fetchFn } = await stores(async url => {
+      urls.push(url)
+      if (url === RELAYONE_IMAGES_URL) return Response.json({ data: [{ b64_json: PNG.toString('base64') }] })
+      if (url === RELAYONE_VIDEO_URL) return Response.json({ data: { task_id: 'task-lock', status: 'pending' } })
+      if (url === RELAYONE_VIDEO_URL + '/task-lock') return Response.json({ data: { status: 'completed', result: { video_url: 'https://example.com/lock.mp4' } } })
+      return new Response(Buffer.from('video-bytes'), { status: 200, headers: { 'content-type': 'video/mp4' } })
+    }, settingsValue)
+    const image = createRelayOneImageTool(attachments(), media, { fetchFn }) as unknown as Executable
+    const video = createRelayOneVideoTool({ get: () => undefined } as unknown as Context, media, { fetchFn, pollIntervalMs: 1, now: () => 1_700_000_000_000 }) as unknown as Executable
+    await expect(image.execute({ prompt: 'locked image' }, imageExec())).resolves.toMatchObject({ model: 'image-one' })
+    await expect(video.execute({ prompt: 'locked video', durationSeconds: 1 }, videoExec())).resolves.toMatchObject({ model: 'video-one', taskId: 'task-lock' })
+    expect(urls).toEqual([RELAYONE_IMAGES_URL, RELAYONE_VIDEO_URL, RELAYONE_VIDEO_URL + '/task-lock', 'https://example.com/lock.mp4'])
+  })
+})

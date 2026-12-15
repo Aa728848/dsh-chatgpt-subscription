@@ -3,7 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { normalizeRotationStrategy } from '../../common/account-pool.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { isOpenCodeGoReasoningEffort, OPENCODE_GO_PROVIDER_ID, OPENCODE_GO_ROUTE_PREFIX, type OpenCodeGoSettingsUpdateDto, type OpenCodeGoWebStatus } from '../../../shared/opencode-go-contracts.ts'
+import { isRecord } from '../../common/json-utils.ts'
+import { isOpenCodeGoReasoningEffort, OPENCODE_GO_PROTOCOLS, OPENCODE_GO_PROVIDER_ID, OPENCODE_GO_ROUTE_PREFIX, type OpenCodeGoProtocol, type OpenCodeGoSettingsUpdateDto, type OpenCodeGoWebStatus } from '../../../shared/opencode-go-contracts.ts'
+import { isAccountProtocolMode, isProtocolMode, type AccountProtocolMode } from '../../../shared/protocol-preference.ts'
 import type { OpenCodeGoAccountPool } from './account-pool.ts'
 import type { OpenCodeGoCatalogManager } from './model-catalog.ts'
 import { openCodeGoModelOptions } from './model-catalog.ts'
@@ -24,12 +26,17 @@ export async function getOpenCodeGoWebStatus(pool: OpenCodeGoAccountPool, settin
   const activeAccountId = settings.selectedAccountId ?? data.activeAccountId ?? data.accounts.find(account => account.isPrimary)?.id ?? data.accounts[0]?.id
   if (activeAccountId !== undefined) await catalog.restore(activeAccountId)
   const snapshot = catalog.snapshot()
+  const accountProtocols: OpenCodeGoWebStatus['accountProtocols'] = {}
+  for (const account of data.accounts) {
+    const mode = settings.accountProtocols[account.id]
+    if (mode !== undefined && mode !== 'inherit') accountProtocols[account.id] = mode
+  }
   return {
     enabled: settings.enabled, providerId: OPENCODE_GO_PROVIDER_ID,
     serving: readOption(options.serving, true), conflict: readOption(options.conflict, null),
     authenticated: data.accounts.length > 0,
     accounts: pool.summariesOf(data), activeAccountId, rotationStrategy: data.rotationStrategy,
-    selectedAccountId: settings.selectedAccountId,
+    selectedAccountId: settings.selectedAccountId, protocol: settings.protocol, accountProtocols,
     models: openCodeGoModelOptions(snapshot.entries, settings),
     contextWindowOverrides: settings.contextWindowOverrides, defaultReasoningEffort: settings.defaultReasoningEffort,
     catalogSynced: snapshot.fetchedAt > 0, catalogCount: snapshot.entries.length,
@@ -37,7 +44,26 @@ export async function getOpenCodeGoWebStatus(pool: OpenCodeGoAccountPool, settin
   }
 }
 
-function parseSettingsPatch(body: Record<string, unknown>, knownIds: Set<string>): OpenCodeGoSettingsUpdateDto & { contextWindowOverrides?: ContextWindowOverridePatch } {
+function parseProtocolSettingsPatch(body: Record<string, unknown>, knownAccountIds: ReadonlySet<string>): Pick<OpenCodeGoSettingsUpdateDto, 'protocol' | 'accountProtocols'> {
+  const patch: Pick<OpenCodeGoSettingsUpdateDto, 'protocol' | 'accountProtocols'> = {}
+  if (body.protocol !== undefined) {
+    if (!isProtocolMode(body.protocol, OPENCODE_GO_PROTOCOLS)) throw new Error('protocol must be auto, chat-completions, responses, messages, or generate-content')
+    patch.protocol = body.protocol
+  }
+  if (body.accountProtocols !== undefined) {
+    if (!isRecord(body.accountProtocols)) throw new Error('accountProtocols must be an object')
+    const overrides: Record<string, AccountProtocolMode<OpenCodeGoProtocol>> = {}
+    for (const [accountId, mode] of Object.entries(body.accountProtocols)) {
+      if (!knownAccountIds.has(accountId)) throw new Error('accountProtocols contains an account that is not in the pool')
+      if (!isAccountProtocolMode(mode, OPENCODE_GO_PROTOCOLS)) throw new Error('accountProtocols values must be inherit, auto, chat-completions, responses, messages, or generate-content')
+      overrides[accountId] = mode
+    }
+    patch.accountProtocols = overrides
+  }
+  return patch
+}
+
+function parseSettingsPatch(body: Record<string, unknown>, knownIds: Set<string>, knownAccountIds: ReadonlySet<string>): OpenCodeGoSettingsUpdateDto & { contextWindowOverrides?: ContextWindowOverridePatch } {
   const patch = parseCommonSettingsPatch(body, {
     knownModelIds: () => knownIds,
     skipUnknownWhenEmpty: true,
@@ -47,7 +73,7 @@ function parseSettingsPatch(body: Record<string, unknown>, knownIds: Set<string>
     if (body.selectedAccountId !== null && typeof body.selectedAccountId !== 'string') throw new Error('selectedAccountId must be a string or null')
     patch.selectedAccountId = body.selectedAccountId
   }
-  return patch
+  return { ...patch, ...parseProtocolSettingsPatch(body, knownAccountIds) }
 }
 
 export function registerOpenCodeGoRoutes(ctx: Context, pool: OpenCodeGoAccountPool, settingsStore: OpenCodeGoSettingsStore, catalog: OpenCodeGoCatalogManager, options: OpenCodeGoRouteOptions = {}): () => void {
@@ -98,8 +124,12 @@ export function registerOpenCodeGoRoutes(ctx: Context, pool: OpenCodeGoAccountPo
               const alias = typeof body.alias === 'string' ? body.alias.trim() : ''
               if (alias === '' || alias.length > 120) throw new Error('A short account alias is required')
               await pool.setAlias(accountId, alias)
-            } else if (action === 'delete') await pool.deleteAccount(accountId)
-            else if (action === 'clear-cooldown') await pool.clearCooldown(accountId)
+            } else if (action === 'delete') {
+              await pool.deleteAccount(accountId)
+              if ((await settingsStore.read()).accountProtocols[accountId] !== undefined) {
+                await settingsStore.update({ accountProtocols: { [accountId]: 'inherit' } }).catch(() => undefined)
+              }
+            } else if (action === 'clear-cooldown') await pool.clearCooldown(accountId)
             else throw new Error('Unknown account action')
           }
           ctx.emit?.('llm/adapters-updated')
@@ -107,13 +137,13 @@ export function registerOpenCodeGoRoutes(ctx: Context, pool: OpenCodeGoAccountPo
         }
         if (path === 'settings' && (method === 'POST' || method === 'PATCH')) {
           if (!isSameOriginMutation(request)) return crossOrigin(response)
-          const patch = parseSettingsPatch(await readJson(request), new Set(catalog.snapshot().entries.map(entry => entry.id)))
-          if (patch.selectedAccountId !== undefined && patch.selectedAccountId !== null) {
-            const data = await pool.read()
-            if (!data.accounts.some(account => account.id === patch.selectedAccountId)) throw new Error('selectedAccountId does not exist in the account pool')
+          const data = await pool.read()
+          const patch = parseSettingsPatch(await readJson(request), new Set(catalog.snapshot().entries.map(entry => entry.id)), new Set(data.accounts.map(account => account.id)))
+          if (patch.selectedAccountId !== undefined && patch.selectedAccountId !== null && !data.accounts.some(account => account.id === patch.selectedAccountId)) {
+            throw new Error('selectedAccountId does not exist in the account pool')
           }
           await settingsStore.update(patch)
-          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined || patch.selectedAccountId !== undefined) ctx.emit?.('llm/adapters-updated')
+          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined || patch.selectedAccountId !== undefined || patch.protocol !== undefined || patch.accountProtocols !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }
         if (path === 'models/refresh' && method === 'POST') {

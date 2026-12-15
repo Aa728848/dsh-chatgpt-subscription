@@ -383,6 +383,7 @@
   - 两区模型目录不同：国区、国际区混合号池在调度时优先挑选所在区域提供该模型的账号（按内置模型表判断，例如 `minimax-m4` 只发给国区账号）；内置表未收录的模型不做区域筛选，若已没有可用的对应区域账号，则仍按原规则选号，并由上游给出最终结果。
 - **协议与风控保护**：
   - 常规模型走 `/v2/chat/completions`，国区 Claude 模型走 `/v1/messages`（保留签名 thinking 与 `output_config.effort`），目录取自 `/v3/config`；已实测转发 `reasoning` 字段的 13 个现役在线思考模型（`minimax-m4` / `minimax-m3.1-flash`、`glm-5.4` / `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx`、`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`、`mimo-v2.6-pro`、`hy4std` / `hy4flash` / `hy4flash-free`、`space-bunny`）均按同线路同模型来源隔离回放自身历史思考；其中 DeepSeek V4.1 Flash 走共享精确家族识别，实时配置新增的带日期快照（如 `deepseek-v4.1-flash-1214`）和已声明变体沿用同一回放规则（Kimi、Step、V4-Pro / V4-Flash / V3.2 等旧代模型、动态路由、已下线 ID、未知版本与外区签名/密文族保持排除）；
+  - **可自选的协议**：设置页提供「API 协议」。默认「自动」继续按模型与账号所在区域选择，国区 Claude 走 Messages、其余走 Chat；手动锁定后严格按所选协议发送，不再改道。仅中国区 Claude 原生支持 Messages，强制其他模型或国际区使用 Messages 时由上游拒绝并直接报错，不自动回退，也不因此把账号误判为凭据失效。账号可单独选择跟随线路、自动或具体协议。
   - 针对上游 `11128` 渠道校验实现窄指纹修正与单次头部指令搬移记忆；遇到 `11140` 账号受限（需同时命中业务码与受限文案）立即停用该账号并结束本次请求，**不换号重放**（避免把同一风控请求扩散到其他账号）；若 30 分钟内第二个不同账号再遇 `11140`，整个号池自动熔断暂停 **30 分钟**以保护剩余账号。
 - **网关拒绝分流**：
   - `6020` / `6021` 排队满：视为通道繁忙，按上游给出的 `retry_after`（上限 10 分钟）原地退避，不冷却、不换号；
@@ -468,7 +469,7 @@
 
 - **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只标记该 Key 失效、429 只记 60 秒冷却，两者都不会偷偷换号——请求照常失败并提示切换，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
 - **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限、图片输入和思考档位（该线路的 DeepSeek 系列不接受图片输入，统一按纯文本显示）；目录外的未知 id 保持保守默认值。
-- **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。仅明确协议不支持且在流输出前回退。
+- **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。默认「自动」按上述规则路由，仅明确协议不支持且在流输出前回退。设置页的线路默认协议与账号覆盖可改为 `openai-responses`、`openai-chat` 或 `anthropic`；手动锁定后只影响聊天请求，不支持时直接报错不回退，也不使用自动模式的降级缓存。Responses 远端压缩只在最终实际使用 Responses 时启用，图片与视频工具不受影响。
 - **原生 remote-v2 上下文压缩**：GPT/Codex/o 系列模型的原生 Responses 主回合在窗口 90% 处先发送带 `x-codex-beta-features: remote_compaction_v2` 的 `compaction_trigger`，窗口与告知 DSH 的值一致（含用户覆盖）；触发用量以上一次服务端 `input_tokens` 加本地估算增量计算，刚压缩的回答不写计数锚点。加密 checkpoint 按 Key 指纹与模型隔离回放。上游忽略/拒绝 trigger 或 checkpoint 时恢复完整历史并交还 DSH 压力/溢出压缩；设 `DSH_RELAYONE_REMOTE_COMPACTION=0` 可关闭。
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。
 - **会话粘性**：同一 Key、模型和 DSH 会话使用稳定的匿名标识：Responses 及 GPT 的 Chat 回退发送 `prompt_cache_key`，Anthropic Messages 发送 `metadata.user_id`。身份不明或辅助请求不共用主会话键。是否复用渠道取决于网关配置；缓存读取量以实际 `usage` 为准。
@@ -509,7 +510,7 @@
 ## 20. OpenCode Go：`opencode-go`
 
 - **鉴权**：使用 OpenCode Console 创建的个人或服务账号 API Key，官方 Go / Go Plus / Go Teams 工作区。Key 只在 Host 加密保存，可添加、替换、设主账号、删除并选择轮换策略；不读取 OpenCode 客户端文件，也不转发其他厂商的订阅 OAuth。
-- **协议与模型**：按模型声明支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini 四种协议。实时 `GET /v1/models` 决定聊天模型、上下文、输出、模态、推理档位与隐私标记，目录快照按账号隔离；不显示 decision / embedding 模型。
+- **协议与模型**：按模型声明支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini 四种协议。实时 `GET /v1/models` 决定聊天模型、上下文、输出、模态、推理档位与隐私标记，目录快照按账号隔离；不显示 decision / embedding 模型。设置页可把线路默认或单个账号从「自动」改为四种已实现协议之一；手动锁定会按该协议选择固定官方端点并严格生效，上游拒绝时直接报错、不转 Chat，自动模式保留按模型路由与兼容回退。
 - **会话与缓存**：每次推理携带稳定的 `x-opencode-session`（由 DSH 会话和账号共同派生）及独立 `dsh-opencode-go` User-Agent，符合官方对其他 coding agents 的要求。同一账号同一会话稳定，换账号时隔离，未提供宿主会话 id 的辅助请求使用独立 id；不把接受头字段等同于缓存命中。
 - **额度与套餐**：`GET /inference/go/v1/usage` 展示 rolling（5 小时）、weekly、monthly 三窗和重置时间。官方用量接口未返回套餐名时不编造；仅在响应的 `opencode.billing_source` 明确时显示 Go / Go Plus / Go Teams。
 - **失败处理**：401 标记当前 Key 失效；403 表示工作区、地区或套餐权限问题，不误判为 Key 失效；429 分两种：真正的账号限流会冷却当前 Key 并可换到未尝试账号，正文说明上游引擎过载时按共享上游故障退避重试，既不冷却也不换号；已有输出后绝不换号。DeepSeek 等托管在 Global 地区的模型需要用户在工作区自行允许 Regions，插件不修改隐私设置。
@@ -569,7 +570,7 @@
 
 - **可无凭据使用**：免费模型不需要 Key，付费模型才用 Key——这是全仓库唯一一条「未配置也能用」的线路。
 - **模型勾选立即生效**：即使还没有拉取过实时目录，关闭的模型也不再出现在选择器；只有未设置过勾选时才显示内置目录。内置冷启动目录包含已指向 1214 的 DeepSeek V4.1 Flash Fast，公开目录仍指向 1017 的别名保持原版本标识；思考档位接受实时目录声明的 `max`，并同步 DeepSeek 条目的现行冷启动快照。
-- **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜；形状被拒时回退 chat，上下文超限一类 400 一律上抛。
+- **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜。默认「自动」下形状被拒时回退 chat，上下文超限一类 400 一律上抛；可在设置页把线路默认协议改为三种形状之一，手动锁定后严格按所选协议发送，上游拒绝直接报错且不自动回退。
 - **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。
 
 ## 29. Grok：`grok`
@@ -587,7 +588,7 @@
 ## 30. Sub2API：`sub2api`
 
 - **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度；不同模型组的 Key 可以共存，请求会跳过不支持当前模型的账号。
-- **协议**：默认自动按模型选择：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions；账号也可显式固定 Chat、Anthropic Messages、Gemini 或 Responses。原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
+- **协议**：默认自动按模型选择：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions；设置页还可为整条线路设默认协议，并在单个账号上覆盖为跟随线路、自动或具体协议。默认「自动」下原生入口不可用时回退 `/v1/chat/completions` 并记住结果；只要最终协议来自线路或账号的具体选择就严格生效（包括升级前已固定协议的旧账号），上游拒绝时直接报错、不转 Chat，也不读写自动模式的降级缓存。
 - **GPT 推理摘要**：主对话使用 Responses 且已启用推理时，Sub2API、MOSBRIDGE、OpenCode Go / Zen 和 Command Code 为已确认支持的 GPT 型号请求摘要。摘要可能计入输出费用；网关明确拒绝该参数时，保留推理档位并去掉摘要重试一次。只有用量或加密内容时不会显示思考文本。
 - **精简思考示范**：设置页可对 Sub2API 模型手动开启；仅 Chat Completions 通道回放 `reasoning_content`，账号固定到 Responses、Anthropic Messages 或 Gemini 时不注入。默认仍只对 CodeArts 的 DeepSeek V4.1 Flash 开启；DeepSeek V4.1 Flash 的示范只在 `max` 思考档位生效，high 等其他档位不会注入。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；压缩窗口遵循用户覆盖，触发用量以上一次服务端计数加本地估算增量计算，刚压缩的回答不写计数锚点。上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。

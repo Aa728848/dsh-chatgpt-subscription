@@ -26,6 +26,7 @@ import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import { latestCodexContextAnchor } from '../codex-chatgpt/codex-remote-compaction.ts'
 import { SUB2API_CHAT_PATH, SUB2API_COOLDOWN_MS, SUB2API_MAX_REQUEST_IMAGE_BYTES, PROVIDER_ID, PROVIDER_NAME, sub2ApiHeaders, sub2ApiSafeDetail } from './types.ts'
 import { sub2ApiUrl, type Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
+import { lockedProtocolMessage } from '../../../shared/protocol-preference.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
 import { sub2ApiCredentialFingerprint, sub2ApiEffectiveProtocol, Sub2ApiSettingsStore } from './token-store.ts'
 import { Sub2ApiCatalogManager, resolveSub2ApiModel, sub2ApiEffectiveReasoningEffort, sub2ApiModelOptions, type Sub2ApiModelEntry } from './model-catalog.ts'
@@ -177,9 +178,9 @@ export class Sub2ApiAdapter extends LlmAdapter {
     await this.catalog.warm({ accountId: stable.id, baseUrl: stable.credentials.baseUrl, apiKey: stable.credentials.apiKey }, this.fetchFn)
       .catch(() => this.catalog.snapshot().entries)
     const entries = this.catalog.snapshot().entries
-    for (const entry of entries) noteSub2ApiModelProtocol(entry.id, sub2ApiEffectiveProtocol(stable.credentials, entry.protocol))
+    for (const entry of entries) noteSub2ApiModelProtocol(entry.id, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol)
     const prov = provider || PROVIDER_ID
-    return sub2ApiModelOptions(entries, settings, stable.credentials.protocol)
+    return sub2ApiModelOptions(entries, settings)
       .filter(model => model.enabled)
       .map(model => toRegionalModelInfo(prov, model))
   }
@@ -198,7 +199,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
     if (entry === undefined) {
       throw new LlmError('Sub2API model "' + model + '" is not in the current key catalog. Refresh the line settings.', 'NOT_FOUND')
     }
-    for (const item of this.catalog.snapshot().entries) noteSub2ApiModelProtocol(item.id, sub2ApiEffectiveProtocol(stable.credentials, item.protocol))
+    for (const item of this.catalog.snapshot().entries) noteSub2ApiModelProtocol(item.id, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, item.protocol).protocol)
     return buildResolvedRegionalModelInfo({
       provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
       contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
@@ -444,9 +445,11 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const sessionKey = sessionId !== undefined && sessionId !== '' && !isAuxiliaryRequest(requestOptions)
         && promptCachePolicyOf(PROVIDER_ID, this.options.promptCache).mode !== 'none'
         ? stableSessionId(JSON.stringify([PROVIDER_ID, scope, entry.id, sessionId])) : undefined
-      const selected = sub2ApiEffectiveProtocol(credentials, entry.protocol)
+      const resolved = sub2ApiEffectiveProtocol(settings, credentials, account.id, entry.protocol)
+      const selected = resolved.protocol
       const fallbackKey = account.id + ':' + entry.id + ':' + selected
-      let protocol = this.fallbacks.get(fallbackKey) ?? selected
+      // Explicit choices ignore a fallback remembered under automatic routing; only auto may replay it.
+      let protocol = resolved.strict ? selected : this.fallbacks.get(fallbackKey) ?? selected
       noteSub2ApiModelProtocol(entry.id, protocol)
       noteSub2ApiSessionProtocol(sessionId, entry.id, protocol)
       if (protocol === 'chat') requestOptions = this.seedChatRequest(requestOptions, entry)
@@ -455,8 +458,10 @@ export class Sub2ApiAdapter extends LlmAdapter {
       let checkpoint = storedCompaction?.checkpoint ?? null
       let freshCompaction: Sub2ApiRemoteCompactionCheckpoint | null = null
       if (protocol !== 'responses') {
-        this.unsupportedRemoteCompaction.add(remotePair)
         noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
+      } else if (!this.unsupportedRemoteCompaction.has(remotePair)) {
+        // A protocol switch makes Responses eligible again unless this pair actually refused compaction.
+        noteSub2ApiRemoteCompactionResult(sessionId, entry.id, true)
       }
       let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey)
       const payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
@@ -502,15 +507,22 @@ export class Sub2ApiAdapter extends LlmAdapter {
           continue
         }
         if (protocol !== 'chat' && isProtocolUnsupported(classified.sub2ApiStatus ?? 0, classified.sub2ApiDetail ?? '')) {
+          const upstreamStatus = classified.sub2ApiStatus ?? 0
+          const upstreamDetail = classified.sub2ApiDetail ?? ''
+          if (resolved.strict) {
+            const locked = new LlmError(lockedProtocolMessage(protocol, upstreamStatus, upstreamDetail), classified.code, { status: upstreamStatus, cause: classified }) as ClassifiedError
+            locked.sub2ApiStatus = upstreamStatus
+            locked.sub2ApiDetail = upstreamDetail
+            throw locked
+          }
           this.fallbacks.set(fallbackKey, 'chat')
           protocol = 'chat'
           checkpoint = null
           freshCompaction = null
-          this.unsupportedRemoteCompaction.add(remotePair)
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           noteSub2ApiModelProtocol(entry.id, 'chat')
           noteSub2ApiSessionProtocol(sessionId, entry.id, 'chat')
-          if (protocol === 'chat') requestOptions = this.seedChatRequest(requestOptions, entry)
+          requestOptions = this.seedChatRequest(requestOptions, entry)
           body = this.buildBody('chat', requestOptions, images, entry, settings, undefined, sessionKey)
           continue
         }

@@ -7,7 +7,8 @@ import {
   parseNullableModelIdList,
   parsePositiveContextOverrides,
 } from '../../infra/storage/platform-token-store.ts'
-import { isOpenCodeGoReasoningEffort, type OpenCodeGoReasoningEffort, type OpenCodeGoSettingsUpdateDto } from '../../../shared/opencode-go-contracts.ts'
+import { isOpenCodeGoReasoningEffort, OPENCODE_GO_PROTOCOLS, type OpenCodeGoProtocol, type OpenCodeGoReasoningEffort, type OpenCodeGoSettingsUpdateDto } from '../../../shared/opencode-go-contracts.ts'
+import { mergeAccountProtocolOverrides, parseAccountProtocolOverrides, parseProtocolMode, type AccountProtocolMode, type ProtocolMode } from '../../../shared/protocol-preference.ts'
 import type { OpenCodeGoCredentials } from './types.ts'
 
 export interface OpenCodeGoSettings {
@@ -16,6 +17,8 @@ export interface OpenCodeGoSettings {
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: OpenCodeGoReasoningEffort | null
   selectedAccountId: string | null
+  protocol: ProtocolMode<OpenCodeGoProtocol>
+  accountProtocols: Record<string, AccountProtocolMode<OpenCodeGoProtocol>>
 }
 
 type OpenCodeGoPatch = OpenCodeGoSettingsUpdateDto & { contextWindowOverrides?: ContextWindowOverridePatch }
@@ -31,17 +34,23 @@ export function parseOpenCodeGoCredentials(value: unknown): OpenCodeGoCredential
 }
 
 export function defaultOpenCodeGoSettings(): OpenCodeGoSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, selectedAccountId: null }
+  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, selectedAccountId: null, protocol: 'auto', accountProtocols: {} }
 }
 
 export function parseOpenCodeGoSettings(value: unknown): OpenCodeGoSettings {
   if (!isRecord(value)) return defaultOpenCodeGoSettings()
+  const accountProtocols = parseAccountProtocolOverrides(value.accountProtocols, OPENCODE_GO_PROTOCOLS)
+  for (const [accountId, mode] of Object.entries(accountProtocols)) {
+    if (mode === 'inherit') delete accountProtocols[accountId]
+  }
   return {
     enabled: value.enabled !== false,
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides),
     defaultReasoningEffort: isOpenCodeGoReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
     selectedAccountId: typeof value.selectedAccountId === 'string' && value.selectedAccountId !== '' ? value.selectedAccountId : null,
+    protocol: parseProtocolMode(value.protocol, OPENCODE_GO_PROTOCOLS) ?? 'auto',
+    accountProtocols,
   }
 }
 
@@ -55,6 +64,10 @@ export function mergeOpenCodeGoSettings(current: OpenCodeGoSettings, patch: Open
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
     defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
     selectedAccountId: patch.selectedAccountId === undefined ? current.selectedAccountId : patch.selectedAccountId,
+    protocol: patch.protocol === undefined ? current.protocol : patch.protocol,
+    accountProtocols: patch.accountProtocols === undefined
+      ? current.accountProtocols
+      : mergeAccountProtocolOverrides(current.accountProtocols, patch.accountProtocols, OPENCODE_GO_PROTOCOLS),
   })
 }
 

@@ -10,7 +10,19 @@ import {
 } from '../../infra/storage/platform-token-store.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { isRelayOneReasoningEffort, type RelayOneReasoningEffort } from '../../../shared/relayone-contracts.ts'
+import {
+  RELAYONE_PROTOCOLS,
+  isRelayOneReasoningEffort,
+  type RelayOneProtocol,
+  type RelayOneReasoningEffort,
+} from '../../../shared/relayone-contracts.ts'
+import {
+  mergeAccountProtocolOverrides,
+  parseAccountProtocolOverrides,
+  parseProtocolMode,
+  type AccountProtocolMode,
+  type ProtocolMode,
+} from '../../../shared/protocol-preference.ts'
 import { PROVIDER_ID } from './types.ts'
 
 export interface RelayOneCredentials {
@@ -20,6 +32,9 @@ export interface RelayOneCredentials {
 
 export interface RelayOneSettings {
   enabled: boolean
+  /** Optional only for legacy in-memory literals; parsed/default settings always materialize both. */
+  protocol?: ProtocolMode<RelayOneProtocol>
+  accountProtocols?: Record<string, AccountProtocolMode<RelayOneProtocol>>
   enabledModelIds: string[] | null
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: RelayOneReasoningEffort | null
@@ -30,6 +45,10 @@ export interface RelayOneSettings {
 
 export interface RelayOneSettingsPatch {
   enabled?: boolean
+  protocol?: ProtocolMode<RelayOneProtocol>
+  accountProtocols?: Readonly<Record<string, AccountProtocolMode<RelayOneProtocol>>>
+  /** Internal cleanup when an account leaves the pool; never populated from a settings patch route. */
+  accountProtocolRemovals?: readonly string[]
   enabledModelIds?: string[]
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: RelayOneReasoningEffort | null
@@ -68,13 +87,15 @@ export class RelayOneCredentialStore extends VerifiedCredentialStore<RelayOneCre
 }
 
 export function defaultRelayOneSettings(): RelayOneSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false }
+  return { enabled: true, protocol: 'auto', accountProtocols: {}, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false }
 }
 
 export function parseRelayOneSettings(value: unknown): RelayOneSettings {
   if (!isRecord(value)) return defaultRelayOneSettings()
   return {
     enabled: value.enabled !== false,
+    protocol: parseProtocolMode(value.protocol, RELAYONE_PROTOCOLS) ?? 'auto',
+    accountProtocols: parseAccountProtocolOverrides(value.accountProtocols, RELAYONE_PROTOCOLS),
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000),
     defaultReasoningEffort: isRelayOneReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
@@ -85,9 +106,13 @@ export function parseRelayOneSettings(value: unknown): RelayOneSettings {
 }
 
 export function mergeRelayOneSettings(current: RelayOneSettings, patch: RelayOneSettingsPatch): RelayOneSettings {
+  const accountProtocols = mergeAccountProtocolOverrides(current.accountProtocols ?? {}, patch.accountProtocols ?? {}, RELAYONE_PROTOCOLS)
+  for (const accountId of patch.accountProtocolRemovals ?? []) delete accountProtocols[accountId]
   return parseRelayOneSettings({
     ...current,
     ...patch,
+    protocol: patch.protocol === undefined ? current.protocol : patch.protocol,
+    accountProtocols,
     contextWindowOverrides: patch.contextWindowOverrides === undefined
       ? current.contextWindowOverrides
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),

@@ -132,4 +132,12 @@ export const dictionary: Record<string, string> = {
   liftsIn: 'Снимется через {time}',
   modelCooldownActive: 'Модель приостановлена',
   notRoutable: 'Сейчас не маршрутизируется',
+  protocolSection: 'Протокол API',
+  protocolLabel: 'Протокол линии по умолчанию',
+  accountProtocol: 'Протокол аккаунта',
+  protocolHint: 'Авто следует маршруту, выбранному для модели и региона. Ручной выбор отправляет запросы по указанному протоколу и при отказе upstream завершается ошибкой без автоматического отката. Сейчас Anthropic Messages нативно поддерживают только модели Claude в регионе Китай; принудительный выбор для других сочетаний может быть отклонён upstream.',
+  protocolAuto: 'Авто (по маршруту модели)',
+  protocolChatCompletions: 'Chat Completions',
+  protocolAnthropicMessages: 'Anthropic Messages',
+  accountProtocolInherit: 'Как у линии',
 }

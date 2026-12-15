@@ -16,7 +16,7 @@ export function modelEntry(overrides: Partial<Sub2ApiModelEntry> = {}): Sub2ApiM
 }
 
 export function settings(overrides: Partial<Sub2ApiSettings> = {}): Sub2ApiSettings {
-  return { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, imageTools: false, ...overrides }
+  return { enabled: true, protocol: 'auto', accountProtocols: {}, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, imageTools: false, ...overrides }
 }
 
 export function memoryBackend(initial?: PoolData<Sub2ApiPoolAccount>): CredentialStore<PoolData<Sub2ApiPoolAccount>> & { data: PoolData<Sub2ApiPoolAccount> | null } {
@@ -46,6 +46,8 @@ export function webStatus(overrides: Partial<Sub2ApiStatusDto> = {}): Sub2ApiSta
     accounts: [{ id: 'acc_1', alias: '主力账号', isPrimary: true, baseUrl: BASE_URL, protocol: 'auto' }],
     activeAccountId: 'acc_1',
     rotationStrategy: 'sticky',
+    protocol: 'auto',
+    accountProtocols: {},
     models: [{
       id: 'claude-sonnet-5', name: 'Claude Sonnet 5', protocol: 'messages', hint: '200K · text+image · anthropic', enabled: true,
       contextWindow: 200_000, defaultContextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, vendor: 'anthropic',

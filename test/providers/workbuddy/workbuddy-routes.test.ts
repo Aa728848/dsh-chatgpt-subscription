@@ -1422,3 +1422,95 @@ describe('WorkBuddy routes', () => {
     expect(probeHeaders?.['x-request-id']).toMatch(UUID_SHAPE)
   })
 })
+describe('WorkBuddy protocol settings routes', () => {
+  const configFetch = (async (url: any) => String(url).includes('/v3/config')
+    ? new Response(JSON.stringify(CONFIG), { status: 200 })
+    : new Response('{}', { status: 500 })) as unknown as typeof fetch
+
+  it('reports defaults, persists valid line and account choices, merges accounts and emits an update', async () => {
+    const store = createWorkBuddyStore(await makeAuthDir())
+    const settings = await makeSettings()
+    const handlers: any[] = []
+    const emit = vi.fn()
+    registerWorkBuddyRoutes({ ...makeContext(handlers), emit }, store, settings, undefined, { fetchFn: configFetch })
+
+    const initial = makeResponse()
+    await handlers[0]!.handler(makeRequest('GET', '/workbuddy/api/settings'), initial)
+    expect(initial.captured.status).toBe(200)
+    expect(JSON.parse(initial.captured.body).value).toMatchObject({ protocol: 'auto', accountProtocols: {} })
+
+    const res = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', {
+      protocol: 'anthropic-messages',
+      accountProtocols: { 'cn:uid-1': 'chat-completions' },
+    }, 'http://127.0.0.1:43120'), res)
+    expect(res.captured.status).toBe(200)
+    const saved = await settings.read()
+    expect(saved.protocol).toBe('anthropic-messages')
+    expect(saved.accountProtocols).toEqual({ 'cn:uid-1': 'chat-completions' })
+    expect(JSON.parse(res.captured.body).value).toMatchObject({
+      protocol: 'anthropic-messages', accountProtocols: { 'cn:uid-1': 'chat-completions' },
+    })
+    expect(emit).toHaveBeenCalledWith('llm/adapters-updated')
+
+    emit.mockClear()
+    const merged = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', {
+      accountProtocols: { 'cn:uid-1': 'auto' },
+    }, 'http://127.0.0.1:43120'), merged)
+    expect(merged.captured.status).toBe(200)
+    expect((await settings.read()).protocol).toBe('anthropic-messages')
+    expect((await settings.read()).accountProtocols).toEqual({ 'cn:uid-1': 'auto' })
+    expect(emit).toHaveBeenCalledWith('llm/adapters-updated')
+  })
+
+  it('throws on unsupported modes, malformed maps and accounts that do not exist without persisting', async () => {
+    const store = createWorkBuddyStore(await makeAuthDir())
+    const settings = await makeSettings()
+    const handlers: any[] = []
+    const emit = vi.fn()
+    registerWorkBuddyRoutes({ ...makeContext(handlers), emit }, store, settings, undefined, { fetchFn: configFetch })
+    const invalid = [
+      { protocol: 'grpc' },
+      { protocol: null },
+      { accountProtocols: { 'cn:uid-1': 'grpc' } },
+      { accountProtocols: { 'cn:missing': 'auto' } },
+      { accountProtocols: ['cn:uid-1'] },
+    ]
+    for (const body of invalid) {
+      const res = makeResponse()
+      await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', body, 'http://127.0.0.1:43120'), res)
+      expect(res.captured.status, JSON.stringify(body)).toBe(500)
+      const payload = JSON.parse(res.captured.body)
+      expect(payload.ok).toBe(false)
+      expect(payload.error).toMatch(/protocol|accountProtocols/)
+    }
+    expect((await settings.read()).protocol).toBe('auto')
+    expect((await settings.read()).accountProtocols).toEqual({})
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('removes a deleted managed account override and leaves other accounts untouched', async () => {
+    const store = createWorkBuddyStore(await makeAuthDir())
+    await store.addManaged({
+      accessToken: 'at-managed', refreshToken: 'rt-managed', expiresAt: Date.now() + 3_600_000,
+      region: 'cn', domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: 'managed-1',
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    })
+    const managedId = 'cn:managed-1'
+    const settings = await makeSettings()
+    await settings.updateSettings({
+      protocol: 'anthropic-messages',
+      accountProtocols: { [managedId]: 'chat-completions', 'cn:uid-1': 'auto' },
+    })
+    const handlers: any[] = []
+    registerWorkBuddyRoutes(makeContext(handlers), store, settings, undefined, { fetchFn: configFetch })
+    const res = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/accounts/action', {
+      action: 'delete', accountId: managedId,
+    }, 'http://127.0.0.1:43120'), res)
+    expect(res.captured.status).toBe(200)
+    expect((await settings.read()).accountProtocols).toEqual({ 'cn:uid-1': 'auto' })
+    expect((await settings.read()).protocol).toBe('anthropic-messages')
+  })
+})

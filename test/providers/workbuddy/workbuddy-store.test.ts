@@ -860,3 +860,77 @@ describe('WorkBuddy pool storage reuses the shared DTO', () => {
     expect(({ paused: false } as WorkBuddyPoolStateDto).storage).toBeUndefined()
   })
 })
+describe('WorkBuddy protocol preferences', () => {
+  const settingsStore = async (): Promise<FileModelSettingsStore> => new FileModelSettingsStore(
+    path.join(await makeAuthDir({}), 'models.json'),
+  )
+
+  it('defaults both protocol levels to automatic without touching legacy fields', async () => {
+    const store = await settingsStore()
+    const read = await store.read()
+    expect(read.protocol).toBe('auto')
+    expect(read.accountProtocols).toEqual({})
+    expect(read.outboundIdentity).toBe(DEFAULT_OUTBOUND_SETTING)
+  })
+
+  it('falls back from malformed persisted values and drops invalid account entries individually', async () => {
+    const store = await settingsStore()
+    await fs.writeFile(store.path(), JSON.stringify({
+      protocol: 'not-a-protocol',
+      accountProtocols: {
+        'cn:u1': 'anthropic-messages',
+        'cn:u2': 'bogus',
+        'cn:u3': 'inherit',
+        'cn:u4': 'auto',
+        'cn:u5': 7,
+      },
+    }), 'utf8')
+    const read = await store.read()
+    expect(read.protocol).toBe('auto')
+    expect(read.accountProtocols).toEqual({ 'cn:u1': 'anthropic-messages', 'cn:u3': 'inherit', 'cn:u4': 'auto' })
+  })
+
+  it('round-trips line and per-account overrides and removes them on cleanup', async () => {
+    const store = await settingsStore()
+    await store.updateSettings({ protocol: 'anthropic-messages', accountProtocols: { 'cn:u1': 'chat-completions' } })
+    const merged = await store.updateSettings({
+      protocol: 'auto',
+      accountProtocols: { 'cn:u1': 'anthropic-messages', 'cn:u2': 'inherit', 'cn:u3': 'auto' },
+    })
+    expect(merged.protocol).toBe('auto')
+    expect(merged.accountProtocols).toEqual({
+      'cn:u1': 'anthropic-messages', 'cn:u2': 'inherit', 'cn:u3': 'auto',
+    })
+    expect((await store.read()).accountProtocols).toEqual(merged.accountProtocols)
+
+    const cleaned = await store.updateSettings({ accountProtocolRemovals: ['cn:u1'] })
+    expect(cleaned.accountProtocols).toEqual({ 'cn:u2': 'inherit', 'cn:u3': 'auto' })
+    expect((await store.read()).accountProtocols).toEqual(cleaned.accountProtocols)
+  })
+
+  it('normalizes and merges the same way through the synchronous register-backed store', async () => {
+    const seam = fakeRegisterSeam({
+      protocol: 'smoke',
+      accountProtocols: { 'cn:u1': 'anthropic-messages', 'cn:bad': 'bogus', 'cn:u2': 'inherit' },
+    })
+    const store = registerWorkBuddyPreferenceStore(seam.service, await settingsStore())
+    expect(store.status().protocol).toBe('auto')
+    expect(store.status().accountProtocols).toEqual({ 'cn:u1': 'anthropic-messages', 'cn:u2': 'inherit' })
+
+    const updated = await store.update({
+      protocol: 'anthropic-messages',
+      accountProtocols: { 'cn:u1': 'chat-completions', 'cn:u3': 'auto' },
+    })
+    expect(updated.protocol).toBe('anthropic-messages')
+    expect(updated.accountProtocols).toEqual({
+      'cn:u1': 'chat-completions', 'cn:u2': 'inherit', 'cn:u3': 'auto',
+    })
+    expect(seam.stored().protocol).toBe('anthropic-messages')
+    expect(seam.stored().accountProtocols).toEqual(updated.accountProtocols)
+
+    const cleaned = await store.update({ accountProtocolRemovals: ['cn:u1'] })
+    expect(cleaned.accountProtocols).toEqual({ 'cn:u2': 'inherit', 'cn:u3': 'auto' })
+    expect(seam.stored().accountProtocols).toEqual({ 'cn:u2': 'inherit', 'cn:u3': 'auto' })
+    expect(seam.stored().accountProtocolRemovals).toBeUndefined()
+  })
+})

@@ -1,6 +1,7 @@
 import type { RelayOneLocaleKey } from '../providers/relayone/locales.ts'
 export const dictionary: Record<RelayOneLocaleKey, string> = {
   title: 'MOSBRIDGE', pageDesc: 'Один API-ключ MOSBRIDGE для диалоговых и медиамоделей текущей группы.',
+  protocolSection: 'Протокол API', protocolLabel: 'Протокол линии по умолчанию', accountProtocol: 'Протокол аккаунта', protocolHint: 'Авто следует маршрутизации из каталога для каждой модели. Ручная фиксация действует только на чат-запросы: если upstream отклоняет выбранный протокол, запрос завершается ошибкой без автоматического отката.', protocolAuto: 'Авто (по каталогу)', protocolResponses: 'Responses', protocolChat: 'Chat Completions', protocolAnthropic: 'Anthropic Messages', accountProtocolInherit: 'Как у линии',
   keySection: 'API-ключ', keyPlaceholder: 'sk-…', saveKey: 'Сохранить ключ', savingKey: 'Сохранение…', removeKey: 'Удалить ключ', removingKey: 'Удаление…',
   keyConfigured: 'Ключ хранится в зашифрованном виде и не показывается на странице или в журналах.', keyMissing: 'API-ключ не настроен. Создайте токен в консоли MOSBRIDGE и вставьте его здесь.',
   storagePath: 'Зашифрованное хранилище', testConnection: 'Проверить соединение', testingConnection: 'Проверка…', refreshCatalog: 'Обновить каталог', refreshingCatalog: 'Обновление…',
@@ -14,7 +15,7 @@ export const dictionary: Record<RelayOneLocaleKey, string> = {
   mediaSection: 'Генерация медиа', mediaHint: 'Изображения и видео используют тот же ключ и подчиняются общему переключателю «Медиаинструменты»; после его изменения перезагрузите плагин.',
   imageModel: 'Модель изображений по умолчанию', videoModel: 'Модель видео по умолчанию',
   imageTools: 'Включить генерацию изображений', imageToolsHint: 'Инструмент изображений доступен только при включённой линии и этом переключателе. После изменения перезагрузите плагин. По умолчанию выключено.', mediaAuto: 'Первая доступная модель', mediaEmpty: 'Этому ключу недоступны медиамодели.',
-  moreNotes: 'Протоколы и интеграция', protocolNote: 'OpenAI предпочитает Responses, Claude — Anthropic Messages, остальные модели — Chat Completions. Откат выполняется только после явного отказа протокола.',
+  moreNotes: 'Протоколы и интеграция', protocolNote: 'В автоматическом режиме OpenAI предпочитает Responses, Claude — Anthropic Messages, остальные модели — Chat Completions; откат выполняется только после явного отказа протокола. Вручную зафиксированный протокол не откатывается автоматически.',
   mediaNote: 'Поддерживаются изображения URL/base64, редактирование по референсам и асинхронные задачи. Опрос видео можно отменить; ошибка не приводит к повторной отправке задачи.', docs: 'Документация MOSBRIDGE', dashboard: 'Открыть консоль',
   composerLabel: 'Квота', quotaLabel: 'Доступная квота ключа', quotaAvailable: 'Доступно', quotaUsed: 'Использовано', quotaGranted: 'Выделено', quotaUnlimited: 'Для этого ключа установлена безлимитная квота', quotaStale: 'Данные квоты могут быть устаревшими', composerTooltip: 'Доступных диалоговых моделей: {count}{groups}', composerGroups: ' · Группы: ', unknownGroup: 'Автоматическая группа',
   invalidCapacity: 'Контекстное окно должно быть положительным целым числом.', errorGeneric: 'Операция MOSBRIDGE не удалась.',

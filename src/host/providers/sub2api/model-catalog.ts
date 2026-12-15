@@ -1,7 +1,7 @@
 import { isRecord } from '../../common/json-utils.ts'
 import { openAiGptContextWindow } from '../../common/openai-gpt-defaults.ts'
 import { catalogSnapshotName, catalogSnapshotPath, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
-import type { Sub2ApiCatalogDto, Sub2ApiModelDto, Sub2ApiProtocol, Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
+import type { Sub2ApiCatalogDto, Sub2ApiModelDto, Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 import { fetchSub2ApiModels } from './client.ts'
 
@@ -256,10 +256,12 @@ function capacityLabel(tokens: number): string {
   return tokens >= 1_000_000 ? Math.round(tokens / 100_000) / 10 + 'M' : Math.round(tokens / 1000) + 'K'
 }
 
-export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], settings: Sub2ApiSettings, selected: Sub2ApiProtocol = 'auto'): Sub2ApiModelDto[] {
+export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], settings: Sub2ApiSettings): Sub2ApiModelDto[] {
   return entries.map(entry => {
     const contextWindow = settings.contextWindowOverrides[entry.id] ?? entry.contextWindow
-    const protocol = selected === 'auto' ? entry.protocol : selected
+    // The catalog describes each model's native route; line/account pins are shown
+    // separately and must not masquerade as the model's own protocol here.
+    const protocol = entry.protocol
     // The checklist already groups by vendor; repeating it in every row is the
     // duplicate fact the UI discipline forbids.
     const hint = [capacityLabel(contextWindow), entry.supportsImages ? 'text+image' : 'text', entry.reasoningEfforts.length > 0 ? 'reasoning' : '', sub2ApiProtocolLabel(protocol)].filter(Boolean).join(' · ')

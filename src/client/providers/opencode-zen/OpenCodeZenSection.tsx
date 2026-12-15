@@ -1,10 +1,12 @@
 import React from 'react'
 import {
+  OPENCODE_ZEN_PROTOCOLS,
   OPENCODE_ZEN_REASONING_EFFORTS,
   isOpenCodeZenReasoningEffort,
   type OpenCodeZenReasoningEffort,
 } from '../../../shared/opencode-zen-contracts.ts'
 import { ApiKeyDetails, ApiKeyLineSection } from '../../common/ApiKeyLineSection.tsx'
+import { LineProtocolSection } from '../../common/LineProtocolSection.tsx'
 import { useLineDict } from '../../common/line-locale.ts'
 import { EFFORT_KEYS, NS_ZEN, zh, type ZenLocaleKey } from './locales.ts'
 import { useZenSection, zenCacheHitRatio, type ZenSectionProps } from './useZenSection.ts'
@@ -13,6 +15,10 @@ export function OpenCodeZenSection(props: ZenSectionProps = {}): React.JSX.Eleme
   const t = useLineDict(NS_ZEN, zh)
   const view = useZenSection(props)
   const { status, busy } = view
+  const protocolOptions = OPENCODE_ZEN_PROTOCOLS.map(value => ({
+    value,
+    label: value === 'chat-completions' ? t.protocolChatCompletions : value === 'responses' ? t.protocolResponses : t.protocolMessages,
+  }))
 
   return (
     <ApiKeyLineSection
@@ -24,6 +30,18 @@ export function OpenCodeZenSection(props: ZenSectionProps = {}): React.JSX.Eleme
       disableTestWithoutKey={false}
       storagePathPosition="afterKeyRow"
       accountFooter={<ApiKeyDetails prefix="dshzen" title={t.moreNotes} lines={[t.keyNote, t.secureNote, t.freeHint]} />}
+      protocolSlot={(
+        <LineProtocolSection
+          heading={t.apiProtocol}
+          label={t.lineProtocol}
+          hint={t.apiProtocolHint}
+          autoLabel={t.protocolAuto}
+          value={status?.protocol ?? 'auto'}
+          options={protocolOptions}
+          disabled={busy !== null}
+          onChange={value => { void view.updateProtocol(value) }}
+        />
+      )}
       sectionOrder="models-first"
       modelsSlot={{
         headerAction: (

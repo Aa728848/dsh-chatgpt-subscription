@@ -9,11 +9,13 @@ import type {
   WorkBuddyFeatureSettings,
   WorkBuddyGuardrailsDto,
   WorkBuddyModelOption,
+  WorkBuddyModelProtocol,
   WorkBuddyOutboundSetting,
   WorkBuddyReasoningEffort,
   WorkBuddyWebStatus,
 } from '../../../shared/workbuddy-contracts.ts'
 import { WORKBUDDY_REASONING_EFFORTS } from '../../../shared/workbuddy-contracts.ts'
+import type { AccountProtocolMode, ProtocolMode } from '../../../shared/protocol-preference.ts'
 import { accountPoolZh, type AccountPoolLabels } from '../../common/account-pool-labels.ts'
 import { createLineApi } from '../../common/line-api.ts'
 import { useLineDict } from '../../common/line-locale.ts'
@@ -100,6 +102,8 @@ function normalizeStatus(data: WorkBuddyWebStatus): WorkBuddyWebStatus {
     models: Array.isArray(data?.models) ? data.models : [],
     contextWindowOverrides: data?.contextWindowOverrides ?? {},
     accounts: Array.isArray(data?.accounts) ? data.accounts : [],
+    protocol: data?.protocol ?? 'auto',
+    accountProtocols: data?.accountProtocols ?? {},
   }
 }
 
@@ -158,6 +162,10 @@ export interface WorkBuddySectionView {
     resetAllContextWindows(): Promise<void>
     updateContextDraft(modelId: string, draft: string): void
     updateOutboundIdentity(setting: WorkBuddyOutboundSetting): Promise<void>
+    /** Change the line-wide API protocol; `auto` follows each model's route. */
+    updateProtocol(protocol: ProtocolMode<WorkBuddyModelProtocol>): Promise<void>
+    /** Change one account's protocol override, or make it inherit or follow the model again. */
+    updateAccountProtocol(accountId: string, protocol: AccountProtocolMode<WorkBuddyModelProtocol>): Promise<void>
     updateGuardrails(guardrails: Partial<WorkBuddyGuardrailsDto>): Promise<void>
     /** Patch the reward-automation and tool switches; omitted ones keep their value. */
     updateFeatures(features: Partial<WorkBuddyFeatureSettings>): Promise<void>
@@ -326,6 +334,12 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
       updateContextDraft: base.updateContextDraft,
       updateOutboundIdentity: async (outboundIdentity) => {
         await mutateStatus('/settings', { busy: 'outbound', body: { outboundIdentity } })
+      },
+      updateProtocol: async (protocol) => {
+        await mutateStatus('/settings', { busy: 'protocol', body: { protocol } })
+      },
+      updateAccountProtocol: async (accountId, protocol) => {
+        await mutateStatus('/settings', { busy: `protocol:${accountId}`, body: { accountProtocols: { [accountId]: protocol } } })
       },
       updateGuardrails: async (guardrails) => {
         await mutateStatus('/settings', { busy: 'guardrails', body: { guardrails } })

@@ -96,8 +96,11 @@ describe('Sub2API catalog', () => {
     expect(overridden?.hint).toContain('1M')
     expect(overridden?.protocol).toBe('messages')
     expect(overridden?.hint).toContain('Claude Messages')
-    const forced = sub2ApiModelOptions([modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' })], settings(), 'messages')[0]
-    expect(forced?.protocol).toBe('messages')
-    expect(forced?.hint).toContain('Claude Messages')
+    const native = sub2ApiModelOptions(
+      [modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' })],
+      settings({ protocol: 'messages', accountProtocols: { acc_1: 'messages' } }),
+    )[0]
+    expect(native?.protocol).toBe('responses')
+    expect(native?.hint).toContain('Responses')
   })
 })

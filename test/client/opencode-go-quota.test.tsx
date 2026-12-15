@@ -15,7 +15,7 @@ const status = {
     contextWindow: 128_000, defaultMaxTokens: 4096, reasoningEfforts: [], supportsTools: true,
     supportsImages: false, description: null, canonicalId: null, training: null, zdr: null, limitedRegions: null, protocol: 'chat-completions',
   }],
-  contextWindowOverrides: {}, defaultReasoningEffort: null, catalogSynced: true, catalogCount: 1,
+  contextWindowOverrides: {}, defaultReasoningEffort: null, protocol: 'auto', accountProtocols: {}, catalogSynced: true, catalogCount: 1,
   quotaError: null, connection: null,
 } satisfies OpenCodeGoWebStatus
 

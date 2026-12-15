@@ -21,7 +21,11 @@ import {
   relayOneModelOptions,
   selectRelayOneProtocol,
 } from '../../../src/host/providers/relayone/model-catalog.ts'
-import { defaultRelayOneSettings } from '../../../src/host/providers/relayone/token-store.ts'
+import {
+  defaultRelayOneSettings,
+  mergeRelayOneSettings,
+  parseRelayOneSettings,
+} from '../../../src/host/providers/relayone/token-store.ts'
 import {
   buildRelayOneChatRequest,
   buildRelayOneResponsesRequest,
@@ -488,5 +492,32 @@ describe('RelayOne Anthropic tools and replay', () => {
       ] },
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_a', content: 'ok' }] },
     ])
+  })
+})
+
+describe('RelayOne protocol preferences', () => {
+  it('defaults and safely parses legacy or malformed protocol settings', () => {
+    expect(defaultRelayOneSettings()).toMatchObject({ protocol: 'auto', accountProtocols: {} })
+    expect(parseRelayOneSettings({})).toMatchObject({ protocol: 'auto', accountProtocols: {} })
+    expect(parseRelayOneSettings({ protocol: 'made-up', accountProtocols: { acc_a: 'made-up', acc_b: 7, acc_c: 'anthropic' } }))
+      .toMatchObject({ protocol: 'auto', accountProtocols: { acc_c: 'anthropic' } })
+    expect(parseRelayOneSettings({ protocol: 'openai-chat', accountProtocols: ['openai-chat'] }))
+      .toMatchObject({ protocol: 'openai-chat', accountProtocols: {} })
+  })
+
+  it('merges line mode and account overrides item by item without dropping other settings', () => {
+    const initial = defaultRelayOneSettings()
+    expect(initial.protocol).toBe('auto')
+    const current = { ...initial, enabledModelIds: ['gpt-6-astra'], contextWindowOverrides: { 'gpt-6-astra': 1234 }, accountProtocols: { acc_a: 'openai-chat' as const, acc_b: 'anthropic' as const } }
+    const switched = mergeRelayOneSettings(current, { protocol: 'openai-responses' })
+    expect(switched).toMatchObject({
+      protocol: 'openai-responses', enabledModelIds: ['gpt-6-astra'], contextWindowOverrides: { 'gpt-6-astra': 1234 },
+      accountProtocols: { acc_a: 'openai-chat', acc_b: 'anthropic' },
+    })
+    const mergedAccounts = mergeRelayOneSettings(switched, { accountProtocols: { acc_a: 'auto', acc_b: 'inherit', acc_c: 'openai-responses' } })
+    expect(mergedAccounts.protocol).toBe('openai-responses')
+    expect(mergedAccounts.accountProtocols).toEqual({ acc_a: 'auto', acc_b: 'inherit', acc_c: 'openai-responses' })
+    expect(mergeRelayOneSettings(mergedAccounts, { accountProtocolRemovals: ['acc_a'] }).accountProtocols).toEqual({ acc_b: 'inherit', acc_c: 'openai-responses' })
+    expect(mergeRelayOneSettings(mergedAccounts, { protocol: 'auto' }).protocol).toBe('auto')
   })
 })

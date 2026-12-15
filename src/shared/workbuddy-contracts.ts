@@ -5,6 +5,7 @@
 
 import type { AccountPoolStatusDto, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 import type { PoolStorageDto } from './contracts.ts'
+import type { AccountProtocolMode, ProtocolMode } from './protocol-preference.ts'
 
 /**
  * Which deployment region an account belongs to.
@@ -422,6 +423,10 @@ export interface WorkBuddyWebStatus extends Partial<AccountPoolStatusDto> {
   checkin?: WorkBuddyCheckinSummary | null
   /** Which client identity chat requests present. */
   outboundIdentity?: WorkBuddyOutboundSetting
+  /** Line-wide API protocol preference; `auto` follows the model and region. */
+  protocol: ProtocolMode<WorkBuddyModelProtocol>
+  /** Per-account protocol overrides keyed by the public account id. */
+  accountProtocols: Record<string, AccountProtocolMode<WorkBuddyModelProtocol>>
   /** Local quota guardrails currently armed (all zero when off). */
   guardrails?: WorkBuddyGuardrailsDto
   /** Optional automations and tools; absent when the host predates them. */
@@ -460,6 +465,10 @@ export interface WorkBuddySettingsUpdateDto {
   checkin?: Partial<WorkBuddyCheckinSettings>
   /** Which client identity chat requests present. */
   outboundIdentity?: WorkBuddyOutboundSetting
+  /** Line-wide API protocol preference; omitted keeps the stored value. */
+  protocol?: ProtocolMode<WorkBuddyModelProtocol>
+  /** Per-account overrides merged by account id; omitted keeps the stored map. */
+  accountProtocols?: Record<string, AccountProtocolMode<WorkBuddyModelProtocol>>
   /** Partial guardrail update; omitted fields keep their stored value. */
   guardrails?: Partial<WorkBuddyGuardrailsDto>
   /** Partial feature update; omitted switches keep their stored value. */
@@ -568,7 +577,10 @@ export function liveWorkBuddyModelCooldowns(
  * downstream — routes, adapter, mapper — picks its path and its reasoning field from here, never from a model name spelled
  * out again, so the two vocabularies cannot drift apart.
  */
-export type WorkBuddyModelProtocol = 'chat-completions' | 'anthropic-messages'
+export const WORKBUDDY_PROTOCOLS = ['chat-completions', 'anthropic-messages'] as const
+
+/** One API protocol WorkBuddy can present; derived from the wire vocabulary so validation and types stay aligned. */
+export type WorkBuddyModelProtocol = (typeof WORKBUDDY_PROTOCOLS)[number]
 
 /**
  * Regions that answer `/v1/messages`. Measured on 2026-10-24: only the China deployment (`copilot.tencent.com`) serves

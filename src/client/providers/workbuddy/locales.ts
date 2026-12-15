@@ -129,6 +129,14 @@ export const zh = {
   liftsIn: '{time} 后解除',
   modelCooldownActive: '模型限流中',
   notRoutable: '当前不可路由',
+  protocolSection: 'API 协议',
+  protocolLabel: '线路默认协议',
+  accountProtocol: '账号协议',
+  protocolHint: '自动沿用模型与区域决定的路由；手动指定后按所选协议发送，上游拒绝时直接报错，不会自动回退。当前仅中国区的 Claude 模型原生支持 Anthropic Messages；强制其他组合可能被上游拒绝。',
+  protocolAuto: '自动（沿用模型路由）',
+  protocolChatCompletions: 'Chat Completions',
+  protocolAnthropicMessages: 'Anthropic Messages',
+  accountProtocolInherit: '继承线路设置',
 } as const
 
 export const en = {
@@ -255,6 +263,14 @@ export const en = {
   liftsIn: 'Lifts in {time}',
   modelCooldownActive: 'Model parked',
   notRoutable: 'Not routable right now',
+  protocolSection: 'API protocol',
+  protocolLabel: 'Line default protocol',
+  accountProtocol: 'Account protocol',
+  protocolHint: 'Auto follows the route chosen for each model and region. A manual choice sends requests with that protocol and fails directly if upstream rejects it, without falling back. Only Claude models in the China region natively support Anthropic Messages; forcing other combinations may be rejected upstream.',
+  protocolAuto: 'Auto (follow model routing)',
+  protocolChatCompletions: 'Chat Completions',
+  protocolAnthropicMessages: 'Anthropic Messages',
+  accountProtocolInherit: 'Inherit line setting',
 } as const
 
 export const dictionaries = {

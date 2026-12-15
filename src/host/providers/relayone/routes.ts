@@ -3,12 +3,19 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import {
   RELAYONE_PROVIDER_ID,
+  RELAYONE_PROTOCOLS,
   RELAYONE_ROUTE_PREFIX,
   isRelayOneReasoningEffort,
   type RelayOneAccountAction,
   type RelayOneSettingsUpdateDto,
   type RelayOneStatusDto,
 } from '../../../shared/relayone-contracts.ts'
+import {
+  isAccountProtocolMode,
+  isProtocolMode,
+  type AccountProtocolMode,
+} from '../../../shared/protocol-preference.ts'
+import { isRecord } from '../../common/json-utils.ts'
 import { RelayOneAccountPool } from './account-pool.ts'
 import { RelayOneCatalogManager } from './catalog-manager.ts'
 import { relayOneModelOptions } from './model-catalog.ts'
@@ -85,6 +92,8 @@ export async function getRelayOneWebStatus(
     accounts,
     ...(activeAccountId === undefined ? {} : { activeAccountId }),
     rotationStrategy: pool === null ? 'sequential' : await pool.strategy().catch(() => 'sequential' as const),
+    protocol: settings.protocol ?? 'auto',
+    accountProtocols: settings.accountProtocols ?? {},
     models: optionsModels.filter(model => model.kind === 'chat'),
     mediaModels: optionsModels.filter(model => model.kind !== 'chat'),
     contextWindowOverrides: settings.contextWindowOverrides,
@@ -99,7 +108,11 @@ export async function getRelayOneWebStatus(
   }
 }
 
-function parseSettingsPatch(body: Record<string, unknown>, catalog: RelayOneCatalogManager): RelayOneSettingsPatch {
+function parseSettingsPatch(
+  body: Record<string, unknown>,
+  catalog: RelayOneCatalogManager,
+  knownAccountIds: ReadonlySet<string>,
+): RelayOneSettingsPatch {
   const entries = catalog.snapshot().entries
   const chatIds = new Set(entries.filter(entry => entry.kind === 'chat').map(entry => entry.id))
   const imageIds = new Set(entries.filter(entry => entry.kind === 'image').map(entry => entry.id))
@@ -110,6 +123,20 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: RelayOneCata
     unknownOverrideError: 'contextWindowOverrides contains an unknown chat model',
     isReasoningEffort: isRelayOneReasoningEffort,
   }) as RelayOneSettingsPatch
+  if (body.protocol !== undefined) {
+    if (!isProtocolMode(body.protocol, RELAYONE_PROTOCOLS)) throw new Error('invalid protocol')
+    patch.protocol = body.protocol
+  }
+  if (body.accountProtocols !== undefined) {
+    if (!isRecord(body.accountProtocols)) throw new Error('accountProtocols must be an object')
+    const accountProtocols: Record<string, AccountProtocolMode<(typeof RELAYONE_PROTOCOLS)[number]>> = {}
+    for (const [accountId, mode] of Object.entries(body.accountProtocols)) {
+      if (!knownAccountIds.has(accountId)) throw new Error('accountProtocols contains an unknown account')
+      if (!isAccountProtocolMode(mode, RELAYONE_PROTOCOLS)) throw new Error('invalid account protocol')
+      accountProtocols[accountId] = mode
+    }
+    patch.accountProtocols = accountProtocols
+  }
   if (body.imageModel !== undefined) {
     if (body.imageModel !== null && (typeof body.imageModel !== 'string' || !imageIds.has(body.imageModel))) throw new Error('invalid image model')
     patch.imageModel = body.imageModel
@@ -199,6 +226,7 @@ export function registerRelayOneRoutes(
       if (remaining.length > 0 && !remaining.some(account => account.id === activeId)) {
         await pool.switchTo(remaining[0]!.id).catch(() => undefined)
       }
+      await settingsStore.updateSettings({ accountProtocolRemovals: [accountId] })
     } else if (action === 'clear-cooldown' && accountId !== undefined) await pool.clearCooldown(accountId)
     else if (accountId !== undefined) throw new Error('Unsupported account action.')
     await Promise.all([catalog.refresh(false), options.quota?.refresh(false)])
@@ -232,6 +260,8 @@ export function registerRelayOneRoutes(
               }
             }
             await store.delete()
+            const protocolAccounts = Object.keys((await settingsStore.read()).accountProtocols ?? {})
+            if (protocolAccounts.length > 0) await settingsStore.updateSettings({ accountProtocolRemovals: protocolAccounts })
             catalog.reset()
             options.quota?.reset()
             ctx.emit?.('llm/adapters-updated')
@@ -258,9 +288,10 @@ export function registerRelayOneRoutes(
           if (method === 'GET') return sendJson(response, 200, { ok: true, value: await status() })
           if (method !== 'POST' && method !== 'PATCH') return methodNotAllowed(response)
           if (!isSameOriginMutation(request)) return crossOrigin(response)
-          const patch = parseSettingsPatch(await readJson(request), catalog)
+          const knownAccountIds = new Set(pool === null ? [] : (await pool.listAccounts().catch(() => [])).map(account => account.id))
+          const patch = parseSettingsPatch(await readJson(request), catalog, knownAccountIds)
           await settingsStore.updateSettings(patch)
-          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined) ctx.emit?.('llm/adapters-updated')
+          if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined || patch.protocol !== undefined || patch.accountProtocols !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }
         if (path === 'catalog/refresh') {

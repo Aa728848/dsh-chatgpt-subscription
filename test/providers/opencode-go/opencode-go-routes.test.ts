@@ -88,4 +88,82 @@ describe('OpenCode Go routes', () => {
     await handler(request, response)
     expect(status).toBe(403)
   })
+
+  it('exposes protocol defaults and persists validated line and per-account overrides', async () => {
+    const { emit, pool } = setup(async () => new Response('{}'))
+    const initial = await call('GET', '/opencode-go/api/status')
+    expect(initial.json.value).toMatchObject({ protocol: 'auto', accountProtocols: {} })
+
+    const first = await pool.addAccount(credential('oc_sk_first'), 'first')
+    const second = await pool.addAccount(credential('oc_sk_second'), 'second')
+    emit.mockClear()
+    const line = await call('POST', '/opencode-go/api/settings', { protocol: 'responses' })
+    expect(line.status).toBe(200)
+    expect(line.json.value.protocol).toBe('responses')
+    expect(await settingsStore.read()).toMatchObject({ protocol: 'responses', accountProtocols: {} })
+    expect(emit).toHaveBeenLastCalledWith('llm/adapters-updated')
+
+    emit.mockClear()
+    const account = await call('POST', '/opencode-go/api/settings', { accountProtocols: { [first.id]: 'messages' } })
+    expect(account.status).toBe(200)
+    expect(account.json.value.protocol).toBe('responses')
+    expect(account.json.value.accountProtocols).toEqual({ [first.id]: 'messages' })
+    expect(emit).toHaveBeenLastCalledWith('llm/adapters-updated')
+
+    emit.mockClear()
+    const merged = await call('PATCH', '/opencode-go/api/settings', { accountProtocols: { [second.id]: 'auto' } })
+    expect(merged.status).toBe(200)
+    expect(merged.json.value.accountProtocols).toEqual({ [first.id]: 'messages', [second.id]: 'auto' })
+    expect(emit).toHaveBeenLastCalledWith('llm/adapters-updated')
+
+    emit.mockClear()
+    const cleared = await call('POST', '/opencode-go/api/settings', { accountProtocols: { [first.id]: 'inherit' } })
+    expect(cleared.status).toBe(200)
+    expect(cleared.json.value.accountProtocols).toEqual({ [second.id]: 'auto' })
+    expect((await settingsStore.read()).accountProtocols).toEqual({ [second.id]: 'auto' })
+    expect(emit).toHaveBeenLastCalledWith('llm/adapters-updated')
+  })
+
+  it('rejects invalid protocol settings without partial writes or adapter notifications', async () => {
+    const { emit, pool } = setup(async () => new Response('{}'))
+    const first = await pool.addAccount(credential('oc_sk_first'), 'first')
+    const second = await pool.addAccount(credential('oc_sk_second'), 'second')
+    await call('POST', '/opencode-go/api/settings', { protocol: 'messages', accountProtocols: { [first.id]: 'responses' } })
+    emit.mockClear()
+    const invalidBodies: unknown[] = [
+      { protocol: 'inherit' },
+      { protocol: 'gemini' },
+      { protocol: null },
+      { accountProtocols: ['responses'] },
+      { accountProtocols: null },
+      { accountProtocols: { missing: 'responses' } },
+      { accountProtocols: { [first.id]: 'bogus' } },
+      { accountProtocols: { [first.id]: null } },
+      { protocol: 'chat-completions', accountProtocols: { [first.id]: 'bogus' } },
+      { protocol: 'chat-completions', accountProtocols: { [first.id]: 'auto', missing: 'responses' } },
+    ]
+    for (const body of invalidBodies) {
+      const result = await call('POST', '/opencode-go/api/settings', body)
+      expect(result.status).toBe(400)
+      expect(result.json.ok).toBe(false)
+      expect(typeof result.json.error).toBe('string')
+    }
+    expect(await settingsStore.read()).toMatchObject({ protocol: 'messages', accountProtocols: { [first.id]: 'responses' } })
+    expect((await pool.read()).accounts.map(account => account.id)).toEqual([first.id, second.id])
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('clears an account protocol override when that account is deleted', async () => {
+    const { emit, pool } = setup(async () => new Response('{}'))
+    const first = await pool.addAccount(credential('oc_sk_first'), 'first')
+    const second = await pool.addAccount(credential('oc_sk_second'), 'second')
+    await call('POST', '/opencode-go/api/settings', { accountProtocols: { [first.id]: 'responses', [second.id]: 'messages' } })
+    emit.mockClear()
+    const removed = await call('POST', '/opencode-go/api/accounts/action', { action: 'delete', accountId: first.id })
+    expect(removed.status).toBe(200)
+    expect(removed.json.value.accounts.map((account: { id: string }) => account.id)).toEqual([second.id])
+    expect(removed.json.value.accountProtocols).toEqual({ [second.id]: 'messages' })
+    expect((await settingsStore.read()).accountProtocols).toEqual({ [second.id]: 'messages' })
+    expect(emit).toHaveBeenLastCalledWith('llm/adapters-updated')
+  })
 })

@@ -91,18 +91,29 @@ export class Sub2ApiAccountPool extends EndpointKeyAccountPool<
       invalidKeyMessage: 'A valid Sub2API API key is required.',
       notFoundMessage: 'The Sub2API account was not found.',
       duplicateMessage: 'This deployment URL and API key are already configured.',
-      buildNew: (apiKey, baseUrl, entry) => ({
+      // New saves keep only the legacy mirror; the override table is authoritative.
+      buildNew: (apiKey, baseUrl) => ({
         apiKey,
         authenticatedAt: Date.now(),
         baseUrl,
-        protocol: entry.protocol ?? 'auto',
+        protocol: 'auto',
       }),
-      buildUpdated: (existing, apiKey, baseUrl, entry) => ({
+      // Keep the legacy mirror until the caller has durably recorded the replacement override.
+      buildUpdated: (existing, apiKey, baseUrl) => ({
         apiKey: apiKey ?? existing.apiKey,
         authenticatedAt: apiKey === undefined ? existing.authenticatedAt : Date.now(),
         baseUrl,
-        protocol: entry.protocol ?? existing.protocol,
+        protocol: existing.protocol,
       }),
+    })
+  }
+
+  /** Clear only the legacy credential mirror; the explicit override table is now authoritative. */
+  async clearLegacyProtocol(accountId: string): Promise<void> {
+    await this.updatePool((data) => {
+      const target = data.accounts.find(account => account.id === accountId)
+      if (target === undefined || target.credentials.protocol === 'auto') return
+      target.credentials = { ...target.credentials, protocol: 'auto' }
     })
   }
 }
