@@ -604,6 +604,10 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
     }
     patch.maxImageBytes = value.maxImageBytes
   }
+  if ('responsesWebSocket' in value) {
+    if (typeof value.responsesWebSocket !== 'boolean') throw new PreferenceError('responsesWebSocket must be a boolean.')
+    patch.responsesWebSocket = value.responsesWebSocket
+  }
   if ('visibleModelIds' in value) {
     if (!Array.isArray(value.visibleModelIds) || !value.visibleModelIds.every(isCodexModelId)) throw new PreferenceError('visibleModelIds must be an array of supported Codex models.')
     patch.visibleModelIds = [...new Set(value.visibleModelIds)]

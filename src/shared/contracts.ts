@@ -208,6 +208,8 @@ export interface SubscriptionPreferencesDto {
   imageTools: boolean
   /** Codex request image budget in bytes; null uses the shipped default. */
   maxImageBytes?: number | null
+  /** Codex main-turn requests over WebSocket, sending only what the connection does not hold. Absent means on. */
+  responsesWebSocket?: boolean
   outputVerbosity: CodexOutputVerbosity | null
   reasoningSummary: CodexReasoningSummary | null
   visibleModelIds: string[]
@@ -242,6 +244,7 @@ export interface SubscriptionPreferencesUpdateDto {
   imageTools?: boolean
   /** Set the Codex request image budget; null restores the shipped default. */
   maxImageBytes?: number | null
+  responsesWebSocket?: boolean
   outputVerbosity?: CodexOutputVerbosity | null
   reasoningSummary?: CodexReasoningSummary | null
   visibleModelIds?: string[]

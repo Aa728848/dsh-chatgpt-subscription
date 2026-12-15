@@ -882,6 +882,13 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
         </label>
         <label className="dsh-codex-check">
           <span>
+            <strong>{t('responsesWebSocket')}</strong>
+            <small>{t('responsesWebSocketHint')}</small>
+          </span>
+          <input type="checkbox" role="switch" className="dsha-switch" checked={preferences?.responsesWebSocket !== false} disabled={busy !== null} onChange={(event) => updatePreferences({ responsesWebSocket: event.currentTarget.checked })} />
+        </label>
+        <label className="dsh-codex-check">
+          <span>
             <strong>{t('quickQuota')}</strong>
             <small>{t('quickQuotaHint')}</small>
           </span>

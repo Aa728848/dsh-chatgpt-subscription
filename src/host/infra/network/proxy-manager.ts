@@ -724,6 +724,19 @@ export class ProxyManager {
   }
 
   /**
+   * The dispatcher a WebSocket upgrade to `url` takes on `line`: that line's proxy, kept on
+   * HTTP/1.1 because an upgrade is an HTTP/1.1 request, or undefined to connect directly (no
+   * proxy, or a bypassed target). It has its own pool so a socket held open for a conversation
+   * never occupies the line's fetch connections.
+   */
+  webSocketDispatcher(line: string, url: string): ProxyAgent | undefined {
+    const activeProxy = this.resolveActiveProxyUrl(line)
+    if (!activeProxy) return undefined
+    if (shouldBypassProxy(url.replace(/^ws/i, 'http'), this.getNoProxyList())) return undefined
+    return this.getOrCreateAgent(activeProxy, false, 'websocket', undefined, line)
+  }
+
+  /**
    * Follow this manager's proxy policy. `allowH2:false` keeps a caller's route on
    * HTTP/1.1 both proxied and direct. `credentialPools` keeps a multi-account
    * rotation from appearing as one connection with several identities.
