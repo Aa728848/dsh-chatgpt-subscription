@@ -229,6 +229,20 @@ export function offloadWireInputImages(
   return { newlyDroppedKeys: result.newlyDroppedKeys, allDroppedKeys: result.allDroppedKeys }
 }
 
+/**
+ * Image omissions a transport applies once it knows which items it sends. A WebSocket
+ * continuation sends only the items after the backend's last response; the earlier ones are
+ * already in the connection, so counting them against this request's budget would omit
+ * pictures that cost nothing to keep.
+ */
+export interface DeferredImageBudget {
+  /**
+   * Bound the images in `input[from..]` and record any new omission. Items before `from` are
+   * neither counted nor touched. A repeated call is harmless: omitted images no longer count.
+   */
+  bound(input: Array<Record<string, unknown>>, from?: number): void
+}
+
 
 function createCallIdNormalizer(): (value: unknown) => string {
   const normalizedByOriginal = new Map<string, string>()
@@ -276,6 +290,43 @@ export async function buildResponsesPayload(
   promptCacheKey?: string,
   wire: ResponsesWireOptions = {},
 ): Promise<ResponsesPayload> {
+  const built = await assembleResponsesPayload(
+    options, attachments, localRawImages, outputVerbosity, fastMode, reasoningSummary, promptCacheKey, wire, false,
+  )
+  return built.payload
+}
+
+/**
+ * The same payload, with new image omissions left to the transport. Images omitted in earlier
+ * turns are already placeholders, so the items the backend holds are reproduced exactly; the
+ * returned budget bounds whatever range the transport then decides to send.
+ */
+export async function buildResponsesPayloadDeferringImages(
+  options: GenerateOptions,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream' | 'readImageRequest'>>,
+  localRawImages: LocalRawImageOptions = {},
+  outputVerbosity: CodexOutputVerbosity | null = null,
+  fastMode: boolean = false,
+  reasoningSummary: CodexReasoningSummary | null = null,
+  promptCacheKey?: string,
+  wire: ResponsesWireOptions = {},
+): Promise<{ payload: ResponsesPayload; images: DeferredImageBudget }> {
+  return await assembleResponsesPayload(
+    options, attachments, localRawImages, outputVerbosity, fastMode, reasoningSummary, promptCacheKey, wire, true,
+  )
+}
+
+async function assembleResponsesPayload(
+  options: GenerateOptions,
+  attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream' | 'readImageRequest'>>,
+  localRawImages: LocalRawImageOptions,
+  outputVerbosity: CodexOutputVerbosity | null,
+  fastMode: boolean,
+  reasoningSummary: CodexReasoningSummary | null,
+  promptCacheKey: string | undefined,
+  wire: ResponsesWireOptions,
+  deferImages: boolean,
+): Promise<{ payload: ResponsesPayload; images: DeferredImageBudget }> {
   // The caller's answer wins; without one the model's own catalog decides, and
   // a model no catalog states a protocol for is not Lite.
   const useResponsesLite = wire.useResponsesLite ?? codexModelUsesResponsesLite(options.model)
@@ -442,8 +493,25 @@ export async function buildResponsesPayload(
   // point where every image form is visible: pasted attachments, tool-read
   // images inlined from local markdown links, and tool-result images have all
   // become `input_image` items by now.
-  const imageOffload = offloadWireInputImages(input, wireImageIds, imageBudget, wire.priorDroppedImageKeys)
-  if (imageOffload.newlyDroppedKeys.length > 0) wire.onImageKeysDropped?.(imageOffload.allDroppedKeys)
+  let images: DeferredImageBudget
+  if (deferImages) {
+    // Earlier omissions only: an unbounded budget adds none, and the transport bounds
+    // the range it actually sends.
+    offloadWireInputImages(input, wireImageIds, Number.POSITIVE_INFINITY, wire.priorDroppedImageKeys)
+    let dropped: ReadonlySet<string> = new Set(wire.priorDroppedImageKeys ?? [])
+    images = {
+      bound(target, from = 0) {
+        const range = from <= 0 ? target : target.slice(from)
+        const result = offloadWireInputImages(range, wireImageIds, imageBudget, dropped)
+        dropped = result.allDroppedKeys
+        if (result.newlyDroppedKeys.length > 0) wire.onImageKeysDropped?.(result.allDroppedKeys)
+      },
+    }
+  } else {
+    const imageOffload = offloadWireInputImages(input, wireImageIds, imageBudget, wire.priorDroppedImageKeys)
+    if (imageOffload.newlyDroppedKeys.length > 0) wire.onImageKeysDropped?.(imageOffload.allDroppedKeys)
+    images = { bound: () => undefined }
+  }
 
   const instructions = [
     ...instructionParts,
@@ -500,7 +568,10 @@ export async function buildResponsesPayload(
     ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
     ...(text !== undefined ? { text } : {}),
   }
-  return wire.freshCompaction === undefined ? payload : projectFreshCodexCompaction(payload, wire.freshCompaction)
+  return {
+    payload: wire.freshCompaction === undefined ? payload : projectFreshCodexCompaction(payload, wire.freshCompaction),
+    images,
+  }
 }
 
 

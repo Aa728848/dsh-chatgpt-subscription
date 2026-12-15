@@ -64,6 +64,7 @@ import { catalogTotal } from './host/common/catalog-snapshot.ts'
 import { createDiagnosticFetch } from './host/common/request-diagnostics.ts'
 import { registerPreferenceStore } from './host/providers/codex-chatgpt/preferences.ts'
 import { ResponsesClient } from './host/providers/codex-chatgpt/responses-client.ts'
+import { CodexWebSocketTransport, codexWebSocketEnabled } from './host/providers/codex-chatgpt/codex-websocket.ts'
 import { registerHubOverviewRoutes, type HubSummarySource } from './host/infra/hub/hub-overview.ts'
 import { registerUpdateRoutes } from './host/infra/hub/update-check.ts'
 import { registerRoutes } from './host/providers/codex-chatgpt/routes.ts'
@@ -2850,6 +2851,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         },
       },
     })
+    // Main-turn requests continue their conversation over a WebSocket, as the official client
+    // does, so history and images already sent are not uploaded again on every request.
+    const codexWebSocket = new CodexWebSocketTransport({
+      enabled: () => codexWebSocketEnabled(process.env, preferences.status().responsesWebSocket),
+      dispatcher: (url) => proxyManager.webSocketDispatcher('codex-chatgpt', url),
+      firstEventTimeoutMs: pluginConfig.codexStreamIdleTimeoutMs,
+      logger: ctx.logger,
+    })
     const responses = new ResponsesClient(oauth, ctx.attachments, {
       fetchFn: modelFetch['codex-chatgpt'],
       accountPool: codexAccountPool,
@@ -2861,6 +2870,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       maxImageBytes: () => preferences.status().maxImageBytes ?? null,
       codexStreamIdleTimeoutMs: pluginConfig.codexStreamIdleTimeoutMs,
       promptCache: promptCacheOverrides['codex-chatgpt'],
+      webSocket: codexWebSocket,
     })
     // The live listing is authoritative; without a credential the shipped table stands in.
     const adapter = new CodexChatGptAdapter(responses, preferences, (options) => (
@@ -3537,6 +3547,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       disposeGlmCodingPlanRoutes()
       glmCodingPlanClaim.dispose()
       oauth.dispose()
+      codexWebSocket.dispose()
       proxyManager.dispose()
       disposeStepCodeRoutes()
       stepCodeClaim.dispose()

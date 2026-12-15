@@ -72,6 +72,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     dotsEnabled: z.boolean().default(DEFAULT_PREFERENCES.dotsEnabled),
     imageTools: z.boolean().default(DEFAULT_PREFERENCES.imageTools),
     maxImageBytes: z.union([z.number().step(1).min(1), z.const(null)]).default(DEFAULT_PREFERENCES.maxImageBytes ?? null),
+    responsesWebSocket: z.boolean().default(DEFAULT_PREFERENCES.responsesWebSocket ?? true),
     outputVerbosity: z.union([z.const('low'), z.const('medium'), z.const('high'), z.const(null)]).default(DEFAULT_PREFERENCES.outputVerbosity),
     // A schema default also replaces explicit null, which means follow the provider.
     reasoningSummary: z.union([z.const('auto'), z.const('concise'), z.const('detailed'), z.const('none'), z.const(null)]),
@@ -203,6 +204,7 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
       }
       normalized.maxImageBytes = patch.maxImageBytes
     }
+    if (patch.responsesWebSocket !== undefined) normalized.responsesWebSocket = patch.responsesWebSocket
     if (patch.outputVerbosity !== undefined) {
       if (patch.outputVerbosity !== null && !isCodexOutputVerbosity(patch.outputVerbosity)) throw new PreferenceError('Unsupported output verbosity preference.')
       normalized.outputVerbosity = patch.outputVerbosity
