@@ -978,10 +978,22 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
           return decision
         }
       }) as never)
+      // The host snapshots tools and assembles the SDK after claiming input, before pre-step.
+      let offClaimed: unknown
+      try {
+        offClaimed = context.on('agent/inbox/claimed', (payload: unknown) => {
+          if (typeof payload !== 'object' || payload === null) return
+          const { agent, turn, message } = payload as { agent?: unknown; turn?: unknown; message?: unknown }
+          liveShareTurns.note(agent, turn, [message])
+        })
+      } catch {
+        // Older hosts can still classify the turn in pre-step.
+      }
       if (typeof context.effect === 'function') {
         context.effect(() => () => {
           if (typeof offPreStep === 'function') (offPreStep as () => void)()
-        }, 'codemode state-lost pre-step reminder')
+          if (typeof offClaimed === 'function') (offClaimed as () => void)()
+        }, 'codemode pre-step and inbox claim listeners')
       }
     } catch {
     }

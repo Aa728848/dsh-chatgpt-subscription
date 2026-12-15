@@ -1,5 +1,6 @@
 // executor 是遮蔽与拒绝的唯一接缝：describe 过滤模型清单，execute 在派发前拒绝直呼被遮蔽名，其余委托原生管线。
 
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import {
   isMaskedName,
   summarizeHidden,
@@ -11,6 +12,24 @@ import { isToolVisible } from '../advisor/tool-visibility.ts'
 export const NESTED_MARK = Symbol.for('dsh-chatgpt-subscription.codemode.nested')
 
 export const NESTED_CALL_ID_MARKER = ':ptc:'
+
+// LiveShare resolves the deployment definitions of these filesystem tools through `tools.get()`
+// before registering its confined replacements. They remain program-only in Code Mode, so `get()`
+// hands out a deployment template that refuses model-direct calls. Other masked tools stay absent.
+const PROGRAM_ONLY_DEPLOYMENTS: ReadonlySet<string> = new Set(['read', 'write', 'edit'])
+
+class ProgramOnlyToolError extends HarnessError {
+  constructor(name: string) {
+    super(`unknown tool "${name}"; it is callable only from inside a program`, 'UNKNOWN_TOOL')
+    this.name = 'ToolNotFoundError'
+  }
+}
+
+function isProgramExecution(exec: unknown): boolean {
+  if (typeof exec !== 'object' || exec === null) return false
+  // Only the host-provided parent token marks a program call; call ids and signals are caller-controlled.
+  return (exec as { readonly parent?: unknown }).parent != null
+}
 
 export function markNested(signal: AbortSignal | undefined): AbortSignal | undefined {
   if (signal === undefined) return undefined
@@ -222,6 +241,30 @@ export function createCodemodeRootRegistry(
   const own = new Map<string, unknown>()
   const sources: CodemodeToolSource[] = []
   const stepBindings = new WeakMap<object, ReadonlyMap<string, unknown>>()
+  const programOnly = new WeakMap<object, unknown>()
+
+  const programOnlyDeployment = (raw: unknown): unknown => {
+    if (typeof raw !== 'object' || raw === null) return undefined
+    const cached = programOnly.get(raw)
+    if (cached !== undefined) return cached
+    try {
+      const originalExecute = (raw as { readonly execute?: unknown }).execute
+      const name = nameOf(raw)
+      if (typeof originalExecute !== 'function' || name === undefined) return undefined
+      const deployment = {
+        ...raw,
+        execute(args: unknown, exec: unknown) {
+          if (!isProgramExecution(exec)) throw new ProgramOnlyToolError(name)
+          return originalExecute.call(raw, args, exec)
+        },
+      }
+      // Repeated lookups must keep the definition identity the host uses in its checks.
+      programOnly.set(raw, deployment)
+      return deployment
+    } catch {
+      return undefined
+    }
+  }
 
   const resolveRaw = (name: string, scope?: object): unknown => {
     const direct = own.get(name)
@@ -295,7 +338,9 @@ export function createCodemodeRootRegistry(
       if (!isToolVisible(raw, scope)) return undefined
       if (!own.has(name) && rules.options.guard && name !== rules.options.runToolName) {
         const view = hooks.viewForName(name, sourceView)
-        if (isMaskedName(name, rules, view)) return undefined
+        if (isMaskedName(name, rules, view)) {
+          return PROGRAM_ONLY_DEPLOYMENTS.has(name) ? programOnlyDeployment(raw) : undefined
+        }
       }
       return raw
     },
