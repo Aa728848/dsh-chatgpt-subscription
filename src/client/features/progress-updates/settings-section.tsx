@@ -747,12 +747,14 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     setPromptInjectionBusy(true); setPromptInjectionError(undefined)
     try { setPromptInjectionFromResult(await updatePromptInjectionExtension(), 'update') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
   }
+  const promptInjectionDefaultText = promptInjectionExtension?.defaultPrompt ?? ''
+  const promptInjectionDisplayedText = promptInjectionDraft ?? (promptInjectionTextValue !== '' ? promptInjectionTextValue : promptInjectionDefaultText)
   const savePromptInjectionText = (): void => {
-    write('promptInjection', 'promptInjectionText', promptInjectionDraft ?? promptInjectionTextValue)
+    write('promptInjection', 'promptInjectionText', promptInjectionDisplayedText)
     setPromptInjectionDraft(undefined)
   }
   const resetPromptInjectionText = (): void => {
-    setPromptInjectionDraft('')
+    setPromptInjectionDraft(promptInjectionDefaultText)
     write('promptInjection', 'promptInjectionText', '')
   }
 
@@ -1763,7 +1765,7 @@ if (detailView === 'advisor') {
           aria-label={translate('settingsPromptInjectionTextLabel')}
           rows={16}
           style={{ width: '100%', boxSizing: 'border-box', minHeight: '18rem', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
-          value={promptInjectionDraft ?? promptInjectionTextValue}
+          value={promptInjectionDisplayedText}
           disabled={!writable || !promptInjectionReady}
           onChange={(event) => { setPromptInjectionDraft(event.target.value) }}
         />
@@ -1771,7 +1773,7 @@ if (detailView === 'advisor') {
           <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-save" disabled={!writable || !promptInjectionReady} onClick={savePromptInjectionText}>{translate('settingsPromptInjectionSave')}</button>
           <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-reset" disabled={!writable || !promptInjectionReady} onClick={resetPromptInjectionText}>{translate('settingsPromptInjectionReset')}</button>
           <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-load-default" disabled={!promptInjectionReady || promptInjectionExtension?.defaultPrompt === undefined} onClick={() => { setPromptInjectionDraft(promptInjectionExtension?.defaultPrompt ?? '') }}>{translate('settingsPromptInjectionLoadDefault')}</button>
-          <span className="dsh-progress-seed-summary">{translate('settingsPromptInjectionLength').replace('{n}', String((promptInjectionDraft ?? promptInjectionTextValue).length))}</span>
+          <span className="dsh-progress-seed-summary">{translate('settingsPromptInjectionLength').replace('{n}', String(promptInjectionDisplayedText.length))}</span>
         </div>
         {promptInjectionExtension?.installed === true && uninstallPromptInjectionExtension !== undefined && (
           <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-prompt-injection-uninstall-row">

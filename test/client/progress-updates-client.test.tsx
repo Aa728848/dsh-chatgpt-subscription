@@ -1700,7 +1700,8 @@ describe('I. 提示词注入设置', () => {
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
     expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
     const textarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-text"]')!
-    expect(textarea.value).toBe('')
+    expect(textarea.value).toBe('DEFAULT PROMPT')
+    expect(container.textContent).toContain('14')
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-load-default"]')!.click() })
     expect(textarea.value).toBe('DEFAULT PROMPT')
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-save"]')!.click() })
