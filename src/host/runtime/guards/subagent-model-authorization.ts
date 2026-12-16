@@ -504,6 +504,30 @@ export function delegationModeOf(
   return undefined
 }
 
+interface HostRoutePolicy {
+  readonly routes: readonly AllowedModelRoute[]
+  readonly authoritative: boolean
+}
+
+/** The Host's raw route upper bound, before the plugin narrows the generic pool for this main model. */
+function hostRoutePolicyFor(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  scope: AuthorizationScope,
+): HostRoutePolicy | undefined {
+  // An explicit "off" suspends plugin enforcement.
+  if (preference?.enabled === false) return undefined
+  const recorded = authorizedRoutesFor(agent, sessions)
+  // DSH 0.2.3+ no longer records `subagent/model-selection-policy` events in
+  // new Sessions; without a legacy policy, the live service is authoritative.
+  const liveAuthoritative = preference?.liveService === true ? preference.allowedModels : undefined
+  const routes = recorded ?? liveAuthoritative ?? (scope === 'preference' ? preference?.allowedModels : undefined)
+  return routes === undefined
+    ? undefined
+    : { routes, authoritative: recorded !== undefined || liveAuthoritative !== undefined }
+}
+
 export function effectiveAllowedRoutes(
   agent: AuthorizationAgent | undefined,
   preference: SubagentModelSelectionPreference | undefined,
@@ -511,21 +535,15 @@ export function effectiveAllowedRoutes(
   scope: AuthorizationScope = 'session',
   lockSnapshot = false,
 ): readonly AllowedModelRoute[] | undefined {
-  // An explicit "off" suspends plugin enforcement.
-  if (preference?.enabled === false) return undefined
-  const recorded = authorizedRoutesFor(agent, sessions)
-  // DSH 0.2.3+ no longer records `subagent/model-selection-policy` events in
-  // new Sessions; without a legacy policy, the live service is authoritative.
-  const liveAuthoritative = preference?.liveService === true ? preference.allowedModels : undefined
-  const baseRoutes = recorded ?? liveAuthoritative ?? (scope === 'preference' ? preference?.allowedModels : undefined)
-  if (baseRoutes === undefined || baseRoutes.length === 0) return undefined
+  const hostPolicy = hostRoutePolicyFor(agent, preference, sessions, scope)
+  if (hostPolicy === undefined || hostPolicy.routes.length === 0) return undefined
   return mainModelRoutesFor(
     agent,
     sessions,
     preference,
-    baseRoutes,
+    hostPolicy.routes,
     lockSnapshot,
-    recorded !== undefined || liveAuthoritative !== undefined,
+    hostPolicy.authoritative,
   )
 }
 
@@ -1068,12 +1086,8 @@ function roleRouteNativeAllowed(
   sessions: SessionsResolver,
   scope: AuthorizationScope,
 ): boolean {
-  if (preference?.enabled === false) return false
-  const recorded = authorizedRoutesFor(agent, sessions)
-  const hostRoutes = recorded ?? (preference?.liveService === true
-    ? preference.allowedModels
-    : scope === 'preference' ? preference?.allowedModels : undefined)
-  return hostRoutes !== undefined && routesInclude(hostRoutes, configured.route.provider, configured.route.model)
+  const hostPolicy = hostRoutePolicyFor(agent, preference, sessions, scope)
+  return hostPolicy !== undefined && routesInclude(hostPolicy.routes, configured.route.provider, configured.route.model)
 }
 
 export function delegationDenialReason(
@@ -1393,13 +1407,13 @@ export function installSubagentModelAuthorization(
         return decision
       }
       const pref = currentPreference()
-      const hostAllowed = effectiveAllowedRoutes(
+      // Role availability is judged against the Host's raw upper bound, not the narrowed generic pool.
+      const hostAllowed = hostRoutePolicyFor(
         exec.agent as AuthorizationAgent | undefined,
         pref,
         sessions,
         scope,
-        true,
-      )
+      )?.routes
       const allowed = genericAllowedRoutes(exec.agent as AuthorizationAgent | undefined, pref, sessions, scope, true)
       // Both postures are stated: a governed Session gets its routes, and one
       // without a recorded allowlist gets that fact plus the host-policy caveat.

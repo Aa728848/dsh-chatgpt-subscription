@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AllowedModelRoute, AuthorizationAgent, SessionsResolver, SubagentModelSelectionPreference } from '../../src/host/runtime/guards/subagent-model-authorization.ts'
-import { delegationDenialReason, dispatchRoleModelsFor, effectiveAllowedRoutes, enrichListSubagentModelsOutput, mergePreferenceOverrides } from '../../src/host/runtime/guards/subagent-model-authorization.ts'
+import { delegationDenialReason, dispatchRoleModelsFor, effectiveAllowedRoutes, enrichListSubagentModelsOutput, installSubagentModelAuthorization, mergePreferenceOverrides } from '../../src/host/runtime/guards/subagent-model-authorization.ts'
 import { MANDATE_FENCE_CLOSE, MANDATE_FENCE_OPEN, parseMandateHeader } from '../../src/host/runtime/dispatch-ledger/header.ts'
 import { createDispatchLedgerGuard } from '../../src/host/runtime/dispatch-ledger/guard.ts'
 import { foldDispatchLedgerEvents } from '../../src/host/runtime/dispatch-ledger/ledger.ts'
@@ -116,6 +116,49 @@ describe('dispatch role routing', () => {
     const empty = enrichListSubagentModelsOutput(
       '', [], undefined, { tool: 'subagent_fork', available: true }, { reviewer: SONNET }, [SONNET])
     expect(empty).toContain('The generic pool is empty; use subagent_fork')
+  })
+
+  it('keeps Host-allowed role routes available when the generic-pool filter is narrower', async () => {
+    const GENERIC: AllowedModelRoute = { provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' }
+    const UIUX: AllowedModelRoute = { provider: 'claude-api', model: 'claude-opus-5-5' }
+    const REVIEWER: AllowedModelRoute = { provider: 'sub2api', model: 'gpt-6.3-astra' }
+    const roleModels = { executor: GENERIC, uiux: UIUX, optimizer: GENERIC, reviewer: REVIEWER }
+    const listeners = new Map<string, (...args: unknown[]) => unknown>()
+    const ctx = {
+      tools: { guard: () => () => undefined },
+      get: (name: string) => name === 'subagentModelSelection'
+        ? { allowedRoutes: () => [GENERIC, UIUX, REVIEWER], defaultRoute: () => GENERIC }
+        : undefined,
+      on: (event: string, fn: (...args: unknown[]) => unknown) => {
+        listeners.set(event, fn)
+        return () => undefined
+      },
+    }
+    installSubagentModelAuthorization(ctx as never, NO_SESSIONS, {
+      routingOverrides: () => ({ defaultAllowedModels: [GENERIC], roleModels, defaultAllowParentFork: true }),
+    })
+    const roleAgent: AuthorizationAgent = {
+      options: GENERIC,
+      model: { current: () => GENERIC },
+      session: { header: { agentPreset: 'dispatch' }, eventAt: () => undefined },
+    }
+    const pref: SubagentModelSelectionPreference = {
+      enabled: true, allowedModels: [GENERIC, UIUX, REVIEWER], defaultAllowedModels: [GENERIC], roleModels,
+      defaultAllowParentFork: true, liveService: true,
+    }
+    expect(effectiveAllowedRoutes(roleAgent, pref, NO_SESSIONS)).toEqual([GENERIC])
+
+    const postExecute = listeners.get('tools/post-execute')
+    if (postExecute === undefined) throw new Error('tools/post-execute hook not installed')
+    const decision = await postExecute(
+      { name: 'list_subagent_models', agent: roleAgent },
+      { isError: false, value: 'workbuddy-subscription — WorkBuddy' },
+      async () => ({ kind: 'accept' }),
+    ) as { kind: string; value: string }
+    expect(decision.kind).toBe('accept')
+    expect(decision.value).toContain('- uiux -> provider: "claude-api", model: "claude-opus-5-5"')
+    expect(decision.value).toContain('- reviewer -> provider: "sub2api", model: "gpt-6.3-astra"')
+    expect(decision.value).not.toContain('(unavailable; use the generic pool or fork)')
   })
 
   it('parses optional dispatch roles without changing legacy headers or allowing report roles', () => {
