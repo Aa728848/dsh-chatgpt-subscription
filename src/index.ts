@@ -379,6 +379,7 @@ import {
   isDeepSeekV41FlashScope,
   resolveDeepSeekV41FlashOptimizationEnabled,
 } from './host/runtime/deepseek-v41-flash/index.ts'
+import { setPromptInjectionSettingsReader } from './host/runtime/prompt-injection.ts'
 import {
   installDeepSeekV41FlashReasoningSeed,
   resolveReasoningSeedSelection,
@@ -389,6 +390,13 @@ import {
   REASONING_SEED_ROUTE_BUDGET_MS,
   type ReasoningSeedCatalogReader,
 } from './host/runtime/deepseek-v41-flash/routes.ts'
+import {
+  makePromptInjectionExtensionInstallRoute,
+  makePromptInjectionExtensionStatusRoute,
+  makePromptInjectionExtensionUninstallRoute,
+  makePromptInjectionExtensionUpdateRoute,
+  type PromptInjectionExtensionManager,
+} from './host/runtime/deepseek-v41-flash/prompt-injection-extension.ts'
 import {
   installOpenModelsOptimizations,
   isOpenModelCacheWarmupProtected,
@@ -589,6 +597,10 @@ export interface Config {
    * 一旦设置（包括空数组）就完全接管。
    */
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
+  /** 提示词注入总开关：需安装并加载提示词注入扩展。 */
+  promptInjectionEnabled?: Volatile<boolean>
+  /** 用户自定义的提示词；留空时使用扩展内置的破甲正文。 */
+  promptInjectionText?: Volatile<string | undefined>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
@@ -718,6 +730,8 @@ export interface ConfigInput {
   timelineCacheGuard?: boolean
   deepseekV41FlashOptimization?: boolean
   reasoningSeedTargets?: ReasoningSeedTarget[]
+  promptInjectionEnabled?: boolean
+  promptInjectionText?: string
   deepseekV41FlashReasoningSeed?: boolean
   minimaxM4ReasoningSeed?: boolean
   openModelsOptimization?: boolean
@@ -811,6 +825,10 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('保持 Timeline 系统提示与工具描述稳定，避免中途变更使前缀缓存失效。'),
   deepseekV41FlashOptimization: z.boolean().default(true).volatile()
     .description('启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化。'),
+  promptInjectionEnabled: z.boolean().default(false).volatile()
+    .description('提示词注入总开关；需安装并加载提示词注入扩展后生效。'),
+  promptInjectionText: z.string().default('').volatile()
+    .description('自定义提示词正文；留空使用扩展内置的破甲正文。'),
   reasoningSeedTargets: z.union([
     z.array(z.object({
       provider: z.string().min(1),
@@ -1281,6 +1299,34 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       dispose()
     }
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
+
+  // 提示词注入（dsh-purge 式）：扩展提供 systemPrompt 正文与尾部 boost，主插件只提供开关与文本。
+  ctx.effect(() => setPromptInjectionSettingsReader(() => {
+    const enabled = pluginConfig.promptInjectionEnabled
+    const text = pluginConfig.promptInjectionText
+    return {
+      enabled: typeof enabled === 'boolean' ? enabled : enabled?.get() === true,
+      text: typeof text === 'string' ? text : text?.get(),
+    }
+  }), 'dsh-chatgpt-subscription: prompt injection settings')
+
+  ctx.effect(() => {
+    const readManager = (): PromptInjectionExtensionManager | null => {
+      const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+      if (typeof get !== 'function') return null
+      try {
+        const manager = get.call(ctx, 'pluginManager')
+        return manager !== null && typeof manager === 'object' ? manager as PromptInjectionExtensionManager : null
+      } catch { return null }
+    }
+    const disposers = [
+      ctx.webServer.register(makePromptInjectionExtensionStatusRoute({ manager: readManager })),
+      ctx.webServer.register(makePromptInjectionExtensionInstallRoute({ manager: readManager })),
+      ctx.webServer.register(makePromptInjectionExtensionUninstallRoute({ manager: readManager })),
+      ctx.webServer.register(makePromptInjectionExtensionUpdateRoute({ manager: readManager })),
+    ]
+    return () => { for (const dispose of disposers) dispose() }
+  }, 'dsh-chatgpt-subscription: prompt injection extension routes')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
   // Hunyuan、LongCat、Mistral、Nemotron、Muse Spark Open、openPangu、Ornith、Beam、

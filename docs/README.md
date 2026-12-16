@@ -19,6 +19,7 @@
 | [逆向预设实现说明](reverse-preset-plan.md) | `reverse` 已实现的图协议、显式路线、验收覆盖、正式停止与 Steward 心跳说明 |
 | [直通模式说明](../presets/direct/README.md) | 随包 `direct` 极简轻装预设（面向前沿旗舰模型的最小静态前缀与精简 Code Mode 白名单） |
 | [更新日志](CHANGELOG.md) | 面向用户的版本变更与影响 |
+| [提示词注入 · 可选扩展](prompt-injection-extension.md) | 系统提示词注入扩展（dsh-purge 式主段与尾部 boost）、开关与提示词编辑 |
 
 ## 单线接入记录与历史归档
 

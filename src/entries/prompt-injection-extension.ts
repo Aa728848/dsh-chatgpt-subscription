@@ -1,0 +1,1 @@
+export { registerPromptInjectionExtension, promptInjectionExtensionActive, readPromptInjectionExtension, setPromptInjectionSettingsReader, readPromptInjectionSettings, promptInjectionSectionText, promptInjectionBoostSectionText } from '../host/runtime/prompt-injection.ts'

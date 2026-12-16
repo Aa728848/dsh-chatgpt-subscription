@@ -74,6 +74,10 @@
     "./codemode": {
       "types": "./lib/types/entries/codemode.d.ts",
       "default": "./lib/codemode.js"
+    },
+    "./prompt-injection-extension": {
+      "types": "./lib/types/entries/prompt-injection-extension.d.ts",
+      "default": "./lib/prompt-injection-extension.js"
     }
   },
   "dsh": {

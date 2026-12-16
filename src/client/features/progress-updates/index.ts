@@ -13,6 +13,7 @@ import { createHostProgressSource, isProgressUpdatesHostPresent, type HostProgre
 import { createProgressSettingsForm, type ProgressSettingsForm } from './settings-binding.ts'
 import { fetchReasoningSeedRoutes, type ReasoningSeedCatalogFetchOptions } from './reasoning-seed-catalog.ts'
 import { NS_PROGRESS_UPDATES, zh, type ProgressUpdatesLocaleKey } from './locales.ts'
+import { fetchPromptInjectionExtensionStatus, installPromptInjectionExtension, uninstallPromptInjectionExtension, updatePromptInjectionExtension } from './prompt-injection-extension.ts'
 
 /** Tab id, also the key for the keyed slot registrations. */
 export const PANEL_TAB_ID = '@eddyskywalker/dsh-chatgpt-subscription/progress-updates'
@@ -281,9 +282,13 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
           const loadReasoningSeedRoutes = (options?: ReasoningSeedCatalogFetchOptions) => {
             return fetchReasoningSeedRoutes(undefined, options)
           }
+          const loadPromptInjectionExtension = () => fetchPromptInjectionExtensionStatus()
+          const installPromptInjectionExtensionAction = () => installPromptInjectionExtension()
+          const uninstallPromptInjectionExtensionAction = () => uninstallPromptInjectionExtension()
+          const updatePromptInjectionExtensionAction = () => updatePromptInjectionExtension()
           return currentSettings === undefined
-            ? { openPanel, loadReasoningSeedRoutes }
-            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes }
+            ? { openPanel, loadReasoningSeedRoutes, loadPromptInjectionExtension, installPromptInjectionExtension: installPromptInjectionExtensionAction, uninstallPromptInjectionExtension: uninstallPromptInjectionExtensionAction, updatePromptInjectionExtension: updatePromptInjectionExtensionAction }
+            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes, loadPromptInjectionExtension, installPromptInjectionExtension: installPromptInjectionExtensionAction, uninstallPromptInjectionExtension: uninstallPromptInjectionExtensionAction, updatePromptInjectionExtension: updatePromptInjectionExtensionAction }
         },
       }, ProgressUpdatesSettingsSection))
     } catch {

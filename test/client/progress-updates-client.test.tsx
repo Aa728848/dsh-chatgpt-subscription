@@ -342,7 +342,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsLanguageName)
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(11)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(12)
   })
 
   it('三个分类入口分别打开对应二级页并可返回', async () => {
@@ -1680,5 +1680,30 @@ describe('H. 精简思考示范供应商图标', () => {
     const html = renderToStaticMarkup(createElement(SeedProviderIcon, { provider: 'sub2api', name: 'Sub2API' }))
     expect(html).toContain('data:image/svg+xml;base64')
     expect(html).not.toContain('dsh-progress-seed-provider-mark')
+  })
+})
+
+describe('I. 提示词注入设置', () => {
+  it('主列表显示开关并可进入二级页载入默认提示词后保存', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionText: '' })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.2.0', latestVersion: '0.2.0', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo', defaultPrompt: 'DEFAULT PROMPT' }),
+    } as never)))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-dsh-part="settings-row-prompt-injection"]')).not.toBeNull()
+    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')!
+    expect(toggle).not.toBeNull()
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toContainEqual(['promptInjectionEnabled', true])
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-text"]')!
+    expect(textarea.value).toBe('')
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-load-default"]')!.click() })
+    expect(textarea.value).toBe('DEFAULT PROMPT')
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-save"]')!.click() })
+    expect(form.writes).toContainEqual(['promptInjectionText', 'DEFAULT PROMPT'])
   })
 })

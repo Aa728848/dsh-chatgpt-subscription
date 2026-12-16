@@ -61,6 +61,10 @@ export interface ProgressUpdatesSettingsValues {
   completionCheck?: boolean
   completionQuestionCheck?: boolean
   completionBlockerMarkers?: boolean
+  /** 提示词注入总开关，默认关闭。 */
+  promptInjectionEnabled?: boolean
+  /** 用户自定义提示词；留空使用扩展内置的破甲正文。 */
+  promptInjectionText?: string
   /** Missing key falls back to the two legacy booleans below. */
   reasoningSeedTargets?: readonly ReasoningSeedTarget[]
   /** @deprecated Use `reasoningSeedTargets`; only echoed when the new field is absent. */
@@ -122,6 +126,8 @@ export type ProgressUpdatesField =
   | 'completionCheck'
   | 'completionQuestionCheck'
   | 'completionBlockerMarkers'
+  | 'promptInjectionEnabled'
+  | 'promptInjectionText'
   | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'advisorFeatureEnabled'

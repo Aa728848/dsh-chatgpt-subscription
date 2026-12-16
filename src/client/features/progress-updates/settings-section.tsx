@@ -12,6 +12,7 @@ import {
   type ReasoningSeedTarget,
 } from '../../../shared/reasoning-seed-models.ts'
 import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedNameMemory } from './reasoning-seed-catalog.ts'
+import type { PromptInjectionExtensionStatus } from '../../../shared/prompt-injection-extension.ts'
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
@@ -39,6 +40,10 @@ export interface ProgressUpdatesSettingsInjected {
     readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
     readonly onProviders?: (providers: readonly ReasoningSeedProviderInfo[]) => void
   }) => Promise<readonly ReasoningSeedRouteOption[]>
+  loadPromptInjectionExtension?: () => Promise<PromptInjectionExtensionStatus>
+  installPromptInjectionExtension?: () => Promise<{ readonly ok: boolean; readonly restartRequired?: boolean; readonly error?: string }>
+  uninstallPromptInjectionExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly error?: string }>
+  updatePromptInjectionExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly restartRequired?: boolean; readonly error?: string; readonly version?: string }>
   loadContextBreakdown?: ContextBreakdownLoader
   updateCompactAfterTurn?: CompactHandoffUpdater
 }
@@ -446,7 +451,7 @@ function CardRow(props: {
 }
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, loadReasoningSeedRoutes, loadContextBreakdown, updateCompactAfterTurn, t } = props
+  const { openPanel, close, settings, loadReasoningSeedRoutes, loadPromptInjectionExtension, installPromptInjectionExtension, uninstallPromptInjectionExtension, updatePromptInjectionExtension, loadContextBreakdown, updateCompactAfterTurn, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
@@ -486,6 +491,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'completionQuestionCheck'
     | 'completionBlockerMarkers'
     | 'reasoningSeed'
+    | 'promptInjection'
     | 'mediaTools'
     | 'teamPolicyCacheGuard'
     | 'advisorFeature'
@@ -497,7 +503,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'advisorRetry'
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; each opens from the main list and returns there.
-  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
+  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
@@ -506,6 +512,17 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [reasoningSeedNames, setReasoningSeedNames] = useState<ReasoningSeedNameMemory>(() => readReasoningSeedNames())
   // Provider groups start collapsed; the header count still shows how many routes are on.
   const [expandedSeedGroups, setExpandedSeedGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const [promptInjectionExtension, setPromptInjectionExtension] = useState<PromptInjectionExtensionStatus | undefined>(undefined)
+  const [promptInjectionDraft, setPromptInjectionDraft] = useState<string | undefined>(undefined)
+  const [promptInjectionBusy, setPromptInjectionBusy] = useState(false)
+  const [promptInjectionError, setPromptInjectionError] = useState<string | undefined>(undefined)
+  const [promptInjectionRestart, setPromptInjectionRestart] = useState(false)
+  useEffect(() => {
+    if (loadPromptInjectionExtension === undefined) return
+    let live = true
+    void loadPromptInjectionExtension().then((status) => { if (live) setPromptInjectionExtension(status) }).catch(() => {})
+    return () => { live = false }
+  }, [loadPromptInjectionExtension])
   const toggleSeedGroup = (provider: string): void => {
     const id = provider.trim().toLowerCase()
     setExpandedSeedGroups((current) => {
@@ -520,6 +537,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   // No form channel, no answer yet, or a non-writable document: read-only.
   const writable = settings !== undefined && snapshot.status === 'ready' && snapshot.writable
   const enabled = value.progressUpdates !== false
+  const promptInjectionEnabled = value.promptInjectionEnabled === true
+  const promptInjectionTextValue = typeof value.promptInjectionText === 'string' ? value.promptInjectionText : ''
   const cacheWarmup = value.cacheWarmup !== false
   const cacheWarmupAllProviders = value.cacheWarmupAllProviders !== false
   const retrieval = value.cacheWarmupRetrieval !== false
@@ -694,6 +713,49 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
   }
 
+  const setPromptInjectionFromResult = (result: { ok: boolean; readonly version?: string; readonly restartRequired?: boolean; readonly error?: string }, action: 'install' | 'uninstall' | 'update'): void => {
+    if (!result.ok) { setPromptInjectionError(result.error ?? `${action}-failed`); return }
+    setPromptInjectionError(undefined)
+    if (action === 'uninstall') {
+      setPromptInjectionRestart(false)
+      setPromptInjectionExtension((current) => ({ installed: false, latestVersion: current?.latestVersion ?? '', updateAvailable: false, downloadUrl: current?.downloadUrl ?? '', githubUrl: current?.githubUrl ?? '' }))
+      return
+    }
+    setPromptInjectionRestart(result.restartRequired === true)
+    setPromptInjectionExtension((current) => ({
+      installed: true,
+      latestVersion: current?.latestVersion ?? '',
+      updateAvailable: false,
+      downloadUrl: current?.downloadUrl ?? '',
+      githubUrl: current?.githubUrl ?? '',
+      ...(result.version === undefined ? {} : { installedVersion: result.version }),
+      ...(current?.defaultPrompt === undefined ? {} : { defaultPrompt: current.defaultPrompt }),
+    }))
+  }
+  const installPromptInjection = async (): Promise<void> => {
+    if (installPromptInjectionExtension === undefined || promptInjectionBusy) return
+    setPromptInjectionBusy(true); setPromptInjectionError(undefined)
+    try { setPromptInjectionFromResult(await installPromptInjectionExtension(), 'install') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
+  }
+  const uninstallPromptInjection = async (): Promise<void> => {
+    if (uninstallPromptInjectionExtension === undefined || promptInjectionBusy) return
+    setPromptInjectionBusy(true); setPromptInjectionError(undefined)
+    try { setPromptInjectionFromResult(await uninstallPromptInjectionExtension(), 'uninstall') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
+  }
+  const updatePromptInjection = async (): Promise<void> => {
+    if (updatePromptInjectionExtension === undefined || promptInjectionBusy) return
+    setPromptInjectionBusy(true); setPromptInjectionError(undefined)
+    try { setPromptInjectionFromResult(await updatePromptInjectionExtension(), 'update') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
+  }
+  const savePromptInjectionText = (): void => {
+    write('promptInjection', 'promptInjectionText', promptInjectionDraft ?? promptInjectionTextValue)
+    setPromptInjectionDraft(undefined)
+  }
+  const resetPromptInjectionText = (): void => {
+    setPromptInjectionDraft('')
+    write('promptInjection', 'promptInjectionText', '')
+  }
+
   const openAdvisorDetail = (): void => { setDetailView('advisor') }
 
   /** `enable` undefined flips each target; the write keeps directory order, then saved routes the directory lacks. */
@@ -778,6 +840,14 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     )
     : []
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
+  const promptInjectionNote = unavailable
+    ?? (promptInjectionError !== undefined ? promptInjectionError
+      : promptInjectionRestart ? translate('settingsPromptInjectionRestart')
+      : promptInjectionExtension?.updateAvailable === true ? translate('settingsPromptInjectionUpdateAvailable').replace('{version}', promptInjectionExtension.latestVersion ?? '')
+      : promptInjectionExtension?.installed === false ? translate('settingsPromptInjectionNotInstalled')
+      : translate('settingsPromptInjectionNote'))
+  const promptInjectionDanger = unavailable !== undefined || promptInjectionError !== undefined
+  const promptInjectionReady = promptInjectionExtension?.installed === true
   // Keep the main card showing a failed advisor save after the subpage closes.
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
   const failureIn = (rows: readonly string[]): string | undefined =>
@@ -1675,6 +1745,44 @@ if (detailView === 'advisor') {
     )
   }
 
+  if (detailView === 'promptInjection') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-prompt-injection-detail">
+        <div className="dsh-progress-detail-head">
+          <button type="button" className="dsh-progress-detail-back" data-dsh-part="settings-prompt-injection-back" onClick={() => { setDetailView(null) }}>
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsPromptInjectionName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsPromptInjectionDetailHint')}</p>
+        </div>
+        <p className="dsh-progress-hint">{translate('settingsPromptInjectionTextHint')}</p>
+        <textarea
+          className="dsh-progress-prompt-textarea"
+          data-dsh-part="settings-prompt-injection-text"
+          aria-label={translate('settingsPromptInjectionTextLabel')}
+          rows={16}
+          style={{ width: '100%', boxSizing: 'border-box', minHeight: '18rem', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
+          value={promptInjectionDraft ?? promptInjectionTextValue}
+          disabled={!writable || !promptInjectionReady}
+          onChange={(event) => { setPromptInjectionDraft(event.target.value) }}
+        />
+        <div className="dsh-progress-seed-toolbar">
+          <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-save" disabled={!writable || !promptInjectionReady} onClick={savePromptInjectionText}>{translate('settingsPromptInjectionSave')}</button>
+          <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-reset" disabled={!writable || !promptInjectionReady} onClick={resetPromptInjectionText}>{translate('settingsPromptInjectionReset')}</button>
+          <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-load-default" disabled={!promptInjectionReady || promptInjectionExtension?.defaultPrompt === undefined} onClick={() => { setPromptInjectionDraft(promptInjectionExtension?.defaultPrompt ?? '') }}>{translate('settingsPromptInjectionLoadDefault')}</button>
+          <span className="dsh-progress-seed-summary">{translate('settingsPromptInjectionLength').replace('{n}', String((promptInjectionDraft ?? promptInjectionTextValue).length))}</span>
+        </div>
+        {promptInjectionExtension?.installed === true && uninstallPromptInjectionExtension !== undefined && (
+          <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-prompt-injection-uninstall-row">
+            <span className="dsh-progress-seed-summary">{translate('settingsPromptInjectionUninstallNote')}</span>
+            <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-uninstall" disabled={promptInjectionBusy} onClick={() => { void uninstallPromptInjection() }}>{translate(promptInjectionBusy ? 'settingsPromptInjectionUninstalling' : 'settingsPromptInjectionUninstall')}</button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   if (detailView === 'reasoningSeed') {
     const reasoningSeedError = unavailable
       ?? (snapshot.status === 'ready' && !snapshot.writable ? translate('settingsUnavailable') : undefined)
@@ -1993,6 +2101,49 @@ if (detailView === 'advisor') {
             {translate('settingsReasoningSeedConfigure')}
             <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
           </button>
+        </CardRow>
+
+        <CardRow
+          part="settings-row-prompt-injection"
+          brand="#7a5cc4"
+          mark={<ReasoningSeedMark />}
+          name={translate('settingsPromptInjectionName')}
+          note={promptInjectionNote}
+          danger={promptInjectionDanger}
+          enabled={promptInjectionReady && promptInjectionEnabled}
+        >
+          {promptInjectionReady && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={promptInjectionEnabled}
+              aria-label={`${translate('settingsPromptInjectionName')} · ${translate('settingsPromptInjectionEnabledName')}`}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-prompt-injection-switch"
+              disabled={!writable}
+              onClick={() => { write('promptInjection', 'promptInjectionEnabled', !promptInjectionEnabled) }}
+            />
+          )}
+          {promptInjectionExtension?.installed === false ? (
+            installPromptInjectionExtension === undefined ? (
+              <a className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" href={promptInjectionExtension.downloadUrl} target="_blank" rel="noreferrer">
+                {translate('settingsPromptInjectionDownload')}
+              </a>
+            ) : (
+              <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" disabled={promptInjectionBusy} onClick={() => { void installPromptInjection() }}>
+                {translate(promptInjectionBusy ? 'settingsPromptInjectionInstalling' : 'settingsPromptInjectionDownload')}
+              </button>
+            )
+          ) : promptInjectionExtension?.updateAvailable === true && updatePromptInjectionExtension !== undefined ? (
+            <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-update" disabled={promptInjectionBusy} onClick={() => { void updatePromptInjection() }}>
+              {translate(promptInjectionBusy ? 'settingsPromptInjectionUpdating' : 'settingsPromptInjectionUpdate')}
+            </button>
+          ) : (
+            <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-configure" onClick={() => { setDetailView('promptInjection') }}>
+              {translate('settingsGroupConfigure')}
+              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+            </button>
+          )}
         </CardRow>
 
         <CardRow
