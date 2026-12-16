@@ -3,6 +3,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions as MapperGenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import {
   CODEX_WEBSOCKET_LITE_METADATA_KEY,
+  CODEX_WEBSOCKET_MAX_AGE_MS,
   CODEX_WEBSOCKET_STREAM_START_METADATA_KEY,
   CodexWebSocketTransport,
   codexWebSocketEnabled,
@@ -89,6 +90,30 @@ function answerInOrder(...ids: string[]): void {
 
 function frames(socket: MiniSocket | undefined): Array<Record<string, unknown>> {
   return (socket?.messages ?? []).map((text) => JSON.parse(text) as Record<string, unknown>)
+}
+
+/** What the backend sends once a connection has been open for 60 minutes, even mid-response. */
+const connectionLimitError = {
+  type: 'error',
+  status: 400,
+  error: {
+    type: 'invalid_request_error',
+    code: 'websocket_connection_limit_reached',
+    message: 'Responses websocket connection limit reached (60 minutes). Create a new websocket connection to continue.',
+  },
+}
+
+/** The first socket streams part of a response and is then cut off by the connection limit. */
+function cutOffFirstResponse(): void {
+  server.onMessage = (socket) => {
+    if (socket.index === 0) {
+      socket.sendJson({ type: 'response.created', response: { id: 'resp_cut', status: 'in_progress' } })
+      socket.sendJson({ type: 'response.output_text.delta', delta: 'partial' })
+      socket.sendJson(connectionLimitError)
+      return
+    }
+    replyCompleted(socket, 'resp_2', 'resp_2')
+  }
 }
 
 async function until(condition: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -216,6 +241,66 @@ describe('Codex WebSocket transport', () => {
     expect(server.sockets).toHaveLength(2)
     expect(frames(server.sockets[1])[0]).not.toHaveProperty('previous_response_id')
     expect(transport.available()).toBe(true)
+  })
+
+  it('replaces a connection nearing the 60-minute limit between requests and sends in full', async () => {
+    answerInOrder('resp_1', 'resp_2', 'resp_3')
+    let clock = 0
+    const transport = transportFor({ now: () => clock })
+    await (await transport.open(request([developer, user('hello')]), context))!.text()
+
+    clock = CODEX_WEBSOCKET_MAX_AGE_MS - 1
+    const young = request([developer, user('hello'), answer('resp_1', 'resp_1'), user('again')])
+    expect(transport.continues(young)).toBe(true)
+    await (await transport.open(young, context))!.text()
+
+    clock = CODEX_WEBSOCKET_MAX_AGE_MS
+    const aged = request([developer, user('hello'), answer('resp_1', 'resp_1'), user('again'), answer('resp_2', 'resp_2'), user('later')])
+    expect(transport.continues(aged)).toBe(false)
+    expect(await (await transport.open(aged, context))!.text()).toContain('resp_3')
+
+    expect(server.sockets).toHaveLength(2)
+    expect(frames(server.sockets[0])[1]).toMatchObject({ previous_response_id: 'resp_1' })
+    const full = frames(server.sockets[1])[0]!
+    expect(full).not.toHaveProperty('previous_response_id')
+    expect(full.input).toHaveLength(6)
+    await until(() => server.sockets[0]!.closed)
+    expect(transport.available('conversation')).toBe(true)
+  })
+
+  it('resends in full on a new socket when the connection limit is reported before the response starts', async () => {
+    server.onMessage = (socket) => {
+      if (socket.index === 0 && socket.messages.length === 2) {
+        socket.sendJson(connectionLimitError)
+        return
+      }
+      replyCompleted(socket, `resp_${socket.index}_${socket.messages.length}`, 'ok')
+    }
+    const transport = transportFor()
+    await (await transport.open(request([developer, user('hello')]), context))!.text()
+    const second = await transport.open(request([developer, user('hello'), answer('resp_0_1', 'ok'), user('again')]), context)
+
+    expect(await second!.text()).toContain('resp_1_1')
+    expect(server.sockets).toHaveLength(2)
+    expect(frames(server.sockets[1])[0]).not.toHaveProperty('previous_response_id')
+    expect(transport.available('conversation')).toBe(true)
+  })
+
+  it('fails a response the connection limit cuts off, retires the socket and keeps the conversation on the WebSocket', async () => {
+    cutOffFirstResponse()
+    const transport = transportFor()
+    const cut = await transport.open(request([developer, user('hello')]), context)
+
+    await expect(cut!.text()).rejects.toThrow(/websocket_connection_limit_reached/)
+    await until(() => server.sockets[0]!.closed)
+    expect(transport.available('conversation')).toBe(true)
+
+    const retried = await transport.open(request([developer, user('hello')]), context)
+    expect(await retried!.text()).toContain('resp_2')
+    expect(server.sockets).toHaveLength(2)
+    const full = frames(server.sockets[1])[0]!
+    expect(full).not.toHaveProperty('previous_response_id')
+    expect(full.input).toEqual([developer, user('hello')])
   })
 
   it('keeps the HTTP fallback session-scoped after the upgrade fails', async () => {
@@ -374,6 +459,28 @@ describe('Codex client over the WebSocket', () => {
     expect(chunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'over http after timeout')).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(silent.available()).toBe(false)
+  })
+
+  it('reports a response the connection limit cuts off as a retryable transport failure, and the retry starts a new connection', async () => {
+    cutOffFirstResponse()
+    const fetchFn = vi.fn<typeof fetch>()
+    const client = new ResponsesClient(await signedIn(), { readImage: async () => { throw new Error('unused') } }, {
+      fetchFn,
+      webSocket: transportFor(),
+    })
+    const turn = {
+      ...conversation,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    } as unknown as GenerateOptions
+
+    // TRANSPORT is in the line's retry policy, so DSH repeats the step.
+    await expect(collect(client.stream(turn, capabilities))).rejects.toMatchObject({ code: 'TRANSPORT' })
+    const retried = await collect(client.stream(turn, capabilities))
+
+    expect(retried.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'resp_2')).toBe(true)
+    expect(server.sockets).toHaveLength(2)
+    expect(frames(server.sockets[1])[0]).not.toHaveProperty('previous_response_id')
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 })
 
