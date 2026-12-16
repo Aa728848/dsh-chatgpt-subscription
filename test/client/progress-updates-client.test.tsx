@@ -450,6 +450,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(load).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-detail"]')).not.toBeNull()
     expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusDetailHint)
+    expect(container.textContent).not.toContain(zh.settingsReasoningSeedTaskFocusNote)
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
 

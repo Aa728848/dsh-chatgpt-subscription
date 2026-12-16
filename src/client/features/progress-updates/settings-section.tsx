@@ -1961,7 +1961,7 @@ if (detailView === 'advisor') {
             brand="#7a5cc4"
             mark={<ReasoningSeedMark />}
             name={translate('settingsReasoningSeedTaskFocusEnabledName')}
-            note={unavailable ?? (failure?.row === 'reasoningSeedTaskFocus' ? failure.text : translate('settingsReasoningSeedTaskFocusNote'))}
+            note=""
             danger={failure?.row === 'reasoningSeedTaskFocus' || unavailable !== undefined}
             enabled={reasoningSeedTaskFocus}
           >
