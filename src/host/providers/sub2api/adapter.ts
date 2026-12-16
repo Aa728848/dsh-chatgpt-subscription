@@ -30,7 +30,7 @@ import { lockedProtocolMessage } from '../../../shared/protocol-preference.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
 import { sub2ApiCredentialFingerprint, sub2ApiEffectiveProtocol, Sub2ApiSettingsStore } from './token-store.ts'
 import { Sub2ApiCatalogManager, resolveSub2ApiModel, sub2ApiEffectiveReasoningEffort, sub2ApiModelOptions, type Sub2ApiModelEntry } from './model-catalog.ts'
-import { insertReasoningSeed, shouldSeedLocalRequest, type ReasoningSeedSelection, type SeedMessage } from '../../runtime/deepseek-v41-flash/reasoning-seed.ts'
+import { insertReasoningSeed, reasoningSeedVariant, shouldSeedLocalRequest, type ReasoningSeedSelection, type SeedMessage } from '../../runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { assertSub2ApiStreamComplete, buildSub2ApiChatRequest, closeSub2ApiChatStream, createSub2ApiChatStreamState, processSub2ApiStreamLine } from './mapper.ts'
 import { buildSub2ApiResponsesRequest } from './mapper-responses.ts'
 import { assertSub2ApiAnthropicStreamComplete, buildSub2ApiMessagesRequest, closeSub2ApiAnthropicStream, createSub2ApiAnthropicStreamState, processSub2ApiAnthropicLine } from './mapper-messages.ts'
@@ -408,7 +408,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
     }, seed.allowProvider, selection)
     if (!eligible) return options
     // The seed builder only reads role/content/source; GenerateOptions uses a wider id type.
-    const messages = insertReasoningSeed(options.messages as unknown as SeedMessage[], PROVIDER_ID, entry.id)
+    const messages = insertReasoningSeed(options.messages as unknown as SeedMessage[], PROVIDER_ID, entry.id, reasoningSeedVariant(PROVIDER_ID, entry.id, selection))
     return messages === options.messages ? options : { ...options, messages: [...messages] as unknown as NormalizedGenerateOptions['messages'] }
   }
 

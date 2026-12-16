@@ -589,6 +589,8 @@ export interface Config {
    * 一旦设置（包括空数组）就完全接管。
    */
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
+  /** 实验性任务执行示范，默认关闭。只对已登记的模型家族自动生效，不改系统提示或会话历史。 */
+  reasoningSeedTaskFocus?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
@@ -819,6 +821,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     z.const(undefined),
   ]).volatile()
     .description('实验性：选择哪些供应商模型使用精简思考示范；候选来自当前模型目录中支持示范回放的路线。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
+  reasoningSeedTaskFocus: z.boolean().default(false).volatile()
+    .description('实验性：对已登记且支持思考回放的模型自动使用任务执行示范，引导直接交付结果、减少无谓确认；同时开启时以它为准。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
     .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   minimaxM4ReasoningSeed: z.boolean().default(false).volatile()

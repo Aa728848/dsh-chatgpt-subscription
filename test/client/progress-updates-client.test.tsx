@@ -430,6 +430,26 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(codearts.getAttribute('aria-checked')).toBe('false')
   })
 
+  it('任务执行示范是独立的可选开关，切换后写回并即时回显', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusName)
+
+    await act(async () => { toggle.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTaskFocus', true])
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTaskFocus', false])
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+  })
+
   it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {
     const form = fakeForm({ progressUpdates: true, reasoningSeedTargets: [] })
     const load = vi.fn(async () => SEED_ROUTE_CATALOG)

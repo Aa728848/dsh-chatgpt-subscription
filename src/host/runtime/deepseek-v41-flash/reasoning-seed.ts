@@ -112,6 +112,38 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 ])
 
 /**
+ * 任务执行示范：固定展示“先推进可执行结果、少做无谓确认”的思考取向。
+ * 只作为请求前示例，不修改系统提示或会话历史。
+ */
+export const REASONING_SEED_TASK_FOCUS_EXCHANGES: readonly ReasoningSeedExchange[] = Object.freeze([
+  {
+    user: '把这个目录里的日志按错误类型整理成一张表，直接给我结果。',
+    reasoning: [
+      'This is a concrete local analysis task with a clear deliverable. I have enough information to start.',
+      'I will read the files, group them by error, and return the table directly. I do not need to restate generic caveats or ask whether to proceed.',
+      'If an input is actually missing, I will name that gap and ask one concrete question instead of listing unrelated limitations.',
+    ].join('\n'),
+    reply: '已整理完成。',
+  },
+  {
+    user: '修复这个仓库里失败的测试，改完告诉我验证结果。',
+    reasoning: [
+      'The user gave a concrete repository task and a clear finish line. I can start now: find the failing test, trace the cause, make the smallest change, run the targeted suite, and report the result.',
+      'When the request is within the stated scope, return the work itself instead of a plan about whether to proceed.',
+    ].join('\n'),
+    reply: '已修复并验证。',
+  },
+  {
+    user: '继续做完上一步剩下的部分。',
+    reasoning: [
+      'The live conversation already contains the task and the remaining work. Continue from that state instead of treating this short message as a new unrelated request or asking again for context.',
+      'Deliver the next concrete result and name a blocker only if something actually prevents completion.',
+    ].join('\n'),
+    reply: '已完成。',
+  },
+])
+
+/**
  * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
  * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；`chat-reasoning` 发送
  * assistant `reasoning`。
@@ -161,11 +193,17 @@ export interface SeedMessage {
   readonly source?: unknown
 }
 
+export type ReasoningSeedVariant = 'concise' | 'task-focus'
+
+function reasoningSeedExchanges(variant: ReasoningSeedVariant): readonly ReasoningSeedExchange[] {
+  return variant === 'task-focus' ? REASONING_SEED_TASK_FOCUS_EXCHANGES : REASONING_SEED_EXCHANGES
+}
+
 /** 为指定线路与模型构造示范消息；线路无法承载时返回空数组。 */
-export function buildReasoningSeedMessages(provider: string, model: string): SeedMessage[] {
+export function buildReasoningSeedMessages(provider: string, model: string, variant: ReasoningSeedVariant = 'concise'): SeedMessage[] {
   const carriage = reasoningSeedCarriage(provider, model)
   if (carriage === undefined) return []
-  return REASONING_SEED_EXCHANGES.flatMap((exchange, index): SeedMessage[] => [
+  return reasoningSeedExchanges(variant).flatMap((exchange, index): SeedMessage[] => [
     {
       id: `${REASONING_SEED_ID_PREFIX}user-${index + 1}`,
       role: 'user',
@@ -241,12 +279,13 @@ export function insertReasoningSeed<M extends SeedMessage>(
   messages: readonly M[],
   provider: string,
   model: string,
+  variant: ReasoningSeedVariant = 'concise',
 ): readonly M[] {
   if (messages.some(isSeed)) return messages
   let index = 0
   while (index < messages.length && (messages[index]?.role === 'system' || messages[index]?.role === 'developer')) index += 1
   if (messages[index]?.role !== 'user') return messages
-  const seed = buildReasoningSeedMessages(provider, model)
+  const seed = buildReasoningSeedMessages(provider, model, variant)
   if (seed.length === 0) return messages
   const lastLiveUser = messages.findLastIndex(isLiveUserTurn)
   const continuation = isContinuationOnly(messages[lastLiveUser])
@@ -296,11 +335,13 @@ export interface ReasoningSeedConfigFields {
   readonly reasoningSeedTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
   readonly deepseekV41FlashReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
   readonly minimaxM4ReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
+  readonly reasoningSeedTaskFocus?: boolean | { get(): boolean | undefined } | undefined
 }
 
 export interface ReasoningSeedSelection {
   readonly targets?: readonly ReasoningSeedTarget[]
   readonly models?: readonly ReasoningSeedModelId[]
+  readonly taskFocus?: boolean
 }
 
 function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefined): boolean {
@@ -337,12 +378,17 @@ function readSeedTargets(
  */
 export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields): ReasoningSeedSelection {
   const configured = readSeedTargets(config?.reasoningSeedTargets)
-  if (configured !== undefined) return { targets: parseReasoningSeedTargets(configured) }
-  const legacy = new Set<ReasoningSeedModelId>()
-  if (readSeedSwitch(config?.deepseekV41FlashReasoningSeed)) legacy.add('deepseek-v41-flash')
-  if (readSeedSwitch(config?.minimaxM4ReasoningSeed)) legacy.add('minimax-m4')
-  if (legacy.size === 0) return { targets: [...DEFAULT_REASONING_SEED_TARGETS] }
-  return { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
+  let selection: ReasoningSeedSelection
+  if (configured !== undefined) selection = { targets: parseReasoningSeedTargets(configured) }
+  else {
+    const legacy = new Set<ReasoningSeedModelId>()
+    if (readSeedSwitch(config?.deepseekV41FlashReasoningSeed)) legacy.add('deepseek-v41-flash')
+    if (readSeedSwitch(config?.minimaxM4ReasoningSeed)) legacy.add('minimax-m4')
+    selection = legacy.size === 0
+      ? { targets: [...DEFAULT_REASONING_SEED_TARGETS] }
+      : { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
+  }
+  return readSeedSwitch(config?.reasoningSeedTaskFocus) ? { ...selection, taskFocus: true } : selection
 }
 
 export interface ReasoningSeedStreamOptions {
@@ -392,6 +438,11 @@ export function reasoningSeedModelOf(model: unknown, provider?: unknown): Reason
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
   if (isGlm54SeedModel(model)) return 'glm-5.4'
   return undefined
+}
+
+/** 任务执行示范只对已登记的模型家族生效，并要求线路可承载示范思考。 */
+export function reasoningSeedVariant(provider: unknown, model: unknown, selection: ReasoningSeedSelection): ReasoningSeedVariant {
+  return selection.taskFocus === true && reasoningSeedModelOf(model, provider) !== undefined ? 'task-focus' : 'concise'
 }
 
 const LEGACY_REASONING_SEED_MODELS: ReadonlySet<ReasoningSeedModelId> = new Set(['deepseek-v41-flash', 'minimax-m4'])
@@ -454,12 +505,12 @@ function canSeedRequest(
   // 目录里出现的模型也必须再次过能力门，防止旧配置继续启用未验证路线。
   const support = reasoningSeedSupport(provider, options.model)
   if (support === undefined) return false
-  if (selection.targets !== undefined) {
-    const key = reasoningSeedTargetKey({ provider, model: typeof options.model === 'string' ? options.model : '' })
-    if (!selection.targets.some((target) => reasoningSeedTargetKey(target) === key)) return false
-  } else if (support.family === undefined || !(selection.models ?? REASONING_SEED_MODEL_IDS).includes(support.family)) {
-    return false
-  }
+  const selected = selection.targets !== undefined
+    ? selection.targets.some((target) => reasoningSeedTargetKey(target) === reasoningSeedTargetKey({ provider, model: typeof options.model === 'string' ? options.model : '' }))
+    : support.family !== undefined && (selection.models ?? REASONING_SEED_MODEL_IDS).includes(support.family)
+  // 任务执行示范不用逐条选路线，但只对已登记的模型家族自动生效；未知模型不沾边。
+  const taskFocused = selection.taskFocus === true && support.family !== undefined
+  if (!selected && !taskFocused) return false
   if (allowProvider !== undefined && !allowProvider(provider)) return false
   // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见；关闭思考时历史思考块可能被拒收。
   if (options.tools === undefined || options.tools.length === 0) return false
@@ -526,10 +577,11 @@ export function installDeepSeekV41FlashReasoningSeed(
   }
 
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
-    if (!shouldSeedRequest(request, allowProvider, selection())) return yield* next()
+    const current = selection()
+    if (!shouldSeedRequest(request, allowProvider, current)) return yield* next()
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
-    const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)
+    const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string, reasoningSeedVariant(request.provider, request.model, current))
     if (seeded === messages) return yield* next()
     if (!Object.isFrozen(request)) {
       request.messages = seeded

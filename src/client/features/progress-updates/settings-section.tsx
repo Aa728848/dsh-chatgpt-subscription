@@ -577,6 +577,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const reasoningSeedActive = explicitReasoningSeedTargets === undefined
     ? true
     : explicitReasoningSeedTargets.length > 0
+  const reasoningSeedTaskFocus = value.reasoningSeedTaskFocus === true
   // Missing key = on, matching the host default.
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // Advisor fields fall back to the host schema defaults, so the UI matches runtime.
@@ -1693,6 +1694,29 @@ if (detailView === 'advisor') {
           </button>
           <h3 className="dsh-progress-detail-title">{translate('settingsReasoningSeedName')}</h3>
           <p className="dsh-progress-hint">{translate('settingsReasoningSeedDetailHint')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          <CardRow
+            part="settings-row-reasoning-seed-task-focus"
+            brand="#4d6bfe"
+            mark={<ReasoningSeedMark />}
+            name={translate('settingsReasoningSeedTaskFocusName')}
+            note={unavailable ?? (failure?.row === 'reasoningSeed' ? failure.text : translate('settingsReasoningSeedTaskFocusNote'))}
+            danger={failure?.row === 'reasoningSeed' || unavailable !== undefined}
+            enabled={reasoningSeedTaskFocus}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reasoningSeedTaskFocus}
+              aria-label={translate('settingsReasoningSeedTaskFocusName')}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-reasoning-seed-task-focus-switch"
+              disabled={!writable}
+              onClick={() => { write('reasoningSeed', 'reasoningSeedTaskFocus', !reasoningSeedTaskFocus) }}
+            />
+          </CardRow>
         </div>
 
         {reasoningSeedError !== undefined && (
