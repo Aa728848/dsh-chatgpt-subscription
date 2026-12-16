@@ -514,6 +514,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [expandedSeedGroups, setExpandedSeedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const [promptInjectionExtension, setPromptInjectionExtension] = useState<PromptInjectionExtensionStatus | undefined>(undefined)
   const [promptInjectionDraft, setPromptInjectionDraft] = useState<string | undefined>(undefined)
+  const [promptInjectionExcludePresetsDraft, setPromptInjectionExcludePresetsDraft] = useState<string | undefined>(undefined)
+  const [promptInjectionExcludeSessionsDraft, setPromptInjectionExcludeSessionsDraft] = useState<string | undefined>(undefined)
   const [promptInjectionBusy, setPromptInjectionBusy] = useState(false)
   const [promptInjectionError, setPromptInjectionError] = useState<string | undefined>(undefined)
   const [promptInjectionRestart, setPromptInjectionRestart] = useState(false)
@@ -539,6 +541,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const enabled = value.progressUpdates !== false
   const promptInjectionEnabled = value.promptInjectionEnabled === true
   const promptInjectionTextValue = typeof value.promptInjectionText === 'string' ? value.promptInjectionText : ''
+  const promptInjectionExcludePresetsValue = typeof value.promptInjectionExcludePresets === 'string' ? value.promptInjectionExcludePresets : ''
+  const promptInjectionExcludeSessionsValue = typeof value.promptInjectionExcludeSessions === 'string' ? value.promptInjectionExcludeSessions : ''
   const cacheWarmup = value.cacheWarmup !== false
   const cacheWarmupAllProviders = value.cacheWarmupAllProviders !== false
   const retrieval = value.cacheWarmupRetrieval !== false
@@ -1769,6 +1773,38 @@ if (detailView === 'advisor') {
           disabled={!writable || !promptInjectionReady}
           onChange={(event) => { setPromptInjectionDraft(event.target.value) }}
         />
+        <section style={{ marginTop: '1.25rem' }}>
+          <h4 style={{ margin: '0 0 4px', fontSize: '14px' }}>{translate('settingsPromptInjectionExcludePresetsName')}</h4>
+          <p className="dsh-progress-hint">{translate('settingsPromptInjectionExcludePresetsHint')}</p>
+          <textarea
+            className="dsh-progress-prompt-textarea"
+            data-dsh-part="settings-prompt-injection-exclude-presets"
+            aria-label={translate('settingsPromptInjectionExcludePresetsName')}
+            rows={5}
+            placeholder="direct, dispatch"
+            style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
+            value={promptInjectionExcludePresetsDraft ?? promptInjectionExcludePresetsValue}
+            disabled={!writable || !promptInjectionReady}
+            onChange={(event) => { setPromptInjectionExcludePresetsDraft(event.target.value) }}
+            onBlur={() => { write('promptInjection', 'promptInjectionExcludePresets', promptInjectionExcludePresetsDraft ?? promptInjectionExcludePresetsValue); setPromptInjectionExcludePresetsDraft(undefined) }}
+          />
+        </section>
+        <section style={{ marginTop: '1.25rem' }}>
+          <h4 style={{ margin: '0 0 4px', fontSize: '14px' }}>{translate('settingsPromptInjectionExcludeSessionsName')}</h4>
+          <p className="dsh-progress-hint">{translate('settingsPromptInjectionExcludeSessionsHint')}</p>
+          <textarea
+            className="dsh-progress-prompt-textarea"
+            data-dsh-part="settings-prompt-injection-exclude-sessions"
+            aria-label={translate('settingsPromptInjectionExcludeSessionsName')}
+            rows={3}
+            placeholder="会话 ID"
+            style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
+            value={promptInjectionExcludeSessionsDraft ?? promptInjectionExcludeSessionsValue}
+            disabled={!writable || !promptInjectionReady}
+            onChange={(event) => { setPromptInjectionExcludeSessionsDraft(event.target.value) }}
+            onBlur={() => { write('promptInjection', 'promptInjectionExcludeSessions', promptInjectionExcludeSessionsDraft ?? promptInjectionExcludeSessionsValue); setPromptInjectionExcludeSessionsDraft(undefined) }}
+          />
+        </section>
         <div className="dsh-progress-seed-toolbar">
           <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-save" disabled={!writable || !promptInjectionReady} onClick={savePromptInjectionText}>{translate('settingsPromptInjectionSave')}</button>
           <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-reset" disabled={!writable || !promptInjectionReady} onClick={resetPromptInjectionText}>{translate('settingsPromptInjectionReset')}</button>

@@ -1688,7 +1688,7 @@ describe('I. 提示词注入设置', () => {
     const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionText: '' })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
-      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.2.0', latestVersion: '0.2.0', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo', defaultPrompt: 'DEFAULT PROMPT' }),
+      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.2.1', latestVersion: '0.2.1', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo', defaultPrompt: 'DEFAULT PROMPT' }),
     } as never)))
     await act(async () => { await Promise.resolve() })
     expect(container.querySelector('[data-dsh-part="settings-row-prompt-injection"]')).not.toBeNull()
@@ -1706,5 +1706,17 @@ describe('I. 提示词注入设置', () => {
     expect(textarea.value).toBe('DEFAULT PROMPT')
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-save"]')!.click() })
     expect(form.writes).toContainEqual(['promptInjectionText', 'DEFAULT PROMPT'])
+    const exPresets = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-exclude-presets"]')!
+    const exSessions = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-exclude-sessions"]')!
+    expect(exPresets).not.toBeNull()
+    expect(exSessions).not.toBeNull()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(exPresets, 'direct, dispatch')
+    await act(async () => { exPresets.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { exPresets.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(form.writes).toContainEqual(['promptInjectionExcludePresets', 'direct, dispatch'])
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(exSessions, 'session-1')
+    await act(async () => { exSessions.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { exSessions.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(form.writes).toContainEqual(['promptInjectionExcludeSessions', 'session-1'])
   })
 })

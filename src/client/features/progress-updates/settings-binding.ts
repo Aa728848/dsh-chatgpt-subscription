@@ -65,6 +65,10 @@ export interface ProgressUpdatesSettingsValues {
   promptInjectionEnabled?: boolean
   /** 用户自定义提示词；留空使用扩展内置的破甲正文。 */
   promptInjectionText?: string
+  /** 按预设 ID 排除（逗号分隔，不是显示名）。 */
+  promptInjectionExcludePresets?: string
+  /** 按会话 ID 排除（逗号分隔）。 */
+  promptInjectionExcludeSessions?: string
   /** Missing key falls back to the two legacy booleans below. */
   reasoningSeedTargets?: readonly ReasoningSeedTarget[]
   /** @deprecated Use `reasoningSeedTargets`; only echoed when the new field is absent. */
@@ -128,6 +132,8 @@ export type ProgressUpdatesField =
   | 'completionBlockerMarkers'
   | 'promptInjectionEnabled'
   | 'promptInjectionText'
+  | 'promptInjectionExcludePresets'
+  | 'promptInjectionExcludeSessions'
   | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'advisorFeatureEnabled'

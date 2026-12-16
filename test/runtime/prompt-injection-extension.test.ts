@@ -17,21 +17,21 @@ describe('prompt injection extension routes', () => {
     expect(read().code).toBe(200)
     expect(JSON.parse(read().payload)).toMatchObject({ ok: true, installed: true, installedVersion: '0.1.9', latestVersion: PROMPT_INJECTION_EXTENSION_VERSION, updateAvailable: true })
   })
-  it('installs the extension from the 0.2.0 release URL', async () => {
+  it('installs the extension from the 0.2.1 release URL', async () => {
     const seen: string[] = []
     const { response, read } = responseOf()
-    await makePromptInjectionExtensionInstallRoute({ manager: () => ({ installBundle: async (spec: string) => { seen.push(spec); return { application: 'applied', version: '0.2.0' } } }) }).handler(request, response)
+    await makePromptInjectionExtensionInstallRoute({ manager: () => ({ installBundle: async (spec: string) => { seen.push(spec); return { application: 'applied', version: '0.2.1' } } }) }).handler(request, response)
     expect(seen).toEqual([PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL])
     expect(read().code).toBe(200)
-    expect(JSON.parse(read().payload)).toMatchObject({ ok: true, restartRequired: false, version: '0.2.0' })
+    expect(JSON.parse(read().payload)).toMatchObject({ ok: true, restartRequired: false, version: '0.2.1' })
   })
   it('updates by removing the old bundle then installing the new one', async () => {
     const calls: string[] = []
     const { response, read } = responseOf()
-    await makePromptInjectionExtensionUpdateRoute({ manager: () => ({ listBundles: async () => [{ name: PROMPT_INJECTION_EXTENSION_PACKAGE, version: '0.1.9', source: 'https://old.example/0.1.9.tgz' }], removeBundle: async () => { calls.push('remove'); return { application: 'applied', changed: true } }, installBundle: async (spec: string) => { calls.push(spec); return { application: 'applied', version: '0.2.0' } } }) }).handler(request, response)
+    await makePromptInjectionExtensionUpdateRoute({ manager: () => ({ listBundles: async () => [{ name: PROMPT_INJECTION_EXTENSION_PACKAGE, version: '0.1.9', source: 'https://old.example/0.1.9.tgz' }], removeBundle: async () => { calls.push('remove'); return { application: 'applied', changed: true } }, installBundle: async (spec: string) => { calls.push(spec); return { application: 'applied', version: '0.2.1' } } }) }).handler(request, response)
     expect(calls).toEqual(['remove', PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL])
     expect(read().code).toBe(200)
-    expect(JSON.parse(read().payload)).toMatchObject({ ok: true, changed: true, version: '0.2.0' })
+    expect(JSON.parse(read().payload)).toMatchObject({ ok: true, changed: true, version: '0.2.1' })
   })
   it('returns not-installed when updating an absent extension', async () => {
     const { response, read } = responseOf()

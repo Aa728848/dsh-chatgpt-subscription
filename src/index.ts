@@ -601,6 +601,10 @@ export interface Config {
   promptInjectionEnabled?: Volatile<boolean>
   /** 用户自定义的提示词；留空时使用扩展内置的破甲正文。 */
   promptInjectionText?: Volatile<string | undefined>
+  /** 按预设 ID 排除（逗号分隔，大小写不敏感）；留空表示不排除。 */
+  promptInjectionExcludePresets?: Volatile<string | undefined>
+  /** 按会话 ID 排除（逗号分隔，精确匹配）；留空表示不排除。 */
+  promptInjectionExcludeSessions?: Volatile<string | undefined>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
@@ -732,6 +736,8 @@ export interface ConfigInput {
   reasoningSeedTargets?: ReasoningSeedTarget[]
   promptInjectionEnabled?: boolean
   promptInjectionText?: string
+  promptInjectionExcludePresets?: string
+  promptInjectionExcludeSessions?: string
   deepseekV41FlashReasoningSeed?: boolean
   minimaxM4ReasoningSeed?: boolean
   openModelsOptimization?: boolean
@@ -829,6 +835,10 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('提示词注入总开关；需安装并加载提示词注入扩展后生效。'),
   promptInjectionText: z.string().default('').volatile()
     .description('自定义提示词正文；留空使用扩展内置的破甲正文。'),
+  promptInjectionExcludePresets: z.string().default('').volatile()
+    .description('按预设 ID 排除提示词注入（逗号分隔，不是显示名）；留空表示不排除。'),
+  promptInjectionExcludeSessions: z.string().default('').volatile()
+    .description('按会话 ID 排除提示词注入（逗号分隔）；留空表示不排除。'),
   reasoningSeedTargets: z.union([
     z.array(z.object({
       provider: z.string().min(1),
@@ -1304,9 +1314,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => setPromptInjectionSettingsReader(() => {
     const enabled = pluginConfig.promptInjectionEnabled
     const text = pluginConfig.promptInjectionText
+    const excludePresets = pluginConfig.promptInjectionExcludePresets
+    const excludeSessions = pluginConfig.promptInjectionExcludeSessions
     return {
       enabled: typeof enabled === 'boolean' ? enabled : enabled?.get() === true,
       text: typeof text === 'string' ? text : text?.get(),
+      excludePresets: typeof excludePresets === 'string' ? excludePresets : excludePresets?.get(),
+      excludeSessions: typeof excludeSessions === 'string' ? excludeSessions : excludeSessions?.get(),
     }
   }), 'dsh-chatgpt-subscription: prompt injection settings')
 

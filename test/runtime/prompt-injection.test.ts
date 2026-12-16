@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { promptInjectionExtensionActive, promptInjectionSectionText, promptInjectionBoostSectionText, readPromptInjectionExtension, registerPromptInjectionExtension, setPromptInjectionSettingsReader } from '../../src/host/runtime/prompt-injection.ts'
+import { promptInjectionAllowed, promptInjectionExtensionActive, promptInjectionSectionText, promptInjectionBoostSectionText, readPromptInjectionExtension, registerPromptInjectionExtension, setPromptInjectionSettingsReader } from '../../src/host/runtime/prompt-injection.ts'
 
 describe('prompt injection bridge', () => {
   it('returns the default prompt and boost only while enabled and the extension is registered', () => {
@@ -25,6 +25,22 @@ describe('prompt injection bridge', () => {
       enabled = false
       expect(promptInjectionSectionText()).toBe('')
       expect(promptInjectionBoostSectionText()).toBe('')
+    } finally { disposeReader(); dispose() }
+  })
+  it('excludes prompt injection by preset ID case-insensitively and by exact session ID', () => {
+    const dispose = registerPromptInjectionExtension({ promptText: 'BASE', boostText: 'BOOST' })
+    const disposeReader = setPromptInjectionSettingsReader(() => ({
+      enabled: true, text: '', excludePresets: ' direct, DISPATCH ', excludeSessions: 'session-1',
+    }))
+    const at = (preset: string, sessionId: string) => ({ agent: { session: { id: sessionId, agentPreset: preset } } })
+    try {
+      expect(promptInjectionAllowed(at('Dispatch', 'session-2'))).toBe(false)
+      expect(promptInjectionSectionText(at('dispatch', 'session-2'))).toBe('')
+      expect(promptInjectionBoostSectionText(at('dispatch', 'session-2'))).toBe('')
+      expect(promptInjectionAllowed(at('standard', 'session-1'))).toBe(false)
+      expect(promptInjectionAllowed(at('standard', 'session-2'))).toBe(true)
+      expect(promptInjectionSectionText(at('standard', 'session-2'))).toBe('BASE')
+      expect(promptInjectionAllowed({})).toBe(false)
     } finally { disposeReader(); dispose() }
   })
 })
