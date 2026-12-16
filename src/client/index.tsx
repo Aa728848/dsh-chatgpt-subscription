@@ -120,6 +120,8 @@ import { CodeartsComposerQuota } from './providers/codearts/CodeartsComposerQuot
 import { dictionaries as codeartsDicts, NS_CODEARTS, type CodeartsLocaleKey } from './providers/codearts/locales.ts'
 import { installCodeartsStyles } from './providers/codearts/styles.ts'
 import { installSubagentSettingsCard } from './features/subagent/index.ts'
+import { SubagentModelsToolView } from './features/subagent/SubagentModelsToolView.tsx'
+import { installSubagentModelsStyles } from './features/subagent/subagent-models-styles.ts'
 import { installSubagentStyles } from './features/subagent/styles.ts'
 import { dictionaries as subagentDicts, NS_SUBAGENT, type SubagentLocaleKey } from './features/subagent/locales.ts'
 import { MandateToolView } from './features/dispatch-ledger/MandateToolView.tsx'
@@ -320,6 +322,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')
   ctx.effect(() => {
     installSubagentStyles()
+    installSubagentModelsStyles()
     return () => {}
   }, 'dsh-subagent-settings: styles')
   // Additive badge variants for the shared account-pool card; no existing tab is restyled.
@@ -546,6 +549,13 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       locale: NS_DISPATCH_LEDGER,
     }, MandateToolView))
   }
+  // Route discovery has its own grouped card; a lower priority shadows the host's flat text detail row.
+  ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+    name: 'tool.call.toolview',
+    key: 'list_subagent_models',
+    priority: -10,
+    locale: NS_SUBAGENT,
+  }, SubagentModelsToolView))
 
   installVideoDocumentPreview(ctx)
 

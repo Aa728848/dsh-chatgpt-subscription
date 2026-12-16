@@ -279,6 +279,7 @@ describe('client registration', () => {
     const occupied = new Map<string, number>([
       ['tool.call.toolview\0subagent', 0],
       ['tool.call.toolview\0subagent_fork', 0],
+      ['tool.call.toolview\0list_subagent_models', 0],
     ])
     const ctx = {
       effect(factory: () => void | (() => void)) {
@@ -357,6 +358,7 @@ describe('client registration', () => {
       'tool.call.toolview',
       'tool.call.toolview',
       'tool.call.toolview',
+      'tool.call.toolview',
       'sidebar.right.tab.document',
       'tool.call.toolview',
       'sidebar.right.pane.tab',
@@ -425,13 +427,15 @@ describe('client registration', () => {
       // The mandate card takes the whole row and keeps the rejection code.
       expect.objectContaining({ key: 'subagent' }),
       expect.objectContaining({ key: 'subagent_fork' }),
+      expect.objectContaining({ key: 'list_subagent_models' }),
       expect.objectContaining({ key: 'progress_update' }),
     ])
     // Priority must stay below the host's occupied keys, or the whole client plugin rolls back.
     expect(registrations.filter((registration) => registration.name === 'tool.call.toolview'
-      && (registration.key === 'subagent' || registration.key === 'subagent_fork'))).toEqual([
+      && (registration.key === 'subagent' || registration.key === 'subagent_fork' || registration.key === 'list_subagent_models'))).toEqual([
       expect.objectContaining({ key: 'subagent', priority: -10 }),
       expect.objectContaining({ key: 'subagent_fork', priority: -10 }),
+      expect.objectContaining({ key: 'list_subagent_models', priority: -10 }),
     ])
     expect(document.querySelector('style[data-plugin="@eddyskywalker/dsh-chatgpt-subscription"]')).not.toBeNull()
     for (const dispose of disposers.reverse()) dispose()
