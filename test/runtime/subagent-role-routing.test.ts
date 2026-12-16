@@ -53,12 +53,16 @@ describe('dispatch role routing', () => {
       { prompt: mandatePrompt('executor'), ...SONNET }, pref, NO_SESSIONS)).toBeUndefined()
   })
 
-  it('keeps role-only models out of generic, other-role, and unroled delegation', () => {
+  it('enforces a Host-allowed role route and keeps role-only models out of other delegation', () => {
     const pref = preference({ reviewer: OPUS }, { defaultAllowedModels: [SONNET], liveService: true })
     expect(delegationDenialReason(unrecordedAgent(), 'subagent',
       { prompt: mandatePrompt('reviewer'), ...OPUS }, pref, NO_SESSIONS)).toBeUndefined()
-    expect(delegationDenialReason(unrecordedAgent(), 'subagent',
-      { prompt: mandatePrompt('reviewer'), ...SONNET }, pref, NO_SESSIONS)).toBeUndefined()
+    const wrongRoleRoute = delegationDenialReason(unrecordedAgent(), 'subagent',
+      { prompt: mandatePrompt('reviewer'), ...SONNET }, pref, NO_SESSIONS)
+    expect(wrongRoleRoute).toContain('Dispatch role "reviewer"')
+    expect(wrongRoleRoute).toContain('configured to use claude/claude-opus-4-6')
+    expect(wrongRoleRoute).toContain('Pass provider "claude" and model "claude-opus-4-6"')
+    expect(wrongRoleRoute).toContain('generic pool is only the fallback')
     expect(delegationDenialReason(unrecordedAgent(), 'subagent',
       { prompt: mandatePrompt('executor'), ...OPUS }, pref, NO_SESSIONS)).toContain('not on the Session allowlist')
     expect(delegationDenialReason(unrecordedAgent(), 'subagent',
@@ -110,7 +114,7 @@ describe('dispatch role routing', () => {
       '', [SONNET], undefined, { tool: 'subagent_fork', available: true },
       { reviewer: SONNET, optimizer: OPUS }, [SONNET],
     )
-    expect(output).toContain('Dispatch-only role preferences')
+    expect(output).toContain('Dispatch role routes (required for a matching Dispatch mandate; not candidates for other presets or unroled delegation)')
     expect(output).toContain('reviewer -> provider: "claude", model: "claude-sonnet-4-6"')
     expect(output).toContain('optimizer -> provider: "claude", model: "claude-opus-4-6" (unavailable; use the generic pool or fork)')
     const empty = enrichListSubagentModelsOutput(
@@ -124,8 +128,9 @@ describe('dispatch role routing', () => {
     const REVIEWER: AllowedModelRoute = { provider: 'sub2api', model: 'gpt-6.3-astra' }
     const roleModels = { executor: GENERIC, uiux: UIUX, optimizer: GENERIC, reviewer: REVIEWER }
     const listeners = new Map<string, (...args: unknown[]) => unknown>()
+    let guard: ((execution: unknown) => string | undefined) | undefined
     const ctx = {
-      tools: { guard: () => () => undefined },
+      tools: { guard: (handler: (execution: unknown) => string | undefined) => { guard = handler; return () => undefined } },
       get: (name: string) => name === 'subagentModelSelection'
         ? { allowedRoutes: () => [GENERIC, UIUX, REVIEWER], defaultRoute: () => GENERIC }
         : undefined,
@@ -159,6 +164,15 @@ describe('dispatch role routing', () => {
     expect(decision.value).toContain('- uiux -> provider: "claude-api", model: "claude-opus-5-5"')
     expect(decision.value).toContain('- reviewer -> provider: "sub2api", model: "gpt-6.3-astra"')
     expect(decision.value).not.toContain('(unavailable; use the generic pool or fork)')
+
+    const denied = guard?.({ name: 'subagent', agent: roleAgent, arguments: { prompt: mandatePrompt('uiux'), ...GENERIC } })
+    expect(denied).toContain('Dispatch role "uiux"')
+    expect(denied).toContain('configured to use claude-api/claude-opus-5-5')
+    expect(denied).toContain('Pass provider "claude-api" and model "claude-opus-5-5"')
+
+    expect(guard?.({ name: 'list_subagent_models', agent: roleAgent, arguments: { provider: 'claude-api' } })).toBeUndefined()
+    expect(guard?.({ name: 'list_subagent_models', agent: roleAgent, arguments: { provider: 'claude-api', model: 'claude-opus-5-5' } })).toBeUndefined()
+    expect(guard?.({ name: 'list_subagent_models', agent: roleAgent, arguments: { provider: 'claude-api', model: 'missing-model' } })).toContain('not on the Session allowlist')
   })
 
   it('parses optional dispatch roles without changing legacy headers or allowing report roles', () => {

@@ -425,6 +425,15 @@ export function unauthorizedRouteReason(
     + 'using list_subagent_models to inspect their reasoning efforts.'
 }
 
+export function roleRouteRequiredReason(
+  role: SubagentRole,
+  route: AllowedModelRoute,
+  provider: string,
+  model: string,
+): string {
+  return `subagent model selection: Dispatch role "${role}" is configured to use ${route.provider}/${route.model}, which is available for this role in this Session. This call selected "${provider}/${model}" instead. Pass provider "${route.provider}" and model "${route.model}" for this role. The generic pool is only the fallback when the role is unset or its configured route is unavailable.`
+}
+
 export function prefixedModelReason(
   pair: AllowedModelRoute,
   allowed: readonly AllowedModelRoute[],
@@ -676,10 +685,10 @@ export function dispatchRoleRoutesNotice(
   if (lines.length === 0) return ''
   const fallback = genericAllowed !== undefined && genericAllowed.length === 0
     ? fork?.available === true
-      ? 'The generic pool is empty; use subagent_fork after the role preference is unset or unavailable.'
+      ? 'The generic pool is empty; use subagent_fork after the role is unset or its route is unavailable.'
       : 'The generic pool is empty and fork is unavailable, so there is no fallback route.'
-    : 'If a role is unset or its model is unavailable, use a generic route above; if none works, use subagent_fork.'
-  return 'Dispatch-only role preferences (not candidates for other presets or unroled delegation):\n'
+    : 'A matching Dispatch mandate must use its configured role route above while it is available. Only when the role is unset or its route is unavailable, use a generic route above; if none works, use subagent_fork.'
+  return 'Dispatch role routes (required for a matching Dispatch mandate; not candidates for other presets or unroled delegation):\n'
     + lines.join('\n') + '\n' + fallback
 }
 
@@ -1079,6 +1088,26 @@ function genericAllowedRoutes(
     exclusive.provider === route.provider && exclusive.model === route.model))
 }
 
+function discoveryAllowedRoutesFor(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  scope: AuthorizationScope,
+): readonly AllowedModelRoute[] | undefined {
+  const generic = genericAllowedRoutes(agent, preference, sessions, scope, true)
+  if (generic === undefined) return undefined
+  const roleModels = dispatchRoleModelsFor(agent, preference)
+  const hostRoutes = hostRoutePolicyFor(agent, preference, sessions, scope)?.routes
+  if (roleModels === undefined || hostRoutes === undefined) return generic
+  const extra = Object.values(roleModels).filter((route): route is AllowedModelRoute =>
+    route !== undefined && routesInclude(hostRoutes, route.provider, route.model))
+  const result = [...generic]
+  for (const route of extra) {
+    if (!routesInclude(result, route.provider, route.model)) result.push(route)
+  }
+  return result
+}
+
 function roleRouteNativeAllowed(
   configured: ConfiguredRoleRoute,
   agent: AuthorizationAgent | undefined,
@@ -1119,13 +1148,20 @@ export function delegationDenialReason(
   const requestedProvider = asString(request['provider'])
   const requestedModel = asString(request['model'])
   const configuredRole = configuredRoleRouteOf(request, preference, agent)
-  if (configuredRole !== undefined
-    && roleRouteNativeAllowed(configuredRole, agent, preference, sessions, scope)) {
-    // A role preference adds one Dispatch-only candidate to the Host upper bound;
-    // every other route still falls back to the generic pool or to fork.
-    allowed = allowed !== undefined && routesInclude(allowed, configuredRole.route.provider, configuredRole.route.model)
-      ? allowed
-      : [...(allowed ?? []), configuredRole.route]
+  const activeRole = configuredRole !== undefined
+    && roleRouteNativeAllowed(configuredRole, agent, preference, sessions, scope)
+    ? configuredRole
+    : undefined
+  if (activeRole !== undefined) {
+    // A configured, Host-allowed role route is the only route for a matching
+    // Dispatch role; the generic pool is only its fallback when it is unavailable.
+    if (mode === 'inherit') {
+      allowed = allowed !== undefined && routesInclude(allowed, activeRole.route.provider, activeRole.route.model)
+        ? allowed
+        : [...(allowed ?? []), activeRole.route]
+    } else {
+      allowed = [activeRole.route]
+    }
   }
   if (allowed === undefined) return undefined
   if (mode === 'inherit') {
@@ -1178,6 +1214,9 @@ export function delegationDenialReason(
   if (pair !== undefined && pair.model !== requestedModel
     && routesInclude(allowed, pair.provider, pair.model)) {
     return prefixedModelReason(pair, allowed)
+  }
+  if (activeRole !== undefined) {
+    return roleRouteRequiredReason(activeRole.role, activeRole.route, requestedProvider, requestedModel)
   }
   return unauthorizedRouteReason(requestedProvider, requestedModel, allowed, true)
 }
@@ -1369,7 +1408,7 @@ export function installSubagentModelAuthorization(
       // Summary calls always reach the post-execute hook. Reject detail requests
       // outside the effective policy before the native tool consults its wider list.
       if (provider === undefined || provider.length === 0 || model === '') return undefined
-      const allowed = effectiveAllowedRoutes(agent, currentPreference(), sessions, scope, true)
+      const allowed = discoveryAllowedRoutesFor(agent, currentPreference(), sessions, scope)
       if (allowed === undefined) return undefined
       if (allowed.length === 0) return NO_COMPATIBLE_ROUTES_REASON
       if (model !== undefined) {
