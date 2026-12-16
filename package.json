@@ -74,10 +74,6 @@
     "./codemode": {
       "types": "./lib/types/entries/codemode.d.ts",
       "default": "./lib/codemode.js"
-    },
-    "./task-execution-seed-extension": {
-      "types": "./lib/types/entries/task-execution-seed-extension.d.ts",
-      "default": "./lib/task-execution-seed-extension.js"
     }
   },
   "dsh": {

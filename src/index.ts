@@ -390,14 +390,6 @@ import {
   type ReasoningSeedCatalogReader,
 } from './host/runtime/deepseek-v41-flash/routes.ts'
 import {
-  applyTaskExecutionSeedExtensionGate,
-  makeTaskExecutionSeedExtensionInstallRoute,
-  makeTaskExecutionSeedExtensionStatusRoute,
-  makeTaskExecutionSeedExtensionUninstallRoute,
-  makeTaskExecutionSeedExtensionUpdateRoute,
-  type TaskExecutionSeedExtensionManager,
-} from './host/runtime/deepseek-v41-flash/task-execution-seed-extension.ts'
-import {
   installOpenModelsOptimizations,
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
@@ -597,10 +589,6 @@ export interface Config {
    * 一旦设置（包括空数组）就完全接管。
    */
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
-  /** @deprecated 任务执行示范改为按路线选择；保留字段兼容旧配置。 */
-  reasoningSeedTaskFocus?: Volatile<boolean>
-  /** 任务执行示范启用的供应商模型路线；需安装并激活可选扩展。 */
-  reasoningSeedTaskFocusTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
@@ -831,16 +819,6 @@ export const Config: z<ConfigInput, Config> = z.object({
     z.const(undefined),
   ]).volatile()
     .description('实验性：选择哪些供应商模型使用精简思考示范；候选来自当前模型目录中支持示范回放的路线。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
-  reasoningSeedTaskFocus: z.boolean().default(false).volatile()
-    .description('兼容旧配置：任务执行示范改为由 reasoningSeedTaskFocusTargets 按路线启用。'),
-  reasoningSeedTaskFocusTargets: z.union([
-    z.array(z.object({
-      provider: z.string().min(1),
-      model: z.string().min(1),
-    })),
-    z.const(undefined),
-  ]).volatile()
-    .description('任务执行示范启用的供应商模型路线；需安装并激活可选扩展，未安装或显式关闭思考时不生效。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
     .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   minimaxM4ReasoningSeed: z.boolean().default(false).volatile()
@@ -1284,11 +1262,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // Command Code 默认路由丢弃 V4.1 Flash 历史推理；ZDR 会转发。
   const reasoningSeedProviderAllowed = (provider: string): boolean => provider !== 'command-code'
     || resolveZeroDataRetention(undefined, commandCodePreferences.status().zeroDataRetention)
-
-  // 任务执行示范是可选扩展：扩展未激活时只保留精简思考示范，taskFocus 不生效。
-  const reasoningSeedSelection = () => applyTaskExecutionSeedExtensionGate(resolveReasoningSeedSelection(pluginConfig))
   ctx.effect(() => installDeepSeekV41FlashReasoningSeed(ctx, {
-    selection: reasoningSeedSelection,
+    selection: () => resolveReasoningSeedSelection(pluginConfig),
     allowProvider: reasoningSeedProviderAllowed,
   }), 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash reasoning seed')
 
@@ -1306,24 +1281,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       dispose()
     }
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
-
-  ctx.effect(() => {
-    const readManager = (): TaskExecutionSeedExtensionManager | null => {
-      const get = (ctx as unknown as { get?: (name: string) => unknown }).get
-      if (typeof get !== 'function') return null
-      try {
-        const manager = get.call(ctx, 'pluginManager')
-        return manager !== null && typeof manager === 'object' ? manager as TaskExecutionSeedExtensionManager : null
-      } catch {
-        return null
-      }
-    }
-    const disposeStatus = ctx.webServer.register(makeTaskExecutionSeedExtensionStatusRoute({ manager: readManager }))
-    const disposeInstall = ctx.webServer.register(makeTaskExecutionSeedExtensionInstallRoute({ manager: readManager }))
-    const disposeUninstall = ctx.webServer.register(makeTaskExecutionSeedExtensionUninstallRoute({ manager: readManager }))
-    const disposeUpdate = ctx.webServer.register(makeTaskExecutionSeedExtensionUpdateRoute({ manager: readManager }))
-    return () => { disposeStatus(); disposeInstall(); disposeUninstall(); disposeUpdate() }
-  }, 'dsh-chatgpt-subscription: task execution seed extension routes')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
   // Hunyuan、LongCat、Mistral、Nemotron、Muse Spark Open、openPangu、Ornith、Beam、
@@ -2663,7 +2620,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       promptCache: promptCacheOverrides[SUB2API_PROVIDER_ID],
       cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
       reasoningSeed: {
-        selection: reasoningSeedSelection,
+        selection: () => resolveReasoningSeedSelection(pluginConfig),
         allowProvider: reasoningSeedProviderAllowed,
       },
     })

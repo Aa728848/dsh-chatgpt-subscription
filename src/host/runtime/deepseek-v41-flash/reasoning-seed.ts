@@ -161,49 +161,11 @@ export interface SeedMessage {
   readonly source?: unknown
 }
 
-export type ReasoningSeedVariant = string
-
-const REASONING_SEED_VARIANT_SLOT = Symbol.for('dsh-chatgpt-subscription.reasoning-seed.variants')
-
-interface ReasoningSeedVariantRegistryState {
-  readonly variants: Map<string, readonly ReasoningSeedExchange[]>
-}
-
-function reasoningSeedVariantRegistry(): ReasoningSeedVariantRegistryState {
-  const holder = globalThis as unknown as Record<symbol, unknown>
-  const existing = holder[REASONING_SEED_VARIANT_SLOT] as ReasoningSeedVariantRegistryState | undefined
-  if (existing !== undefined && existing.variants instanceof Map) return existing
-  const created: ReasoningSeedVariantRegistryState = { variants: new Map() }
-  holder[REASONING_SEED_VARIANT_SLOT] = created
-  return created
-}
-
-/** 可选扩展注册自己的示范变体；返回卸载时恢复的 disposer。 */
-export function registerReasoningSeedVariant(variant: string, exchanges: readonly ReasoningSeedExchange[]): () => void {
-  if (variant === '' || variant === 'concise') throw new Error('invalid reasoning seed variant')
-  const registry = reasoningSeedVariantRegistry()
-  const previous = registry.variants.get(variant)
-  registry.variants.set(variant, exchanges)
-  let active = true
-  return () => {
-    if (!active) return
-    active = false
-    if (registry.variants.get(variant) !== exchanges) return
-    if (previous === undefined) registry.variants.delete(variant)
-    else registry.variants.set(variant, previous)
-  }
-}
-
-function reasoningSeedExchanges(variant: ReasoningSeedVariant): readonly ReasoningSeedExchange[] {
-  if (variant === 'concise') return REASONING_SEED_EXCHANGES
-  return reasoningSeedVariantRegistry().variants.get(variant) ?? []
-}
-
 /** 为指定线路与模型构造示范消息；线路无法承载时返回空数组。 */
-export function buildReasoningSeedMessages(provider: string, model: string, variant: ReasoningSeedVariant = 'concise'): SeedMessage[] {
+export function buildReasoningSeedMessages(provider: string, model: string): SeedMessage[] {
   const carriage = reasoningSeedCarriage(provider, model)
   if (carriage === undefined) return []
-  return reasoningSeedExchanges(variant).flatMap((exchange, index): SeedMessage[] => [
+  return REASONING_SEED_EXCHANGES.flatMap((exchange, index): SeedMessage[] => [
     {
       id: `${REASONING_SEED_ID_PREFIX}user-${index + 1}`,
       role: 'user',
@@ -279,20 +241,19 @@ export function insertReasoningSeed<M extends SeedMessage>(
   messages: readonly M[],
   provider: string,
   model: string,
-  variant: ReasoningSeedVariant = 'concise',
 ): readonly M[] {
   if (messages.some(isSeed)) return messages
   let index = 0
   while (index < messages.length && (messages[index]?.role === 'system' || messages[index]?.role === 'developer')) index += 1
   if (messages[index]?.role !== 'user') return messages
-  const seed = buildReasoningSeedMessages(provider, model, variant)
+  const seed = buildReasoningSeedMessages(provider, model)
   if (seed.length === 0) return messages
   const lastLiveUser = messages.findLastIndex(isLiveUserTurn)
   const continuation = isContinuationOnly(messages[lastLiveUser])
   const continuationHasContext = continuation && messages.slice(0, lastLiveUser).some(carriesConversation)
   if (continuation && !continuationHasContext) return messages
   const out: M[] = [...messages.slice(0, index)]
-  const exchanges = reasoningSeedExchanges(variant).length
+  const exchanges = REASONING_SEED_EXCHANGES.length
   let exchange = 0
   const insertNext = (): void => {
     if (exchange >= exchanges) return
@@ -333,7 +294,6 @@ export function insertReasoningSeed<M extends SeedMessage>(
 
 export interface ReasoningSeedConfigFields {
   readonly reasoningSeedTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
-  readonly reasoningSeedTaskFocusTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
   readonly deepseekV41FlashReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
   readonly minimaxM4ReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
 }
@@ -341,7 +301,6 @@ export interface ReasoningSeedConfigFields {
 export interface ReasoningSeedSelection {
   readonly targets?: readonly ReasoningSeedTarget[]
   readonly models?: readonly ReasoningSeedModelId[]
-  readonly taskFocusTargets?: readonly ReasoningSeedTarget[]
 }
 
 function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefined): boolean {
@@ -378,18 +337,12 @@ function readSeedTargets(
  */
 export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields): ReasoningSeedSelection {
   const configured = readSeedTargets(config?.reasoningSeedTargets)
-  let selection: ReasoningSeedSelection
-  if (configured !== undefined) selection = { targets: parseReasoningSeedTargets(configured) }
-  else {
-    const legacy = new Set<ReasoningSeedModelId>()
-    if (readSeedSwitch(config?.deepseekV41FlashReasoningSeed)) legacy.add('deepseek-v41-flash')
-    if (readSeedSwitch(config?.minimaxM4ReasoningSeed)) legacy.add('minimax-m4')
-    selection = legacy.size === 0
-      ? { targets: [...DEFAULT_REASONING_SEED_TARGETS] }
-      : { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
-  }
-  const taskFocusTargets = readSeedTargets(config?.reasoningSeedTaskFocusTargets)
-  return taskFocusTargets === undefined ? selection : { ...selection, taskFocusTargets: parseReasoningSeedTargets(taskFocusTargets) }
+  if (configured !== undefined) return { targets: parseReasoningSeedTargets(configured) }
+  const legacy = new Set<ReasoningSeedModelId>()
+  if (readSeedSwitch(config?.deepseekV41FlashReasoningSeed)) legacy.add('deepseek-v41-flash')
+  if (readSeedSwitch(config?.minimaxM4ReasoningSeed)) legacy.add('minimax-m4')
+  if (legacy.size === 0) return { targets: [...DEFAULT_REASONING_SEED_TARGETS] }
+  return { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
 }
 
 export interface ReasoningSeedStreamOptions {
@@ -439,17 +392,6 @@ export function reasoningSeedModelOf(model: unknown, provider?: unknown): Reason
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
   if (isGlm54SeedModel(model)) return 'glm-5.4'
   return undefined
-}
-
-function targetsRoute(targets: readonly ReasoningSeedTarget[] | undefined, provider: unknown, model: unknown): boolean {
-  if (targets === undefined || typeof provider !== 'string' || typeof model !== 'string') return false
-  const key = reasoningSeedTargetKey({ provider, model })
-  return targets.some((target) => reasoningSeedTargetKey(target) === key)
-}
-
-/** 任务执行示范只对已选中且已登记的模型路线生效；其他路线保持精简示范。 */
-export function reasoningSeedVariant(provider: unknown, model: unknown, selection: ReasoningSeedSelection): ReasoningSeedVariant {
-  return targetsRoute(selection.taskFocusTargets, provider, model) && reasoningSeedModelOf(model, provider) !== undefined ? 'task-focus' : 'concise'
 }
 
 const LEGACY_REASONING_SEED_MODELS: ReadonlySet<ReasoningSeedModelId> = new Set(['deepseek-v41-flash', 'minimax-m4'])
@@ -506,11 +448,12 @@ function canSeedRequest(
   // 目录里出现的模型也必须再次过能力门，防止旧配置继续启用未验证路线。
   const support = reasoningSeedSupport(provider, options.model)
   if (support === undefined) return false
-  const selected = selection.targets !== undefined
-    ? targetsRoute(selection.targets, provider, options.model)
-    : support.family !== undefined && (selection.models ?? REASONING_SEED_MODEL_IDS).includes(support.family)
-  const taskFocused = targetsRoute(selection.taskFocusTargets, provider, options.model) && support.family !== undefined
-  if (!selected && !taskFocused) return false
+  if (selection.targets !== undefined) {
+    const key = reasoningSeedTargetKey({ provider, model: typeof options.model === 'string' ? options.model : '' })
+    if (!selection.targets.some((target) => reasoningSeedTargetKey(target) === key)) return false
+  } else if (support.family === undefined || !(selection.models ?? REASONING_SEED_MODEL_IDS).includes(support.family)) {
+    return false
+  }
   if (allowProvider !== undefined && !allowProvider(provider)) return false
   // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见；关闭思考时历史思考块可能被拒收。
   if (options.tools === undefined || options.tools.length === 0) return false
@@ -576,11 +519,10 @@ export function installDeepSeekV41FlashReasoningSeed(
   }
 
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
-    const current = selection()
-    if (!shouldSeedRequest(request, allowProvider, current)) return yield* next()
+    if (!shouldSeedRequest(request, allowProvider, selection())) return yield* next()
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
-    const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string, reasoningSeedVariant(request.provider, request.model, current))
+    const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)
     if (seeded === messages) return yield* next()
     if (!Object.isFrozen(request)) {
       request.messages = seeded

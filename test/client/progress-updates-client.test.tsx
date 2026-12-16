@@ -130,22 +130,6 @@ function seedRouteButton(provider: string, model: string): HTMLButtonElement {
   return button
 }
 
-function expandTaskFocusGroup(provider: string): void {
-  const expand = container.querySelector<HTMLButtonElement>(
-    `[data-dsh-part="settings-reasoning-seed-task-focus-provider-expand"][data-provider="${provider}"]`,
-  )
-  if (expand === null || expand.getAttribute('aria-expanded') === 'true') return
-  act(() => { expand.click() })
-}
-
-function taskFocusRouteButton(provider: string, model: string): HTMLButtonElement {
-  expandTaskFocusGroup(provider)
-  const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-route"]'))
-    .find((candidate) => candidate.dataset.provider === provider && candidate.dataset.model === model)
-  if (button === undefined) throw new Error(`missing task-focus route ${provider}/${model}`)
-  return button
-}
-
 function argsOf(fields: Record<string, string>): { text: (key: string) => string | undefined } {
   return { text: (key) => fields[key] }
 }
@@ -335,7 +319,6 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-execution-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed-task-focus"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-threshold"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-language"]')).not.toBeNull()
@@ -354,13 +337,12 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsExecutionGroupName)
     expect(container.textContent).toContain(zh.settingsToolsGroupName)
     expect(container.textContent).toContain(zh.settingsReasoningSeedName)
-    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
     expect(container.textContent).toContain(zh.settingsThresholdName)
     expect(container.textContent).toContain(zh.settingsLanguageName)
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(12)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(11)
   })
 
   it('三个分类入口分别打开对应二级页并可返回', async () => {
@@ -448,143 +430,6 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(codearts.getAttribute('aria-checked')).toBe('false')
   })
 
-  it('任务执行示范二级页与精简示范一样按供应商勾选模型路线，不再有总开关', async () => {
-    const form = fakeForm({ progressUpdates: true, reasoningSeedTargets: [], reasoningSeedTaskFocusTargets: [] })
-    const load = vi.fn(async () => SEED_ROUTE_CATALOG)
-    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: load,
-      loadTaskExecutionSeedExtension: async () => ({ installed: true, downloadUrl: 'https://github.com/example/releases/app.tgz', githubUrl: 'https://github.com/example/repo' }),
-    } as never)))
-    await act(async () => { await Promise.resolve() })
-    const row = container.querySelector('[data-dsh-part="settings-row-reasoning-seed-task-focus"]')
-    expect(row).not.toBeNull()
-    expect(row?.getAttribute('data-enabled')).toBe('true')
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')).toBeNull()
-
-    const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')!
-    expect(configure.getAttribute('aria-label')).toBe(`${zh.settingsReasoningSeedTaskFocusName} · ${zh.settingsGroupConfigure}`)
-    await act(async () => { configure.click() })
-    expect(load).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-detail"]')).not.toBeNull()
-    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusDetailHint)
-    expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed-task-focus-enabled"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')).toBeNull()
-
-    const deepseek = taskFocusRouteButton('deepseek-account', 'deepseek-flash')
-    const qoderM4 = taskFocusRouteButton('qoder', 'MiniMax-M4')
-    expect(deepseek.getAttribute('aria-checked')).toBe('false')
-    expect(qoderM4.getAttribute('aria-checked')).toBe('false')
-
-    await act(async () => { deepseek.click() })
-    expect(form.writes).toContainEqual(['reasoningSeedTaskFocusTargets', [
-      { provider: 'deepseek-account', model: 'deepseek-flash' },
-    ]])
-    expect(deepseek.getAttribute('aria-checked')).toBe('true')
-
-    await act(async () => { qoderM4.click() })
-    expect(form.writes).toContainEqual(['reasoningSeedTaskFocusTargets', [
-      { provider: 'deepseek-account', model: 'deepseek-flash' },
-      { provider: 'qoder', model: 'MiniMax-M4' },
-    ]])
-    expect(qoderM4.getAttribute('aria-checked')).toBe('true')
-
-    await act(async () => { deepseek.click() })
-    expect(form.writes).toContainEqual(['reasoningSeedTaskFocusTargets', [
-      { provider: 'qoder', model: 'MiniMax-M4' },
-    ]])
-    expect(deepseek.getAttribute('aria-checked')).toBe('false')
-
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-clear"]')!.click() })
-    expect(form.writes.at(-1)).toEqual(['reasoningSeedTaskFocusTargets', []])
-
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-back"]')!.click() })
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-detail"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed-task-focus"]')).not.toBeNull()
-  })
-
-  it('已安装时任务执行示范二级页可卸载扩展并回到下载入口', async () => {
-    const form = fakeForm({ progressUpdates: true })
-    const uninstall = vi.fn(async () => ({ ok: true, changed: true }))
-    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
-      loadTaskExecutionSeedExtension: async () => ({ installed: true, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
-      uninstallTaskExecutionSeedExtension: uninstall,
-    } as never)))
-    await act(async () => { await Promise.resolve() })
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')!.click() })
-    const button = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-uninstall"]')!
-    expect(button).not.toBeNull()
-    expect(button.textContent).toContain(zh.settingsReasoningSeedTaskFocusUninstall)
-    await act(async () => { button.click() })
-    expect(uninstall).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-detail"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')).not.toBeNull()
-  })
-
-  it('点击下载会自动调用安装接口，成功后入口切为配置并提示重启', async () => {
-    const form = fakeForm({ progressUpdates: true })
-    const install = vi.fn(async () => ({ ok: true, restartRequired: true }))
-    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
-      loadTaskExecutionSeedExtension: async () => ({ installed: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
-      installTaskExecutionSeedExtension: install,
-    } as never)))
-    await act(async () => { await Promise.resolve() })
-    const download = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')!
-    expect(download.tagName).toBe('BUTTON')
-    expect(download.getAttribute('href')).toBeNull()
-    await act(async () => { download.click() })
-    expect(install).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')).toBeNull()
-    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusInstalledRestart)
-  })
-
-  it('自动检测到任务执行示范扩展新版本并点击更新后刷新状态', async () => {
-    const form = fakeForm({ progressUpdates: true })
-    const update = vi.fn(async () => ({ ok: true, changed: true, version: '0.1.1', restartRequired: false }))
-    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
-      loadTaskExecutionSeedExtension: async () => ({
-        installed: true, installedVersion: '0.1.0', latestVersion: '0.1.1', updateAvailable: true,
-        downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo',
-      }),
-      updateTaskExecutionSeedExtension: update,
-    } as never)))
-    await act(async () => { await Promise.resolve() })
-    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusUpdateAvailable.replace('{version}', '0.1.1'))
-    const button = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-update"]')!
-    expect(button).not.toBeNull()
-    expect(button.textContent).toContain(zh.settingsReasoningSeedTaskFocusUpdate)
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).toBeNull()
-    await act(async () => { button.click() })
-    expect(update).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-update"]')).toBeNull()
-    expect(container.textContent).not.toContain('发现新版本')
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).not.toBeNull()
-  })
-
-  it('任务执行示范扩展未安装且没有安装回调时，回退显示 GitHub 下载链接', async () => {
-    const form = fakeForm({ progressUpdates: true })
-    const load = vi.fn(async () => ({
-      installed: false,
-      downloadUrl: 'https://github.com/Aa728848/dsh-task-execution-seed/releases/latest/download/dsh-task-execution-seed-0.1.1.tgz',
-      githubUrl: 'https://github.com/Aa728848/dsh-task-execution-seed',
-    }))
-    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
-      loadTaskExecutionSeedExtension: load,
-    } as never)))
-    await act(async () => { await Promise.resolve() })
-    const download = container.querySelector<HTMLAnchorElement>('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')!
-    expect(download).not.toBeNull()
-    expect(download.textContent).toContain(zh.settingsReasoningSeedTaskFocusDownload)
-    expect(download.getAttribute('href')).toContain('github.com')
-    expect(download.getAttribute('target')).toBe('_blank')
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).toBeNull()
-    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusNotInstalledNote)
-  })
-
   it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {
     const form = fakeForm({ progressUpdates: true, reasoningSeedTargets: [] })
     const load = vi.fn(async () => SEED_ROUTE_CATALOG)
@@ -596,7 +441,6 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!
     await act(async () => { configure.click() })
     expect(load).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-detail"]')).not.toBeNull()
     expect(container.textContent).toContain('Qoder')
     expect(container.textContent).toContain('MiniMax Code')
