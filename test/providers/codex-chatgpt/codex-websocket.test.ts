@@ -103,6 +103,12 @@ const connectionLimitError = {
   },
 }
 
+/** The same limit carried by the terminal event of a response that had already started. */
+const connectionLimitFailure = {
+  type: 'response.failed',
+  response: { id: 'resp_cut', status: 'failed', error: connectionLimitError.error },
+}
+
 /** The first socket streams part of a response and is then cut off by the connection limit. */
 function cutOffFirstResponse(): void {
   server.onMessage = (socket) => {
@@ -301,6 +307,41 @@ describe('Codex WebSocket transport', () => {
     const full = frames(server.sockets[1])[0]!
     expect(full).not.toHaveProperty('previous_response_id')
     expect(full.input).toEqual([developer, user('hello')])
+  })
+
+  it('treats a connection limit carried by response.failed after the response started as a transport failure', async () => {
+    server.onMessage = (socket) => {
+      if (socket.index === 0) {
+        socket.sendJson({ type: 'response.created', response: { id: 'resp_cut', status: 'in_progress' } })
+        socket.sendJson(connectionLimitFailure)
+        return
+      }
+      replyCompleted(socket, 'resp_2', 'resp_2')
+    }
+    const transport = transportFor()
+    const cut = await transport.open(request([developer, user('hello')]), context)
+
+    await expect(cut!.text()).rejects.toThrow(/websocket_connection_limit_reached/)
+    await until(() => server.sockets[0]!.closed)
+    expect(transport.available('conversation')).toBe(true)
+    const retried = await transport.open(request([developer, user('hello')]), context)
+    expect(await retried!.text()).toContain('resp_2')
+    expect(server.sockets).toHaveLength(2)
+    expect(frames(server.sockets[1])[0]).not.toHaveProperty('previous_response_id')
+  })
+
+  it('recognizes a connection limit carried by response.failed before the response starts', async () => {
+    server.onMessage = (socket) => {
+      if (socket.index === 0) {
+        socket.sendJson(connectionLimitFailure)
+        return
+      }
+      replyCompleted(socket, 'resp_1', 'ok')
+    }
+    const transport = transportFor()
+    expect(await (await transport.open(request([developer, user('hello')]), context))!.text()).toContain('resp_1')
+    expect(server.sockets).toHaveLength(2)
+    expect(frames(server.sockets[1])[0]).not.toHaveProperty('previous_response_id')
   })
 
   it('keeps the HTTP fallback session-scoped after the upgrade fails', async () => {
