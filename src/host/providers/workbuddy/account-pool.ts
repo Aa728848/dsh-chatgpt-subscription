@@ -413,18 +413,6 @@ export function workBuddyPoolQuota(snapshot: WorkBuddyAccountQuota): PoolAccount
   return poolQuota(snapshot.fetchedAt, windows)
 }
 
-/**
- * This account's own newest snapshot, ready for the account card. Quota follows the account, so the
- * pool reports the snapshot the line already remembered for THIS account id. The lookup is a pure
- * memory read: the card builds its account list here, and that must never cost one upstream request
- * per pooled account. Undefined means exactly that — never read — which is not the same statement as
- * "nothing used".
- */
-function quotaFor(accountId: string): PoolAccountQuotaDto | undefined {
-  const snapshot = getCachedQuotaFor(accountId)
-  return snapshot === undefined ? undefined : workBuddyPoolQuota(snapshot)
-}
-
 export interface WorkBuddyAccountPoolOptions {
   /** Credential store the desktop scan reads through; the pool owns scheduling. */
   store?: FileCredentialStore
@@ -543,8 +531,13 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
         // This account's own newest snapshot, when it was read before. Absent
         // means exactly that: never read — which is not "nothing used".
         ...(() => {
-          const quota = quotaFor(account.id)
-          return quota === undefined ? {} : { quota }
+          const snapshot = getCachedQuotaFor(account.id)
+          if (snapshot === undefined) return {}
+          const quota = workBuddyPoolQuota(snapshot)
+          return {
+            ...(quota === undefined ? {} : { quota }),
+            ...(snapshot.nextCreditExpiry == null ? {} : { nextCreditExpiry: snapshot.nextCreditExpiry }),
+          }
         })(),
         // The models this account is parked on, with the instant each park
         // lifts. The account itself stays eligible, so a card that drew only
@@ -881,6 +874,7 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     options?: AccountPoolRefreshOptions,
     selection?: AccountSelectionHint,
     preloaded?: PoolData<WorkBuddyPoolAccount>,
+    model?: string,
   ): Promise<{ account: WorkBuddyPoolAccount; credentials: WorkBuddyCredentials }> {
     let data = preloaded ?? await this.read()
     // Checked before the heal and before any candidate is considered: while the
@@ -894,7 +888,9 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
       // carries the marker, so only the healing path pays for a second read.
       if (healed) data = await this.read()
     }
-    return await super.getEffectiveAccount(excludeIds, fetchFn, forceRefresh, options, selection, data)
+    const regionAllowed = model === undefined ? excludeIds : this.withOffRegionExcluded(excludeIds, model, data)
+    const preferred = model === undefined ? regionAllowed : this.withInternationalFirstExcluded(regionAllowed, data)
+    return await super.getEffectiveAccount(preferred, fetchFn, forceRefresh, options, selection, data)
   }
 
   /**
@@ -917,8 +913,7 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     // heal (which commits in its own transaction) needs a fresh copy.
     const data = await this.read()
     const effective = await this.getEffectiveAccount(
-      model === undefined ? excluded : this.withOffRegionExcluded(excluded, model, data),
-      fetchFn, false, undefined, undefined, data,
+      excluded, fetchFn, false, undefined, undefined, data, model,
     )
     if (effective.account.source !== 'desktop' || effective.account.sourceFile === undefined) {
       return effective
@@ -965,6 +960,34 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     const narrowed = new Set<string>([...(excluded ?? []), ...offRegion])
     const now = Date.now()
     return data.accounts.some((account) => this.isEligible(account, now, narrowed)) ? narrowed : excluded
+  }
+
+  /**
+   * Narrow a model-aware selection to international accounts while any can still serve it.
+   *
+   * The exclusion only shapes this pick: an eligible pinned account is returned untouched, and
+   * the shared selector then applies its sequential/round-robin/sticky policy to the narrowed
+   * list. Tried ids, model parks and guardrail blocks arrive in `excluded`; when no international
+   * account survives them the original set is left alone so a qualifying CN account can take over.
+   */
+  private withInternationalFirstExcluded(
+    excluded: ReadonlySet<string> | undefined,
+    data: PoolData<WorkBuddyPoolAccount>,
+  ): ReadonlySet<string> | undefined {
+    const now = Date.now()
+    const pinned = this.resolveSelectionId(this.selection().selectedAccountId ?? null)
+    if (pinned !== null && data.accounts.some((account) => account.id === pinned && this.isEligible(account, now, excluded))) {
+      return excluded
+    }
+    const intlAvailable = data.accounts.some((account) => (
+      (account.region ?? account.credentials.region) === 'intl' && this.isEligible(account, now, excluded)
+    ))
+    if (!intlAvailable) return excluded
+    const cnIds = data.accounts
+      .filter((account) => (account.region ?? account.credentials.region) === 'cn')
+      .map((account) => account.id)
+    if (cnIds.length === 0) return excluded
+    return new Set<string>([...(excluded ?? []), ...cnIds])
   }
 
   /**

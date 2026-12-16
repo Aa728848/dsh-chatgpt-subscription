@@ -58,6 +58,7 @@ export const dictionary: Record<string, string> = {
   quotaRemaining: 'Остаток кредитов',
   quotaCycle: 'Израсходовано за цикл',
   quotaReset: 'Сброс',
+  quotaCreditExpiry: 'Ближайшие к истечению кредиты',
   loading: 'Загрузка...',
   credits: 'credits',
   composerLabel: 'Квота',

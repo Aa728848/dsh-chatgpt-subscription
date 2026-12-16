@@ -7,6 +7,7 @@ import type { PoolStorageDto } from '../../../shared/contracts.ts'
 import type {
   WorkBuddyAccountRestrictionDto,
   WorkBuddyAccountSummaryDto,
+  WorkBuddyCreditExpiry,
   WorkBuddyPoolStateDto,
   WorkBuddyModelCredits,
   WorkBuddyModelProtocol,
@@ -83,6 +84,12 @@ export function creditMultiplierHint(
     labels.region(`${cn}x`, 'cn'),
     labels.region(`${intl}x`, 'intl'),
   )}`
+}
+
+/** The earliest-expiring credit batch, in the card's own compact terms. */
+export function formatCreditExpiry(expiry: WorkBuddyCreditExpiry, creditsLabel: string): string {
+  const relative = formatReset(expiry.expiresAt)
+  return `${expiry.remainingCredits} ${creditsLabel} · ${formatDate(expiry.expiresAt)}${relative === '' ? '' : ` (${relative})`}`
 }
 
 /** Mask a UIN so the card shows identity without publishing the full number. */
@@ -339,6 +346,11 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
         renderQuota={(candidate, _index, clock) => (
           <>
             <AccountQuota quota={candidate.quota} labels={poolLabels} showEmpty now={clock} />
+            {candidate.nextCreditExpiry !== undefined && candidate.nextCreditExpiry !== null ? (
+              <div className="dsha-account-quota-meta dsh-wb-credit-expiry" data-testid="workbuddy-account-credit-expiry">
+                {t.quotaCreditExpiry}: {formatCreditExpiry(candidate.nextCreditExpiry, t.credits)}
+              </div>
+            ) : null}
             {/* A park that already lifted is dropped rather than listed: naming
                 an expired park tells the user an eligible model is unavailable. */}
             {liveWorkBuddyModelCooldowns(candidate.modelCooldowns, clock).length > 0 ? (
@@ -812,6 +824,12 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
                 </span>
               </div>
             )}
+            {quota.nextCreditExpiry !== undefined && quota.nextCreditExpiry !== null ? (
+              <div className="dsha-row" data-testid="workbuddy-page-credit-expiry">
+                <span className="dsha-label">{t.quotaCreditExpiry}</span>
+                <span className="dsha-value">{formatCreditExpiry(quota.nextCreditExpiry, t.credits)}</span>
+              </div>
+            ) : null}
 
             {quota.meters.filter((meter) => meter.remainingFraction === null).map((meter) => (
               <div key={meter.id} className="dsha-meter-wrap">

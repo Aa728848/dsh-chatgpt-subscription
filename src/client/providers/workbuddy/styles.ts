@@ -27,6 +27,7 @@ export function installWorkBuddyStyles(): void {
 .dsh-wb-flag--park{color:var(--dsw-alias-label-warning,#d9913b)}
 .dsh-wb-parks{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .dsh-wb-park{border:0.5px solid color-mix(in srgb,var(--dsw-alias-label-warning,#d9913b) 45%,transparent);border-radius:999px;color:var(--dsw-alias-label-warning,#d9913b);font-size:11px;padding:1px 7px}
+.dsh-wb-credit-expiry{display:block;margin-top:-6px}
 /* Guardrails: one field per line, label left and control right — the same
    rhythm the context-window rows use, without a divider per row. Deliberately
    NOT .dsha-pref-row (a 58px full-width row with a border under it). */

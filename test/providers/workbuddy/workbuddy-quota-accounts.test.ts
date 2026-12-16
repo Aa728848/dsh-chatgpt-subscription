@@ -71,6 +71,9 @@ const BILLING = {
           CapacityRemain: 400,
           CycleCapacityUsed: 200,
           CycleCapacitySize: 500,
+          Status: 0,
+          CycleCapacityRemainPrecise: 300,
+          DeductionEndTime: '2026-09-15 08:00:00',
         }],
       },
     },
@@ -159,6 +162,24 @@ describe('WorkBuddy per-account quota cache', () => {
     expect(getCachedQuota()).toBe(second)
   })
 
+  it('attaches the parsed expiry to a CN snapshot only', async () => {
+    const dir = await makeRoot()
+    const store = createWorkBuddyStore(dir)
+    await store.addManaged(credentials(1))
+    const cn = await fetchAccountQuota(store, billingFetch() as unknown as typeof fetch, true)
+    expect(cn.nextCreditExpiry).toEqual({
+      expiresAt: new Date('2026-09-15T08:00:00').getTime(),
+      remainingCredits: 300,
+    })
+
+    const intlDir = await makeRoot()
+    const intlStore = createWorkBuddyStore(intlDir)
+    await intlStore.addManaged({ ...credentials(2), region: 'intl', domain: 'www.codebuddy.ai', backend: 'https://www.codebuddy.ai' })
+    const intl = await fetchAccountQuota(intlStore, billingFetch() as unknown as typeof fetch, true)
+    expect(intl.account.region).toBe('intl')
+    expect(intl.nextCreditExpiry).toBeUndefined()
+  })
+
   it('evicts the oldest read once more than 20 accounts are remembered', async () => {
     const dir = await makeRoot()
     const store = createWorkBuddyStore(dir)
@@ -201,6 +222,10 @@ describe('WorkBuddy pool quota summary', () => {
         { label: 'Billing cycle', usedPercent: 40 },
         { label: 'Free Plan', usedPercent: 60 },
       ],
+    })
+    expect(accounts.find((account) => account.id === 'cn:u1')?.nextCreditExpiry).toEqual({
+      expiresAt: new Date('2026-09-15T08:00:00').getTime(),
+      remainingCredits: 300,
     })
     // Absent means "never read for this account", which is not "nothing used".
     const unread = accounts.find((account) => account.id === 'cn:u2')

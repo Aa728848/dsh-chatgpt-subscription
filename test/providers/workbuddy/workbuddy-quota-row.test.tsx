@@ -29,6 +29,7 @@ const ACCOUNTS = [
       fetchedAt: NOW,
       windows: [{ label: 'Billing cycle', usedPercent: 40, windowDurationMins: null, resetsAt: null }],
     },
+    nextCreditExpiry: { expiresAt: NOW + 3 * 24 * 60 * 60 * 1000, remainingCredits: 250 },
   },
   {
     id: 'cn:u2',
@@ -58,6 +59,7 @@ function statusPayload(): Record<string, unknown> {
       cycleCredits: 500,
       cycleStartsAt: null,
       cycleEndsAt: null,
+      nextCreditExpiry: { expiresAt: NOW + 3 * 24 * 60 * 60 * 1000, remainingCredits: 250 },
       meters: [
         { id: 'cycle', label: 'Billing cycle', usedFraction: 0.4, remainingFraction: 0.6, used: '200', limit: '500', resetsAt: null, description: 'Credits consumed in the current cycle' },
         { id: 'note', label: 'Add-on balance', usedFraction: null, remainingFraction: null, used: null, limit: '20', resetsAt: null, description: 'Separately purchased credits' },
@@ -159,5 +161,17 @@ describe('WorkBuddy quota rendering', () => {
     expect(section.textContent).toContain('Add-on balance')
     expect(section.textContent).toContain('Separately purchased credits')
     expect(section.textContent).toContain(accountPoolZh.quotaFactsScope)
+  })
+
+  it('shows the earliest expiring CN credits on the page quota card and its account card', async () => {
+    await render()
+
+    const page = quotaSection().querySelector<HTMLElement>('[data-testid="workbuddy-page-credit-expiry"]')
+    expect(page?.textContent).toContain(zh.quotaCreditExpiry)
+    expect(page?.textContent).toContain('250 credits')
+    const rows = container.querySelectorAll<HTMLElement>('[data-testid="workbuddy-account-credit-expiry"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.textContent).toContain('250 credits')
+    expect(rows[0]?.textContent).toContain(zh.quotaCreditExpiry)
   })
 })

@@ -481,6 +481,54 @@ describe('WorkBuddy billing parsing', () => {
     expect(pkg.label).toBe('Free Plan Subscription')
     expect(pkg.limit).toBe('100')
   })
+
+  it('reads the earliest usable CN credit package and sums packages expiring at the same instant', () => {
+    const parsed = parseBilling({
+      data: {
+        Response: {
+          Data: {
+            Accounts: [
+              {
+                PackageName: 'Daily',
+                Status: 0,
+                CycleCapacityRemainPrecise: '120',
+                DeductionEndTime: '2026-09-01 00:00:00',
+                CycleEndTime: '2026-10-01 08:00:00',
+                AccountAttributes: { grantSource: 'daily_checkin' },
+              },
+              { PackageName: 'Other later', Status: 0, CycleCapacityRemainPrecise: 20, DeductionEndTime: '2026-10-04 08:00:00' },
+              { PackageName: 'Exhausted', Status: 1, CycleCapacityRemainPrecise: 500, DeductionEndTime: '2026-09-01 00:00:00' },
+              { PackageName: 'Empty', Status: 0, CycleCapacityRemainPrecise: 0, DeductionEndTime: '2026-09-02 00:00:00' },
+              { PackageName: 'Tie A', Status: 0, CycleCapacityRemainPrecise: 5, DeductionEndTime: '2026-09-15 08:00:00' },
+              { PackageName: 'Tie B', Status: 0, CycleCapacityRemainPrecise: '6.5', DeductionEndTime: '2026-09-15 08:00:00' },
+              { PackageName: 'No deadline', Status: 0, CycleCapacityRemainPrecise: 99 },
+            ],
+          },
+        },
+      },
+    })
+    expect(parsed.nextCreditExpiry).toEqual({
+      expiresAt: new Date('2026-09-15T08:00:00').getTime(),
+      remainingCredits: 11.5,
+    })
+
+    const daily = parseBilling({
+      data: { Response: { Data: { Accounts: [{
+        Status: 0, CycleCapacityRemainPrecise: 120,
+        DeductionEndTime: '2026-09-01 00:00:00', CycleEndTime: '2026-10-01 08:00:00',
+        AccountAttributes: { grantSource: 'daily_checkin' },
+      }] } } },
+    })
+    // A daily check-in grant uses its cycle boundary, not the earlier deduction deadline.
+    expect(daily.nextCreditExpiry).toEqual({
+      expiresAt: parseCycleTime('2026-10-01 08:00:00'),
+      remainingCredits: 120,
+    })
+  })
+
+  it('reports no credit expiry for the old billing shape', () => {
+    expect(parseBilling(BILLING).nextCreditExpiry).toBeNull()
+  })
 })
 
 describe('WorkBuddy quota fetch', () => {

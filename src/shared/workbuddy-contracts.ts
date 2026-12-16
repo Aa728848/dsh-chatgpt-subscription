@@ -276,6 +276,14 @@ export interface WorkBuddyCheckinSummary {
   lastRunAt: number | null
 }
 
+/** The earliest-expiring batch of credits a CN billing response still reports as usable. */
+export interface WorkBuddyCreditExpiry {
+  /** Unix milliseconds this batch expires. */
+  expiresAt: number
+  /** Credits left in this batch. */
+  remainingCredits: number
+}
+
 /** One credit allowance reported by the billing service. */
 export interface WorkBuddyMeter {
   id: string
@@ -360,6 +368,8 @@ export interface WorkBuddyAccountSummaryDto extends PoolAccountSummaryDto {
    * itself may not be served at all and the pool must stop selecting it.
    */
   restriction?: WorkBuddyAccountRestrictionDto
+  /** CN only: the earliest-expiring batch among credits that still have a balance. */
+  nextCreditExpiry?: WorkBuddyCreditExpiry | null
 }
 
 /** One point-in-time quota snapshot for the signed-in WorkBuddy account. */
@@ -379,6 +389,8 @@ export interface WorkBuddyAccountQuota {
   cycleStartsAt: number | null
   /** End of the current billing cycle, as Unix milliseconds. */
   cycleEndsAt: number | null
+  /** CN only: the earliest-expiring batch among credits that still have a balance. */
+  nextCreditExpiry?: WorkBuddyCreditExpiry | null
   meters: WorkBuddyMeter[]
   /** When this snapshot was read. */
   fetchedAt: number

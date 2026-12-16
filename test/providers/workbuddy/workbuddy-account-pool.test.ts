@@ -569,6 +569,71 @@ describe('WorkBuddy pool scheduling', () => {
       expect(account.id).toBe('intl:u2')
     })
 
+    async function unpinnedMixedPool(): Promise<WorkBuddyAccountPool> {
+      const dir = await makeAuthDir({})
+      const store = createWorkBuddyStore(dir)
+      const { pool } = makePool(store)
+      await pool.addAccount(credential(1))
+      await pool.addAccount(intlCredential(2))
+      return pool
+    }
+
+    it('prefers an eligible intl account for a dual-region model without a pin', async () => {
+      const pool = await unpinnedMixedPool()
+      expect((await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('intl:u2')
+    })
+
+    it('lets an eligible pinned CN account override the regional preference', async () => {
+      const dir = await makeAuthDir({})
+      const store = createWorkBuddyStore(dir)
+      const { pool } = makePool(store, {
+        selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }),
+      })
+      await pool.addAccount(credential(1))
+      await pool.addAccount(intlCredential(2))
+      expect((await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('cn:u1')
+
+      await pool.markCooldown('cn:u1', 60_000, '429')
+      expect((await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('intl:u2')
+    })
+
+    it('falls back to CN after all eligible intl accounts are unavailable', async () => {
+      const cooled = await unpinnedMixedPool()
+      await cooled.markCooldown('intl:u2', 60_000, '429')
+      expect((await cooled.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('cn:u1')
+
+      const parked = await unpinnedMixedPool()
+      parked.markModelCooldown('intl:u2', 'glm-5.3', 60_000)
+      expect((await parked.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('cn:u1')
+
+      const restricted = await unpinnedMixedPool()
+      await restricted.markAccountRestriction('intl:u2', { code: 11140 })
+      expect((await restricted.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe('cn:u1')
+
+      const tried = await unpinnedMixedPool()
+      expect((await tried.getEffectiveCredential(new Set(['intl:u2']), fetch, 'glm-5.3')).account.id).toBe('cn:u1')
+    })
+
+    it('keeps existing strategies inside the intl group under round-robin and sticky', async () => {
+      const dir = await makeAuthDir({})
+      const store = createWorkBuddyStore(dir)
+      const { pool } = makePool(store)
+      await pool.addAccount(credential(1))
+      await pool.addAccount(intlCredential(2))
+      await pool.addAccount(intlCredential(3))
+      await pool.setStrategy('round-robin')
+
+      const seen: string[] = []
+      for (let i = 0; i < 3; i += 1) {
+        seen.push((await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id)
+      }
+      expect(new Set(seen)).toEqual(new Set(['intl:u2', 'intl:u3']))
+
+      await pool.setStrategy('sticky')
+      const active = (await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id
+      expect(active).toBe('intl:u2')
+      expect((await pool.getEffectiveCredential(new Set(), fetch, 'glm-5.3')).account.id).toBe(active)
+    })
   })
 })
 

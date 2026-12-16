@@ -5,6 +5,7 @@ import { LlmError } from '../../common/llm-compat.ts'
 import type {
   WorkBuddyAccount,
   WorkBuddyAccountQuota,
+  WorkBuddyCreditExpiry,
   WorkBuddyMeter,
 } from '../../../shared/workbuddy-contracts.ts'
 import {
@@ -625,6 +626,25 @@ export interface ParsedBilling {
   cycleCredits: number | null
   cycleStartsAt: number | null
   cycleEndsAt: number | null
+  nextCreditExpiry: WorkBuddyCreditExpiry | null
+}
+
+/**
+ * Read one CN credit package's usable balance and actual expiry.
+ *
+ * The response carries several packages with independent lifetimes. A daily check-in grant
+ * expires with its cycle; every other grant uses its deduction deadline. Exhausted history is
+ * not an expiry candidate: only a zero status and a positive precise cycle balance qualify.
+ */
+function parseCreditExpiry(record: Record<string, unknown>): WorkBuddyCreditExpiry | null {
+  if (asNumber(record.Status) !== 0) return null
+  const remainingCredits = asNumber(record.CycleCapacityRemainPrecise)
+  if (remainingCredits === undefined || remainingCredits <= 0) return null
+  const attributes = asRecord(record.AccountAttributes)
+  const grantSource = attributes === undefined ? undefined : asString(attributes.grantSource)
+  const expiresAt = parseCycleTime(grantSource === 'daily_checkin' ? record.CycleEndTime : record.DeductionEndTime)
+  if (expiresAt === null) return null
+  return { expiresAt, remainingCredits }
 }
 
 /**
@@ -649,6 +669,7 @@ export function parseBilling(payload: unknown): ParsedBilling {
   let packageName: string | null = null
   let cycleStart: number | null = null
   let cycleEnd: number | null = null
+  let nextCreditExpiry: WorkBuddyCreditExpiry | null = null
 
   for (const entry of accounts) {
     const record = asRecord(entry)
@@ -664,6 +685,14 @@ export function parseBilling(payload: unknown): ParsedBilling {
     if (cycleSize !== undefined) cycleTotal = (cycleTotal ?? 0) + cycleSize
     cycleStart ??= parseCycleTime(record.CycleStartTime)
     cycleEnd ??= parseCycleTime(record.CycleEndTime)
+    const expiry = parseCreditExpiry(record)
+    if (expiry !== null) {
+      if (nextCreditExpiry === null || expiry.expiresAt < nextCreditExpiry.expiresAt) {
+        nextCreditExpiry = expiry
+      } else if (expiry.expiresAt === nextCreditExpiry.expiresAt) {
+        nextCreditExpiry.remainingCredits += expiry.remainingCredits
+      }
+    }
   }
 
   return {
@@ -674,6 +703,7 @@ export function parseBilling(payload: unknown): ParsedBilling {
     cycleCredits: cycleTotal ?? null,
     cycleStartsAt: cycleStart,
     cycleEndsAt: cycleEnd,
+    nextCreditExpiry,
   }
 }
 
@@ -862,6 +892,9 @@ export async function fetchAccountQuota(
       cycleCredits: billing.cycleCredits,
       cycleStartsAt: billing.cycleStartsAt,
       cycleEndsAt: billing.cycleEndsAt,
+      ...(fresh.region === 'cn' && billing.nextCreditExpiry !== null
+        ? { nextCreditExpiry: billing.nextCreditExpiry }
+        : {}),
       meters: billingMeters(billing),
       fetchedAt: Date.now(),
       sources: ['billing/meter/get-user-resource'],

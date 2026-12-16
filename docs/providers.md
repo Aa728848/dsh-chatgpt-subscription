@@ -382,7 +382,7 @@
 - **鉴权与区域**：
   - 支持国区 `copilot.tencent.com` 与国际区 `www.workbuddy.ai`（按凭据 `domain` 绑定区域）；
   - 支持浏览器轮询登录或只读采纳本机 CodeBuddy 桌面端登录态（桌面端账号只可隐藏、不可删除）；支持国区每日自动签到与本地用量护栏。
-  - 两区模型目录不同：国区、国际区混合号池在调度时优先挑选所在区域提供该模型的账号（按内置模型表判断，例如 `minimax-m4` 只发给国区账号）；内置表未收录的模型不做区域筛选，若已没有可用的对应区域账号，则仍按原规则选号，并由上游给出最终结果。
+  - 两区模型目录不同：国区、国际区混合号池的模型请求自动优先国际区账号——只要还有可用于当前模型的国际区账号，就只在这些账号内部按现有策略选择；国际区账号全部不可用（模型不支持、冷却、隐藏、受限或本地护栏拦下）时才回退国区，手动固定且可用的账号仍然优先。内置表未收录的模型不按模型表限制区域，但仍按这条优先级选号。
 - **协议与风控保护**：
   - 协议按模型系列选择：常规模型走 `/v2/chat/completions`；Claude 系列走 `/v1/messages`（保留签名 thinking 与 `output_config.effort`）；国际区 GPT 系列走 OpenAI Responses（`/v2/responses`）；国际区 Gemini 系列走 Google Generate Content（`/v1beta/models/{model}:streamGenerateContent?alt=sse`）；目录取自 `/v3/config`；已实测转发 `reasoning` 字段的 13 个现役在线思考模型（`minimax-m4` / `minimax-m3.1-flash`、`glm-5.4` / `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx`、`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`、`mimo-v2.6-pro`、`hy4std` / `hy4flash` / `hy4flash-free`、`space-bunny`）均按同线路同模型来源隔离回放自身历史思考；其中 DeepSeek V4.1 Flash 走共享精确家族识别，实时配置新增的带日期快照（如 `deepseek-v4.1-flash-1214`）和已声明变体沿用同一回放规则（Kimi、Step、V4-Pro / V4-Flash / V3.2 等旧代模型、动态路由、已下线 ID、未知版本与外区签名/密文族保持排除）；
   - **可自选的协议**：设置页提供「API 协议」。默认「自动」按模型系列选择：Claude 走 Anthropic Messages、国际区 GPT 走 OpenAI Responses、国际区 Gemini 走 Gemini Generate Content、其余走 Chat Completions；手动锁定后严格按所选协议发送，不再改道。强制模型使用其不支持的协议时由上游拒绝并直接报错，不自动回退，也不因此把账号误判为凭据失效。自动选择的非 Chat 协议若被当前账号的上游以明确的协议/端点不支持拒绝，会在同一账号回退 Chat Completions 一次；手动锁定不会回退。账号可单独选择跟随线路、自动或具体协议。 国际区 GPT/Gemini 的新协议路径为离线适配，未用真实账号实测。
@@ -395,6 +395,7 @@
 - **计费与缓存**：
   - 每个对话请求附带按「账号 + 会话」派生的 `prompt_cache_key`（UUID 形态，不含 uid 明文）；上游若以 400/422 明确点名该字段不可用，则去掉后重试一次，并只在拒绝它的那个后端上不再发送；
   - 读取末帧 `usage.credit` / `usage.quota` 计入本地账本与额度护栏（chat 与 messages 两种流都覆盖）；`usage.quota` 用量达到「限免额度用到」阈值时把该模型停到上游给出的重置时间；
+  - 国区额度卡和账号卡片显示仍有余量的积分中最早到期的一批以及该批剩余积分（附相对倒计时）：每日签到包取 `CycleEndTime`，其他包取 `DeductionEndTime`，只统计 `Status = 0` 且 `CycleCapacityRemainPrecise > 0` 的包；国际区不显示这类积分到期时间。
   - 部分模型把思考误发在正文里（`<think:…>` 包裹）时，自动移回思考通道。
 - **图片预算**：按实际发送的 base64 字节计算；单图自身超过 1.5 MB 时先派生字节受限版本，多图累计超限仍按最旧优先省略，存储无法生成版本时保留原有占位提示。
 - **可选功能（默认全部关闭）**：
