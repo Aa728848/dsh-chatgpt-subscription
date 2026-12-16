@@ -494,7 +494,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'completionQuestionCheck'
     | 'completionBlockerMarkers'
     | 'reasoningSeed'
-    | 'reasoningSeedTaskFocus'
+    | 'reasoningSeedTaskFocusTargets'
     | 'mediaTools'
     | 'teamPolicyCacheGuard'
     | 'advisorFeature'
@@ -530,6 +530,16 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const toggleSeedGroup = (provider: string): void => {
     const id = provider.trim().toLowerCase()
     setExpandedSeedGroups((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const [expandedTaskFocusGroups, setExpandedTaskFocusGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleTaskFocusGroup = (provider: string): void => {
+    const id = provider.trim().toLowerCase()
+    setExpandedTaskFocusGroups((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -591,6 +601,9 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const explicitReasoningSeedTargets = value.reasoningSeedTargets === undefined
     ? undefined
     : parseReasoningSeedTargets(value.reasoningSeedTargets)
+  const explicitTaskFocusTargets = value.reasoningSeedTaskFocusTargets === undefined
+    ? undefined
+    : parseReasoningSeedTargets(value.reasoningSeedTaskFocusTargets)
   const legacyReasoningSeedModels: ReasoningSeedModelId[] = []
   if (value.deepseekV41FlashReasoningSeed === true) legacyReasoningSeedModels.push('deepseek-v41-flash')
   if (value.minimaxM4ReasoningSeed === true) legacyReasoningSeedModels.push('minimax-m4')
@@ -598,7 +611,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const reasoningSeedActive = explicitReasoningSeedTargets === undefined
     ? true
     : explicitReasoningSeedTargets.length > 0
-  const reasoningSeedTaskFocus = value.reasoningSeedTaskFocus === true
   // Missing key = on, matching the host default.
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // Advisor fields fall back to the host schema defaults, so the UI matches runtime.
@@ -796,6 +808,25 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     ])
   }
 
+  /** `enable` undefined flips each target; keeps directory order then saved routes the directory lacks. */
+  const applyTaskFocusTargets = (targets: readonly ReasoningSeedTarget[], enable?: boolean): void => {
+    const routes = reasoningSeedCatalog.routes.filter((route) => route.family !== undefined)
+    const catalogKeys = new Set(routes.map((route) => reasoningSeedTargetKey(route)))
+    const current = explicitTaskFocusTargets ?? []
+    const keys = new Set(current.map((entry) => reasoningSeedTargetKey(entry)))
+    for (const target of targets) {
+      const key = reasoningSeedTargetKey(target)
+      if (enable ?? !keys.has(key)) keys.add(key)
+      else keys.delete(key)
+    }
+    const catalogTargets = routes.map((route) => ({ provider: route.provider, model: route.model }))
+    const extras = current.filter((entry) => !catalogKeys.has(reasoningSeedTargetKey(entry)))
+    write('reasoningSeedTaskFocusTargets', 'reasoningSeedTaskFocusTargets', [
+      ...catalogTargets.filter((entry) => keys.has(reasoningSeedTargetKey(entry))),
+      ...extras.filter((entry) => keys.has(reasoningSeedTargetKey(entry))),
+    ])
+  }
+
   const editThreshold = (raw: string): void => {
     setDraft(raw)
     const parsed = Number(raw)
@@ -854,14 +885,29 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       reasoningSeedCatalog.status === 'loading',
     )
     : []
+  const taskFocusRoutes = reasoningSeedCatalog.routes.filter((route) => route.family !== undefined)
+  const taskFocusCatalogKeys = new Set(taskFocusRoutes.map((route) => reasoningSeedTargetKey(route)))
+  const activeTaskFocusTargets = explicitTaskFocusTargets ?? []
+  const activeTaskFocusKeys = new Set(activeTaskFocusTargets.map((target) => reasoningSeedTargetKey(target)))
+  const extraTaskFocusTargets = reasoningSeedCatalog.status !== 'idle'
+    ? activeTaskFocusTargets.filter((target) => !taskFocusCatalogKeys.has(reasoningSeedTargetKey(target)))
+    : []
+  const taskFocusGroups = reasoningSeedCatalog.status !== 'idle'
+    ? buildReasoningSeedGroups(
+      taskFocusRoutes,
+      extraTaskFocusTargets,
+      reasoningSeedProviders,
+      reasoningSeedNames,
+      reasoningSeedCatalog.status === 'loading',
+    )
+    : []
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
   const taskExecutionSeedTaskFocusNote = unavailable
-    ?? (failure?.row === 'reasoningSeedTaskFocus' ? failure.text
-      : taskExecutionSeedInstallError !== undefined ? translate('settingsReasoningSeedTaskFocusInstallFailed')
+    ?? (taskExecutionSeedInstallError !== undefined ? translate('settingsReasoningSeedTaskFocusInstallFailed')
       : taskExecutionSeedInstallRestart ? translate('settingsReasoningSeedTaskFocusInstalledRestart')
       : taskExecutionSeedExtension?.installed === false ? translate('settingsReasoningSeedTaskFocusNotInstalledNote')
       : translate('settingsReasoningSeedTaskFocusNote'))
-  const taskExecutionSeedTaskFocusDanger = failure?.row === 'reasoningSeedTaskFocus' || unavailable !== undefined || taskExecutionSeedInstallError !== undefined
+  const taskExecutionSeedTaskFocusDanger = unavailable !== undefined || taskExecutionSeedInstallError !== undefined
   // Keep the main card showing a failed advisor save after the subpage closes.
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
   const failureIn = (rows: readonly string[]): string | undefined =>
@@ -1936,9 +1982,8 @@ if (detailView === 'advisor') {
   if (detailView === 'reasoningSeedTaskFocus') {
     const reasoningSeedTaskFocusError = unavailable
       ?? (snapshot.status === 'ready' && !snapshot.writable ? translate('settingsUnavailable') : undefined)
-      ?? (failure?.row === 'reasoningSeedTaskFocus' ? failure.text : undefined)
-    const reasoningSeedTaskFocusRoutes = reasoningSeedCatalog.routes.filter((route) => route.family !== undefined)
-    const reasoningSeedTaskFocusGroups = buildReasoningSeedGroups(reasoningSeedTaskFocusRoutes, [], reasoningSeedProviders, reasoningSeedNames, reasoningSeedCatalog.status === 'loading')
+      ?? (failure?.row === 'reasoningSeedTaskFocusTargets' ? failure.text : undefined)
+    const taskFocusWritable = writable && taskExecutionSeedExtension?.installed === true
     return (
       <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-reasoning-seed-task-focus-detail">
         <div className="dsh-progress-detail-head">
@@ -1955,31 +2000,12 @@ if (detailView === 'advisor') {
           <p className="dsh-progress-hint">{translate('settingsReasoningSeedTaskFocusDetailHint')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
-          <CardRow
-            part="settings-row-reasoning-seed-task-focus-enabled"
-            brand="#7a5cc4"
-            mark={<ReasoningSeedMark />}
-            name={translate('settingsReasoningSeedTaskFocusEnabledName')}
-            note=""
-            danger={failure?.row === 'reasoningSeedTaskFocus' || unavailable !== undefined}
-            enabled={reasoningSeedTaskFocus}
-          >
-            <button
-              type="button"
-              role="switch"
-              aria-checked={reasoningSeedTaskFocus}
-              aria-label={translate('settingsReasoningSeedTaskFocusEnabledName')}
-              className="dsh-progress-switch"
-              data-dsh-part="settings-reasoning-seed-task-focus-switch"
-              disabled={!writable}
-              onClick={() => { write('reasoningSeedTaskFocus', 'reasoningSeedTaskFocus', !reasoningSeedTaskFocus) }}
-            />
-          </CardRow>
-        </div>
-
         {reasoningSeedTaskFocusError !== undefined && (
-          <p className="dsh-progress-seed-status dsh-progress-seed-status-danger" role="alert" data-dsh-part="settings-reasoning-seed-task-focus-error">
+          <p
+            className="dsh-progress-seed-status dsh-progress-seed-status-danger"
+            role="alert"
+            data-dsh-part="settings-reasoning-seed-task-focus-error"
+          >
             {reasoningSeedTaskFocusError}
           </p>
         )}
@@ -2002,31 +2028,129 @@ if (detailView === 'advisor') {
             )}
           </div>
         )}
-        {reasoningSeedCatalog.status === 'ready' && reasoningSeedTaskFocusRoutes.length === 0 && (
-          <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedTaskFocusCoverageEmpty')}</p>
+        {reasoningSeedCatalog.status === 'ready' && taskFocusGroups.length === 0 && (
+          <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedCatalogEmpty')}</p>
         )}
-        {reasoningSeedTaskFocusRoutes.length > 0 && (
+
+        {taskFocusGroups.length > 0 && (
           <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-reasoning-seed-task-focus-summary">
             <span className="dsh-progress-seed-summary" role="status">
-              {translate('settingsReasoningSeedTaskFocusCoverage').replace('{n}', String(reasoningSeedTaskFocusRoutes.length))}
+              {activeTaskFocusTargets.length > 0
+                ? translate('settingsReasoningSeedSummary').replace('{n}', String(activeTaskFocusTargets.length))
+                : translate('settingsReasoningSeedSummaryNone')}
             </span>
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-task-focus-clear"
+              disabled={!taskFocusWritable || activeTaskFocusTargets.length === 0}
+              onClick={() => { write('reasoningSeedTaskFocusTargets', 'reasoningSeedTaskFocusTargets', []) }}
+            >
+              {translate('settingsReasoningSeedClearAll')}
+            </button>
           </div>
         )}
-        {reasoningSeedTaskFocusGroups.length > 0 && (
-          <div className="dsh-progress-seed-groups" data-dsh-part="settings-reasoning-seed-task-focus-coverage">
-            {reasoningSeedTaskFocusGroups.map((group) => (
-              <section key={group.provider} className="dsh-progress-seed-group" data-state="listed" data-provider={group.provider} data-dsh-part="settings-reasoning-seed-task-focus-provider">
-                <div className="dsh-progress-seed-group-head">
-                  <SeedProviderIcon provider={group.provider} name={group.providerName} />
-                  <span className="dsh-progress-card-copy">
-                    <span className="dsh-progress-card-name">{group.providerName}</span>
-                    <span className="dsh-progress-card-note">{group.rows.map((row) => row.name).join(' · ')}</span>
-                  </span>
-                </div>
-              </section>
-            ))}
+
+        {taskFocusGroups.length > 0 && (
+          <div className="dsh-progress-seed-groups">
+            {taskFocusGroups.map((group) => {
+              const listed = group.rows.some((row) => row.route !== undefined)
+              const on = group.rows.filter((row) => activeTaskFocusKeys.has(reasoningSeedTargetKey(row.target))).length
+              const all = on === group.rows.length
+              const expanded = expandedTaskFocusGroups.has(group.provider.trim().toLowerCase())
+              const routesId = `dsh-progress-task-focus-routes-${group.provider}`
+              const note = listed
+                ? translate('settingsReasoningSeedGroupCount').replace('{on}', String(on)).replace('{total}', String(group.rows.length))
+                : translate(group.state === 'disabled' ? 'settingsReasoningSeedDisabledNote' : 'settingsReasoningSeedUnlistedNote')
+              return (
+                <section
+                  key={group.provider}
+                  className="dsh-progress-seed-group"
+                  data-dsh-part={`settings-reasoning-seed-task-focus-provider-${group.provider}`}
+                  data-state={listed ? 'listed' : group.state}
+                  data-expanded={expanded ? 'true' : 'false'}
+                  aria-label={group.providerName}
+                >
+                  <div className="dsh-progress-seed-group-head">
+                    <button
+                      type="button"
+                      className="dsh-progress-seed-group-expand"
+                      data-dsh-part="settings-reasoning-seed-task-focus-provider-expand"
+                      data-provider={group.provider}
+                      aria-expanded={expanded}
+                      aria-controls={routesId}
+                      onClick={() => { toggleTaskFocusGroup(group.provider) }}
+                    >
+                      <span className="dsh-progress-seed-group-chevron" aria-hidden="true"><Chevron /></span>
+                      <SeedProviderIcon provider={group.provider} name={group.providerName} />
+                      <span className="dsh-progress-card-copy">
+                        <span className="dsh-progress-seed-group-title">
+                          <span className="dsh-progress-card-name">{group.providerName}</span>
+                          {!listed && (
+                            <span
+                              className="dsh-progress-seed-badge"
+                              data-state={group.state}
+                              data-dsh-part="settings-reasoning-seed-task-focus-provider-state"
+                            >
+                              {translate(SEED_STATE_KEYS[group.state])}
+                            </span>
+                          )}
+                        </span>
+                        <span className="dsh-progress-card-note">{note}</span>
+                      </span>
+                    </button>
+                    {group.rows.length > 1 && (
+                      <button
+                        type="button"
+                        className="dsh-progress-open"
+                        data-dsh-part="settings-reasoning-seed-task-focus-provider-toggle"
+                        data-provider={group.provider}
+                        aria-label={`${group.providerName} · ${translate(all ? 'settingsReasoningSeedGroupDisableAll' : 'settingsReasoningSeedGroupEnableAll')}`}
+                        disabled={!taskFocusWritable}
+                        onClick={() => { applyTaskFocusTargets(group.rows.map((row) => row.target), !all) }}
+                      >
+                        {translate(all ? 'settingsReasoningSeedGroupDisableAll' : 'settingsReasoningSeedGroupEnableAll')}
+                      </button>
+                    )}
+                  </div>
+                  {expanded && (
+                    <div className="dsh-progress-seed-routes" id={routesId} role="group" aria-label={group.providerName}>
+                      {group.rows.map((row) => {
+                        const active = activeTaskFocusKeys.has(reasoningSeedTargetKey(row.target))
+                        const detail = row.route === undefined && listed
+                          ? translate('settingsReasoningSeedRouteUnlisted')
+                          : row.detail
+                        return (
+                          <button
+                            key={reasoningSeedTargetKey(row.target)}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={active}
+                            aria-label={`${group.providerName} · ${row.name}`}
+                            className="dsh-progress-seed-route"
+                            data-dsh-part={row.route === undefined ? 'settings-reasoning-seed-task-focus-route-extra' : 'settings-reasoning-seed-task-focus-route'}
+                            data-provider={row.target.provider}
+                            data-model={row.target.model}
+                            {...(row.route === undefined ? {} : { 'data-legacy-default': row.route.legacyDefault ? 'true' : 'false' })}
+                            disabled={!taskFocusWritable}
+                            onClick={() => { applyTaskFocusTargets([row.target]) }}
+                          >
+                            <span className="dsh-progress-seed-route-copy">
+                              <span className="dsh-progress-seed-route-name">{row.name}</span>
+                              {detail !== undefined && <span className="dsh-progress-seed-route-detail">{detail}</span>}
+                            </span>
+                            <span className="dsh-progress-seed-toggle" aria-hidden="true" />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+              )
+            })}
           </div>
         )}
+
         {taskExecutionSeedExtension?.installed === true && uninstallTaskExecutionSeedExtension !== undefined && (
           <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-reasoning-seed-task-focus-uninstall-row">
             <span className="dsh-progress-seed-summary">{translate('settingsReasoningSeedTaskFocusUninstallNote')}</span>
@@ -2049,6 +2173,7 @@ if (detailView === 'advisor') {
       </div>
     )
   }
+
   return (
     <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings">
       <p className="dsh-progress-hint" data-dsh-part="settings-hint">{translate('settingsHint')}</p>
@@ -2202,7 +2327,7 @@ if (detailView === 'advisor') {
           name={translate('settingsReasoningSeedTaskFocusName')}
           note={taskExecutionSeedTaskFocusNote}
           danger={taskExecutionSeedTaskFocusDanger}
-          enabled={reasoningSeedTaskFocus}
+          enabled={taskExecutionSeedExtension?.installed === true}
         >
           {taskExecutionSeedExtension?.installed === false ? (
             installTaskExecutionSeedExtension === undefined ? (

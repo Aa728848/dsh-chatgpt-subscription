@@ -23,13 +23,13 @@ describe('optional task execution seed extension', () => {
     expect(taskExecutionSeedExtensionActive()).toBe(false)
   })
 
-  it('only lets task focus through while the extension is active', () => {
-    const selected = { targets: [], taskFocus: true } as const
-    expect(applyTaskExecutionSeedExtensionGate(selected)).toEqual({ targets: [], taskFocus: false })
+  it('clears task-focus routes while the extension is inactive and keeps them when active', () => {
+    const selected = { targets: [{ provider: 'deepseek-account', model: 'deepseek-flash' }], taskFocusTargets: [{ provider: 'deepseek-account', model: 'deepseek-flash' }] } as const
+    expect(applyTaskExecutionSeedExtensionGate(selected)).toEqual({ ...selected, taskFocusTargets: [] })
     const dispose = activateTaskExecutionSeedExtension()
     expect(applyTaskExecutionSeedExtensionGate(selected)).toEqual(selected)
     dispose()
-    expect(applyTaskExecutionSeedExtensionGate({ targets: [], taskFocus: false })).toEqual({ targets: [], taskFocus: false })
+    expect(applyTaskExecutionSeedExtensionGate(selected)).toEqual({ ...selected, taskFocusTargets: [] })
   })
 
   it('reports install state and GitHub download URLs without throwing', async () => {

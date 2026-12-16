@@ -27,7 +27,10 @@ function request(overrides: Partial<ReasoningSeedStreamOptions> = {}): Reasoning
   return { provider: 'deepseek-account', model: 'deepseek-flash', tools: TOOLS, messages: conversation(), reasoningEffort: 'max', ...overrides }
 }
 
-const TASK_FOCUS: ReasoningSeedSelection = { targets: [...DEFAULT_REASONING_SEED_TARGETS], taskFocus: true }
+function taskFocusSelection(provider: string, model: string): ReasoningSeedSelection {
+  return { targets: [], taskFocusTargets: [{ provider, model }] }
+}
+const TASK_FOCUS = taskFocusSelection('deepseek-account', 'deepseek-flash')
 const TEST_EXCHANGES = [
   { user: 'task variant example one', reasoning: 'task variant reasoning one', reply: 'done' },
   { user: 'task variant example two', reasoning: 'task variant reasoning two', reply: 'done' },
@@ -37,31 +40,26 @@ afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 function useTestVariant(): void { disposers.push(registerReasoningSeedVariant('task-focus', TEST_EXCHANGES)) }
 
 describe('task execution reasoning seed with externally registered variant', () => {
-  it('is an opt-in selection that preserves the existing default', () => {
+  it('keeps concise selection unchanged and reads task routes separately', () => {
     expect(resolveReasoningSeedSelection()).toEqual({ targets: [...DEFAULT_REASONING_SEED_TARGETS] })
-    expect(resolveReasoningSeedSelection({ reasoningSeedTaskFocus: true })).toEqual({
-      targets: [...DEFAULT_REASONING_SEED_TARGETS], taskFocus: true,
-    })
-    expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [], reasoningSeedTaskFocus: true }))
-      .toEqual({ targets: [], taskFocus: true })
-    let live = false
-    expect(resolveReasoningSeedSelection({ reasoningSeedTaskFocus: { get: () => live } })).toEqual({ targets: [...DEFAULT_REASONING_SEED_TARGETS] })
-    live = true
-    expect(resolveReasoningSeedSelection({ reasoningSeedTaskFocus: { get: () => live } })).toEqual({
-      targets: [...DEFAULT_REASONING_SEED_TARGETS], taskFocus: true,
+    expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [] })).toEqual({ targets: [] })
+    const taskTarget = { provider: 'qoder', model: 'GLM-5.4' }
+    expect(resolveReasoningSeedSelection({ reasoningSeedTaskFocusTargets: [taskTarget] })).toEqual({
+      targets: [...DEFAULT_REASONING_SEED_TARGETS], taskFocusTargets: [taskTarget],
     })
   })
 
-  it('automatically covers only registered model families with a working carriage', () => {
+  it('covers only explicitly selected registered routes with a working carriage', () => {
     for (const [provider, model, reasoningEffort] of [
       ['deepseek-account', 'deepseek-flash', 'max'],
       ['qoder', 'MiniMax-M4', undefined],
       ['qoder', 'GLM-5.4', undefined],
     ] as const) {
-      expect(shouldSeedRequest(request({ provider, model, reasoningEffort }), undefined, TASK_FOCUS), `${provider}/${model}`).toBe(true)
+      expect(shouldSeedRequest(request({ provider, model, reasoningEffort }), undefined, taskFocusSelection(provider, model)), `${provider}/${model}`).toBe(true)
     }
-    expect(shouldSeedRequest(request({ model: 'deepseek-v4-pro' }), undefined, TASK_FOCUS)).toBe(false)
-    expect(shouldSeedRequest(request({ provider: 'some-unknown-route', model: 'deepseek-v4.1-flash' }), undefined, TASK_FOCUS)).toBe(false)
+    expect(shouldSeedRequest(request({ provider: 'qoder', model: 'GLM-5.4' }), undefined, TASK_FOCUS)).toBe(false)
+    expect(shouldSeedRequest(request({ model: 'deepseek-v4-pro' }), undefined, taskFocusSelection('deepseek-account', 'deepseek-v4-pro'))).toBe(false)
+    expect(shouldSeedRequest(request({ provider: 'some-unknown-route', model: 'deepseek-v4.1-flash' }), undefined, taskFocusSelection('some-unknown-route', 'deepseek-v4.1-flash'))).toBe(false)
     expect(shouldSeedRequest(request({ reasoningEffort: 'high' }), undefined, TASK_FOCUS)).toBe(true)
     expect(shouldSeedRequest(request({ reasoningEffort: 'low' }), undefined, TASK_FOCUS)).toBe(true)
     expect(shouldSeedRequest(request({ reasoningEffort: 'off' }), undefined, TASK_FOCUS)).toBe(false)
@@ -69,10 +67,10 @@ describe('task execution reasoning seed with externally registered variant', () 
     expect(shouldSeedRequest(request({ tools: [] }), undefined, TASK_FOCUS)).toBe(false)
     expect(shouldSeedRequest(request(), () => false, TASK_FOCUS)).toBe(false)
     expect(shouldSeedRequest(request(), undefined, { targets: [] })).toBe(false)
-    expect(shouldSeedLocalRequest(request({ provider: 'sub2api', model: 'deepseek-v4.1-flash' }), undefined, TASK_FOCUS)).toBe(true)
+    expect(shouldSeedLocalRequest(request({ provider: 'sub2api', model: 'deepseek-v4.1-flash' }), undefined, taskFocusSelection('sub2api', 'deepseek-v4.1-flash'))).toBe(true)
   })
 
-  it('reads task-focus exchanges from the registered variant instead of the concise seed', () => {
+  it('reads task-focus exchanges only for selected routes and registered families', () => {
     expect(buildReasoningSeedMessages('deepseek-account', 'deepseek-flash', 'task-focus')).toEqual([])
     useTestVariant()
     const task = buildReasoningSeedMessages('deepseek-account', 'deepseek-flash', 'task-focus')
@@ -81,9 +79,9 @@ describe('task execution reasoning seed with externally registered variant', () 
     expect(taskJson).toContain(JSON.stringify(TEST_EXCHANGES[0]!.reasoning).slice(1, -1))
     expect(taskJson).not.toContain(JSON.stringify(REASONING_SEED_EXCHANGES[0]!.reasoning).slice(1, -1))
     expect(reasoningSeedVariant('deepseek-account', 'deepseek-flash', TASK_FOCUS)).toBe('task-focus')
-    expect(reasoningSeedVariant('deepseek-account', 'deepseek-flash', resolveReasoningSeedSelection({ reasoningSeedTargets: [...DEFAULT_REASONING_SEED_TARGETS], reasoningSeedTaskFocus: true }))).toBe('task-focus')
-    expect(reasoningSeedVariant('qoder', 'GLM-5.4', TASK_FOCUS)).toBe('task-focus')
-    expect(reasoningSeedVariant('deepseek-account', 'deepseek-v4-pro', TASK_FOCUS)).toBe('concise')
+    expect(reasoningSeedVariant('qoder', 'GLM-5.4', taskFocusSelection('qoder', 'GLM-5.4'))).toBe('task-focus')
+    expect(reasoningSeedVariant('qoder', 'GLM-5.4', TASK_FOCUS)).toBe('concise')
+    expect(reasoningSeedVariant('deepseek-account', 'deepseek-v4-pro', taskFocusSelection('deepseek-account', 'deepseek-v4-pro'))).toBe('concise')
     expect(reasoningSeedVariant('deepseek-account', 'deepseek-flash', { targets: [] })).toBe('concise')
   })
 

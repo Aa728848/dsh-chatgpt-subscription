@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
+import type { ReasoningSeedTarget } from '../../../shared/reasoning-seed-models.ts'
 import {
   TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
   TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
@@ -47,10 +48,10 @@ export function taskExecutionSeedExtensionActive(): boolean {
   return taskExecutionSeedExtensionState().count > 0
 }
 
-/** 扩展未激活时剥掉 taskFocus，保留原精简思考示范的选择。 */
-export function applyTaskExecutionSeedExtensionGate<T extends { readonly taskFocus?: boolean }>(selection: T): T {
-  if (selection.taskFocus === true && !taskExecutionSeedExtensionActive()) return { ...selection, taskFocus: false }
-  return selection
+/** 未安装或未激活扩展时清空任务执行路线；激活时保留用户在二级页勾选的路线。 */
+export function applyTaskExecutionSeedExtensionGate<T extends { readonly taskFocusTargets?: readonly ReasoningSeedTarget[] }>(selection: T): T {
+  if (taskExecutionSeedExtensionActive() || selection.taskFocusTargets === undefined || selection.taskFocusTargets.length === 0) return selection
+  return { ...selection, taskFocusTargets: [] }
 }
 
 const JSON_HEADERS = {

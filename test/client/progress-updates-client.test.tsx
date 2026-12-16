@@ -130,6 +130,22 @@ function seedRouteButton(provider: string, model: string): HTMLButtonElement {
   return button
 }
 
+function expandTaskFocusGroup(provider: string): void {
+  const expand = container.querySelector<HTMLButtonElement>(
+    `[data-dsh-part="settings-reasoning-seed-task-focus-provider-expand"][data-provider="${provider}"]`,
+  )
+  if (expand === null || expand.getAttribute('aria-expanded') === 'true') return
+  act(() => { expand.click() })
+}
+
+function taskFocusRouteButton(provider: string, model: string): HTMLButtonElement {
+  expandTaskFocusGroup(provider)
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-route"]'))
+    .find((candidate) => candidate.dataset.provider === provider && candidate.dataset.model === model)
+  if (button === undefined) throw new Error(`missing task-focus route ${provider}/${model}`)
+  return button
+}
+
 function argsOf(fields: Record<string, string>): { text: (key: string) => string | undefined } {
   return { text: (key) => fields[key] }
 }
@@ -432,16 +448,17 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(codearts.getAttribute('aria-checked')).toBe('false')
   })
 
-  it('任务执行示范是主列表的独立分组，二级页内提供总开关并即时回显', async () => {
-    const form = fakeForm({ progressUpdates: true })
+  it('任务执行示范二级页与精简示范一样按供应商勾选模型路线，不再有总开关', async () => {
+    const form = fakeForm({ progressUpdates: true, reasoningSeedTargets: [], reasoningSeedTaskFocusTargets: [] })
     const load = vi.fn(async () => SEED_ROUTE_CATALOG)
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: load,
       loadTaskExecutionSeedExtension: async () => ({ installed: true, downloadUrl: 'https://github.com/example/releases/app.tgz', githubUrl: 'https://github.com/example/repo' }),
     } as never)))
+    await act(async () => { await Promise.resolve() })
     const row = container.querySelector('[data-dsh-part="settings-row-reasoning-seed-task-focus"]')
     expect(row).not.toBeNull()
-    expect(row?.getAttribute('data-enabled')).toBe('false')
+    expect(row?.getAttribute('data-enabled')).toBe('true')
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')).toBeNull()
 
     const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')!
@@ -450,16 +467,35 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(load).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-detail"]')).not.toBeNull()
     expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusDetailHint)
-    expect(container.textContent).not.toContain(zh.settingsReasoningSeedTaskFocusNote)
-    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')!
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed-task-focus-enabled"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-switch"]')).toBeNull()
 
-    await act(async () => { toggle.click() })
-    expect(form.writes).toContainEqual(['reasoningSeedTaskFocus', true])
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    await act(async () => { toggle.click() })
-    expect(form.writes).toContainEqual(['reasoningSeedTaskFocus', false])
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    const deepseek = taskFocusRouteButton('deepseek-account', 'deepseek-flash')
+    const qoderM4 = taskFocusRouteButton('qoder', 'MiniMax-M4')
+    expect(deepseek.getAttribute('aria-checked')).toBe('false')
+    expect(qoderM4.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => { deepseek.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTaskFocusTargets', [
+      { provider: 'deepseek-account', model: 'deepseek-flash' },
+    ]])
+    expect(deepseek.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { qoderM4.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTaskFocusTargets', [
+      { provider: 'deepseek-account', model: 'deepseek-flash' },
+      { provider: 'qoder', model: 'MiniMax-M4' },
+    ]])
+    expect(qoderM4.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { deepseek.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTaskFocusTargets', [
+      { provider: 'qoder', model: 'MiniMax-M4' },
+    ]])
+    expect(deepseek.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-clear"]')!.click() })
+    expect(form.writes.at(-1)).toEqual(['reasoningSeedTaskFocusTargets', []])
 
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-back"]')!.click() })
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-detail"]')).toBeNull()

@@ -333,15 +333,15 @@ export function insertReasoningSeed<M extends SeedMessage>(
 
 export interface ReasoningSeedConfigFields {
   readonly reasoningSeedTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
+  readonly reasoningSeedTaskFocusTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
   readonly deepseekV41FlashReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
   readonly minimaxM4ReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
-  readonly reasoningSeedTaskFocus?: boolean | { get(): boolean | undefined } | undefined
 }
 
 export interface ReasoningSeedSelection {
   readonly targets?: readonly ReasoningSeedTarget[]
   readonly models?: readonly ReasoningSeedModelId[]
-  readonly taskFocus?: boolean
+  readonly taskFocusTargets?: readonly ReasoningSeedTarget[]
 }
 
 function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefined): boolean {
@@ -388,7 +388,8 @@ export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields
       ? { targets: [...DEFAULT_REASONING_SEED_TARGETS] }
       : { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
   }
-  return readSeedSwitch(config?.reasoningSeedTaskFocus) ? { ...selection, taskFocus: true } : selection
+  const taskFocusTargets = readSeedTargets(config?.reasoningSeedTaskFocusTargets)
+  return taskFocusTargets === undefined ? selection : { ...selection, taskFocusTargets: parseReasoningSeedTargets(taskFocusTargets) }
 }
 
 export interface ReasoningSeedStreamOptions {
@@ -440,9 +441,15 @@ export function reasoningSeedModelOf(model: unknown, provider?: unknown): Reason
   return undefined
 }
 
-/** 任务执行示范只对已登记的模型家族生效，并要求线路可承载示范思考。 */
+function targetsRoute(targets: readonly ReasoningSeedTarget[] | undefined, provider: unknown, model: unknown): boolean {
+  if (targets === undefined || typeof provider !== 'string' || typeof model !== 'string') return false
+  const key = reasoningSeedTargetKey({ provider, model })
+  return targets.some((target) => reasoningSeedTargetKey(target) === key)
+}
+
+/** 任务执行示范只对已选中且已登记的模型路线生效；其他路线保持精简示范。 */
 export function reasoningSeedVariant(provider: unknown, model: unknown, selection: ReasoningSeedSelection): ReasoningSeedVariant {
-  return selection.taskFocus === true && reasoningSeedModelOf(model, provider) !== undefined ? 'task-focus' : 'concise'
+  return targetsRoute(selection.taskFocusTargets, provider, model) && reasoningSeedModelOf(model, provider) !== undefined ? 'task-focus' : 'concise'
 }
 
 const LEGACY_REASONING_SEED_MODELS: ReadonlySet<ReasoningSeedModelId> = new Set(['deepseek-v41-flash', 'minimax-m4'])
@@ -500,10 +507,9 @@ function canSeedRequest(
   const support = reasoningSeedSupport(provider, options.model)
   if (support === undefined) return false
   const selected = selection.targets !== undefined
-    ? selection.targets.some((target) => reasoningSeedTargetKey(target) === reasoningSeedTargetKey({ provider, model: typeof options.model === 'string' ? options.model : '' }))
+    ? targetsRoute(selection.targets, provider, options.model)
     : support.family !== undefined && (selection.models ?? REASONING_SEED_MODEL_IDS).includes(support.family)
-  // 任务执行示范不用逐条选路线，但只对已登记的模型家族自动生效；未知模型不沾边。
-  const taskFocused = selection.taskFocus === true && support.family !== undefined
+  const taskFocused = targetsRoute(selection.taskFocusTargets, provider, options.model) && support.family !== undefined
   if (!selected && !taskFocused) return false
   if (allowProvider !== undefined && !allowProvider(provider)) return false
   // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见；关闭思考时历史思考块可能被拒收。

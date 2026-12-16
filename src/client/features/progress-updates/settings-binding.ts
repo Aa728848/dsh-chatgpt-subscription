@@ -63,8 +63,8 @@ export interface ProgressUpdatesSettingsValues {
   completionBlockerMarkers?: boolean
   /** Missing key falls back to the two legacy booleans below. */
   reasoningSeedTargets?: readonly ReasoningSeedTarget[]
-  /** Missing key reads as off; only registered model families with replay support receive it. */
-  reasoningSeedTaskFocus?: boolean
+  /** 任务执行示范启用的路线；需安装并激活可选扩展。 */
+  reasoningSeedTaskFocusTargets?: readonly ReasoningSeedTarget[]
   /** @deprecated Use `reasoningSeedTargets`; only echoed when the new field is absent. */
   deepseekV41FlashReasoningSeed?: boolean
   /** @deprecated Use `reasoningSeedTargets`; only echoed when the new field is absent. */
@@ -125,7 +125,7 @@ export type ProgressUpdatesField =
   | 'completionQuestionCheck'
   | 'completionBlockerMarkers'
   | 'reasoningSeedTargets'
-  | 'reasoningSeedTaskFocus'
+  | 'reasoningSeedTaskFocusTargets'
   | 'mediaTools'
   | 'advisorFeatureEnabled'
   | 'teamPolicyCacheGuard'

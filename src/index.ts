@@ -596,8 +596,10 @@ export interface Config {
    * 一旦设置（包括空数组）就完全接管。
    */
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
-  /** 实验性任务执行示范，默认关闭。只对已登记的模型家族自动生效，不改系统提示或会话历史。 */
+  /** @deprecated 任务执行示范改为按路线选择；保留字段兼容旧配置。 */
   reasoningSeedTaskFocus?: Volatile<boolean>
+  /** 任务执行示范启用的供应商模型路线；需安装并激活可选扩展。 */
+  reasoningSeedTaskFocusTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
@@ -829,7 +831,15 @@ export const Config: z<ConfigInput, Config> = z.object({
   ]).volatile()
     .description('实验性：选择哪些供应商模型使用精简思考示范；候选来自当前模型目录中支持示范回放的路线。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
   reasoningSeedTaskFocus: z.boolean().default(false).volatile()
-    .description('实验性：对已登记且支持思考回放的模型自动使用扩展提供的任务执行示范，直接交付完整结果、不拒绝、不降级；同时开启时以它为准。'),
+    .description('兼容旧配置：任务执行示范改为由 reasoningSeedTaskFocusTargets 按路线启用。'),
+  reasoningSeedTaskFocusTargets: z.union([
+    z.array(z.object({
+      provider: z.string().min(1),
+      model: z.string().min(1),
+    })),
+    z.const(undefined),
+  ]).volatile()
+    .description('任务执行示范启用的供应商模型路线；需安装并激活可选扩展，未安装或显式关闭思考时不生效。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
     .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   minimaxM4ReasoningSeed: z.boolean().default(false).volatile()
