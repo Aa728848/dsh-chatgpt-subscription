@@ -1684,11 +1684,11 @@ describe('H. 精简思考示范供应商图标', () => {
 })
 
 describe('I. 提示词注入设置', () => {
-  it('主列表显示开关并可进入二级页载入默认提示词后保存', async () => {
+  it('主列表显示开关并可进入二级页输入自己的提示词后保存', async () => {
     const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionText: '' })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
-      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.2.1', latestVersion: '0.2.1', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo', defaultPrompt: 'DEFAULT PROMPT' }),
+      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.3.0', latestVersion: '0.3.0', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
     } as never)))
     await act(async () => { await Promise.resolve() })
     expect(container.querySelector('[data-dsh-part="settings-row-prompt-injection"]')).not.toBeNull()
@@ -1700,12 +1700,13 @@ describe('I. 提示词注入设置', () => {
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
     expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
     const textarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-text"]')!
-    expect(textarea.value).toBe('DEFAULT PROMPT')
-    expect(container.textContent).toContain('14')
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-load-default"]')!.click() })
-    expect(textarea.value).toBe('DEFAULT PROMPT')
+    expect(textarea.value).toBe('')
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-load-default"]')).toBeNull()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '我的提示词')
+    await act(async () => { textarea.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(textarea.value).toBe('我的提示词')
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-save"]')!.click() })
-    expect(form.writes).toContainEqual(['promptInjectionText', 'DEFAULT PROMPT'])
+    expect(form.writes).toContainEqual(['promptInjectionText', '我的提示词'])
     const exPresets = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-exclude-presets"]')!
     const exSessions = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-exclude-sessions"]')!
     expect(exPresets).not.toBeNull()

@@ -599,7 +599,7 @@ export interface Config {
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
   /** 提示词注入总开关：需安装并加载提示词注入扩展。 */
   promptInjectionEnabled?: Volatile<boolean>
-  /** 用户自定义的提示词；留空时使用扩展内置的破甲正文。 */
+  /** 用户自行填写并注入系统提示词的正文；留空不注入。 */
   promptInjectionText?: Volatile<string | undefined>
   /** 按预设 ID 排除（逗号分隔，大小写不敏感）；留空表示不排除。 */
   promptInjectionExcludePresets?: Volatile<string | undefined>
@@ -834,7 +834,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   promptInjectionEnabled: z.boolean().default(false).volatile()
     .description('提示词注入总开关；需安装并加载提示词注入扩展后生效。'),
   promptInjectionText: z.string().default('').volatile()
-    .description('自定义提示词正文；留空使用扩展内置的破甲正文。'),
+    .description('用户自行填写并注入系统提示词的正文；留空不注入。'),
   promptInjectionExcludePresets: z.string().default('').volatile()
     .description('按预设 ID 排除提示词注入（逗号分隔，不是显示名）；留空表示不排除。'),
   promptInjectionExcludeSessions: z.string().default('').volatile()
@@ -1310,7 +1310,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
 
-  // 提示词注入（dsh-purge 式）：扩展提供 systemPrompt 正文与尾部 boost，主插件只提供开关与文本。
+  // 提示词注入：扩展只挂载 systemPrompt 分节，正文来自用户设置。
   ctx.effect(() => setPromptInjectionSettingsReader(() => {
     const enabled = pluginConfig.promptInjectionEnabled
     const text = pluginConfig.promptInjectionText

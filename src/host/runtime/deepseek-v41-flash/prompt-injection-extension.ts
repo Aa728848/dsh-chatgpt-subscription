@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import { readPromptInjectionExtension } from '../prompt-injection.ts'
 import {
   PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL,
   PROMPT_INJECTION_EXTENSION_GITHUB_URL,
@@ -63,9 +62,8 @@ export function makePromptInjectionExtensionStatusRoute(options: PromptInjection
             if (row !== undefined) { installed = true; if (typeof row.version === 'string' && row.version.trim() !== '') installedVersion = row.version.trim() }
           } catch { installed = false }
         }
-        const texts = readPromptInjectionExtension()
         response.writeHead(200, JSON_HEADERS)
-        response.end(JSON.stringify({ ok: true, installed, ...(installedVersion === undefined ? {} : { installedVersion }), latestVersion: PROMPT_INJECTION_EXTENSION_VERSION, updateAvailable: installed && isPromptInjectionExtensionOutdated(installedVersion, PROMPT_INJECTION_EXTENSION_VERSION), downloadUrl: PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL, githubUrl: PROMPT_INJECTION_EXTENSION_GITHUB_URL, ...(texts === undefined ? {} : { defaultPrompt: texts.promptText }) }))
+        response.end(JSON.stringify({ ok: true, installed, ...(installedVersion === undefined ? {} : { installedVersion }), latestVersion: PROMPT_INJECTION_EXTENSION_VERSION, updateAvailable: installed && isPromptInjectionExtensionOutdated(installedVersion, PROMPT_INJECTION_EXTENSION_VERSION), downloadUrl: PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL, githubUrl: PROMPT_INJECTION_EXTENSION_GITHUB_URL }))
       } catch { response.writeHead(503, JSON_HEADERS); response.end(JSON.stringify({ ok: false, installed: false, latestVersion: PROMPT_INJECTION_EXTENSION_VERSION, updateAvailable: false, downloadUrl: PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL })) }
     },
   }

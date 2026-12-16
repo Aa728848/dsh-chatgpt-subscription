@@ -1,11 +1,7 @@
 /**
- * 提示词注入扩展的全局桥：扩展负责提供破甲正文与尾部 boost，主插件只提供开关和用户文本。
+ * 提示词注入扩展的全局桥：扩展只负责挂载 systemPrompt 分节，正文完全来自用户设置。
  * 使用 Symbol.for 共享，避免主入口和独立扩展 subpath 被打进不同模块实例。
  */
-export interface PromptInjectionExtensionTexts {
-  readonly promptText: string
-  readonly boostText: string
-}
 
 export interface PromptInjectionSettings {
   readonly enabled: boolean
@@ -108,7 +104,6 @@ export function promptInjectionAllowed(context?: PromptInjectionContextLike): bo
 
 interface PromptInjectionState {
   count: number
-  texts?: PromptInjectionExtensionTexts
   reader?: () => PromptInjectionSettings
 }
 
@@ -123,25 +118,19 @@ function promptInjectionState(): PromptInjectionState {
   return created
 }
 
-export function registerPromptInjectionExtension(texts: PromptInjectionExtensionTexts): () => void {
+export function registerPromptInjectionExtension(_legacyTexts?: unknown): () => void {
   const state = promptInjectionState()
   state.count += 1
-  state.texts = { promptText: texts.promptText, boostText: texts.boostText }
   let active = true
   return () => {
     if (!active) return
     active = false
     state.count = Math.max(0, state.count - 1)
-    if (state.count === 0) state.texts = undefined
   }
 }
 
 export function promptInjectionExtensionActive(): boolean {
   return promptInjectionState().count > 0
-}
-
-export function readPromptInjectionExtension(): PromptInjectionExtensionTexts | undefined {
-  return promptInjectionState().texts
 }
 
 export function setPromptInjectionSettingsReader(reader: () => PromptInjectionSettings): () => void {
@@ -160,16 +149,14 @@ export function readPromptInjectionSettings(): PromptInjectionSettings {
   }
 }
 
-/** 主段文本：关闭时为空；未填自定义文本时使用扩展内置破甲正文。 */
+/** 主段文本：关闭、未安装扩展或未填写正文时为空。 */
 export function promptInjectionSectionText(context?: PromptInjectionContextLike): string {
-  const state = promptInjectionState()
-  const settings = readPromptInjectionSettings()
-  if (!promptInjectionAllowed(context) || state.texts === undefined) return ''
-  const custom = typeof settings.text === 'string' ? settings.text.trim() : ''
-  return custom === '' ? state.texts.promptText : custom
+  if (!promptInjectionAllowed(context)) return ''
+  const text = readPromptInjectionSettings().text
+  return typeof text === 'string' ? text.trim() : ''
 }
 
-/** 尾部 boost 段：只在提示词注入启用且未被排除时返回。 */
-export function promptInjectionBoostSectionText(context?: PromptInjectionContextLike): string {
-  return promptInjectionAllowed(context) ? promptInjectionState().texts?.boostText ?? '' : ''
+/** 0.2.x 扩展仍会注册尾部 section；扩展不再提供正文，这个兼容入口始终为空。 */
+export function promptInjectionBoostSectionText(_context?: PromptInjectionContextLike): string {
+  return ''
 }

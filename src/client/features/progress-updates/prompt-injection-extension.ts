@@ -12,7 +12,7 @@ import {
 
 export function parsePromptInjectionExtensionStatus(body: unknown): PromptInjectionExtensionStatus | undefined {
   if (typeof body !== 'object' || body === null) return undefined
-  const value = body as { installed?: unknown; installedVersion?: unknown; latestVersion?: unknown; updateAvailable?: unknown; downloadUrl?: unknown; githubUrl?: unknown; defaultPrompt?: unknown }
+  const value = body as { installed?: unknown; installedVersion?: unknown; latestVersion?: unknown; updateAvailable?: unknown; downloadUrl?: unknown; githubUrl?: unknown }
   if (typeof value.installed !== 'boolean') return undefined
   return {
     installed: value.installed,
@@ -21,7 +21,6 @@ export function parsePromptInjectionExtensionStatus(body: unknown): PromptInject
     updateAvailable: value.updateAvailable === true,
     downloadUrl: typeof value.downloadUrl === 'string' && value.downloadUrl !== '' ? value.downloadUrl : PROMPT_INJECTION_EXTENSION_DOWNLOAD_URL,
     githubUrl: typeof value.githubUrl === 'string' && value.githubUrl !== '' ? value.githubUrl : PROMPT_INJECTION_EXTENSION_GITHUB_URL,
-    ...(typeof value.defaultPrompt === 'string' && value.defaultPrompt !== '' ? { defaultPrompt: value.defaultPrompt } : {}),
   }
 }
 
