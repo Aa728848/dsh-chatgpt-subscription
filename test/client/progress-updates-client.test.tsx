@@ -556,6 +556,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     const button = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-update"]')!
     expect(button).not.toBeNull()
     expect(button.textContent).toContain(zh.settingsReasoningSeedTaskFocusUpdate)
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).toBeNull()
     await act(async () => { button.click() })
     expect(update).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-update"]')).toBeNull()

@@ -2400,31 +2400,29 @@ if (detailView === 'advisor') {
                 <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
               </button>
             )
+          ) : taskExecutionSeedExtension?.updateAvailable === true && updateTaskExecutionSeedExtension !== undefined ? (
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-task-focus-update"
+              aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate(taskExecutionSeedUpdatePending ? 'settingsReasoningSeedTaskFocusUpdating' : 'settingsReasoningSeedTaskFocusUpdate')}`}
+              disabled={taskExecutionSeedUpdatePending}
+              onClick={() => { void updateTaskExecutionSeed() }}
+            >
+              {translate(taskExecutionSeedUpdatePending ? 'settingsReasoningSeedTaskFocusUpdating' : 'settingsReasoningSeedTaskFocusUpdate')}
+              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+            </button>
           ) : (
-            <>
-              {taskExecutionSeedExtension?.updateAvailable === true && updateTaskExecutionSeedExtension !== undefined && (
-                <button
-                  type="button"
-                  className="dsh-progress-open"
-                  data-dsh-part="settings-reasoning-seed-task-focus-update"
-                  aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate(taskExecutionSeedUpdatePending ? 'settingsReasoningSeedTaskFocusUpdating' : 'settingsReasoningSeedTaskFocusUpdate')}`}
-                  disabled={taskExecutionSeedUpdatePending}
-                  onClick={() => { void updateTaskExecutionSeed() }}
-                >
-                  {translate(taskExecutionSeedUpdatePending ? 'settingsReasoningSeedTaskFocusUpdating' : 'settingsReasoningSeedTaskFocusUpdate')}
-                </button>
-              )}
-              <button
-                type="button"
-                className="dsh-progress-open"
-                data-dsh-part="settings-reasoning-seed-task-focus-configure"
-                aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate('settingsGroupConfigure')}`}
-                onClick={openReasoningSeedTaskFocusDetail}
-              >
-                {translate('settingsGroupConfigure')}
-                <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-              </button>
-            </>
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-task-focus-configure"
+              aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate('settingsGroupConfigure')}`}
+              onClick={openReasoningSeedTaskFocusDetail}
+            >
+              {translate('settingsGroupConfigure')}
+              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+            </button>
           )}
         </CardRow>
 

@@ -288,7 +288,7 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
           const updateTaskExecutionSeedExtensionAction = () => updateTaskExecutionSeedExtension()
           return currentSettings === undefined
             ? { openPanel, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension: installTaskExecutionSeedExtensionAction, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction, updateTaskExecutionSeedExtension: updateTaskExecutionSeedExtensionAction }
-            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension: installTaskExecutionSeedExtensionAction, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction }
+            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension: installTaskExecutionSeedExtensionAction, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction, updateTaskExecutionSeedExtension: updateTaskExecutionSeedExtensionAction }
         },
       }, ProgressUpdatesSettingsSection))
     } catch {
