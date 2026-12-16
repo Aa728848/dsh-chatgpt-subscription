@@ -1,6 +1,12 @@
-// 常驻 REPL 没有空闲过期：传 owner 与登记释放是同一动作；agent.ctx、插件 teardown 与会话排空覆盖所有终点。
+// 常驻 REPL 在最后一个调用结束且连续 retainedIdleTimeoutMs 无新活动后释放；owner/调用续期，agent.ctx、插件 teardown 与会话排空仍是兜底终点。
 
+import { DEFAULT_RETAINED_IDLE_TIMEOUT_MS } from './rules.ts'
 import { CodeRunFailedError, WorkspaceRootChangedError, type ActiveRunHandle, type PtcRuntimeLike } from './transport.ts'
+
+export interface CodemodeRetentionOptions {
+  /** 0 disables idle release. */
+  readonly retainedIdleTimeoutMs?: number
+}
 
 const CORDIS_ORIGINAL_DESCRIPTION = 'cordis.original'
 
@@ -31,7 +37,11 @@ interface TrackedReset {
   settled: boolean
 }
 
-export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): CodemodeRetention {
+export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined, options: CodemodeRetentionOptions = {}): CodemodeRetention {
+  const idleTimeoutMs = options.retainedIdleTimeoutMs ?? DEFAULT_RETAINED_IDLE_TIMEOUT_MS
+  if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs < 0) {
+    throw new RangeError('codemode: retainedIdleTimeoutMs must be a non-negative finite number')
+  }
   const live = new Set<object>()
   const released = new WeakSet<object>()
   const stateOwners = new WeakMap<object, WeakSet<object>>()
@@ -39,11 +49,41 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
   const resets = new Map<unknown, TrackedReset>()
   const idleReleases = new Map<unknown, Promise<void>>()
   const ownersBySession = new Map<unknown, object>()
+  const idleTimers = new Map<object, ReturnType<typeof setTimeout>>()
   let disposed = false
+
+  const clearIdleTimer = (owner: object): void => {
+    const timer = idleTimers.get(owner)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    idleTimers.delete(owner)
+  }
+
+  const scheduleIdleTimer = (owner: object): void => {
+    clearIdleTimer(owner)
+    if (disposed || idleTimeoutMs === 0 || !live.has(owner) || runtimeOf()?.retainsState !== true) return
+    const timer = setTimeout(() => {
+      idleTimers.delete(owner)
+      if (disposed || !live.has(owner)) return
+      const key = sessionKeyOf(owner)
+      if (key !== undefined && (calls.get(key)?.size ?? 0) > 0) {
+        scheduleIdleTimer(owner)
+        return
+      }
+      const releaseKey = key ?? owner
+      const releasing = release(owner).catch(() => undefined).finally(() => {
+        if (idleReleases.get(releaseKey) === releasing) idleReleases.delete(releaseKey)
+      })
+      idleReleases.set(releaseKey, releasing)
+    }, idleTimeoutMs)
+    timer.unref?.()
+    idleTimers.set(owner, timer)
+  }
 
   const release = async (owner: object, options?: { readonly strict?: boolean }): Promise<void> => {
     const strict = options?.strict === true
     if (!strict && released.has(owner)) return
+    clearIdleTimer(owner)
     released.add(owner)
     live.delete(owner)
     const runtime = runtimeOf()
@@ -55,6 +95,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
         // 严格重置失败时保留可重试状态，后续 reset 重试仍能再次调用 runtime.release。
         released.delete(owner)
         live.add(owner)
+        scheduleIdleTimer(owner)
         throw error
       }
       // 普通释放失败不该让调用方看到异常：环境已经标记为 released，重试没有意义。
@@ -91,12 +132,15 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
       const key = sessionKeyOf(owner)
       if (key !== undefined && owner !== fallbackOwner) ownersBySession.set(key, owner)
       if (owner !== fallbackOwner) bindAgentLifecycle(owner)
+      scheduleIdleTimer(owner)
       return owner
     },
     release,
     async awaitPredecessors(agent: unknown, signal: AbortSignal): Promise<void> {
       const key = sessionKeyOf(agent)
       if (key !== undefined) {
+        const pendingIdle = idleReleases.get(key)
+        if (pendingIdle !== undefined) await pendingIdle
         for (;;) {
           const reset = resets.get(key)
           if (reset !== undefined) {
@@ -122,6 +166,8 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
     trackRun(run: ActiveRunHandle): () => void {
       const key = sessionKeyOf(run.agent)
       if (key === undefined) return () => undefined
+      const owner = typeof run.agent === 'object' && run.agent !== null ? run.agent : undefined
+      if (owner !== undefined) clearIdleTimer(owner)
       let bucket = calls.get(key)
       if (bucket === undefined) {
         bucket = new Set()
@@ -140,6 +186,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
               if (current.size === 0) calls.delete(key)
             }
             existing.resolveDone()
+            if (owner !== undefined && (calls.get(key)?.size ?? 0) === 0) scheduleIdleTimer(owner)
           }
         }
       }
@@ -164,6 +211,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
           if (current.size === 0) calls.delete(key)
         }
         record.resolveDone()
+        if (owner !== undefined && (calls.get(key)?.size ?? 0) === 0) scheduleIdleTimer(owner)
       }
     },
     isActive(sessionOrAgent: unknown): boolean {
@@ -237,6 +285,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
         call.controller.abort(new Error('PTC environment reset'))
       }
       const owner = typeof agent === 'object' && agent !== null ? agent : fallbackOwner
+      clearIdleTimer(owner)
       void Promise.allSettled([
         Promise.resolve().then(() => release(owner, { strict: true })),
         ...active.map((call) => call.done),
@@ -256,6 +305,8 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
     },
     async dispose(): Promise<void> {
       disposed = true
+      for (const timer of idleTimers.values()) clearTimeout(timer)
+      idleTimers.clear()
       const activeCalls = [...calls.values()].flatMap((bucket) => [...bucket])
       for (const call of activeCalls) {
         call.controller.abort(new Error('PTC tool executor disposed'))
@@ -263,6 +314,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
       await Promise.allSettled([
         ...activeCalls.map((call) => call.done),
         ...[...resets.values()].map((reset) => reset.done),
+        ...idleReleases.values(),
       ])
       const owners = [...live]
       await Promise.all(owners.map((owner) => release(owner)))

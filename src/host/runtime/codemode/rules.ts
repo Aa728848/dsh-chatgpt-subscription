@@ -4,6 +4,8 @@ import { LIVE_SHARE_RUN_TOOL_NAME } from './live-share.ts'
 
 export const DEFAULT_RUN_TOOL_NAME = 'code_run'
 
+export const DEFAULT_RETAINED_IDLE_TIMEOUT_MS = 30 * 60 * 1000
+
 export const DEFAULT_META_TOOLS: readonly string[] = Object.freeze([
   'code_tools_list',
   'code_tools_search',
@@ -37,6 +39,7 @@ export interface CodemodeOptions {
   readonly sdkSection: boolean
   readonly compactSection: boolean
   readonly debug: boolean
+  readonly retainedIdleTimeoutMs: number
 }
 
 export interface CodemodeConfig {
@@ -54,6 +57,8 @@ export interface CodemodeConfig {
   sdkSection?: boolean
   compactSection?: boolean
   debug?: boolean
+  /** Idle milliseconds before a retained PTC environment is released; 0 disables. */
+  retainedIdleTimeoutMs?: number
 }
 
 export interface CodemodeRules {
@@ -102,6 +107,7 @@ export function normalizeConfig(config?: CodemodeConfig | null): CodemodeOptions
     sdkSection: source.sdkSection !== false,
     compactSection: source.compactSection === true,
     debug: source.debug !== false,
+    retainedIdleTimeoutMs: nonNegativeNumber(source.retainedIdleTimeoutMs, DEFAULT_RETAINED_IDLE_TIMEOUT_MS),
   })
 }
 
@@ -320,5 +326,10 @@ function stringList(value: unknown, fallback: readonly string[]): string[] {
 
 function positiveInteger(value: unknown, fallback: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) return fallback
+  return value
+}
+
+function nonNegativeNumber(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return fallback
   return value
 }

@@ -522,7 +522,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   let liveShareAlias: { readonly name: string; readonly definition: object; readonly dispose: () => void } | undefined
   const initialRuntime = runtimeOf()
   if (initialRuntime !== undefined) void loadPtcRuntimeClassesFor(initialRuntime, ctx)
-  const retention = createRetention(runtimeOf)
+  const retention = createRetention(runtimeOf, { retainedIdleTimeoutMs: rules.options.retainedIdleTimeoutMs })
   interface RetainedState {
     readonly runtimes: WeakSet<object>
     pending: boolean
