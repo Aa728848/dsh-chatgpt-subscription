@@ -14,6 +14,9 @@ import {
   TASK_EXECUTION_SEED_EXTENSION_PACKAGE,
   TASK_EXECUTION_SEED_EXTENSION_STATUS_PATH,
   TASK_EXECUTION_SEED_EXTENSION_UNINSTALL_PATH,
+  TASK_EXECUTION_SEED_EXTENSION_UPDATE_PATH,
+  TASK_EXECUTION_SEED_EXTENSION_VERSION,
+  isTaskExecutionSeedExtensionOutdated,
 } from '../../../shared/task-execution-seed-extension.ts'
 
 const TASK_EXECUTION_SEED_EXTENSION_SLOT = Symbol.for('dsh-chatgpt-subscription.task-execution-seed-extension')
@@ -68,7 +71,7 @@ export interface TaskExecutionSeedExtensionChangeResult {
 }
 
 export interface TaskExecutionSeedExtensionManager {
-  listBundles?(): Promise<readonly { readonly name?: string }[]>
+  listBundles?(): Promise<readonly { readonly name?: string; readonly version?: string; readonly source?: string }[]>
   installBundle?(spec: string, options?: { readonly enabled?: boolean; readonly requestId?: string }): Promise<TaskExecutionSeedExtensionChangeResult>
   removeBundle?(name: string): Promise<TaskExecutionSeedExtensionChangeResult>
 }
@@ -84,7 +87,7 @@ function readManager(options: TaskExecutionSeedExtensionRouteOptions): TaskExecu
   try { return options.manager?.() ?? null } catch { return null }
 }
 
-/** GET：设置页据此显示「下载」或「配置」，不暴露安装路径或其他本地信息。 */
+/** GET：设置页据此显示「下载」「配置」或「更新」，只返回版本和公开下载地址。 */
 export function makeTaskExecutionSeedExtensionStatusRoute(options: TaskExecutionSeedExtensionRouteOptions = {}): WebRoute {
   return {
     kind: 'exact',
@@ -92,24 +95,39 @@ export function makeTaskExecutionSeedExtensionStatusRoute(options: TaskExecution
     handler: async (_request: IncomingMessage, response: ServerResponse): Promise<void> => {
       try {
         let installed = taskExecutionSeedExtensionActive()
-        const manager = installed ? null : readManager(options)
-        if (!installed && typeof manager?.listBundles === 'function') {
+        let installedVersion: string | undefined
+        const manager = readManager(options)
+        if (typeof manager?.listBundles === 'function') {
           try {
-            installed = (await manager.listBundles()).some((row) => row?.name === TASK_EXECUTION_SEED_EXTENSION_PACKAGE)
+            const row = (await manager.listBundles()).find((entry) => entry?.name === TASK_EXECUTION_SEED_EXTENSION_PACKAGE)
+            if (row !== undefined) {
+              installed = true
+              if (typeof row.version === 'string' && row.version.trim() !== '') installedVersion = row.version.trim()
+            }
           } catch {
-            installed = false
+            // 状态读取失败不伪造版本；仍可凭激活计数判断已安装。
           }
         }
+        const updateAvailable = installed && isTaskExecutionSeedExtensionOutdated(installedVersion, TASK_EXECUTION_SEED_EXTENSION_VERSION)
         response.writeHead(200, JSON_HEADERS)
         response.end(JSON.stringify({
           ok: true,
           installed,
+          ...(installedVersion === undefined ? {} : { installedVersion }),
+          latestVersion: TASK_EXECUTION_SEED_EXTENSION_VERSION,
+          updateAvailable,
           downloadUrl: TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
           githubUrl: TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
         }))
       } catch {
         response.writeHead(503, JSON_HEADERS)
-        response.end(JSON.stringify({ ok: false, installed: false, downloadUrl: TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL }))
+        response.end(JSON.stringify({
+          ok: false,
+          installed: false,
+          latestVersion: TASK_EXECUTION_SEED_EXTENSION_VERSION,
+          updateAvailable: false,
+          downloadUrl: TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
+        }))
       }
     },
   }
@@ -161,6 +179,88 @@ export function makeTaskExecutionSeedExtensionInstallRoute(options: TaskExecutio
         })
       } catch {
         sendJson(response, 502, { ok: false, error: 'install-failed' })
+      }
+    },
+  }
+}
+
+
+function changeFailed(result: TaskExecutionSeedExtensionChangeResult | undefined): boolean {
+  return result?.application === 'failed' || result?.application === 'cancelled' || result?.error !== undefined
+}
+
+async function rollbackTaskExecutionSeedExtension(
+  manager: TaskExecutionSeedExtensionManager,
+  previousSpec: string | undefined,
+): Promise<boolean> {
+  if (previousSpec === undefined || typeof manager.installBundle !== 'function') return false
+  try {
+    const restored = await manager.installBundle(previousSpec, { enabled: true, requestId: randomUUID() })
+    return !changeFailed(restored)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * POST：更新已安装扩展。DSH 的 HMR profile 拒绝直接覆盖已安装包，所以先卸载旧版再安装新 TGZ；
+ * 新包安装失败时尝试按旧来源回滚，避免更新失败后扩展被静默移除。
+ */
+export function makeTaskExecutionSeedExtensionUpdateRoute(options: TaskExecutionSeedExtensionRouteOptions = {}): WebRoute {
+  return {
+    kind: 'exact',
+    path: TASK_EXECUTION_SEED_EXTENSION_UPDATE_PATH,
+    handler: async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+      if (!isPostFromSameOrigin(request, response)) return
+      const manager = readManager(options)
+      if (manager === null || typeof manager.listBundles !== 'function'
+        || typeof manager.removeBundle !== 'function' || typeof manager.installBundle !== 'function') {
+        sendJson(response, 503, { ok: false, error: 'plugin-manager-missing' })
+        return
+      }
+      try {
+        const current = (await manager.listBundles()).find((entry) => entry?.name === TASK_EXECUTION_SEED_EXTENSION_PACKAGE)
+        if (current === undefined) {
+          sendJson(response, 409, { ok: false, error: 'not-installed' })
+          return
+        }
+        if (!isTaskExecutionSeedExtensionOutdated(current.version, TASK_EXECUTION_SEED_EXTENSION_VERSION)) {
+          sendJson(response, 200, {
+            ok: true,
+            changed: false,
+            ...(typeof current.version === 'string' ? { version: current.version } : {}),
+            restartRequired: false,
+          })
+          return
+        }
+        const previousSpec = typeof current.source === 'string' && current.source.trim() !== '' ? current.source.trim() : undefined
+        const removed = await manager.removeBundle(TASK_EXECUTION_SEED_EXTENSION_PACKAGE)
+        if (changeFailed(removed)) {
+          sendJson(response, 502, { ok: false, error: removed.error?.code ?? 'remove-failed' })
+          return
+        }
+        try {
+          const result = await manager.installBundle(TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL, {
+            enabled: true,
+            requestId: randomUUID(),
+          })
+          if (changeFailed(result)) {
+            const rolledBack = await rollbackTaskExecutionSeedExtension(manager, previousSpec)
+            sendJson(response, 502, { ok: false, error: result.error?.code ?? 'update-failed', rolledBack })
+            return
+          }
+          sendJson(response, 200, {
+            ok: true,
+            changed: true,
+            ...(typeof result?.version === 'string' ? { version: result.version } : {}),
+            restartRequired: result?.application !== 'applied',
+          })
+        } catch {
+          const rolledBack = await rollbackTaskExecutionSeedExtension(manager, previousSpec)
+          sendJson(response, 502, { ok: false, error: 'update-failed', rolledBack })
+        }
+      } catch {
+        sendJson(response, 502, { ok: false, error: 'update-failed' })
       }
     },
   }

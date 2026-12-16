@@ -540,11 +540,34 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusInstalledRestart)
   })
 
+  it('自动检测到任务执行示范扩展新版本并点击更新后刷新状态', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    const update = vi.fn(async () => ({ ok: true, changed: true, version: '0.1.1', restartRequired: false }))
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+      loadTaskExecutionSeedExtension: async () => ({
+        installed: true, installedVersion: '0.1.0', latestVersion: '0.1.1', updateAvailable: true,
+        downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo',
+      }),
+      updateTaskExecutionSeedExtension: update,
+    } as never)))
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusUpdateAvailable.replace('{version}', '0.1.1'))
+    const button = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-update"]')!
+    expect(button).not.toBeNull()
+    expect(button.textContent).toContain(zh.settingsReasoningSeedTaskFocusUpdate)
+    await act(async () => { button.click() })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-update"]')).toBeNull()
+    expect(container.textContent).not.toContain('发现新版本')
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).not.toBeNull()
+  })
+
   it('任务执行示范扩展未安装且没有安装回调时，回退显示 GitHub 下载链接', async () => {
     const form = fakeForm({ progressUpdates: true })
     const load = vi.fn(async () => ({
       installed: false,
-      downloadUrl: 'https://github.com/Aa728848/dsh-task-execution-seed/releases/latest/download/dsh-task-execution-seed-0.1.0.tgz',
+      downloadUrl: 'https://github.com/Aa728848/dsh-task-execution-seed/releases/latest/download/dsh-task-execution-seed-0.1.1.tgz',
       githubUrl: 'https://github.com/Aa728848/dsh-task-execution-seed',
     }))
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {

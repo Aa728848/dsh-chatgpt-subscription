@@ -15,6 +15,7 @@ import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedN
 import {
   TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
   TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+  TASK_EXECUTION_SEED_EXTENSION_VERSION,
   type TaskExecutionSeedExtensionStatus,
 } from '../../../shared/task-execution-seed-extension.ts'
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
@@ -46,6 +47,7 @@ export interface ProgressUpdatesSettingsInjected {
   }) => Promise<readonly ReasoningSeedRouteOption[]>
   loadTaskExecutionSeedExtension?: () => Promise<TaskExecutionSeedExtensionStatus>
   installTaskExecutionSeedExtension?: () => Promise<{ readonly ok: boolean; readonly restartRequired?: boolean; readonly error?: string }>
+  updateTaskExecutionSeedExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly restartRequired?: boolean; readonly error?: string; readonly rolledBack?: boolean; readonly version?: string }>
   uninstallTaskExecutionSeedExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly error?: string }>
   loadContextBreakdown?: ContextBreakdownLoader
   updateCompactAfterTurn?: CompactHandoffUpdater
@@ -454,7 +456,7 @@ function CardRow(props: {
 }
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension, uninstallTaskExecutionSeedExtension, loadContextBreakdown, updateCompactAfterTurn, t } = props
+  const { openPanel, close, settings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension, updateTaskExecutionSeedExtension, uninstallTaskExecutionSeedExtension, loadContextBreakdown, updateCompactAfterTurn, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
@@ -517,6 +519,9 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [taskExecutionSeedInstallPending, setTaskExecutionSeedInstallPending] = useState(false)
   const [taskExecutionSeedInstallError, setTaskExecutionSeedInstallError] = useState<string | undefined>(undefined)
   const [taskExecutionSeedInstallRestart, setTaskExecutionSeedInstallRestart] = useState(false)
+  const [taskExecutionSeedUpdatePending, setTaskExecutionSeedUpdatePending] = useState(false)
+  const [taskExecutionSeedUpdateError, setTaskExecutionSeedUpdateError] = useState<string | undefined>(undefined)
+  const [taskExecutionSeedUpdateRestart, setTaskExecutionSeedUpdateRestart] = useState(false)
   const [taskExecutionSeedUninstallPending, setTaskExecutionSeedUninstallPending] = useState(false)
   const [taskExecutionSeedUninstallError, setTaskExecutionSeedUninstallError] = useState<string | undefined>(undefined)
   useEffect(() => {
@@ -746,6 +751,9 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       }
       setTaskExecutionSeedExtension({
         installed: true,
+        installedVersion: taskExecutionSeedExtension?.installedVersion,
+        latestVersion: taskExecutionSeedExtension?.latestVersion ?? TASK_EXECUTION_SEED_EXTENSION_VERSION,
+        updateAvailable: false,
         downloadUrl: taskExecutionSeedExtension?.downloadUrl ?? TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
         githubUrl: taskExecutionSeedExtension?.githubUrl ?? TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
       })
@@ -754,6 +762,35 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       setTaskExecutionSeedInstallError(error instanceof Error ? error.message : String(error))
     } finally {
       setTaskExecutionSeedInstallPending(false)
+    }
+  }
+
+  const updateTaskExecutionSeed = async (): Promise<void> => {
+    if (updateTaskExecutionSeedExtension === undefined || taskExecutionSeedUpdatePending) return
+    setTaskExecutionSeedUpdatePending(true)
+    setTaskExecutionSeedUpdateError(undefined)
+    setTaskExecutionSeedUpdateRestart(false)
+    setTaskExecutionSeedInstallError(undefined)
+    try {
+      const result = await updateTaskExecutionSeedExtension()
+      if (!result.ok) {
+        setTaskExecutionSeedUpdateError(result.error ?? 'update-failed')
+        return
+      }
+      const latest = taskExecutionSeedExtension?.latestVersion ?? TASK_EXECUTION_SEED_EXTENSION_VERSION
+      setTaskExecutionSeedExtension({
+        installed: true,
+        installedVersion: result.version ?? taskExecutionSeedExtension?.installedVersion ?? latest,
+        latestVersion: latest,
+        updateAvailable: false,
+        downloadUrl: taskExecutionSeedExtension?.downloadUrl ?? TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
+        githubUrl: taskExecutionSeedExtension?.githubUrl ?? TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+      })
+      setTaskExecutionSeedUpdateRestart(result.restartRequired === true)
+    } catch (error) {
+      setTaskExecutionSeedUpdateError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTaskExecutionSeedUpdatePending(false)
     }
   }
 
@@ -768,9 +805,13 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
         return
       }
       setTaskExecutionSeedInstallRestart(false)
+      setTaskExecutionSeedUpdateRestart(false)
       setTaskExecutionSeedInstallError(undefined)
+      setTaskExecutionSeedUpdateError(undefined)
       setTaskExecutionSeedExtension({
         installed: false,
+        latestVersion: taskExecutionSeedExtension?.latestVersion ?? TASK_EXECUTION_SEED_EXTENSION_VERSION,
+        updateAvailable: false,
         downloadUrl: taskExecutionSeedExtension?.downloadUrl ?? TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
         githubUrl: taskExecutionSeedExtension?.githubUrl ?? TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
       })
@@ -903,11 +944,15 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     : []
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
   const taskExecutionSeedTaskFocusNote = unavailable
-    ?? (taskExecutionSeedInstallError !== undefined ? translate('settingsReasoningSeedTaskFocusInstallFailed')
+    ?? (taskExecutionSeedUpdateError !== undefined ? translate('settingsReasoningSeedTaskFocusUpdateFailed')
+      : taskExecutionSeedInstallError !== undefined ? translate('settingsReasoningSeedTaskFocusInstallFailed')
+      : taskExecutionSeedUpdateRestart ? translate('settingsReasoningSeedTaskFocusUpdatedRestart')
       : taskExecutionSeedInstallRestart ? translate('settingsReasoningSeedTaskFocusInstalledRestart')
+      : taskExecutionSeedExtension?.updateAvailable === true
+        ? translate('settingsReasoningSeedTaskFocusUpdateAvailable').replace('{version}', taskExecutionSeedExtension.latestVersion ?? '')
       : taskExecutionSeedExtension?.installed === false ? translate('settingsReasoningSeedTaskFocusNotInstalledNote')
       : translate('settingsReasoningSeedTaskFocusNote'))
-  const taskExecutionSeedTaskFocusDanger = unavailable !== undefined || taskExecutionSeedInstallError !== undefined
+  const taskExecutionSeedTaskFocusDanger = unavailable !== undefined || taskExecutionSeedInstallError !== undefined || taskExecutionSeedUpdateError !== undefined
   // Keep the main card showing a failed advisor save after the subpage closes.
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
   const failureIn = (rows: readonly string[]): string | undefined =>
@@ -2356,16 +2401,30 @@ if (detailView === 'advisor') {
               </button>
             )
           ) : (
-            <button
-              type="button"
-              className="dsh-progress-open"
-              data-dsh-part="settings-reasoning-seed-task-focus-configure"
-              aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate('settingsGroupConfigure')}`}
-              onClick={openReasoningSeedTaskFocusDetail}
-            >
-              {translate('settingsGroupConfigure')}
-              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-            </button>
+            <>
+              {taskExecutionSeedExtension?.updateAvailable === true && updateTaskExecutionSeedExtension !== undefined && (
+                <button
+                  type="button"
+                  className="dsh-progress-open"
+                  data-dsh-part="settings-reasoning-seed-task-focus-update"
+                  aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate(taskExecutionSeedUpdatePending ? 'settingsReasoningSeedTaskFocusUpdating' : 'settingsReasoningSeedTaskFocusUpdate')}`}
+                  disabled={taskExecutionSeedUpdatePending}
+                  onClick={() => { void updateTaskExecutionSeed() }}
+                >
+                  {translate(taskExecutionSeedUpdatePending ? 'settingsReasoningSeedTaskFocusUpdating' : 'settingsReasoningSeedTaskFocusUpdate')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="dsh-progress-open"
+                data-dsh-part="settings-reasoning-seed-task-focus-configure"
+                aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate('settingsGroupConfigure')}`}
+                onClick={openReasoningSeedTaskFocusDetail}
+              >
+                {translate('settingsGroupConfigure')}
+                <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+              </button>
+            </>
           )}
         </CardRow>
 

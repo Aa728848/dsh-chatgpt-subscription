@@ -394,6 +394,7 @@ import {
   makeTaskExecutionSeedExtensionInstallRoute,
   makeTaskExecutionSeedExtensionStatusRoute,
   makeTaskExecutionSeedExtensionUninstallRoute,
+  makeTaskExecutionSeedExtensionUpdateRoute,
   type TaskExecutionSeedExtensionManager,
 } from './host/runtime/deepseek-v41-flash/task-execution-seed-extension.ts'
 import {
@@ -1320,7 +1321,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const disposeStatus = ctx.webServer.register(makeTaskExecutionSeedExtensionStatusRoute({ manager: readManager }))
     const disposeInstall = ctx.webServer.register(makeTaskExecutionSeedExtensionInstallRoute({ manager: readManager }))
     const disposeUninstall = ctx.webServer.register(makeTaskExecutionSeedExtensionUninstallRoute({ manager: readManager }))
-    return () => { disposeStatus(); disposeInstall(); disposeUninstall() }
+    const disposeUpdate = ctx.webServer.register(makeTaskExecutionSeedExtensionUpdateRoute({ manager: readManager }))
+    return () => { disposeStatus(); disposeInstall(); disposeUninstall(); disposeUpdate() }
   }, 'dsh-chatgpt-subscription: task execution seed extension routes')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
