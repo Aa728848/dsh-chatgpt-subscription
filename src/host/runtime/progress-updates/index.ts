@@ -25,8 +25,10 @@ import {
 } from './prompt.ts'
 import {
   mergeProjectedUpdates,
+  progressActivityOf,
   progressUpdatesProjection,
-  readProjectedUpdates,
+  readProjectedProgress,
+  type ProgressActivity,
   type SessionProjectionServiceLike,
 } from './projection.ts'
 import { makeProgressUpdatesRoute, type ProgressUpdatesReader } from './routes.ts'
@@ -311,7 +313,9 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
    * 从会话日志折叠的进展是面板首选：重开、刷新、宿主重启后仍在。读取需要会话服务、
    * 投影服务和对应会话对象，任一缺失就回退到内存快照。
    */
-  const projectionUpdatesOf = (sessionId: string): readonly ProgressUpdate[] | undefined => {
+  const projectedProgressOf = (
+    sessionId: string,
+  ): { updates: readonly ProgressUpdate[]; activity?: ProgressActivity } | undefined => {
     if (sessionId === '') return undefined
     const sessions = sessionsOf() as SessionsLookup | undefined
     if (sessions === undefined) return undefined
@@ -325,16 +329,22 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
       return undefined
     }
     if (own === undefined) return undefined
-    const updates = readProjectedUpdates(projections, own)
-    if (updates === undefined) return undefined
+    const ownRead = readProjectedProgress(projections, own)
+    if (ownRead === undefined) return undefined
 
-    const lists: (readonly ProgressUpdate[])[] = [updates]
+    const lists: (readonly ProgressUpdate[])[] = [ownRead.updates]
+    const states = ownRead.state === undefined ? [] : [ownRead.state]
     for (const child of descendantSessionsOf(sessionId, sessions)) {
       // 单个子孙读取失败只少一份历史，不应让整次读取降级。
-      const childUpdates = readProjectedUpdates(projections, child)
-      if (childUpdates !== undefined) lists.push(childUpdates)
+      const childRead = readProjectedProgress(projections, child)
+      if (childRead !== undefined) {
+        lists.push(childRead.updates)
+        if (childRead.state !== undefined) states.push(childRead.state)
+      }
     }
-    return lists.length === 1 ? updates : mergeProjectedUpdates(lists)
+    const updates = lists.length === 1 ? ownRead.updates : mergeProjectedUpdates(lists)
+    const activity = progressActivityOf(states)
+    return activity === undefined ? { updates } : { updates, activity }
   }
 
   /**
@@ -372,8 +382,9 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
 
   const reader: ProgressUpdatesReader = {
     tasksOf: projectedTasksOf,
+    activityOf: (sessionId: string) => projectedProgressOf(sessionId)?.activity,
     updatesOf: (sessionId: string) => {
-      const projected = projectionUpdatesOf(sessionId)
+      const projected = projectedProgressOf(sessionId)?.updates
       if (projected !== undefined) return projected
       const direct = stores.get(sessionId)
       if (direct !== undefined) return direct.state().updates

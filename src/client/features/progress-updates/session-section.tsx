@@ -1,13 +1,13 @@
 /** Progress Updates section in the session panel; the title stays visible and the body expands on click. */
 import { useSyncExternalStore, useState, type ReactNode } from 'react'
-import type { ProgressUpdate } from './contracts.ts'
+import type { ProgressActivity, ProgressUpdate } from './contracts.ts'
 import type { CopySeat, ProgressSnapshotSource } from './updates-panel.tsx'
 import { MarkdownLite } from './markdown-lite.tsx'
 import { zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 
 export const SESSION_SECTION_ID = 'dsh-progress-updates-session'
 
-type CopyKey = 'progressCount' | 'progressCollapse'
+type CopyKey = 'progressCount' | 'progressCollapse' | 'progressNoCurrentUpdate' | 'progressLastCompleted'
 
 function titleOf(update: ProgressUpdate, t?: (key: ProgressUpdatesLocaleKey) => string): string {
   if (update.kind === 'advisor') return t === undefined ? zh.advisorFeedback : t('advisorFeedback')
@@ -29,7 +29,11 @@ export function ProgressSessionSection({ source, t }: { source: ProgressSnapshot
     return next
   })
   const updates = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
+  const readActivity = (): ProgressActivity | undefined => source.getActivitySnapshot?.()
+  const activity = useSyncExternalStore(source.subscribe, readActivity, readActivity)
   if (updates.length === 0) return null
+  const latest = updates[updates.length - 1]!
+  const turnMissingReport = activity?.latestTurnStartedAt !== undefined && activity.latestTurnHasReport === false
   const tr = (key: CopyKey, params?: Record<string, unknown>): string => {
     const raw = t === undefined ? (zh as Record<string, string>)[key] : t(key)
     return params === undefined ? raw : raw.replace(/\{(\w+)\}/g, (_m, k: string) => String(params[k]))
@@ -44,6 +48,8 @@ export function ProgressSessionSection({ source, t }: { source: ProgressSnapshot
       }}>
         {tr('progressCount', { n: updates.length })}
       </div>
+      {turnMissingReport && <div data-dsh-part="session-updates-current-empty" role="status" style={{ padding: '0 0 4px 14px', color: 'var(--dsw-alias-warning-primary, #e6b86a)', fontSize: 11 }}>{tr('progressNoCurrentUpdate', { time: clockOf(latest.at) })}</div>}
+      {activity?.lastCompletedTurnAt !== undefined && <div data-dsh-part="session-updates-last-completed" style={{ padding: '0 0 4px 14px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10 }}>{tr('progressLastCompleted', { time: clockOf(activity.lastCompletedTurnAt) })}</div>}
       {updates.slice().reverse().map((item) => {
         const open = expandedIds.has(item.id)
         return (

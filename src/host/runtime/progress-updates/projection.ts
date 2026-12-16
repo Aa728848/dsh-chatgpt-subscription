@@ -14,16 +14,30 @@ export const PROGRESS_UPDATES_PROJECTION_KEY = 'progressUpdates'
  * 折叠状态版本。字段结构或折叠语义一变就加一；版本不匹配的旧行被丢弃重折，而不是
  * 续折成混着两套语义的数据。
  */
-export const PROGRESS_UPDATES_STATE_VERSION = 3
+export const PROGRESS_UPDATES_STATE_VERSION = 4
 
 /**
- * 折叠状态：只持久化进展环形缓冲；催促计数属于进程内状态，不进日志也不缓存。
+ * 折叠状态：只持久化进展环形缓冲与轮次活动；催促计数属于进程内状态，不进日志也不缓存。
  * `source` 记录所属会话，用于区分整棵委派树合并后的进展。
  */
 export interface ProgressUpdatesProjectionState {
   updates: ProgressUpdate[]
   source?: string
   advisorCalls?: Record<string, boolean>
+  /** 最近一次 turn/start 的事件时间。 */
+  latestTurnStartedAt?: number
+  /** 该轮开始后是否出现过进展（progress_update 或顾问反馈）；turn/start 会将它清零。 */
+  latestTurnHasReport?: boolean
+  /** 最近一次 reason.kind === 'completed' 的 turn/end 事件时间。 */
+  lastCompletedTurnAt?: number
+}
+
+/** 从投影状态派生的轮次活动，只供面板区分“最近一次汇报”与“当前轮次”。 */
+export interface ProgressActivity {
+  lastReportAt?: number
+  latestTurnStartedAt?: number
+  latestTurnHasReport?: boolean
+  lastCompletedTurnAt?: number
 }
 
 export interface ProjectionEventLike {
@@ -68,6 +82,9 @@ export const progressUpdatesStateSchema = z.object({
   updates: z.array(UPDATE_SCHEMA),
   source: z.string().optional(),
   advisorCalls: z.record(z.string(), z.boolean()).optional(),
+  latestTurnStartedAt: z.number().optional(),
+  latestTurnHasReport: z.boolean().optional(),
+  lastCompletedTurnAt: z.number().optional(),
 })
 
 export const progressUpdatesViewSchema = z.array(UPDATE_SCHEMA)
@@ -113,7 +130,7 @@ function appendAdvisorUpdate(
     at,
     ...(state.source === undefined ? {} : { source: state.source }),
   }
-  return { ...state, updates: capUpdates([...state.updates, update]) }
+  return { ...state, updates: capUpdates([...state.updates, update]), latestTurnHasReport: true }
 }
 
 function parseArguments(raw: unknown): { message: string, title?: string } | undefined {
@@ -156,6 +173,28 @@ export function progressUpdatesProjection(): ProgressUpdatesProjectionDefinition
     },
 
     apply(state, event) {
+      // 轮次边界是“本轮有没有汇报”的客观信号：只靠 updates 的最后时间无法知道
+      // 后续任务是否开始过。用事件顺序维护布尔值，同毫秒的事件也不会误判。
+      if (event?.type === 'turn/start') {
+        const at = event.time
+        if (typeof at !== 'number' || !Number.isFinite(at)) return state
+        return { ...state, latestTurnStartedAt: at, latestTurnHasReport: false }
+      }
+      if (event?.type === 'turn/end') {
+        const data = event.data
+        const reason = typeof data === 'object' && data !== null && !Array.isArray(data)
+          ? (data as { reason?: unknown }).reason
+          : undefined
+        const kind = typeof reason === 'object' && reason !== null && !Array.isArray(reason)
+          ? (reason as { kind?: unknown }).kind
+          : undefined
+        const at = event.time
+        if (kind === 'completed' && typeof at === 'number' && Number.isFinite(at)) {
+          return { ...state, lastCompletedTurnAt: at }
+        }
+        return state
+      }
+
       // 两代调用形态都要认：PTC 下日志落 `tool/ptc-dispatch`（name 在 data.name，参数
       // 已解析），而 `tool/call` 的 name 是 `run_code`；只认后者会让面板在最常用路径上全空。
       const isNative = event?.type === 'tool/call'
@@ -220,7 +259,7 @@ export function progressUpdatesProjection(): ProgressUpdatesProjectionDefinition
         ...(body.title === undefined ? {} : { title: body.title }),
         ...(state.source === undefined ? {} : { source: state.source }),
       }
-      return { ...state, updates: capUpdates([...state.updates, update]) }
+      return { ...state, updates: capUpdates([...state.updates, update]), latestTurnHasReport: true }
     },
 
     wire: {
@@ -230,14 +269,20 @@ export function progressUpdatesProjection(): ProgressUpdatesProjectionDefinition
   }
 }
 
+export interface ProjectedProgressReadout {
+  updates: ProgressUpdate[]
+  /** 只有 stateOf 路径有完整折叠状态；旧 snapshot 只有 wire 数组。 */
+  state?: ProgressUpdatesProjectionState
+}
+
 /**
  * 读取折叠进展：先问宿主 `stateOf`，再问旧版 `snapshot`。值一律过 schema，形状不对
  * 就按不可用处理，让调用方回退到内存而不是渲染坏数据。
  */
-export function readProjectedUpdates(
+export function readProjectedProgress(
   projections: SessionProjectionServiceLike,
   session: unknown,
-): ProgressUpdate[] | undefined {
+): ProjectedProgressReadout | undefined {
   const stateOf = projections.stateOf
   if (typeof stateOf === 'function') {
     let state: unknown
@@ -249,7 +294,7 @@ export function readProjectedUpdates(
     }
     if (state === undefined) return undefined
     const parsed = progressUpdatesStateSchema.safeParse(state)
-    return parsed.success ? parsed.data.updates : undefined
+    return parsed.success ? { updates: parsed.data.updates, state: parsed.data } : undefined
   }
 
   const snapshot = projections.snapshot
@@ -262,7 +307,53 @@ export function readProjectedUpdates(
   }
   if (values === undefined) return undefined
   const parsed = progressUpdatesViewSchema.safeParse(values[PROGRESS_UPDATES_PROJECTION_KEY])
-  return parsed.success ? parsed.data : undefined
+  return parsed.success ? { updates: parsed.data } : undefined
+}
+
+export function readProjectedUpdates(
+  projections: SessionProjectionServiceLike,
+  session: unknown,
+): ProgressUpdate[] | undefined {
+  return readProjectedProgress(projections, session)?.updates
+}
+
+/** 从多个会话的折叠状态合成工作脉络的活动摘要；没有任何活动信号时保持缺省。 */
+export function progressActivityOf(states: readonly ProgressUpdatesProjectionState[]): ProgressActivity | undefined {
+  let lastReportAt: number | undefined
+  let latestTurnStartedAt: number | undefined
+  let latestTurnHasReport = false
+  let lastCompletedTurnAt: number | undefined
+
+  for (const state of states) {
+    for (const update of state.updates) {
+      if (Number.isFinite(update.at) && (lastReportAt === undefined || update.at > lastReportAt)) {
+        lastReportAt = update.at
+      }
+    }
+    const started = state.latestTurnStartedAt
+    if (typeof started === 'number' && Number.isFinite(started)) {
+      if (latestTurnStartedAt === undefined || started > latestTurnStartedAt) {
+        latestTurnStartedAt = started
+        latestTurnHasReport = state.latestTurnHasReport === true
+      } else if (started === latestTurnStartedAt && state.latestTurnHasReport === true) {
+        latestTurnHasReport = true
+      }
+    }
+    const completed = state.lastCompletedTurnAt
+    if (typeof completed === 'number' && Number.isFinite(completed)
+      && (lastCompletedTurnAt === undefined || completed > lastCompletedTurnAt)) {
+      lastCompletedTurnAt = completed
+    }
+  }
+
+  if (lastReportAt === undefined && latestTurnStartedAt === undefined && lastCompletedTurnAt === undefined) {
+    return undefined
+  }
+  return {
+    ...(lastReportAt === undefined ? {} : { lastReportAt }),
+    ...(latestTurnStartedAt === undefined ? {} : { latestTurnStartedAt, latestTurnHasReport }),
+    ...(lastCompletedTurnAt === undefined ? {} : { lastCompletedTurnAt }),
+  }
 }
 
 /** 按时间合并多个会话的进展并截断到环形缓冲上限，保留最新的一批。 */

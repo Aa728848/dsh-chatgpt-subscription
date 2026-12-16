@@ -5,6 +5,7 @@
 
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { ProgressActivity } from './projection.ts'
 import type { ProgressTask, ProgressUpdate } from './store.ts'
 
 export const PROGRESS_API_PREFIX = '/api/dsh-progress-updates'
@@ -68,6 +69,8 @@ export interface ProgressUpdatesReader {
   updatesOf(sessionId: string): readonly ProgressUpdate[]
   /** 可选 Todo 投影；旧读取器没有它时返回空任务列表。 */
   tasksOf?(sessionId: string): readonly ProgressTask[]
+  /** 可选轮次活动；旧读取器没有它时客户端保持旧版展示。 */
+  activityOf?(sessionId: string): ProgressActivity | undefined
 }
 
 /** 注册 `GET /api/dsh-progress-updates/updates?session=<id>`，响应带 no-store。 */
@@ -82,9 +85,11 @@ export function makeProgressUpdatesRoute(reader: ProgressUpdatesReader): WebRout
       }
       const session = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('session') ?? ''
       const tasks = reader.tasksOf?.(session)
+      const activity = reader.activityOf?.(session)
       writeJson(res, 200, {
         updates: reader.updatesOf(session),
         ...(tasks === undefined ? {} : { tasks }),
+        ...(activity === undefined ? {} : { activity }),
       }, { 'cache-control': 'no-store' })
     },
   }

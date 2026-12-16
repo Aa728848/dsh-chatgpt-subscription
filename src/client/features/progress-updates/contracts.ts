@@ -19,6 +19,14 @@ export interface ProgressTask {
   activeForm?: string
 }
 
+/** Host-derived turn activity; fields stay optional for older hosts that only send updates. */
+export interface ProgressActivity {
+  lastReportAt?: number
+  latestTurnStartedAt?: number
+  latestTurnHasReport?: boolean
+  lastCompletedTurnAt?: number
+}
+
 /** Right-sidebar tab type registration; fields match `SidebarRightTabDefinition`, this plugin uses id/kind/title. */
 export interface SidebarRightTabDefinition {
   readonly id: string

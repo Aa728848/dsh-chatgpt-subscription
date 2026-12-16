@@ -109,22 +109,24 @@ function makeCtx(withProjections: boolean) {
       return undefined
     },
   }
+  const readPayload = (session: string): { updates: ProgressUpdate[], activity?: unknown } => {
+    const route = [...routes.values()][0]
+    if (route === undefined) throw new Error('no route registered')
+    let payload = ''
+    const res = { writeHead: () => res, end: (chunk: string) => { payload = chunk } }
+    route.handler({
+      url: '/api/dsh-progress-updates/updates?session=' + encodeURIComponent(session),
+      method: 'GET',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: { host: '127.0.0.1:3080' },
+    } as never, res as never)
+    return JSON.parse(payload) as { updates: ProgressUpdate[], activity?: unknown }
+  }
   return {
     ctx,
     tools,
-    read(session: string): ProgressUpdate[] {
-      const route = [...routes.values()][0]
-      if (route === undefined) throw new Error('no route registered')
-      let payload = ''
-      const res = { writeHead: () => res, end: (chunk: string) => { payload = chunk } }
-      route.handler({
-        url: '/api/dsh-progress-updates/updates?session=' + encodeURIComponent(session),
-        method: 'GET',
-        socket: { remoteAddress: '127.0.0.1' },
-        headers: { host: '127.0.0.1:3080' },
-      } as never, res as never)
-      return (JSON.parse(payload) as { updates: ProgressUpdate[] }).updates
-    },
+    readPayload,
+    read: (session: string): ProgressUpdate[] => readPayload(session).updates,
   }
 }
 
@@ -245,5 +247,32 @@ describe('降级：投影取不到时回退内存', () => {
     const tool = fake.tools.get(NOTIFY_USER_TOOL)!
     await tool.execute({ message: '仍然可用' } as never, { agent: { id: 'root', session: { header: { id: 'root' } } } } as never)
     expect(fake.read('root').map(update => update.message)).toEqual(['仍然可用'])
+  })
+})
+
+describe('轮次活动：路由随无新增汇报的轮次变化', () => {
+  it('同一宿主连续读取：新 turn 没有新增汇报也能从 activity 看到状态变化', () => {
+    const root: FakeSession = { header: { id: 'root' } }
+    sessionTable.set('root', root)
+    registry!.append(root, { type: 'turn/start', seq: 1, time: 100 })
+    registry!.append(root, progressCall(2, { title: '旧进展', message: '旧任务' }, 110))
+
+    const fake = mount()
+    const before = fake.readPayload('root')
+    expect(before.updates).toHaveLength(1)
+    expect(before.activity).toEqual({ lastReportAt: 110, latestTurnStartedAt: 100, latestTurnHasReport: true })
+
+    registry!.append(root, { type: 'turn/end', seq: 3, time: 120, data: { turn: 1, reason: { kind: 'completed' } } })
+    registry!.append(root, { type: 'turn/start', seq: 4, time: 200 })
+    registry!.append(root, { type: 'turn/end', seq: 5, time: 220, data: { turn: 2, reason: { kind: 'completed' } } })
+
+    const after = fake.readPayload('root')
+    expect(after.updates).toHaveLength(1)
+    expect(after.activity).toEqual({
+      lastReportAt: 110,
+      latestTurnStartedAt: 200,
+      latestTurnHasReport: false,
+      lastCompletedTurnAt: 220,
+    })
   })
 })

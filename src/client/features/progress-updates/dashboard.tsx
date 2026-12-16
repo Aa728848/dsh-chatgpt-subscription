@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { MarkdownLite } from './markdown-lite.tsx'
-import type { ProgressTask, ProgressUpdate } from './contracts.ts'
+import type { ProgressActivity, ProgressTask, ProgressUpdate } from './contracts.ts'
 import { zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 
 export interface DashboardCopySeat {
@@ -10,6 +10,7 @@ export interface DashboardCopySeat {
 export interface ProgressDashboardProps extends DashboardCopySeat {
   updates: readonly ProgressUpdate[]
   tasks?: readonly ProgressTask[]
+  activity?: ProgressActivity
 }
 
 const PANEL_CSS = [
@@ -193,7 +194,7 @@ function exportUpdates(updates: readonly ProgressUpdate[], t: (key: ProgressUpda
   }
 }
 
-export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDashboardProps): ReactNode {
+export function ProgressDashboard({ updates, tasks = [], activity, t: copy }: ProgressDashboardProps): ReactNode {
   const t = translator(copy)
   const [tab, setTab] = useState<'updates' | 'tasks' | 'archive'>('updates')
   const [query, setQuery] = useState('')
@@ -216,6 +217,10 @@ export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDash
   }, [updates, query, source])
   const counts = taskCounts(tasks)
   const latest = updates[updates.length - 1]
+  const turnMissingReport = latest !== undefined
+    && activity?.latestTurnStartedAt !== undefined
+    && activity.latestTurnHasReport === false
+  const lastCompletedAt = activity?.lastCompletedTurnAt
   const tabs = [
     { id: 'updates' as const, label: t('tabUpdates'), icon: 'pulse' as const, count: updates.length },
     { id: 'tasks' as const, label: t('tabTasks'), icon: 'task' as const, count: tasks.length },
@@ -228,7 +233,15 @@ export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDash
         <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: colors.brand }}><Icon name='pulse' size={16} /><strong style={{ fontSize: '13px', letterSpacing: '.02em' }}>{t('workspaceTitle')}</strong></div>
         <span className='pg-overview-meta' data-dsh-part='updates-count' style={{ color: colors.tertiary, fontSize: '10px' }}>{t('progressCount', { n: updates.length })}</span>
       </div>
-      <div style={{ marginTop: '9px', color: latest === undefined ? colors.tertiary : colors.secondary, fontSize: '12px', lineHeight: 1.55, overflowWrap: 'anywhere' }}>{latest === undefined ? t('progressEmptyHint') : titleOf(latest, t)}</div>
+      <div data-dsh-part='progress-summary' style={{ marginTop: '9px', color: latest === undefined ? colors.tertiary : colors.secondary, fontSize: '12px', lineHeight: 1.55, overflowWrap: 'anywhere' }}>
+        {latest === undefined ? t('progressEmptyHint') : <>
+          {turnMissingReport
+            ? <div data-dsh-part='progress-current-empty' role='status' style={{ color: colors.warning, fontWeight: 500 }}>{t('progressNoCurrentUpdate', { time: clockOf(latest.at) })}</div>
+            : <div data-dsh-part='progress-last-report'>{t('progressLastReport')}: {titleOf(latest, t)}</div>}
+          {turnMissingReport && <div data-dsh-part='progress-previous-report' style={{ marginTop: '3px', color: colors.tertiary }}>{t('progressLastReport')}: {titleOf(latest, t)}</div>}
+          {lastCompletedAt !== undefined && <div data-dsh-part='progress-last-completed' style={{ marginTop: '3px', color: colors.tertiary }}>{t('progressLastCompleted', { time: clockOf(lastCompletedAt) })}</div>}
+        </>}
+      </div>
       {tasks.length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}>
         <div style={{ flex: 1, height: '3px', borderRadius: '2px', overflow: 'hidden', background: colors.border }}><div style={{ width: `${counts.completed / tasks.length * 100}%`, height: '100%', background: `linear-gradient(90deg, ${colors.brand}, ${colors.success})` }} /></div>
         <span style={{ color: colors.tertiary, fontSize: '10px', whiteSpace: 'nowrap' }}>{counts.completed}/{tasks.length}</span>
@@ -246,7 +259,7 @@ export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDash
       {filtered.length === 0 ? <div data-dsh-part='updates-empty' style={{ padding: '28px 8px', textAlign: 'center', color: colors.tertiary }}><strong style={{ display: 'block', color: colors.secondary, fontWeight: 500, marginBottom: '5px' }}>{updates.length === 0 ? t('progressEmptyTitle') : t('filterEmpty')}</strong><span>{updates.length === 0 ? t('progressEmptyHint') : t('filterEmptyHint')}</span></div> : <ol data-dsh-part='updates-list' style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {filtered.map((update, index) => {
           const expanded = expandedIds.has(update.id)
-          const latestRow = update.id === latestId
+          const latestRow = update.id === latestId && !turnMissingReport
           const bodyId = `pg-body-${index}`
           const previous = filtered[index - 1]
           const newDay = previous === undefined || dayOf(previous.at) !== dayOf(update.at)

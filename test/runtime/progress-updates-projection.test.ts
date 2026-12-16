@@ -3,8 +3,10 @@ import {
   PROGRESS_UPDATES_PROJECTION_KEY,
   PROGRESS_UPDATES_STATE_VERSION,
   mergeProjectedUpdates,
+  progressActivityOf,
   progressUpdatesProjection,
   progressUpdatesStateSchema,
+  readProjectedProgress,
   readProjectedUpdates,
   type ProgressUpdatesProjectionState,
 } from '../../src/host/runtime/progress-updates/projection.ts'
@@ -180,7 +182,7 @@ describe('投影单元：折叠 tool/call 事件', () => {
     expect(unit.key).toBe(PROGRESS_UPDATES_PROJECTION_KEY)
     expect(unit.key).toBe('progressUpdates')
     expect(unit.stateVersion).toBe(PROGRESS_UPDATES_STATE_VERSION)
-    expect(unit.stateVersion).toBe(3)
+    expect(unit.stateVersion).toBe(4)
   })
 
   it('init 从会话头取 source；没有会话头时也能折（只是没有 source）', () => {
@@ -331,5 +333,62 @@ describe('投影读取与合并', () => {
     expect(progressUpdatesStateSchema.parse(state)).toEqual(state)
     expect(progressUpdatesStateSchema.safeParse({ updates: 'nope' }).success).toBe(false)
     expect(progressUpdatesStateSchema.safeParse({ updates: [{ message: 'm' }] }).success).toBe(false)
+  })
+})
+
+describe('投影单元：轮次活动', () => {
+  const turnStart = (seq: number, time: number) => ({ type: 'turn/start', seq, time, data: { turn: 1 } })
+  const turnEnd = (seq: number, time: number, kind = 'completed') => ({ type: 'turn/end', seq, time, data: { turn: 1, reason: { kind } } })
+
+  it('新 turn 重置本轮汇报状态，旧 turn 的 completed 时间保留', () => {
+    const state = fold([
+      turnStart(1, 100),
+      progressCall(2, { title: '旧进展', message: '旧任务' }, 110),
+      turnEnd(3, 120),
+      turnStart(4, 200),
+    ])
+    expect(state.latestTurnStartedAt).toBe(200)
+    expect(state.latestTurnHasReport).toBe(false)
+    expect(state.lastCompletedTurnAt).toBe(120)
+    expect(progressActivityOf([state])).toEqual({
+      lastReportAt: 110,
+      latestTurnStartedAt: 200,
+      latestTurnHasReport: false,
+      lastCompletedTurnAt: 120,
+    })
+  })
+
+  it('同一毫秒的事件也按事件顺序判断：新 turn 后的首次汇报会让本轮重新变成有汇报', () => {
+    expect(fold([turnStart(1, 1000), progressCall(2, { message: 'm' }, 1000)]).latestTurnHasReport).toBe(true)
+    const afterNewTurn = fold([turnStart(1, 1000), progressCall(2, { message: 'm' }, 1000), turnStart(3, 1000)])
+    expect(afterNewTurn.latestTurnHasReport).toBe(false)
+    const resumed = fold([turnStart(1, 1000), progressCall(2, { message: 'm' }, 1000), turnStart(3, 1000), progressCall(4, { message: 'n' }, 1000)])
+    expect(resumed.latestTurnHasReport).toBe(true)
+  })
+
+  it('从未汇报的新 turn 只有开始时间，不带虚假的 lastReportAt', () => {
+    const activity = progressActivityOf([fold([turnStart(1, 50)])])
+    expect(activity).toEqual({ latestTurnStartedAt: 50, latestTurnHasReport: false })
+    expect(activity).not.toHaveProperty('lastReportAt')
+  })
+
+  it('只有失败或取消的 turn/end 不覆盖最近一次成功完成时间', () => {
+    const state = fold([
+      turnStart(1, 100),
+      turnEnd(2, 120, 'completed'),
+      turnStart(3, 200),
+      turnEnd(4, 220, 'error'),
+      turnStart(5, 300),
+      turnEnd(6, 320, 'aborted'),
+    ])
+    expect(state.lastCompletedTurnAt).toBe(120)
+  })
+
+  it('readProjectedProgress 保留完整投影状态供 activity 派生', () => {
+    const state = fold([turnStart(1, 10), progressCall(2, { message: 'm' }, 20)])
+    const read = readProjectedProgress({ stateOf: () => state }, {})
+    expect(read?.updates).toEqual(state.updates)
+    expect(read?.state).toEqual(state)
+    expect(progressActivityOf([])).toBeUndefined()
   })
 })

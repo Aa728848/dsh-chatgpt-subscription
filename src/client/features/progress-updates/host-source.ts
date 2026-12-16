@@ -1,6 +1,6 @@
 /** Browser polling source for the host progress-updates route. */
 
-import type { ProgressTask, ProgressUpdate } from './contracts.ts'
+import type { ProgressActivity, ProgressTask, ProgressUpdate } from './contracts.ts'
 import type { ProgressSnapshotSource } from './updates-panel.tsx'
 
 /** Route prefix without a leading slash: the GUI uses `<base href="./">`, so a leading slash escapes sub-path deployments. */
@@ -43,6 +43,7 @@ export const PROGRESS_FETCH_TIMEOUT_MS = 8_000
 export interface ProgressUpdatesResponse {
   updates: ProgressUpdate[]
   tasks?: ProgressTask[]
+  activity?: ProgressActivity
 }
 
 /** Timer host, injectable for tests. */
@@ -69,12 +70,14 @@ export interface ProgressFetchDeps {
   timers?: ProgressTimers
   decode?: (body: unknown) => readonly ProgressUpdate[]
   decodeTasks?: (body: unknown) => readonly ProgressTask[]
+  decodeActivity?: (body: unknown) => ProgressActivity | undefined
   onError?: (error: unknown) => void
 }
 
 export interface HostProgressSource extends ProgressSnapshotSource {
   /** Shared with updates: one poll and one subscription. */
   getTasksSnapshot(): readonly ProgressTask[]
+  getActivitySnapshot(): ProgressActivity | undefined
   /** Idempotent and terminal: a late resubscribe while unmounting must not restart the timer. */
   stop(): void
 }
@@ -113,6 +116,28 @@ function decodeTaskList(body: unknown): readonly ProgressTask[] {
   })
 }
 
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function decodeActivity(body: unknown): ProgressActivity | undefined {
+  if (typeof body !== 'object' || body === null) return undefined
+  const raw = (body as { activity?: unknown }).activity
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const record = raw as Partial<ProgressActivity>
+  const lastReportAt = finiteNumber(record.lastReportAt)
+  const latestTurnStartedAt = finiteNumber(record.latestTurnStartedAt)
+  const lastCompletedTurnAt = finiteNumber(record.lastCompletedTurnAt)
+  const latestTurnHasReport = typeof record.latestTurnHasReport === 'boolean' ? record.latestTurnHasReport : undefined
+  const activity: ProgressActivity = {
+    ...(lastReportAt === undefined ? {} : { lastReportAt }),
+    ...(latestTurnStartedAt === undefined ? {} : { latestTurnStartedAt }),
+    ...(lastCompletedTurnAt === undefined ? {} : { lastCompletedTurnAt }),
+    ...(latestTurnHasReport === undefined ? {} : { latestTurnHasReport }),
+  }
+  return Object.keys(activity).length === 0 ? undefined : activity
+}
+
 /** With no session id, omit `?session=`; the host then uses its current/merged bucket, which is right for a single-session deployment. */
 export function progressUpdatesUrl(sessionId?: string): string {
   if (sessionId === undefined || sessionId === '') return PROGRESS_UPDATES_PATH
@@ -140,6 +165,15 @@ function sameTasks(left: readonly ProgressTask[], right: readonly ProgressTask[]
   })
 }
 
+function sameActivity(left: ProgressActivity | undefined, right: ProgressActivity | undefined): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  return left.lastReportAt === right.lastReportAt
+    && left.latestTurnStartedAt === right.latestTurnStartedAt
+    && left.latestTurnHasReport === right.latestTurnHasReport
+    && left.lastCompletedTurnAt === right.lastCompletedTurnAt
+}
+
 /** Lazy: no subscribers means no requests. Content-identical answers keep the previous array reference, and every failure is just "no update this time". */
 export function createHostProgressSource(
   sessionId?: string,
@@ -151,9 +185,11 @@ export function createHostProgressSource(
   const visible = deps.isVisible ?? isDocumentVisible
   const decode = deps.decode ?? decodeUpdates
   const decodeTasks = deps.decodeTasks ?? decodeTaskList
+  const decodeActivityValue = deps.decodeActivity ?? decodeActivity
 
   let snapshot: readonly ProgressUpdate[] = []
   let tasksSnapshot: readonly ProgressTask[] = []
+  let activitySnapshot: ProgressActivity | undefined
   const listeners = new Set<() => void>()
   let timer: unknown = undefined
   let inFlight = false
@@ -192,11 +228,14 @@ export function createHostProgressSource(
       const body: unknown = await response.json()
       const next = decode(body)
       const nextTasks = decodeTasks(body)
+      const nextActivity = decodeActivityValue(body)
       const updatesChanged = !sameList(snapshot, next)
       const tasksChanged = !sameTasks(tasksSnapshot, nextTasks)
-      if (!updatesChanged && !tasksChanged) return
+      const activityChanged = !sameActivity(activitySnapshot, nextActivity)
+      if (!updatesChanged && !tasksChanged && !activityChanged) return
       if (updatesChanged) snapshot = Object.freeze([...next])
       if (tasksChanged) tasksSnapshot = Object.freeze([...nextTasks])
+      if (activityChanged) activitySnapshot = nextActivity
       notify()
     } catch (error) {
       // 403 / 500 / network error / timeout / bad JSON all mean "no update this time".
@@ -281,6 +320,7 @@ export function createHostProgressSource(
   return {
     getSnapshot: () => snapshot,
     getTasksSnapshot: () => tasksSnapshot,
+    getActivitySnapshot: () => activitySnapshot,
     subscribe,
     stop: () => {
       stopped = true

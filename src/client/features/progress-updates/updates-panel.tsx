@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { ProgressDashboard } from './dashboard.tsx'
-import type { ProgressTask, ProgressUpdate } from './contracts.ts'
+import type { ProgressActivity, ProgressTask, ProgressUpdate } from './contracts.ts'
 import { NS_PROGRESS_UPDATES, zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 
 export type CopySeat = {
@@ -22,6 +22,8 @@ export interface ProgressSnapshotSource {
   getSnapshot(): readonly ProgressUpdate[]
   /** Optional task snapshot; absence means empty. */
   getTasksSnapshot?(): readonly ProgressTask[]
+  /** Optional host-derived turn activity; older sources omit it and keep the old presentation. */
+  getActivitySnapshot?(): ProgressActivity | undefined
   subscribe(listener: () => void): () => void
 }
 
@@ -45,10 +47,11 @@ export function createSnapshotSource(
 export type UpdatesPanelProps = {
   updates: readonly ProgressUpdate[]
   tasks?: readonly ProgressTask[]
+  activity?: ProgressActivity
 } & CopySeat
 
-export function ProgressUpdatesPanel({ updates, tasks = EMPTY_TASKS, t }: UpdatesPanelProps): ReactNode {
-  return <ProgressDashboard updates={updates} tasks={tasks} t={t} />
+export function ProgressUpdatesPanel({ updates, tasks = EMPTY_TASKS, activity, t }: UpdatesPanelProps): ReactNode {
+  return <ProgressDashboard updates={updates} tasks={tasks} activity={activity} t={t} />
 }
 
 export interface ProgressPanelInjected {
@@ -60,7 +63,9 @@ export function ProgressUpdatesTab(props: ProgressPanelInjected & CopySeat): Rea
   const updates = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
   const readTasks = source.getTasksSnapshot ?? emptyTasks
   const tasks = useSyncExternalStore(source.subscribe, readTasks, readTasks)
-  return <ProgressDashboard updates={updates} tasks={tasks} t={t} />
+  const readActivity = (): ProgressActivity | undefined => source.getActivitySnapshot?.()
+  const activity = useSyncExternalStore(source.subscribe, readActivity, readActivity)
+  return <ProgressDashboard updates={updates} tasks={tasks} activity={activity} t={t} />
 }
 
 export function ProgressUpdatesTabTitle({ t }: CopySeat): ReactNode {

@@ -4,7 +4,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProgressSessionSection } from '../../src/client/features/progress-updates/session-section.tsx'
-import type { ProgressUpdate } from '../../src/client/features/progress-updates/contracts.ts'
+import type { ProgressActivity, ProgressUpdate } from '../../src/client/features/progress-updates/contracts.ts'
 import type { ProgressSnapshotSource } from '../../src/client/features/progress-updates/updates-panel.tsx'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -27,12 +27,12 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function sourceOf(updates: readonly ProgressUpdate[]): ProgressSnapshotSource {
-  return { getSnapshot: () => updates, subscribe: () => () => {} }
+function sourceOf(updates: readonly ProgressUpdate[], activity?: ProgressActivity): ProgressSnapshotSource {
+  return { getSnapshot: () => updates, getActivitySnapshot: activity === undefined ? undefined : () => activity, subscribe: () => () => {} }
 }
 
-async function render(updates: readonly ProgressUpdate[], t?: (key: string) => string): Promise<void> {
-  const props = t === undefined ? { source: sourceOf(updates) } : { source: sourceOf(updates), t }
+async function render(updates: readonly ProgressUpdate[], t?: (key: string) => string, activity?: ProgressActivity): Promise<void> {
+  const props = t === undefined ? { source: sourceOf(updates, activity) } : { source: sourceOf(updates, activity), t }
   await act(async () => { root!.render(createElement(ProgressSessionSection, props)) })
 }
 
@@ -87,6 +87,15 @@ describe('会话面板进展分栏', () => {
     expect(expandedBody!.textContent).not.toContain('**粗体**')
     await click(expandedBody)
     expect(body()).toBeNull()
+  })
+
+  it('后续轮次没有进展汇报时，会话内列表也显示暂无更新而不是只留旧记录', async () => {
+    const at = Date.parse('2026-11-26T13:20:00Z')
+    await render([{ id: 'one', title: '旧进展', message: '旧任务', at }], undefined, {
+      lastReportAt: at, latestTurnStartedAt: at + 60_000, latestTurnHasReport: false, lastCompletedTurnAt: at + 120_000,
+    })
+    expect(container?.querySelector('[data-dsh-part="session-updates-current-empty"]')?.textContent).toContain('本任务暂无进展更新')
+    expect(container?.querySelector('[data-dsh-part="session-updates-last-completed"]')?.textContent).toContain('最近一次任务完成')
   })
 
   it('拖选正文文字时点击不会收起', async () => {
