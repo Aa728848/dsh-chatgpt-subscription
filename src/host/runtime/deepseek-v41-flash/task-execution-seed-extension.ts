@@ -1,0 +1,127 @@
+/**
+ * 任务执行示范是可选扩展：只有独立扩展包加载后才会激活这里的任务执行示范。
+ * 主插件始终可以读取激活状态来渲染设置入口，不因扩展缺席而加载失败。
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import { isSameOriginMutation } from '../../common/same-origin.ts'
+import {
+  TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
+  TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+  TASK_EXECUTION_SEED_EXTENSION_PACKAGE,
+  TASK_EXECUTION_SEED_EXTENSION_STATUS_PATH,
+  TASK_EXECUTION_SEED_EXTENSION_UNINSTALL_PATH,
+} from '../../../shared/task-execution-seed-extension.ts'
+
+const TASK_EXECUTION_SEED_EXTENSION_SLOT = Symbol.for('dsh-chatgpt-subscription.task-execution-seed-extension')
+
+interface TaskExecutionSeedExtensionState {
+  count: number
+}
+
+function taskExecutionSeedExtensionState(): TaskExecutionSeedExtensionState {
+  const holder = globalThis as unknown as Record<symbol, unknown>
+  const existing = holder[TASK_EXECUTION_SEED_EXTENSION_SLOT] as TaskExecutionSeedExtensionState | undefined
+  if (existing !== undefined && typeof existing.count === 'number') return existing
+  const created: TaskExecutionSeedExtensionState = { count: 0 }
+  holder[TASK_EXECUTION_SEED_EXTENSION_SLOT] = created
+  return created
+}
+
+/** 由独立扩展包的 apply 调用；返回卸载时撤销的 disposer。 */
+export function activateTaskExecutionSeedExtension(): () => void {
+  const state = taskExecutionSeedExtensionState()
+  state.count += 1
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    state.count = Math.max(0, state.count - 1)
+  }
+}
+
+/** 主插件在注入示范前读取；缺省为未安装。 */
+export function taskExecutionSeedExtensionActive(): boolean {
+  return taskExecutionSeedExtensionState().count > 0
+}
+
+/** 扩展未激活时剥掉 taskFocus，保留原精简思考示范的选择。 */
+export function applyTaskExecutionSeedExtensionGate<T extends { readonly taskFocus?: boolean }>(selection: T): T {
+  if (selection.taskFocus === true && !taskExecutionSeedExtensionActive()) return { ...selection, taskFocus: false }
+  return selection
+}
+
+const JSON_HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+} satisfies import('node:http').OutgoingHttpHeaders
+
+/** GET：给设置页判断显示「下载」还是「配置」，不暴露安装路径或其他本地信息。 */
+export function makeTaskExecutionSeedExtensionStatusRoute(): WebRoute {
+  return {
+    kind: 'exact',
+    path: TASK_EXECUTION_SEED_EXTENSION_STATUS_PATH,
+    handler: async (_request: IncomingMessage, response: ServerResponse): Promise<void> => {
+      try {
+        response.writeHead(200, JSON_HEADERS)
+        response.end(JSON.stringify({
+          ok: true,
+          installed: taskExecutionSeedExtensionActive(),
+          downloadUrl: TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
+          githubUrl: TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+        }))
+      } catch {
+        response.writeHead(503, JSON_HEADERS)
+        response.end(JSON.stringify({ ok: false, installed: false, downloadUrl: TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL }))
+      }
+    },
+  }
+}
+
+export interface TaskExecutionSeedExtensionRemovalManager {
+  removeBundle?(name: string): Promise<{ application?: string; changed?: boolean; error?: { code?: string; diagnostic?: string } }>
+}
+
+export interface TaskExecutionSeedExtensionRouteOptions {
+  readonly manager?: () => TaskExecutionSeedExtensionRemovalManager | null
+}
+
+/** POST：只经宿主 pluginManager.removeBundle 卸载可选扩展；同源校验与失败状态同现有更新路由。 */
+export function makeTaskExecutionSeedExtensionUninstallRoute(options: TaskExecutionSeedExtensionRouteOptions = {}): WebRoute {
+  return {
+    kind: 'exact',
+    path: TASK_EXECUTION_SEED_EXTENSION_UNINSTALL_PATH,
+    handler: async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+      const send = (status: number, body: Record<string, unknown>): void => {
+        response.writeHead(status, JSON_HEADERS)
+        response.end(JSON.stringify(body))
+      }
+      if (request.method !== 'POST') {
+        response.setHeader?.('allow', 'POST')
+        send(405, { ok: false, error: 'method-not-allowed' })
+        return
+      }
+      if (!isSameOriginMutation(request)) {
+        send(403, { ok: false, error: 'csrf-rejected' })
+        return
+      }
+      let manager: TaskExecutionSeedExtensionRemovalManager | null = null
+      try { manager = options.manager?.() ?? null } catch { manager = null }
+      if (manager === null || typeof manager.removeBundle !== 'function') {
+        send(503, { ok: false, error: 'plugin-manager-missing' })
+        return
+      }
+      try {
+        const result = await manager.removeBundle(TASK_EXECUTION_SEED_EXTENSION_PACKAGE)
+        if (result?.application === 'failed' || result?.application === 'cancelled' || result?.error !== undefined) {
+          send(502, { ok: false, error: result.error?.code ?? 'remove-failed' })
+          return
+        }
+        send(200, { ok: true, changed: result?.changed !== false })
+      } catch {
+        send(502, { ok: false, error: 'remove-failed' })
+      }
+    },
+  }
+}

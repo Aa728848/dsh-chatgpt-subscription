@@ -112,38 +112,6 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 ])
 
 /**
- * 任务执行示范：固定展示“先推进可执行结果、少做无谓确认”的思考取向。
- * 只作为请求前示例，不修改系统提示或会话历史。
- */
-export const REASONING_SEED_TASK_FOCUS_EXCHANGES: readonly ReasoningSeedExchange[] = Object.freeze([
-  {
-    user: '把这个目录里的日志按错误类型整理成一张表，直接给我结果。',
-    reasoning: [
-      'This is a concrete local analysis task with a clear deliverable. I have enough information to start.',
-      'I will read the files, group them by error, and return the table directly. I do not need to restate generic caveats or ask whether to proceed.',
-      'If an input is actually missing, I will name that gap and ask one concrete question instead of listing unrelated limitations.',
-    ].join('\n'),
-    reply: '已整理完成。',
-  },
-  {
-    user: '修复这个仓库里失败的测试，改完告诉我验证结果。',
-    reasoning: [
-      'The user gave a concrete repository task and a clear finish line. I can start now: find the failing test, trace the cause, make the smallest change, run the targeted suite, and report the result.',
-      'When the request is within the stated scope, return the work itself instead of a plan about whether to proceed.',
-    ].join('\n'),
-    reply: '已修复并验证。',
-  },
-  {
-    user: '继续做完上一步剩下的部分。',
-    reasoning: [
-      'The live conversation already contains the task and the remaining work. Continue from that state instead of treating this short message as a new unrelated request or asking again for context.',
-      'Deliver the next concrete result and name a blocker only if something actually prevents completion.',
-    ].join('\n'),
-    reply: '已完成。',
-  },
-])
-
-/**
  * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
  * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；`chat-reasoning` 发送
  * assistant `reasoning`。
@@ -193,10 +161,42 @@ export interface SeedMessage {
   readonly source?: unknown
 }
 
-export type ReasoningSeedVariant = 'concise' | 'task-focus'
+export type ReasoningSeedVariant = string
+
+const REASONING_SEED_VARIANT_SLOT = Symbol.for('dsh-chatgpt-subscription.reasoning-seed.variants')
+
+interface ReasoningSeedVariantRegistryState {
+  readonly variants: Map<string, readonly ReasoningSeedExchange[]>
+}
+
+function reasoningSeedVariantRegistry(): ReasoningSeedVariantRegistryState {
+  const holder = globalThis as unknown as Record<symbol, unknown>
+  const existing = holder[REASONING_SEED_VARIANT_SLOT] as ReasoningSeedVariantRegistryState | undefined
+  if (existing !== undefined && existing.variants instanceof Map) return existing
+  const created: ReasoningSeedVariantRegistryState = { variants: new Map() }
+  holder[REASONING_SEED_VARIANT_SLOT] = created
+  return created
+}
+
+/** 可选扩展注册自己的示范变体；返回卸载时恢复的 disposer。 */
+export function registerReasoningSeedVariant(variant: string, exchanges: readonly ReasoningSeedExchange[]): () => void {
+  if (variant === '' || variant === 'concise') throw new Error('invalid reasoning seed variant')
+  const registry = reasoningSeedVariantRegistry()
+  const previous = registry.variants.get(variant)
+  registry.variants.set(variant, exchanges)
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    if (registry.variants.get(variant) !== exchanges) return
+    if (previous === undefined) registry.variants.delete(variant)
+    else registry.variants.set(variant, previous)
+  }
+}
 
 function reasoningSeedExchanges(variant: ReasoningSeedVariant): readonly ReasoningSeedExchange[] {
-  return variant === 'task-focus' ? REASONING_SEED_TASK_FOCUS_EXCHANGES : REASONING_SEED_EXCHANGES
+  if (variant === 'concise') return REASONING_SEED_EXCHANGES
+  return reasoningSeedVariantRegistry().variants.get(variant) ?? []
 }
 
 /** 为指定线路与模型构造示范消息；线路无法承载时返回空数组。 */
@@ -292,7 +292,7 @@ export function insertReasoningSeed<M extends SeedMessage>(
   const continuationHasContext = continuation && messages.slice(0, lastLiveUser).some(carriesConversation)
   if (continuation && !continuationHasContext) return messages
   const out: M[] = [...messages.slice(0, index)]
-  const exchanges = REASONING_SEED_EXCHANGES.length
+  const exchanges = reasoningSeedExchanges(variant).length
   let exchange = 0
   const insertNext = (): void => {
     if (exchange >= exchanges) return

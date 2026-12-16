@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   REASONING_SEED_EXCHANGES,
-  REASONING_SEED_TASK_FOCUS_EXCHANGES,
   buildReasoningSeedMessages,
   insertReasoningSeed,
   reasoningSeedVariant,
+  registerReasoningSeedVariant,
   resolveReasoningSeedSelection,
   shouldSeedLocalRequest,
   shouldSeedRequest,
@@ -28,8 +28,15 @@ function request(overrides: Partial<ReasoningSeedStreamOptions> = {}): Reasoning
 }
 
 const TASK_FOCUS: ReasoningSeedSelection = { targets: [...DEFAULT_REASONING_SEED_TARGETS], taskFocus: true }
+const TEST_EXCHANGES = [
+  { user: 'task variant example one', reasoning: 'task variant reasoning one', reply: 'done' },
+  { user: 'task variant example two', reasoning: 'task variant reasoning two', reply: 'done' },
+] as const
+const disposers: (() => void)[] = []
+afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
+function useTestVariant(): void { disposers.push(registerReasoningSeedVariant('task-focus', TEST_EXCHANGES)) }
 
-describe('task execution reasoning seed', () => {
+describe('task execution reasoning seed with externally registered variant', () => {
   it('is an opt-in selection that preserves the existing default', () => {
     expect(resolveReasoningSeedSelection()).toEqual({ targets: [...DEFAULT_REASONING_SEED_TARGETS] })
     expect(resolveReasoningSeedSelection({ reasoningSeedTaskFocus: true })).toEqual({
@@ -63,11 +70,13 @@ describe('task execution reasoning seed', () => {
     expect(shouldSeedLocalRequest(request({ provider: 'sub2api', model: 'deepseek-v4.1-flash' }), undefined, TASK_FOCUS)).toBe(true)
   })
 
-  it('builds the task-focused exemplars instead of the concise ones and uses them only for supported families', () => {
+  it('reads task-focus exchanges from the registered variant instead of the concise seed', () => {
+    expect(buildReasoningSeedMessages('deepseek-account', 'deepseek-flash', 'task-focus')).toEqual([])
+    useTestVariant()
     const task = buildReasoningSeedMessages('deepseek-account', 'deepseek-flash', 'task-focus')
-    expect(task).toHaveLength(REASONING_SEED_TASK_FOCUS_EXCHANGES.length * 2)
+    expect(task).toHaveLength(TEST_EXCHANGES.length * 2)
     const taskJson = JSON.stringify(task)
-    expect(taskJson).toContain(JSON.stringify(REASONING_SEED_TASK_FOCUS_EXCHANGES[0]!.reasoning).slice(1, -1))
+    expect(taskJson).toContain(JSON.stringify(TEST_EXCHANGES[0]!.reasoning).slice(1, -1))
     expect(taskJson).not.toContain(JSON.stringify(REASONING_SEED_EXCHANGES[0]!.reasoning).slice(1, -1))
     expect(reasoningSeedVariant('deepseek-account', 'deepseek-flash', TASK_FOCUS)).toBe('task-focus')
     expect(reasoningSeedVariant('qoder', 'GLM-5.4', TASK_FOCUS)).toBe('task-focus')
@@ -76,14 +85,24 @@ describe('task execution reasoning seed', () => {
   })
 
   it('inserts only one stable task-focused seed set and leaves the original conversation untouched', () => {
+    useTestVariant()
     const messages = conversation()
     const seeded = insertReasoningSeed(messages, 'deepseek-account', 'deepseek-flash', 'task-focus')
     expect(seeded).not.toBe(messages)
     expect(messages).toHaveLength(2)
-    expect(seeded.length).toBe(2 + REASONING_SEED_TASK_FOCUS_EXCHANGES.length * 2 + 1)
+    expect(seeded.length).toBe(2 + TEST_EXCHANGES.length * 2 + 1)
     const seededJson = JSON.stringify(seeded)
-    expect(seededJson).toContain(JSON.stringify(REASONING_SEED_TASK_FOCUS_EXCHANGES[0]!.reasoning).slice(1, -1))
+    expect(seededJson).toContain(JSON.stringify(TEST_EXCHANGES[0]!.reasoning).slice(1, -1))
     expect(seededJson).not.toContain(JSON.stringify(REASONING_SEED_EXCHANGES[0]!.reasoning).slice(1, -1))
     expect(insertReasoningSeed(seeded, 'deepseek-account', 'deepseek-flash', 'task-focus')).toBe(seeded)
+  })
+
+  it('unregisters an extension variant cleanly and rejects reserved ids', () => {
+    const dispose = registerReasoningSeedVariant('task-focus', TEST_EXCHANGES)
+    expect(buildReasoningSeedMessages('deepseek-account', 'deepseek-flash', 'task-focus')).not.toEqual([])
+    dispose()
+    dispose()
+    expect(buildReasoningSeedMessages('deepseek-account', 'deepseek-flash', 'task-focus')).toEqual([])
+    expect(() => registerReasoningSeedVariant('concise', TEST_EXCHANGES)).toThrow('invalid reasoning seed variant')
   })
 })

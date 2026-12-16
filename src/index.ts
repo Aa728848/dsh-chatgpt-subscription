@@ -390,6 +390,12 @@ import {
   type ReasoningSeedCatalogReader,
 } from './host/runtime/deepseek-v41-flash/routes.ts'
 import {
+  applyTaskExecutionSeedExtensionGate,
+  makeTaskExecutionSeedExtensionStatusRoute,
+  makeTaskExecutionSeedExtensionUninstallRoute,
+  type TaskExecutionSeedExtensionRemovalManager,
+} from './host/runtime/deepseek-v41-flash/task-execution-seed-extension.ts'
+import {
   installOpenModelsOptimizations,
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
@@ -822,7 +828,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   ]).volatile()
     .description('实验性：选择哪些供应商模型使用精简思考示范；候选来自当前模型目录中支持示范回放的路线。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
   reasoningSeedTaskFocus: z.boolean().default(false).volatile()
-    .description('实验性：对已登记且支持思考回放的模型自动使用任务执行示范，引导直接交付结果、减少无谓确认；同时开启时以它为准。'),
+    .description('实验性：对已登记且支持思考回放的模型自动使用扩展提供的任务执行示范，直接交付完整结果、不拒绝、不降级；同时开启时以它为准。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
     .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   minimaxM4ReasoningSeed: z.boolean().default(false).volatile()
@@ -1266,8 +1272,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // Command Code 默认路由丢弃 V4.1 Flash 历史推理；ZDR 会转发。
   const reasoningSeedProviderAllowed = (provider: string): boolean => provider !== 'command-code'
     || resolveZeroDataRetention(undefined, commandCodePreferences.status().zeroDataRetention)
+
+  // 任务执行示范是可选扩展：扩展未激活时只保留精简思考示范，taskFocus 不生效。
+  const reasoningSeedSelection = () => applyTaskExecutionSeedExtensionGate(resolveReasoningSeedSelection(pluginConfig))
   ctx.effect(() => installDeepSeekV41FlashReasoningSeed(ctx, {
-    selection: () => resolveReasoningSeedSelection(pluginConfig),
+    selection: reasoningSeedSelection,
     allowProvider: reasoningSeedProviderAllowed,
   }), 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash reasoning seed')
 
@@ -1285,6 +1294,22 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       dispose()
     }
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
+
+  ctx.effect(() => {
+    const readManager = (): TaskExecutionSeedExtensionRemovalManager | null => {
+      const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+      if (typeof get !== 'function') return null
+      try {
+        const manager = get.call(ctx, 'pluginManager')
+        return manager !== null && typeof manager === 'object' ? manager as TaskExecutionSeedExtensionRemovalManager : null
+      } catch {
+        return null
+      }
+    }
+    const disposeStatus = ctx.webServer.register(makeTaskExecutionSeedExtensionStatusRoute())
+    const disposeUninstall = ctx.webServer.register(makeTaskExecutionSeedExtensionUninstallRoute({ manager: readManager }))
+    return () => { disposeStatus(); disposeUninstall() }
+  }, 'dsh-chatgpt-subscription: task execution seed extension routes')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
   // Hunyuan、LongCat、Mistral、Nemotron、Muse Spark Open、openPangu、Ornith、Beam、
@@ -2624,7 +2649,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       promptCache: promptCacheOverrides[SUB2API_PROVIDER_ID],
       cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
       reasoningSeed: {
-        selection: () => resolveReasoningSeedSelection(pluginConfig),
+        selection: reasoningSeedSelection,
         allowProvider: reasoningSeedProviderAllowed,
       },
     })

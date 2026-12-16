@@ -12,6 +12,11 @@ import {
   type ReasoningSeedTarget,
 } from '../../../shared/reasoning-seed-models.ts'
 import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedNameMemory } from './reasoning-seed-catalog.ts'
+import {
+  TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
+  TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+  type TaskExecutionSeedExtensionStatus,
+} from '../../../shared/task-execution-seed-extension.ts'
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
@@ -39,6 +44,8 @@ export interface ProgressUpdatesSettingsInjected {
     readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
     readonly onProviders?: (providers: readonly ReasoningSeedProviderInfo[]) => void
   }) => Promise<readonly ReasoningSeedRouteOption[]>
+  loadTaskExecutionSeedExtension?: () => Promise<TaskExecutionSeedExtensionStatus>
+  uninstallTaskExecutionSeedExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly error?: string }>
   loadContextBreakdown?: ContextBreakdownLoader
   updateCompactAfterTurn?: CompactHandoffUpdater
 }
@@ -446,7 +453,7 @@ function CardRow(props: {
 }
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, loadReasoningSeedRoutes, loadContextBreakdown, updateCompactAfterTurn, t } = props
+  const { openPanel, close, settings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, uninstallTaskExecutionSeedExtension, loadContextBreakdown, updateCompactAfterTurn, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
@@ -486,6 +493,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'completionQuestionCheck'
     | 'completionBlockerMarkers'
     | 'reasoningSeed'
+    | 'reasoningSeedTaskFocus'
     | 'mediaTools'
     | 'teamPolicyCacheGuard'
     | 'advisorFeature'
@@ -497,13 +505,22 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'advisorRetry'
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; each opens from the main list and returns there.
-  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
+  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'reasoningSeedTaskFocus' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
   }>({ status: 'idle', routes: [] })
   const [reasoningSeedProviders, setReasoningSeedProviders] = useState<readonly ReasoningSeedProviderInfo[]>([])
   const [reasoningSeedNames, setReasoningSeedNames] = useState<ReasoningSeedNameMemory>(() => readReasoningSeedNames())
+  const [taskExecutionSeedExtension, setTaskExecutionSeedExtension] = useState<TaskExecutionSeedExtensionStatus | undefined>(undefined)
+  const [taskExecutionSeedUninstallPending, setTaskExecutionSeedUninstallPending] = useState(false)
+  const [taskExecutionSeedUninstallError, setTaskExecutionSeedUninstallError] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (loadTaskExecutionSeedExtension === undefined) return
+    let live = true
+    void loadTaskExecutionSeedExtension().then((status) => { if (live) setTaskExecutionSeedExtension(status) }).catch(() => {})
+    return () => { live = false }
+  }, [loadTaskExecutionSeedExtension])
   // Provider groups start collapsed; the header count still shows how many routes are on.
   const [expandedSeedGroups, setExpandedSeedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const toggleSeedGroup = (provider: string): void => {
@@ -694,6 +711,35 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     setDetailView('reasoningSeed')
     if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
   }
+
+  const openReasoningSeedTaskFocusDetail = (): void => {
+    setDetailView('reasoningSeedTaskFocus')
+    if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
+  }
+
+  const uninstallTaskExecutionSeed = async (): Promise<void> => {
+    if (uninstallTaskExecutionSeedExtension === undefined || taskExecutionSeedUninstallPending) return
+    setTaskExecutionSeedUninstallPending(true)
+    setTaskExecutionSeedUninstallError(undefined)
+    try {
+      const result = await uninstallTaskExecutionSeedExtension()
+      if (!result.ok) {
+        setTaskExecutionSeedUninstallError(result.error ?? 'remove-failed')
+        return
+      }
+      setTaskExecutionSeedExtension({
+        installed: false,
+        downloadUrl: taskExecutionSeedExtension?.downloadUrl ?? TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
+        githubUrl: taskExecutionSeedExtension?.githubUrl ?? TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+      })
+      setDetailView(null)
+    } catch (error) {
+      setTaskExecutionSeedUninstallError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTaskExecutionSeedUninstallPending(false)
+    }
+  }
+
 
   const openAdvisorDetail = (): void => { setDetailView('advisor') }
 
@@ -1696,29 +1742,6 @@ if (detailView === 'advisor') {
           <p className="dsh-progress-hint">{translate('settingsReasoningSeedDetailHint')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
-          <CardRow
-            part="settings-row-reasoning-seed-task-focus"
-            brand="#4d6bfe"
-            mark={<ReasoningSeedMark />}
-            name={translate('settingsReasoningSeedTaskFocusName')}
-            note={unavailable ?? (failure?.row === 'reasoningSeed' ? failure.text : translate('settingsReasoningSeedTaskFocusNote'))}
-            danger={failure?.row === 'reasoningSeed' || unavailable !== undefined}
-            enabled={reasoningSeedTaskFocus}
-          >
-            <button
-              type="button"
-              role="switch"
-              aria-checked={reasoningSeedTaskFocus}
-              aria-label={translate('settingsReasoningSeedTaskFocusName')}
-              className="dsh-progress-switch"
-              data-dsh-part="settings-reasoning-seed-task-focus-switch"
-              disabled={!writable}
-              onClick={() => { write('reasoningSeed', 'reasoningSeedTaskFocus', !reasoningSeedTaskFocus) }}
-            />
-          </CardRow>
-        </div>
-
         {reasoningSeedError !== undefined && (
           <p
             className="dsh-progress-seed-status dsh-progress-seed-status-danger"
@@ -1873,6 +1896,122 @@ if (detailView === 'advisor') {
     )
   }
 
+  if (detailView === 'reasoningSeedTaskFocus') {
+    const reasoningSeedTaskFocusError = unavailable
+      ?? (snapshot.status === 'ready' && !snapshot.writable ? translate('settingsUnavailable') : undefined)
+      ?? (failure?.row === 'reasoningSeedTaskFocus' ? failure.text : undefined)
+    const reasoningSeedTaskFocusRoutes = reasoningSeedCatalog.routes.filter((route) => route.family !== undefined)
+    const reasoningSeedTaskFocusGroups = buildReasoningSeedGroups(reasoningSeedTaskFocusRoutes, [], reasoningSeedProviders, reasoningSeedNames, reasoningSeedCatalog.status === 'loading')
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-reasoning-seed-task-focus-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-reasoning-seed-task-focus-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsReasoningSeedTaskFocusName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsReasoningSeedTaskFocusDetailHint')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          <CardRow
+            part="settings-row-reasoning-seed-task-focus-enabled"
+            brand="#7a5cc4"
+            mark={<ReasoningSeedMark />}
+            name={translate('settingsReasoningSeedTaskFocusEnabledName')}
+            note={unavailable ?? (failure?.row === 'reasoningSeedTaskFocus' ? failure.text : translate('settingsReasoningSeedTaskFocusNote'))}
+            danger={failure?.row === 'reasoningSeedTaskFocus' || unavailable !== undefined}
+            enabled={reasoningSeedTaskFocus}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reasoningSeedTaskFocus}
+              aria-label={translate('settingsReasoningSeedTaskFocusEnabledName')}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-reasoning-seed-task-focus-switch"
+              disabled={!writable}
+              onClick={() => { write('reasoningSeedTaskFocus', 'reasoningSeedTaskFocus', !reasoningSeedTaskFocus) }}
+            />
+          </CardRow>
+        </div>
+
+        {reasoningSeedTaskFocusError !== undefined && (
+          <p className="dsh-progress-seed-status dsh-progress-seed-status-danger" role="alert" data-dsh-part="settings-reasoning-seed-task-focus-error">
+            {reasoningSeedTaskFocusError}
+          </p>
+        )}
+
+        {reasoningSeedCatalog.status === 'loading' && (
+          <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedCatalogLoading')}</p>
+        )}
+        {reasoningSeedCatalog.status === 'error' && (
+          <div className="dsh-progress-seed-status" role="alert">
+            <span>{translate('settingsReasoningSeedCatalogError')}</span>
+            {loadReasoningSeedRoutes !== undefined && (
+              <button
+                type="button"
+                className="dsh-progress-open"
+                data-dsh-part="settings-reasoning-seed-task-focus-retry"
+                onClick={() => { void loadReasoningSeedCatalog() }}
+              >
+                {translate('settingsReasoningSeedRetry')}
+              </button>
+            )}
+          </div>
+        )}
+        {reasoningSeedCatalog.status === 'ready' && reasoningSeedTaskFocusRoutes.length === 0 && (
+          <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedTaskFocusCoverageEmpty')}</p>
+        )}
+        {reasoningSeedTaskFocusRoutes.length > 0 && (
+          <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-reasoning-seed-task-focus-summary">
+            <span className="dsh-progress-seed-summary" role="status">
+              {translate('settingsReasoningSeedTaskFocusCoverage').replace('{n}', String(reasoningSeedTaskFocusRoutes.length))}
+            </span>
+          </div>
+        )}
+        {reasoningSeedTaskFocusGroups.length > 0 && (
+          <div className="dsh-progress-seed-groups" data-dsh-part="settings-reasoning-seed-task-focus-coverage">
+            {reasoningSeedTaskFocusGroups.map((group) => (
+              <section key={group.provider} className="dsh-progress-seed-group" data-state="listed" data-provider={group.provider} data-dsh-part="settings-reasoning-seed-task-focus-provider">
+                <div className="dsh-progress-seed-group-head">
+                  <SeedProviderIcon provider={group.provider} name={group.providerName} />
+                  <span className="dsh-progress-card-copy">
+                    <span className="dsh-progress-card-name">{group.providerName}</span>
+                    <span className="dsh-progress-card-note">{group.rows.map((row) => row.name).join(' · ')}</span>
+                  </span>
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+        {taskExecutionSeedExtension?.installed === true && uninstallTaskExecutionSeedExtension !== undefined && (
+          <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-reasoning-seed-task-focus-uninstall-row">
+            <span className="dsh-progress-seed-summary">{translate('settingsReasoningSeedTaskFocusUninstallNote')}</span>
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-task-focus-uninstall"
+              disabled={!writable || taskExecutionSeedUninstallPending}
+              onClick={() => { void uninstallTaskExecutionSeed() }}
+            >
+              {taskExecutionSeedUninstallPending ? translate('settingsReasoningSeedTaskFocusUninstalling') : translate('settingsReasoningSeedTaskFocusUninstall')}
+            </button>
+          </div>
+        )}
+        {taskExecutionSeedUninstallError !== undefined && (
+          <p className="dsh-progress-seed-status dsh-progress-seed-status-danger" role="alert" data-dsh-part="settings-reasoning-seed-task-focus-uninstall-error">
+            {translate('settingsReasoningSeedTaskFocusUninstallFailed')}
+          </p>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings">
       <p className="dsh-progress-hint" data-dsh-part="settings-hint">{translate('settingsHint')}</p>
@@ -2017,6 +2156,41 @@ if (detailView === 'advisor') {
             {translate('settingsReasoningSeedConfigure')}
             <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
           </button>
+        </CardRow>
+
+        <CardRow
+          part="settings-row-reasoning-seed-task-focus"
+          brand="#7a5cc4"
+          mark={<ReasoningSeedMark />}
+          name={translate('settingsReasoningSeedTaskFocusName')}
+          note={unavailable ?? (failure?.row === 'reasoningSeedTaskFocus' ? failure.text : translate(taskExecutionSeedExtension?.installed === false ? 'settingsReasoningSeedTaskFocusNotInstalledNote' : 'settingsReasoningSeedTaskFocusNote'))}
+          danger={failure?.row === 'reasoningSeedTaskFocus' || unavailable !== undefined}
+          enabled={reasoningSeedTaskFocus}
+        >
+          {taskExecutionSeedExtension?.installed === false ? (
+            <a
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-task-focus-download"
+              href={taskExecutionSeedExtension.downloadUrl ?? TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate('settingsReasoningSeedTaskFocusDownload')}`}
+            >
+              {translate('settingsReasoningSeedTaskFocusDownload')}
+              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-task-focus-configure"
+              aria-label={`${translate('settingsReasoningSeedTaskFocusName')} · ${translate('settingsGroupConfigure')}`}
+              onClick={openReasoningSeedTaskFocusDetail}
+            >
+              {translate('settingsGroupConfigure')}
+              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+            </button>
+          )}
         </CardRow>
 
         <CardRow

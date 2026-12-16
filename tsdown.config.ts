@@ -24,6 +24,7 @@ const host: UserConfig = {
     'aws-quick-mcp': 'src/entries/aws-quick-mcp.ts',
     'reverse-board': 'src/entries/reverse-board.ts',
     supervisor: 'src/entries/supervisor.ts',
+    'task-execution-seed-extension': 'src/entries/task-execution-seed-extension.ts',
   },
   outDir: 'lib',
   format: ['esm'],
