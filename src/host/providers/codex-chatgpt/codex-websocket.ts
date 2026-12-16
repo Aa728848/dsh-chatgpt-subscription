@@ -17,6 +17,11 @@ import { CODEX_RESPONSES_URL } from '../../../compat.ts'
  * output; anything else is sent in full. The state lives in the connection (`store` stays
  * false), so a new connection always starts with a full request. A failed session permanently falls
  * back to HTTP for its remaining turns, matching codex-rs/core/src/client.rs (rust-v0.177.4).
+ *
+ * The backend ends a connection after 60 minutes, even while a response streams. A connection is
+ * therefore replaced between requests before that, so the full request a new connection needs
+ * anyway goes out while nothing is in flight; a response the limit still cuts off is retried on a
+ * new connection, and the conversation stays on the WebSocket.
  */
 
 export const CODEX_RESPONSES_WEBSOCKET_URL = CODEX_RESPONSES_URL.replace(/^http/, 'ws')
@@ -28,6 +33,11 @@ export const CODEX_WEBSOCKET_LITE_METADATA_KEY = 'ws_request_header_x_openai_int
 export const CODEX_WEBSOCKET_STREAM_START_METADATA_KEY = 'x-codex-ws-stream-request-start-ms'
 /** The official client's connect timeout. */
 export const CODEX_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000
+/**
+ * Age at which a connection is replaced before its next request. The backend's limit is 60
+ * minutes; the margin lets a long response that starts just before it finish on the same socket.
+ */
+export const CODEX_WEBSOCKET_MAX_AGE_MS = 50 * 60_000
 
 const MAX_MESSAGE_BYTES_HEADER = 'x-codex-websocket-max-message-bytes'
 const CONNECTION_LIMIT_CODE = 'websocket_connection_limit_reached'
@@ -60,6 +70,8 @@ export interface CodexWebSocketTransportOptions {
   connectTimeoutMs?: number
   /** Budget for the first event after a request is sent. */
   firstEventTimeoutMs?: number
+  /** Age after which a connection is not reused; see CODEX_WEBSOCKET_MAX_AGE_MS. */
+  maxAgeMs?: number
   logger?: Pick<Console, 'info' | 'warn'>
 }
 
@@ -227,7 +239,9 @@ export class CodexWebSocketTransport {
   }
 
   private reusable(connection: Connection): boolean {
-    return !connection.closed && connection.socket.readyState === WebSocket.OPEN
+    return !connection.closed
+      && connection.socket.readyState === WebSocket.OPEN
+      && this.now() - connection.openedAt < (this.options.maxAgeMs ?? CODEX_WEBSOCKET_MAX_AGE_MS)
   }
 
   private async connect(
@@ -371,7 +385,7 @@ export class CodexWebSocketTransport {
           const event = parseEvent(text)
           const type = typeof event?.type === 'string' ? event.type : ''
           if (!started) {
-            if (type === 'error') {
+            if (type === 'error' || type === 'response.failed') {
               const verdict = earlyError(event!, frame.incremental)
               if (verdict.kind !== 'stream') {
                 settle()
@@ -386,6 +400,18 @@ export class CodexWebSocketTransport {
               return
             }
             start()
+          } else if ((type === 'error' || type === 'response.failed') && connectionLost(event!, frame.incremental)) {
+            // The backend ended this connection mid-response; its 60-minute limit applies even while
+            // a response streams. As in the official client the request is retried as a whole: the
+            // socket is retired so the retry starts over on a new one, and the stream fails as a
+            // transport error, which the line's retry policy repeats. The conversation keeps the
+            // WebSocket, since the connection, not the transport, reached its end.
+            settle()
+            this.retire(connection)
+            controller?.error(new TypeError(
+              `Codex WebSocket connection ended by the backend mid-response (${errorSummary(event!)}); the request can be retried on a new connection.`,
+            ))
+            return
           }
           deliver(text)
           if (!TERMINAL_EVENTS.has(type)) return
@@ -525,19 +551,15 @@ type EarlyErrorVerdict =
   | { readonly kind: 'stream' }
 
 /**
- * An error the backend states before the response starts. A lost continuation (the
- * connection no longer holds the referenced response) and the 60-minute connection limit are
- * recovered by resending in full on a new socket; an error with an HTTP status becomes that
- * status; anything else is left to the stream parser, which maps in-band errors.
+ * An error the backend states before the response starts. A connection that can no longer serve
+ * the request (see `connectionLost`) is recovered by resending in full on a new socket; an error
+ * with an HTTP status becomes that status; anything else is left to the stream parser, which maps
+ * in-band errors.
  */
 function earlyError(event: Record<string, unknown>, incremental: boolean): EarlyErrorVerdict {
-  const error = record(event.error)
-  const code = typeof error?.code === 'string' ? error.code : undefined
-  const message = typeof error?.message === 'string' ? error.message : ''
+  if (connectionLost(event, incremental)) return { kind: 'resend-full' }
+  const error = errorOf(event)
   const status = Number(event.status ?? event.status_code)
-  if (code === CONNECTION_LIMIT_CODE) return { kind: 'resend-full' }
-  if (incremental && (code === PREVIOUS_RESPONSE_NOT_FOUND_CODE
-    || (status === 400 && /previous_response_id/i.test(message)))) return { kind: 'resend-full' }
   if (!Number.isInteger(status) || status < 400 || status > 599) return { kind: 'stream' }
   const headers = new Headers({ 'content-type': 'application/json' })
   for (const [name, value] of Object.entries(record(event.headers) ?? record(error?.headers) ?? {})) {
@@ -547,6 +569,33 @@ function earlyError(event: Record<string, unknown>, incremental: boolean): Early
     kind: 'status',
     response: new Response(JSON.stringify(error ?? event), { status, headers }),
   }
+}
+
+/** The error a failure event carries: its own, or that of the response it failed. */
+function errorOf(event: Record<string, unknown>): Record<string, unknown> | null {
+  return record(event.error) ?? record(record(event.response)?.error)
+}
+
+/**
+ * Whether an error means this connection can no longer serve the request: the backend's
+ * 60-minute connection limit, or, for a continuation, a previous response the connection no
+ * longer holds. Either is recovered by sending the request in full on a new connection.
+ */
+function connectionLost(event: Record<string, unknown>, incremental: boolean): boolean {
+  const error = errorOf(event)
+  const code = typeof error?.code === 'string' ? error.code : undefined
+  if (code === CONNECTION_LIMIT_CODE) return true
+  if (!incremental) return false
+  const message = typeof error?.message === 'string' ? error.message : ''
+  const status = Number(event.status ?? event.status_code)
+  return code === PREVIOUS_RESPONSE_NOT_FOUND_CODE || (status === 400 && /previous_response_id/i.test(message))
+}
+
+function errorSummary(event: Record<string, unknown>): string {
+  const error = errorOf(event)
+  const code = typeof error?.code === 'string' ? error.code : 'error'
+  const message = typeof error?.message === 'string' ? error.message.trim() : ''
+  return message === '' ? code : `${code}: ${message}`
 }
 
 /** Every field but `input`, serialized: any change means the connection's context no longer applies. */

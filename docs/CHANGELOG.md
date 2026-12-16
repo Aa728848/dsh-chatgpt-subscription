@@ -5,6 +5,7 @@
 ## Unreleased
 
 - **子代理模型列表更容易看**：`list_subagent_models` 的调用结果按通用路由、Dispatch 角色路由和同源分叉分组展示，模型说明另存为可展开的原始输出。
+- **[Codex 订阅] WebSocket 连接满 60 分钟不再打断回合**：服务端每条 WebSocket 连接最多保留 60 分钟，到点会连同正在生成的回答一起中断，长会话因此会报“Responses websocket connection limit reached (60 minutes)”并停下。现在连接用满 50 分钟后，会在两次请求之间换一条新连接；个别超长回答仍被打断时，会在新连接上自动重试这一步，对话继续使用 WebSocket。
 
 ## 1.48.1 - 2026-12-16
 
