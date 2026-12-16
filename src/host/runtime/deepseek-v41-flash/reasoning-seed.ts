@@ -482,12 +482,6 @@ export function reasoningSeedSupport(provider: unknown, model: unknown): Reasoni
 
 const DEFAULT_SEED_SELECTION: ReasoningSeedSelection = { models: REASONING_SEED_MODEL_IDS }
 
-/** DeepSeek V4.1 Flash 只在 max 档从示范获益；其余档位与缺失档位都不注入，保持原推理风格。 */
-function seedEffortAllowed(family: ReasoningSeedModelId | undefined, reasoningEffort: unknown): boolean {
-  if (family !== 'deepseek-v41-flash') return true
-  return typeof reasoningEffort === 'string' && reasoningEffort.trim().toLowerCase() === 'max'
-}
-
 function seedProvider(options: ReasoningSeedStreamOptions): string | undefined {
   if (typeof options.provider !== 'string') return undefined
   const provider = options.provider.trim().toLowerCase()
@@ -515,7 +509,6 @@ function canSeedRequest(
   // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见；关闭思考时历史思考块可能被拒收。
   if (options.tools === undefined || options.tools.length === 0) return false
   if (typeof options.reasoningEffort === 'string' && THINKING_OFF.has(options.reasoningEffort.trim().toLowerCase())) return false
-  if (!seedEffortAllowed(support.family, options.reasoningEffort)) return false
   return true
 }
 

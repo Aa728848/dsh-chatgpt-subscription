@@ -38,7 +38,7 @@
 - 签名覆盖 `host`、`x-auth-token`、`x-security-token`、`x-ot-session-id`、`user-session-id`、payload hash 等；`Chat-Id`、`Session-Id` 在签名之后追加，不能被计入 SignedHeaders。
 - `x-ot-session-id` 与 `user-session-id` 按账号凭据派生并稳定复用，不再随对话变化；上游按这个头计算每账号 3 个并发会话，若每个对话都新开 ID 会很快触发 `TM.00001041`。该错误归类为可重试的限流错误，并给出可读提示。
 - SSE 支持标准 `choices[].delta.content` / `reasoning_content` / `tool_calls`、末尾 usage 帧和旧版累计全文帧。流结束必须有 `[DONE]` 或 finish_reason，否则按传输截断报错。
-- assistant 历史可携带 `reasoning_content`：网关按 OpenAI Chat Completions 原样转发消息字段，该线路以 `marker` 方式承载「精简思考示范」。种子示范默认对 `deepseek-v4.1-flash` 开启，但只在 `max` 思考档位注入（high 等其他档位不注入）；其他 CodeArts 模型也可在设置页选中，并回放同一线路、同一模型自己的历史思考。跨线路或跨模型的思考不会混入，示范消息不参与 `chat_id` 推导。CodeArts2API 的请求转发路径不裁剪额外消息字段，但真实上游对历史思考的态度仍需账号实测。
+- assistant 历史可携带 `reasoning_content`：网关按 OpenAI Chat Completions 原样转发消息字段，该线路以 `marker` 方式承载「精简思考示范」。种子示范默认对 `deepseek-v4.1-flash` 开启，只要未显式关闭思考即可注入（不再限制 `max` 档位）；其他 CodeArts 模型也可在设置页选中，并回放同一线路、同一模型自己的历史思考。跨线路或跨模型的思考不会混入，示范消息不参与 `chat_id` 推导。CodeArts2API 的请求转发路径不裁剪额外消息字段，但真实上游对历史思考的态度仍需账号实测。
 
 ## 5. 目录、额度与降级
 

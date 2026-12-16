@@ -49,7 +49,7 @@
 
 ### 华为云 CodeArts（码道）
 
-在设置页用华为云账号登录后即可使用 CodeArts 的积分模型。线路使用 OAuth2（PKCE + DPoP）换取临时 STS 凭据，聊天请求在宿主内完成华为云签名；支持多账号轮转、自动续期、实时模型目录、模型勾选、上下文窗口覆盖与按账号的积分额度；该线路默认对 DeepSeek V4.1 Flash 开启「精简思考示范」（仅在 max 思考档位实际注入），其他 CodeArts 模型也可在设置中选中并回放自身历史思考。CodeArts 的 OAuth 与模型网关来自客户端协议，非公开 API 契约，上游变更时可能需要重新登录或等待线路适配。
+在设置页用华为云账号登录后即可使用 CodeArts 的积分模型。线路使用 OAuth2（PKCE + DPoP）换取临时 STS 凭据，聊天请求在宿主内完成华为云签名；支持多账号轮转、自动续期、实时模型目录、模型勾选、上下文窗口覆盖与按账号的积分额度；该线路默认对 DeepSeek V4.1 Flash 开启「精简思考示范」（显式关闭思考时不注入），其他 CodeArts 模型也可在设置中选中并回放自身历史思考。CodeArts 的 OAuth 与模型网关来自客户端协议，非公开 API 契约，上游变更时可能需要重新登录或等待线路适配。
 
 > 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
 

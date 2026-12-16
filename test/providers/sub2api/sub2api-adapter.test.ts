@@ -85,8 +85,11 @@ describe('Sub2ApiAdapter', () => {
       REASONING_SEED_EXCHANGES.slice(0, 5).map(exchange => exchange.reasoning),
     )
     await collect(adapter.stream(seedTurn('seed-high', 'high')))
-    expect(bodies[1]!.messages.filter(message => message.role === 'assistant')).toHaveLength(0)
-    expect(JSON.stringify(bodies[1])).not.toContain('Practice round 1')
+    const highAssistants = bodies[1]!.messages.filter(message => message.role === 'assistant')
+    expect(highAssistants.map(message => message.reasoning_content)).toEqual(
+      REASONING_SEED_EXCHANGES.slice(0, 5).map(exchange => exchange.reasoning),
+    )
+    expect(JSON.stringify(bodies[1])).toContain('Practice round 1')
   })
 
   it('leaves a forced non-Chat protocol untouched', async () => {

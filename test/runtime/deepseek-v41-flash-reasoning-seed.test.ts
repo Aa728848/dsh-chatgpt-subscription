@@ -180,7 +180,7 @@ describe('reasoning seed gating', () => {
     expect(reasoningSeedCarriage('codearts')).toBe('marker')
   })
 
-  it('covers V4.1 Flash on every line that can carry the seed reasoning, only at max effort', () => {
+  it('covers V4.1 Flash on every line that can carry the seed reasoning at any non-disabled effort', () => {
     const routes: readonly (readonly [string, string])[] = [
       ['deepseek-account', 'deepseek-flash'],
       ['deepseek-official', 'deepseek-v4.1-flash'],
@@ -204,11 +204,11 @@ describe('reasoning seed gating', () => {
       ['workbuddy-subscription', 'deepseek-v4.1-flash-sg'],
     ]
     for (const [provider, model] of routes) {
-      for (const effort of ['max', 'MAX', ' max ']) {
-        expect(shouldSeedRequest(request({ provider, model, reasoningEffort: effort })), `${provider}/${model} ${effort}`).toBe(true)
+      for (const effort of ['max', 'MAX', ' max ', 'high', 'low', undefined, '', 'maximum']) {
+        expect(shouldSeedRequest(request({ provider, model, reasoningEffort: effort })), `${provider}/${model} ${String(effort)}`).toBe(true)
       }
-      for (const effort of ['high', 'low', 'off', 'none', undefined, '', 'maximum']) {
-        expect(shouldSeedRequest(request({ provider, model, reasoningEffort: effort })), `${provider}/${model} ${String(effort)}`).toBe(false)
+      for (const effort of ['off', ' OFF ', 'none', 'disabled']) {
+        expect(shouldSeedRequest(request({ provider, model, reasoningEffort: effort })), `${provider}/${model} ${effort}`).toBe(false)
       }
     }
     const selections: ReasoningSeedSelection[] = [
@@ -217,7 +217,7 @@ describe('reasoning seed gating', () => {
     ]
     for (const selection of selections) {
       expect(shouldSeedRequest(request(), undefined, selection)).toBe(true)
-      expect(shouldSeedRequest(request({ reasoningEffort: 'high' }), undefined, selection)).toBe(false)
+      expect(shouldSeedRequest(request({ reasoningEffort: 'high' }), undefined, selection)).toBe(true)
     }
   })
 
@@ -252,7 +252,7 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedLocalRequest(request({ ...route, purpose: 'title' }), undefined, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request({ ...route, tools: [] }), undefined, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request({ ...route, reasoningEffort: 'off' }), undefined, selection)).toBe(false)
-    expect(shouldSeedLocalRequest(request({ ...route, reasoningEffort: 'high' }), undefined, selection)).toBe(false)
+    expect(shouldSeedLocalRequest(request({ ...route, reasoningEffort: 'high' }), undefined, selection)).toBe(true)
     expect(shouldSeedLocalRequest(request(route), () => false, selection)).toBe(false)
     expect(shouldSeedLocalRequest(request(route), undefined, { targets: [{ provider: 'sub2api', model: 'deepseek-v4-pro' }] })).toBe(false)
   })
@@ -264,8 +264,8 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ tools: [] }))).toBe(false)
     expect(shouldSeedRequest(request({ reasoningEffort: 'off' }))).toBe(false)
     expect(shouldSeedRequest(request({ reasoningEffort: 'none' }))).toBe(false)
-    expect(shouldSeedRequest(request({ reasoningEffort: 'high' }))).toBe(false)
-    expect(shouldSeedRequest(request({ reasoningEffort: 'low' }))).toBe(false)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'high' }))).toBe(true)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'low' }))).toBe(true)
     expect(shouldSeedRequest(request({ reasoningEffort: 'max' }))).toBe(true)
     for (const [provider, model] of [['qoder', 'MiniMax-M4'], ['qoder', 'GLM-5.4']] as const) {
       for (const reasoningEffort of ['high', 'low', 'max', undefined]) {
