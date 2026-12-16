@@ -12,7 +12,7 @@ import { PROGRESS_UPDATE_TOOL_NAME } from './tool-name.ts'
 import { createHostProgressSource, isProgressUpdatesHostPresent, type HostProgressSource } from './host-source.ts'
 import { createProgressSettingsForm, type ProgressSettingsForm } from './settings-binding.ts'
 import { fetchReasoningSeedRoutes, type ReasoningSeedCatalogFetchOptions } from './reasoning-seed-catalog.ts'
-import { fetchTaskExecutionSeedExtensionStatus, uninstallTaskExecutionSeedExtension } from './task-execution-seed-extension.ts'
+import { fetchTaskExecutionSeedExtensionStatus, installTaskExecutionSeedExtension, uninstallTaskExecutionSeedExtension } from './task-execution-seed-extension.ts'
 import { NS_PROGRESS_UPDATES, zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 
 /** Tab id, also the key for the keyed slot registrations. */
@@ -283,10 +283,11 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
             return fetchReasoningSeedRoutes(undefined, options)
           }
           const loadTaskExecutionSeedExtension = () => fetchTaskExecutionSeedExtensionStatus()
+          const installTaskExecutionSeedExtensionAction = () => installTaskExecutionSeedExtension()
           const uninstallTaskExecutionSeedExtensionAction = () => uninstallTaskExecutionSeedExtension()
           return currentSettings === undefined
-            ? { openPanel, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction }
-            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction }
+            ? { openPanel, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension: installTaskExecutionSeedExtensionAction, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction }
+            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes, loadTaskExecutionSeedExtension, installTaskExecutionSeedExtension: installTaskExecutionSeedExtensionAction, uninstallTaskExecutionSeedExtension: uninstallTaskExecutionSeedExtensionAction }
         },
       }, ProgressUpdatesSettingsSection))
     } catch {

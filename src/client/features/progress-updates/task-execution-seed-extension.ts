@@ -2,6 +2,7 @@
 import {
   TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL,
   TASK_EXECUTION_SEED_EXTENSION_GITHUB_URL,
+  TASK_EXECUTION_SEED_EXTENSION_INSTALL_RELATIVE_PATH,
   TASK_EXECUTION_SEED_EXTENSION_STATUS_RELATIVE_PATH,
   TASK_EXECUTION_SEED_EXTENSION_UNINSTALL_RELATIVE_PATH,
   type TaskExecutionSeedExtensionStatus,
@@ -68,5 +69,34 @@ export async function uninstallTaskExecutionSeedExtension(
     return { ok: true, changed: body.changed !== false }
   } catch {
     return { ok: false, error: 'remove-failed' }
+  }
+}
+
+export interface TaskExecutionSeedExtensionInstallResult {
+  readonly ok: boolean
+  readonly restartRequired?: boolean
+  readonly error?: string
+}
+
+/** POST 同源安装请求：让宿主从 GitHub Release 下载并安装扩展；失败如实返回。 */
+export async function installTaskExecutionSeedExtension(
+  fetchImpl: typeof globalThis.fetch | undefined = globalThis.fetch,
+): Promise<TaskExecutionSeedExtensionInstallResult> {
+  if (typeof fetchImpl !== 'function') return { ok: false, error: 'fetch-unavailable' }
+  try {
+    const response = await fetchImpl(TASK_EXECUTION_SEED_EXTENSION_INSTALL_RELATIVE_PATH, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: '{}',
+      signal: AbortSignal.timeout(120000),
+    })
+    const body = await response.json().catch(() => null) as { ok?: unknown; restartRequired?: unknown; error?: unknown } | null
+    if (!response.ok || body?.ok !== true) {
+      return { ok: false, error: typeof body?.error === 'string' ? body.error : 'install-failed' }
+    }
+    return { ok: true, restartRequired: body.restartRequired === true }
+  } catch {
+    return { ok: false, error: 'install-failed' }
   }
 }

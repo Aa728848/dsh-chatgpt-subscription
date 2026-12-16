@@ -1,6 +1,6 @@
 # 任务执行示范 · 可选扩展
 
-「任务执行示范」拆为独立可选扩展 `@eddyskywalker/dsh-task-execution-seed`：未安装时，主插件设置页的任务执行示范一级分组右侧只显示「下载」；点击打开 GitHub（https://github.com/Aa728848/dsh-task-execution-seed）的 latest release 下载。
+「任务执行示范」拆为独立可选扩展 `@eddyskywalker/dsh-task-execution-seed`：未安装时，主插件设置页的任务执行示范一级分组右侧只显示「下载」；点击后由宿主 `pluginManager.installBundle` 自动从 GitHub（https://github.com/Aa728848/dsh-task-execution-seed）的 latest release 下载并安装。
 
 安装并加载扩展后，同一入口变为「配置」，进入独立二级页；页内是总开关、说明与自动覆盖的模型路线。扩展源码独立发布于 https://github.com/Aa728848/dsh-task-execution-seed 。
 

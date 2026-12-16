@@ -391,9 +391,10 @@ import {
 } from './host/runtime/deepseek-v41-flash/routes.ts'
 import {
   applyTaskExecutionSeedExtensionGate,
+  makeTaskExecutionSeedExtensionInstallRoute,
   makeTaskExecutionSeedExtensionStatusRoute,
   makeTaskExecutionSeedExtensionUninstallRoute,
-  type TaskExecutionSeedExtensionRemovalManager,
+  type TaskExecutionSeedExtensionManager,
 } from './host/runtime/deepseek-v41-flash/task-execution-seed-extension.ts'
 import {
   installOpenModelsOptimizations,
@@ -1296,19 +1297,20 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
 
   ctx.effect(() => {
-    const readManager = (): TaskExecutionSeedExtensionRemovalManager | null => {
+    const readManager = (): TaskExecutionSeedExtensionManager | null => {
       const get = (ctx as unknown as { get?: (name: string) => unknown }).get
       if (typeof get !== 'function') return null
       try {
         const manager = get.call(ctx, 'pluginManager')
-        return manager !== null && typeof manager === 'object' ? manager as TaskExecutionSeedExtensionRemovalManager : null
+        return manager !== null && typeof manager === 'object' ? manager as TaskExecutionSeedExtensionManager : null
       } catch {
         return null
       }
     }
-    const disposeStatus = ctx.webServer.register(makeTaskExecutionSeedExtensionStatusRoute())
+    const disposeStatus = ctx.webServer.register(makeTaskExecutionSeedExtensionStatusRoute({ manager: readManager }))
+    const disposeInstall = ctx.webServer.register(makeTaskExecutionSeedExtensionInstallRoute({ manager: readManager }))
     const disposeUninstall = ctx.webServer.register(makeTaskExecutionSeedExtensionUninstallRoute({ manager: readManager }))
-    return () => { disposeStatus(); disposeUninstall() }
+    return () => { disposeStatus(); disposeInstall(); disposeUninstall() }
   }, 'dsh-chatgpt-subscription: task execution seed extension routes')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、

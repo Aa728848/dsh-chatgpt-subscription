@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fetchTaskExecutionSeedExtensionStatus, parseTaskExecutionSeedExtensionStatus, uninstallTaskExecutionSeedExtension } from '../../src/client/features/progress-updates/task-execution-seed-extension.ts'
+import { fetchTaskExecutionSeedExtensionStatus, installTaskExecutionSeedExtension, parseTaskExecutionSeedExtensionStatus, uninstallTaskExecutionSeedExtension } from '../../src/client/features/progress-updates/task-execution-seed-extension.ts'
 import { TASK_EXECUTION_SEED_EXTENSION_DOWNLOAD_URL } from '../../src/shared/task-execution-seed-extension.ts'
 
 describe('task execution seed extension client status', () => {
@@ -19,5 +19,14 @@ describe('task execution seed extension client status', () => {
     expect(url).toEqual(['api/dsh-chatgpt-subscription/task-execution-seed/extension/uninstall'])
     const denied = (async () => ({ ok: false, json: async () => ({ ok: false, error: 'csrf-rejected' }) })) as unknown as typeof fetch
     await expect(uninstallTaskExecutionSeedExtension(denied)).resolves.toEqual({ ok: false, error: 'csrf-rejected' })
+  })
+
+  it('posts the install request and returns restartRequired', async () => {
+    const seen: { url: string; method?: string }[] = []
+    const fetchImpl = (async (input: string, init?: RequestInit) => { seen.push({ url: String(input), method: init?.method }); return { ok: true, json: async () => ({ ok: true, restartRequired: true }) } }) as unknown as typeof fetch
+    await expect(installTaskExecutionSeedExtension(fetchImpl)).resolves.toEqual({ ok: true, restartRequired: true })
+    expect(seen).toEqual([{ url: 'api/dsh-chatgpt-subscription/task-execution-seed/extension/install', method: 'POST' }])
+    const failed = (async () => ({ ok: false, json: async () => ({ ok: false, error: 'install-failed' }) })) as unknown as typeof fetch
+    await expect(installTaskExecutionSeedExtension(failed)).resolves.toEqual({ ok: false, error: 'install-failed' })
   })
 })

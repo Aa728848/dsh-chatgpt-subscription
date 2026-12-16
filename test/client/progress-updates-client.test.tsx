@@ -484,7 +484,26 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')).not.toBeNull()
   })
 
-  it('任务执行示范扩展未安装时，配置入口显示为 GitHub 下载链接', async () => {
+  it('点击下载会自动调用安装接口，成功后入口切为配置并提示重启', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    const install = vi.fn(async () => ({ ok: true, restartRequired: true }))
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+      loadTaskExecutionSeedExtension: async () => ({ installed: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
+      installTaskExecutionSeedExtension: install,
+    } as never)))
+    await act(async () => { await Promise.resolve() })
+    const download = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')!
+    expect(download.tagName).toBe('BUTTON')
+    expect(download.getAttribute('href')).toBeNull()
+    await act(async () => { download.click() })
+    expect(install).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-configure"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-task-focus-download"]')).toBeNull()
+    expect(container.textContent).toContain(zh.settingsReasoningSeedTaskFocusInstalledRestart)
+  })
+
+  it('任务执行示范扩展未安装且没有安装回调时，回退显示 GitHub 下载链接', async () => {
     const form = fakeForm({ progressUpdates: true })
     const load = vi.fn(async () => ({
       installed: false,
