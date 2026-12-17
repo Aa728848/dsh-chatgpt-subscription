@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createUserMessage, LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
-import { WorkBuddyAdapter } from '../../../src/host/providers/workbuddy/adapter.ts'
+import { POOL_COOLDOWN_MS, WorkBuddyAdapter } from '../../../src/host/providers/workbuddy/adapter.ts'
 import type { WorkBuddyModelEntry } from '../../../src/host/providers/workbuddy/model-catalog.ts'
 import {
   WORKBUDDY_POOL_PAUSE_MS,
@@ -1079,6 +1079,105 @@ describe('WorkBuddy adapter over an account pool', () => {
     expect(chatCalls).toBe(2)
     expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
     expect((await pool.listAccounts())[0]?.authStatus).toBeUndefined()
+  })
+
+  it('rotates past a bare 401 after renewal and parks that account only after a replacement succeeds', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
+    for (const n of [1, 2]) {
+      await pool.addAccount({
+        accessToken: `at-${n}`, refreshToken: `rt-${n}`, expiresAt: Date.now() + 3_600_000, region: 'cn',
+        domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: `u${n}`,
+        sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+      })
+    }
+    const chatAuth: string[] = []
+    let refreshCalls = 0
+    let firstAccountHealthy = false
+    const fetchFn = (async (url: string, init: any) => {
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        return new Response(JSON.stringify({
+          code: 0,
+          data: { accessToken: `renewed-${refreshCalls}`, refreshToken: `rr-${refreshCalls}`, expiresIn: 3600 },
+        }), { status: 200 })
+      }
+      const authorization = String(init.headers.authorization)
+      chatAuth.push(authorization)
+      if (!firstAccountHealthy && authorization !== 'Bearer at-2') {
+        return new Response('<html><title>401 Authorization Required</title><body>APISIX</body></html>', { status: 401 })
+      }
+      return new Response(SSE_BODY, { status: 200 })
+    }) as unknown as typeof fetch
+    const adapter = makeAdapter(store, fetchFn, pool)
+
+    for await (const _chunk of adapter.stream(options())) { }
+    expect(chatAuth).toEqual(['Bearer at-1', 'Bearer renewed-1', 'Bearer at-2'])
+    expect(refreshCalls).toBe(1)
+    const accounts = await pool.listAccounts()
+    const refused = accounts.find((account) => account.id === 'cn:u1')!
+    expect(refused.authStatus).toBeUndefined()
+    expect(refused.cooldownUntil).toBeGreaterThan(Date.now())
+    expect(refused.cooldownReason).toContain('401')
+    expect(accounts.find((account) => account.id === 'cn:u2')?.cooldownUntil).toBeUndefined()
+    expect(accounts.find((account) => account.id === 'cn:u2')?.authStatus).toBeUndefined()
+
+    // The temporary park keeps later sticky picks off the refused account.
+    chatAuth.length = 0
+    for await (const _chunk of adapter.stream(options())) { }
+    expect(chatAuth).toEqual(['Bearer at-2'])
+    expect(refreshCalls).toBe(1)
+
+    vi.useFakeTimers()
+    try {
+      vi.advanceTimersByTime(POOL_COOLDOWN_MS + 1_000)
+      firstAccountHealthy = true
+      chatAuth.length = 0
+      for await (const _chunk of adapter.stream(options())) { }
+      // The sign-in was never invalidated, so the renewed credential serves again.
+      expect(chatAuth).toEqual(['Bearer renewed-1'])
+      expect(refreshCalls).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds renewal and replay for every account when bare 401s are lane-wide and parks none', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
+    for (const n of [1, 2]) {
+      await pool.addAccount({
+        accessToken: `at-${n}`, refreshToken: `rt-${n}`, expiresAt: Date.now() + 3_600_000, region: 'cn',
+        domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: `u${n}`,
+        sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+      })
+    }
+    const chatAuth: string[] = []
+    let refreshCalls = 0
+    const fetchFn = (async (url: string, init: any) => {
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        return new Response(JSON.stringify({
+          code: 0,
+          data: { accessToken: `renewed-${refreshCalls}`, expiresIn: 3600 },
+        }), { status: 200 })
+      }
+      chatAuth.push(String(init.headers.authorization))
+      return new Response('<html><title>401 Authorization Required</title><body>APISIX</body></html>', { status: 401 })
+    }) as unknown as typeof fetch
+    let failure: unknown
+    try {
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
+    } catch (error) { failure = error }
+
+    expect(chatAuth).toEqual(['Bearer at-1', 'Bearer renewed-1', 'Bearer at-2', 'Bearer renewed-2'])
+    expect(refreshCalls).toBe(2)
+    expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
+    const accounts = await pool.listAccounts()
+    expect(accounts.every((account) => account.authStatus === undefined)).toBe(true)
+    expect(accounts.every((account) => account.cooldownUntil === undefined)).toBe(true)
   })
 
   it('never asks a pinned intl account for a cn-only model', async () => {

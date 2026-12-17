@@ -606,6 +606,9 @@ export class WorkBuddyAdapter extends LlmAdapter {
     let servedAccountId: string | undefined
     // Which protocol the serving account ended up on, for the stream reader.
     let servedProtocol: WorkBuddyModelProtocol = 'chat-completions'
+    // Bare 401s after renewal do not invalidate a sign-in. Keep them pending until
+    // another account serves, so a lane-wide gateway failure parks nobody.
+    const refusedBare401Accounts: string[] = []
     // Guardrail-blocked accounts are excluded exactly like a tried one: the pool
     // skips them, and `hasAnotherAvailableAccount` sees them, so a pool whose
     // every account is blocked fails here rather than hammering the upstream.
@@ -900,6 +903,11 @@ export class WorkBuddyAdapter extends LlmAdapter {
               .catch(() => undefined)
             if (await pool.hasAnotherAvailableAccount(tried)) continue
           }
+        } else if (failure.code === 'PROVIDER_ERROR' && refusedStatus === 401) {
+          // Renewal and replay already failed; leave the sign-in status alone but let
+          // another account try. Park this one only if the replacement succeeds.
+          refusedBare401Accounts.push(accountId)
+          if (await pool.hasAnotherAvailableAccount(tried)) continue
         } else if (failure.code === 'INVALID_CREDENTIAL') {
           // Nothing is written to the pool from here. The renewal above is what separates a stale token from a
           // dead sign-in, and a refused renewal is what writes the marker. Rotating stays right — this account
@@ -909,6 +917,15 @@ export class WorkBuddyAdapter extends LlmAdapter {
       }
 
       throw finalFailure
+    }
+
+    if (response?.ok && pool !== null && refusedBare401Accounts.length > 0) {
+      for (const accountId of refusedBare401Accounts) {
+        // The replacement proved the lane works, so the refused account is the
+        // outlier. This is a temporary routing park, not an authentication verdict.
+        await pool.markCooldown(accountId, POOL_COOLDOWN_MS, `${PROVIDER_NAME} 401 after renewal`)
+          .catch(() => undefined)
+      }
     }
 
     if (response === undefined) throw new LlmError('WorkBuddy produced no response', 'PROVIDER_ERROR')

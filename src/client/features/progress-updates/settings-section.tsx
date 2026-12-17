@@ -97,6 +97,18 @@ function Chevron(): ReactNode {
   )
 }
 
+function SearchMark(): ReactNode {
+  return (
+    <svg
+      viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+      strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"
+    >
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5L14 14" />
+    </svg>
+  )
+}
+
 function ProgressMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -438,27 +450,45 @@ function CardRow(props: {
   note: string
   danger?: boolean
   enabled?: boolean
+  /** Status chips beside the name; main-list rows only. */
+  chips?: ReactNode
+  /** Secondary line under the note, such as search hits. */
+  extra?: ReactNode
+  /** Main-list entry: its single button stretches over the whole row, so the row itself is the click target. */
+  nav?: boolean
+  /** Read-only overview entry pinned above the grouped list. */
+  feature?: boolean
+  tile?: number
   children: ReactNode
 }): ReactNode {
-  const { part, brand, mark, name, note, danger, enabled, children } = props
+  const { part, brand, mark, name, note, danger, enabled, chips, extra, nav, feature, tile = 40, children } = props
   return (
     <div
-      className="dsh-progress-card"
+      className={feature === true ? 'dsh-progress-card dsh-progress-card-feature' : 'dsh-progress-card'}
       data-dsh-part={part}
       data-enabled={enabled === false ? 'false' : 'true'}
+      {...(nav === true ? { 'data-nav': 'true' } : {})}
     >
       <span
         className="dsh-progress-brand-tile"
         aria-hidden="true"
-        style={{ width: 40, height: 40, ['--dsh-progress-brand' as string]: brand }}
+        style={{ width: tile, height: tile, ['--dsh-progress-brand' as string]: brand }}
       >
         {mark}
       </span>
       <span className="dsh-progress-card-copy">
-        <span className="dsh-progress-card-name">{name}</span>
+        {chips === undefined
+          ? <span className="dsh-progress-card-name">{name}</span>
+          : (
+            <span className="dsh-progress-card-title">
+              <span className="dsh-progress-card-name">{name}</span>
+              {chips}
+            </span>
+          )}
         <span className={danger === true ? 'dsh-progress-card-note dsh-progress-note-danger' : 'dsh-progress-card-note'}>
           {note}
         </span>
+        {extra}
       </span>
       <span className="dsh-progress-card-side">{children}</span>
     </div>
@@ -521,6 +551,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; each opens from the main list and returns there.
   const [detailView, setDetailView] = useState<'progress' | 'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
+  // Main-list filter; it also matches setting names inside each subpage.
+  const [settingsQuery, setSettingsQuery] = useState('')
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
@@ -2218,194 +2250,282 @@ if (detailView === 'advisor') {
     )
   }
 
+  type MainSection = 'overview' | 'interaction' | 'runtime' | 'models'
+  type ChipTone = 'on' | 'off' | 'warn' | 'info'
+  interface MainEntry {
+    readonly section: MainSection
+    readonly part: string
+    readonly configurePart: string
+    readonly brand: string
+    readonly mark: ReactNode
+    readonly name: string
+    readonly note: string
+    readonly danger?: boolean
+    readonly enabled?: boolean
+    readonly chips?: ReactNode
+    readonly action: string
+    readonly onOpen: () => void
+    /** Setting names inside the subpage, so a search can land on the group that owns them. */
+    readonly subKeys: readonly string[]
+  }
+
+  const chip = (text: string, tone: ChipTone): ReactNode => (
+    <span className="dsh-progress-chip" data-tone={tone}>{text}</span>
+  )
+  const onOffChip = (on: boolean): ReactNode => chip(translate(on ? 'settingsStatusOn' : 'settingsStatusOff'), on ? 'on' : 'off')
+  const countChip = (flags: readonly boolean[]): ReactNode => {
+    const on = flags.filter(Boolean).length
+    return chip(
+      translate('settingsStatusCount').replace('{on}', String(on)).replace('{total}', String(flags.length)),
+      on === 0 ? 'off' : 'on',
+    )
+  }
+  const scaffoldingChipKey = scaffoldingMode === 'full'
+    ? 'settingsScaffoldingChipFull'
+    : scaffoldingMode === 'minimal' ? 'settingsScaffoldingChipMinimal' : 'settingsScaffoldingChipAdaptive'
+  const promptInjectionMissing = promptInjectionExtension?.installed === false
+  // Status-specific notes (restart, update, errors) stay; the plain cases use the short card copy.
+  const promptInjectionCardNote = promptInjectionDanger || promptInjectionRestart || promptInjectionExtension?.updateAvailable === true
+    ? promptInjectionNote
+    : translate('settingsPromptInjectionCardNote')
+
+  const entries: readonly MainEntry[] = [
+    {
+      section: 'overview',
+      part: 'settings-row-context-inspector-group',
+      configurePart: 'settings-context-inspector-configure',
+      brand: '#168a9c',
+      mark: <ContextInspectorMark />,
+      name: translate('settingsContextGroupName'),
+      note: translate('settingsContextGroupNote'),
+      action: translate('settingsContextInspect'),
+      onOpen: () => { setDetailView('contextInspector') },
+      subKeys: [],
+    },
+    {
+      section: 'interaction',
+      part: 'settings-row-progress-group',
+      configurePart: 'settings-progress-configure',
+      brand: '#4d6bfe',
+      mark: <ProgressMark />,
+      name: translate('settingsEnabledName'),
+      note: progressFailure ?? translate('settingsProgressGroupNote'),
+      danger: progressFailure !== undefined,
+      enabled,
+      chips: onOffChip(enabled),
+      action: translate('settingsGroupConfigure'),
+      onOpen: () => { setDetailView('progress') },
+      subKeys: ['settingsThresholdName', 'settingsLanguageName', 'settingsPanelName'],
+    },
+    {
+      section: 'interaction',
+      part: 'settings-row-advisor',
+      configurePart: 'settings-advisor-configure',
+      brand: '#3f7d8c',
+      mark: <AdvisorMark />,
+      name: translate('settingsAdvisorEnabledName'),
+      note: unavailable ?? advisorFailure ?? translate('settingsAdvisorCardNote'),
+      danger: advisorFailure !== undefined || unavailable !== undefined,
+      enabled: advisorFeatureEnabled && advisorEnabled,
+      chips: advisorFeatureEnabled ? onOffChip(advisorEnabled) : chip(translate('settingsStatusDisabled'), 'off'),
+      action: translate('settingsAdvisorConfigure'),
+      onOpen: openAdvisorDetail,
+      subKeys: [
+        'settingsAdvisorFeatureName', 'settingsAdvisorDefaultName', 'settingsAdvisorSessionBudgetName', 'settingsAdvisorMaxTokensName',
+        'settingsAdvisorContextName', 'settingsAdvisorTimeoutName', 'settingsAdvisorRetriesName',
+      ],
+    },
+    {
+      section: 'interaction',
+      part: 'settings-row-prompt-injection',
+      configurePart: 'settings-prompt-injection-configure',
+      brand: PROMPT_INJECTION_BRAND,
+      mark: <PromptInjectionMark />,
+      name: translate('settingsPromptInjectionName'),
+      note: promptInjectionCardNote,
+      danger: promptInjectionDanger,
+      enabled: promptInjectionReady && promptInjectionEnabled,
+      chips: promptInjectionMissing
+        ? chip(translate('settingsStatusNotInstalled'), 'warn')
+        : onOffChip(promptInjectionReady && promptInjectionEnabled),
+      action: translate('settingsGroupConfigure'),
+      onOpen: () => { setDetailView('promptInjection') },
+      subKeys: ['settingsPromptInjectionEnabledName', 'settingsPromptInjectionExcludePresetsName', 'settingsPromptInjectionExcludeSessionsName'],
+    },
+    {
+      section: 'runtime',
+      part: 'settings-row-cache-group',
+      configurePart: 'settings-cache-configure',
+      brand: '#2f9e6e',
+      mark: <CacheWarmupMark />,
+      name: translate('settingsCacheGroupName'),
+      note: cacheFailure ?? translate('settingsCacheGroupNote'),
+      danger: cacheFailure !== undefined,
+      chips: countChip([
+        cacheWarmup, cacheWarmupAllProviders, retrieval, cacheWaitWarmup, idleEnabled, compactBeforeCacheExpiry, deferredBatchPruning,
+        compactionRouteSkipWarmCache, rollingCompaction, cacheAffinity, kimiSpeedAffinity, deepseekV41FlashOptimization, openModelsOptimization,
+      ]),
+      action: translate('settingsGroupConfigure'),
+      onOpen: () => { setDetailView('cache') },
+      subKeys: [
+        'settingsCacheWarmupName', 'settingsCacheWarmupAllProvidersName', 'settingsRetrievalName', 'settingsCacheWaitWarmupName',
+        'settingsIdleWarmupName', 'settingsCompactThresholdName', 'settingsCompactSoftRatioName', 'settingsCompactDecisionModeName',
+        'settingsCompactBeforeCacheExpiryName', 'settingsDeferredBatchPruningName', 'settingsCompactionRouteSkipWarmCacheName',
+        'settingsRollingCompactionName', 'settingsCacheAffinityName', 'settingsKimiSpeedAffinityName',
+        'settingsDeepSeekV41FlashOptimizationName', 'settingsOpenModelsOptimizationName', 'settingsOpenModelsStateAnchorName',
+      ],
+    },
+    {
+      section: 'runtime',
+      part: 'settings-row-execution-group',
+      configurePart: 'settings-execution-configure',
+      brand: '#566179',
+      mark: <DispatchGuardMark />,
+      name: translate('settingsExecutionGroupName'),
+      note: executionFailure ?? translate('settingsExecutionGroupNote'),
+      danger: executionFailure !== undefined,
+      chips: countChip([planModePipeline, dispatchExecutionGuard, toolRunawayGuard, completionObservation, completionCheck]),
+      action: translate('settingsGroupConfigure'),
+      onOpen: () => { setDetailView('execution') },
+      subKeys: [
+        'settingsPlanModePipelineName', 'settingsDispatchExecutionGuardName', 'settingsToolRunawayGuardName',
+        'settingsCompletionObservationName', 'settingsCompletionCheckName', 'settingsCompletionQuestionCheckName',
+        'settingsCompletionBlockerMarkersName',
+      ],
+    },
+    {
+      section: 'runtime',
+      part: 'settings-row-scaffolding-group',
+      configurePart: 'settings-scaffolding-configure',
+      brand: '#4d6bfe',
+      mark: <ScaffoldingMark />,
+      name: translate('settingsScaffoldingGroupName'),
+      note: scaffoldingFailure ?? translate('settingsScaffoldingGroupNote'),
+      danger: scaffoldingFailure !== undefined,
+      chips: chip(translate(scaffoldingChipKey), 'info'),
+      action: translate('settingsGroupConfigure'),
+      onOpen: () => { setDetailView('scaffolding') },
+      subKeys: ['settingsScaffoldingModeName', 'settingsRuntimeMeterName', 'settingsPollingLoopGuardName'],
+    },
+    {
+      section: 'models',
+      part: 'settings-row-reasoning-seed',
+      configurePart: 'settings-reasoning-seed-configure',
+      brand: '#7a5cc4',
+      mark: <ReasoningSeedMark />,
+      name: translate('settingsReasoningSeedName'),
+      note: unavailable ?? (failure?.row === 'reasoningSeed' ? failure.text : translate('settingsReasoningSeedNote')),
+      danger: failure?.row === 'reasoningSeed' || unavailable !== undefined,
+      enabled: reasoningSeedActive,
+      chips: (
+        <>
+          {reasoningSeedActive
+            ? chip(translate('settingsStatusModels').replace('{count}', String(activeReasoningSeedTargets.length)), 'on')
+            : onOffChip(false)}
+          {chip(translate('settingsStatusExperimental'), 'warn')}
+        </>
+      ),
+      action: translate('settingsReasoningSeedConfigure'),
+      onOpen: openReasoningSeedDetail,
+      subKeys: [],
+    },
+    {
+      section: 'models',
+      part: 'settings-row-tools-group',
+      configurePart: 'settings-tools-configure',
+      brand: '#8a5a9e',
+      mark: <TeamBoardMark />,
+      name: translate('settingsToolsGroupName'),
+      note: toolsFailure ?? translate('settingsToolsGroupNote'),
+      danger: toolsFailure !== undefined,
+      chips: countChip([teamPolicyCacheGuard, mediaTools]),
+      action: translate('settingsGroupConfigure'),
+      onOpen: () => { setDetailView('tools') },
+      subKeys: ['settingsTeamPolicyCacheGuardName', 'settingsMediaToolsName'],
+    },
+  ]
+
+  const query = settingsQuery.trim().toLocaleLowerCase()
+  const visible = entries.flatMap((entry) => {
+    if (query === '') return [{ entry, hits: [] as string[] }]
+    const hits = entry.subKeys.map((key) => translate(key)).filter((name) => name.toLocaleLowerCase().includes(query))
+    const self = entry.name.toLocaleLowerCase().includes(query) || entry.note.toLocaleLowerCase().includes(query)
+    return self || hits.length > 0 ? [{ entry, hits }] : []
+  })
+
+  const renderEntry = ({ entry, hits }: { entry: MainEntry, hits: readonly string[] }): ReactNode => (
+    <CardRow
+      key={entry.part}
+      part={entry.part}
+      brand={entry.brand}
+      mark={entry.mark}
+      name={entry.name}
+      note={entry.note}
+      nav
+      tile={32}
+      {...(entry.section === 'overview' ? { feature: true } : {})}
+      {...(entry.danger === undefined ? {} : { danger: entry.danger })}
+      {...(entry.enabled === undefined ? {} : { enabled: entry.enabled })}
+      {...(entry.chips === undefined ? {} : { chips: entry.chips })}
+      {...(hits.length === 0 ? {} : {
+        extra: (
+          <span className="dsh-progress-card-match">
+            {translate('settingsSearchMatches').replace('{items}', hits.join(' · '))}
+          </span>
+        ),
+      })}
+    >
+      <button
+        type="button"
+        className="dsh-progress-nav"
+        data-dsh-part={entry.configurePart}
+        aria-label={`${entry.name} · ${entry.action}`}
+        title={entry.action}
+        onClick={entry.onOpen}
+      >
+        <Chevron />
+      </button>
+    </CardRow>
+  )
+
+  const sections: readonly { id: Exclude<MainSection, 'overview'>, title: string }[] = [
+    { id: 'interaction', title: translate('settingsSectionInteraction') },
+    { id: 'runtime', title: translate('settingsSectionRuntime') },
+    { id: 'models', title: translate('settingsSectionModels') },
+  ]
+  const overview = visible.filter((item) => item.entry.section === 'overview')
+
   return (
     <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings">
       <p className="dsh-progress-hint" data-dsh-part="settings-hint">{translate('settingsHint')}</p>
-      <div className="dsh-progress-cards">
-        <CardRow
-          part="settings-row-progress-group"
-          brand="#4d6bfe"
-          mark={<ProgressMark />}
-          name={translate('settingsEnabledName')}
-          note={progressFailure ?? translate('settingsProgressGroupNote')}
-          danger={progressFailure !== undefined}
-          enabled={enabled}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-progress-configure"
-            aria-label={`${translate('settingsEnabledName')} · ${translate('settingsGroupConfigure')}`}
-            onClick={() => { setDetailView('progress') }}
-          >
-            {translate('settingsGroupConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-scaffolding-group"
-          brand="#4d6bfe"
-          mark={<ScaffoldingMark />}
-          name={translate('settingsScaffoldingGroupName')}
-          note={scaffoldingFailure ?? translate('settingsScaffoldingGroupNote')}
-          danger={scaffoldingFailure !== undefined}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-scaffolding-configure"
-            aria-label={`${translate('settingsScaffoldingGroupName')} · ${translate('settingsGroupConfigure')}`}
-            onClick={() => { setDetailView('scaffolding') }}
-          >
-            {translate('settingsGroupConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-context-inspector-group"
-          brand="#168a9c"
-          mark={<ContextInspectorMark />}
-          name={translate('settingsContextGroupName')}
-          note={translate('settingsContextGroupNote')}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-context-inspector-configure"
-            aria-label={`${translate('settingsContextGroupName')} · ${translate('settingsContextInspect')}`}
-            onClick={() => { setDetailView('contextInspector') }}
-          >
-            {translate('settingsContextInspect')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-cache-group"
-          brand="#2f9e6e"
-          mark={<CacheWarmupMark />}
-          name={translate('settingsCacheGroupName')}
-          note={cacheFailure ?? translate('settingsCacheGroupNote')}
-          danger={cacheFailure !== undefined}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-cache-configure"
-            aria-label={`${translate('settingsCacheGroupName')} · ${translate('settingsGroupConfigure')}`}
-            onClick={() => { setDetailView('cache') }}
-          >
-            {translate('settingsGroupConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-execution-group"
-          brand="#566179"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsExecutionGroupName')}
-          note={executionFailure ?? translate('settingsExecutionGroupNote')}
-          danger={executionFailure !== undefined}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-execution-configure"
-            aria-label={`${translate('settingsExecutionGroupName')} · ${translate('settingsGroupConfigure')}`}
-            onClick={() => { setDetailView('execution') }}
-          >
-            {translate('settingsGroupConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-tools-group"
-          brand="#8a5a9e"
-          mark={<TeamBoardMark />}
-          name={translate('settingsToolsGroupName')}
-          note={toolsFailure ?? translate('settingsToolsGroupNote')}
-          danger={toolsFailure !== undefined}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-tools-configure"
-            aria-label={`${translate('settingsToolsGroupName')} · ${translate('settingsGroupConfigure')}`}
-            onClick={() => { setDetailView('tools') }}
-          >
-            {translate('settingsGroupConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-reasoning-seed"
-          brand="#7a5cc4"
-          mark={<ReasoningSeedMark />}
-          name={translate('settingsReasoningSeedName')}
-          note={unavailable
-            ?? (failure?.row === 'reasoningSeed' ? failure.text : translate('settingsReasoningSeedNote'))}
-          danger={failure?.row === 'reasoningSeed' || unavailable !== undefined}
-          enabled={reasoningSeedActive}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-reasoning-seed-configure"
-            onClick={openReasoningSeedDetail}
-          >
-            {translate('settingsReasoningSeedConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-prompt-injection"
-          brand={PROMPT_INJECTION_BRAND}
-          mark={<PromptInjectionMark />}
-          name={translate('settingsPromptInjectionName')}
-          note={promptInjectionNote}
-          danger={promptInjectionDanger}
-          enabled={promptInjectionReady && promptInjectionEnabled}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-prompt-injection-configure"
-            aria-label={`${translate('settingsPromptInjectionName')} · ${translate('settingsGroupConfigure')}`}
-            onClick={() => { setDetailView('promptInjection') }}
-          >
-            {translate('settingsGroupConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-advisor"
-          brand="#3f7d8c"
-          mark={<AdvisorMark />}
-          name={translate('settingsAdvisorEnabledName')}
-          note={unavailable
-            ?? (advisorFailure ?? translate(advisorFeatureEnabled ? 'settingsAdvisorEnabledNote' : 'settingsAdvisorFeatureNote'))}
-          danger={advisorFailure !== undefined || unavailable !== undefined}
-          enabled={advisorFeatureEnabled && advisorEnabled}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-advisor-configure"
-            aria-label={`${translate('settingsAdvisorEnabledName')} · ${translate('settingsAdvisorConfigure')}`}
-            onClick={openAdvisorDetail}
-          >
-            {translate('settingsAdvisorConfigure')}
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </button>
-        </CardRow>
-      </div>
+      <label className="dsh-progress-search">
+        <span className="dsh-progress-search-icon" aria-hidden="true"><SearchMark /></span>
+        <input
+          type="search"
+          className="dsh-progress-search-input"
+          data-dsh-part="settings-search"
+          placeholder={translate('settingsSearchPlaceholder')}
+          aria-label={translate('settingsSearchPlaceholder')}
+          value={settingsQuery}
+          onChange={(event) => { setSettingsQuery(event.currentTarget.value) }}
+        />
+      </label>
+      {overview.map(renderEntry)}
+      {sections.map((section) => {
+        const rows = visible.filter((item) => item.entry.section === section.id)
+        if (rows.length === 0) return null
+        return (
+          <section key={section.id} className="dsh-progress-section" data-dsh-part={`settings-section-${section.id}`}>
+            <h4 className="dsh-progress-section-title">{section.title}</h4>
+            <div className="dsh-progress-cards dsh-progress-cards-grouped">
+              {rows.map(renderEntry)}
+            </div>
+          </section>
+        )
+      })}
+      {visible.length === 0 && (
+        <p className="dsh-progress-search-empty" data-dsh-part="settings-search-empty">{translate('settingsSearchEmpty')}</p>
+      )}
     </div>
   )
 }

@@ -395,6 +395,43 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
   })
 
+  it('主列表按分组展示状态标签，搜索能命中二级页里的设置名', async () => {
+    const form = fakeForm({ progressUpdates: false, cacheWarmup: false, scaffoldingMode: 'minimal' })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    const chipsOf = (part: string): string[] => Array.from(
+      container.querySelectorAll(`[data-dsh-part="${part}"] .dsh-progress-chip`),
+      (node) => node.textContent ?? '',
+    )
+    expect(chipsOf('settings-row-progress-group')).toEqual([zh.settingsStatusOff])
+    expect(chipsOf('settings-row-scaffolding-group')).toEqual([zh.settingsScaffoldingChipMinimal])
+    // Thirteen cache switches; this config turns off warmup, and idle warmup and batch pruning default off.
+    expect(chipsOf('settings-row-cache-group')).toEqual([zh.settingsStatusCount.replace('{on}', '10').replace('{total}', '13')])
+    expect(chipsOf('settings-row-reasoning-seed')).toContain(zh.settingsStatusExperimental)
+    expect(container.querySelector('[data-dsh-part="settings-section-interaction"] [data-dsh-part="settings-row-advisor"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-section-runtime"] [data-dsh-part="settings-row-execution-group"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-section-models"] [data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
+    expect(container.querySelector('.dsh-progress-card-feature')?.getAttribute('data-dsh-part')).toBe('settings-row-context-inspector-group')
+
+    const search = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-search"]')!
+    const type = async (text: string): Promise<void> => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, text)
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    await type(zh.settingsCompactThresholdName)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(1)
+    expect(container.querySelector('[data-dsh-part="settings-row-cache-group"] .dsh-progress-card-match')?.textContent)
+      .toContain(zh.settingsCompactThresholdName)
+    await type('zz-no-such-setting')
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(0)
+    expect(container.querySelector('[data-dsh-part="settings-search-empty"]')?.textContent).toBe(zh.settingsSearchEmpty)
+    await type('')
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(9)
+  })
+
   it('顾问配置通过二级页进入，全局开关在二级页内，返回后主列表恢复', async () => {
     const form = fakeForm({ progressUpdates: true })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {

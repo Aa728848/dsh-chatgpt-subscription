@@ -10,6 +10,8 @@
 - **[ChatGPT API / Codex] 大请求上传更轻**：发往官方 OpenAI Responses 接口与 Codex 后端的 HTTP 大请求会先用 zstd 压缩，超出上游公布的大小或压缩比边界、压缩失败或上游不接受时自动使用原文，不会因此切换账号。可用 `DSH_CHATGPT_API_REQUEST_COMPRESSION=0` 或 `DSH_CODEX_REQUEST_COMPRESSION=0` 分别关闭。
 - **[OpenCode Go / Zen] 大请求上传更轻**：发往官方托管端点的大模型请求会先用 gzip 压缩；压缩失败或上游不接受时自动使用原文并暂时停用压缩，目录与用量查询不受影响。可用 `DSH_OPENCODE_GO_REQUEST_COMPRESSION=0` 或 `DSH_OPENCODE_ZEN_REQUEST_COMPRESSION=0` 分别关闭。
 - **[Sub2API] 长上下文上传更轻**：通过自托管网关发送的大请求会先用 zstd 压缩；网关不接受压缩时自动按原文重试并暂时停用压缩，不改变模型输入，也不会因此切换账号。可用 `DSH_SUB2API_REQUEST_COMPRESSION=0` 关闭。
+- **[运行增强] 设置页更好找、状态一眼可见**：主列表按「交互与协作 / 运行与上下文 / 模型与工具」分组，上下文透视置顶作为概览；每项旁直接显示开关状态或开启项数，描述精简为一句，整行点击即可进入；顶部新增搜索，可直接搜到二级页里的设置项。
+- **[WorkBuddy] 401 后自动切号**：续期并重放后仍被拒绝时会尝试其他可用账号；只有替补账号成功后才临时冷却原账号，不会把仍可续期的登录误标为失效。
 
 ## 1.52.1 - 2026-12-17
 
