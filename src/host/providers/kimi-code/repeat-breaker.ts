@@ -120,6 +120,25 @@ function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
+/**
+ * Whether an execution is a tool dispatched from inside a PTC program rather
+ * than a model-issued top-level call.
+ *
+ * All children belong to one outer `run_code` call, so counting them as a
+ * model repeating a tool floods the next step with reminders once the program
+ * returns. The host marks program calls with `parent`; older shapes also carry
+ * a distinct root call id or the `:ptc:` sub-call id.
+ */
+export function isPtcSubCall(execution: unknown): boolean {
+  if (!isRecord(execution)) return false
+  if (execution['parent'] !== undefined && execution['parent'] !== null) return true
+  if (execution['parentToolCallId'] !== undefined && execution['parentToolCallId'] !== null) return true
+  const callId = stringOf(execution['callId'])
+  const rootCallId = stringOf(execution['rootCallId'])
+  if (callId !== undefined && rootCallId !== undefined && callId !== rootCallId) return true
+  return callId !== undefined && callId.includes(':ptc:')
+}
+
 /** 一次工具调用所属的线路。 */
 export interface KimiSessionRoute {
   /** 当前会话被路由到的 provider id。 */
@@ -415,6 +434,7 @@ export function installKimiRepeatBreaker(
   const disposeGuard = tools?.guard?.((execution: unknown) => {
     try {
       const record = isRecord(execution) ? execution : undefined
+      if (isPtcSubCall(record)) return undefined
       const target = activeTargetOf(record?.['agent'])
       if (target === undefined) return undefined
       const toolName = stringOf(record?.['name'])
@@ -436,6 +456,7 @@ export function installKimiRepeatBreaker(
   ): Promise<PostToolDecision> => {
     const decision = await next()
     try {
+      if (isPtcSubCall(exec)) return decision
       const target = activeTargetOf((exec as { agent?: unknown }).agent)
       if (target === undefined) return decision
       const toolName = stringOf((exec as { name?: unknown }).name)

@@ -14,6 +14,7 @@ import {
   createKimiRepeatBreaker,
   installKimiRepeatBreaker,
   isKimiRepeatBreakerEnabled,
+  isPtcSubCall,
   kimiSessionRouteOf,
   makeReminderText2,
   type KimiRepeatBreakerContext,
@@ -478,6 +479,55 @@ describe('共享工具失控治理', () => {
       await runPostExecute(host, exec)
     }
     expect(guardReason(host, exec)).toBe(HANDOFF_VETO_TEXT)
+  })
+
+  it('PTC 子调用不累计连击，也不注入重复工具提醒', async () => {
+    const host = fakeHost({ providers: ['workbuddy-subscription'] })
+    const agent = providerAgent('workbuddy-subscription', 'ptc-workbuddy')
+    const rootCallId = 'call_root'
+    const args = { description: 'Poll run status', command: "Write-Output 'running'" }
+    for (let index = 1; index <= 10; index += 1) {
+      const child = {
+        ...toolExec(agent, 'pwsh', args),
+        callId: `${rootCallId}:ptc:${index}`,
+        rootCallId,
+        parent: { token: Symbol('root'), host: undefined },
+      }
+      expect(guardReason(host, child)).toBeUndefined()
+      expect(contextTexts(await runPostExecute(host, child))).toEqual([])
+    }
+    // The ten children above belong to one model call, so direct calls still start at one.
+    const direct = toolExec(agent, 'pwsh', args)
+    expect(contextTexts(await runPostExecute(host, direct))).toEqual([])
+    expect(contextTexts(await runPostExecute(host, direct))).toEqual([])
+    expect(contextTexts(await runPostExecute(host, direct))).toEqual([REMINDER_TEXT_1])
+  })
+
+  it('PTC 子调用不会被已触发的 Kimi 强停守卫拦截', async () => {
+    const host = fakeHost()
+    const agent = kimiAgent('ptc-kimi')
+    const direct = toolExec(agent, 'read', { path: 'same.txt' })
+    for (let index = 0; index < REPEAT_FORCE_STOP_STREAK - 1; index += 1) {
+      await runPostExecute(host, direct)
+    }
+    expect(guardReason(host, direct)).toBe(HANDOFF_VETO_TEXT)
+    const child = {
+      ...toolExec(agent, 'read', { path: 'same.txt' }),
+      callId: 'call_root:ptc:1',
+      rootCallId: 'call_root',
+      parent: { token: Symbol('root'), host: undefined },
+    }
+    expect(guardReason(host, child)).toBeUndefined()
+    expect(guardReason(host, direct)).toBe(HANDOFF_VETO_TEXT)
+  })
+
+  it('PTC 子调用判据兼容父标记、根调用差异和旧子调用 id', () => {
+    expect(isPtcSubCall({ callId: 'call_root', rootCallId: 'call_root' })).toBe(false)
+    expect(isPtcSubCall({ callId: 'call_root', parent: null })).toBe(false)
+    expect(isPtcSubCall({ parent: { token: Symbol('root') } })).toBe(true)
+    expect(isPtcSubCall({ parentToolCallId: 'call_root' })).toBe(true)
+    expect(isPtcSubCall({ callId: 'call_root:ptc:2', rootCallId: 'call_root' })).toBe(true)
+    expect(isPtcSubCall({ callId: 'call_root:ptc:2' })).toBe(true)
   })
 
   it('全局开关关闭时所有 profile 都旁路', async () => {
