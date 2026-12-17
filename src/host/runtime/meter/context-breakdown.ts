@@ -19,7 +19,7 @@ import { resolveModelCapabilityTier } from '../../common/model-capability-tier.t
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
 import { evaluateCompactionWatermarks } from '../compaction-gate.ts'
 import { summarizeToolTarget } from '../deepseek-v41-flash/observation-tagger.ts'
-import { readSessionRoute } from '../deepseek-v41-flash/match.ts'
+import { DEEPSEEK_OFFICIAL_PROVIDERS, readSessionRoute, resolveDeepSeekFlashGeneration } from '../deepseek-v41-flash/match.ts'
 import type { RuntimeMeterCollector } from './collector.ts'
 import type { CompactAfterTurnController } from '../compact-after-turn/index.ts'
 
@@ -28,6 +28,7 @@ const MAX_EVENTS_SCANNED = 2000
 const TOP_TOOLS_LIMIT = 8
 /** Conservative token estimate per image block without copying base64 payloads. */
 const ESTIMATED_TOKENS_PER_IMAGE = 1600
+const FLASH_IMAGE_TOKEN_CAP = 1024
 /** Approximate chars-per-token divisor for mixed CJK/ASCII tool transcripts. */
 const CHARS_PER_TOKEN = 3.2
 
@@ -65,6 +66,7 @@ export interface ContextBreakdownModelLimits {
 }
 
 export interface ContextBreakdownDeps {
+  readonly llm?: unknown
   readonly listSessions: () => readonly SessionLike[]
   readonly getSession?: (sessionId: string) => SessionLike | undefined
   readonly meterCollector?: () => RuntimeMeterCollector | undefined
@@ -105,19 +107,39 @@ function eventsOf(session: SessionLike): readonly SessionEventLike[] {
   return []
 }
 
-function measureContentBlocks(content: unknown): { readonly textChars: number; readonly imageCount: number; readonly imageChars: number } {
-  if (typeof content === 'string') {
-    return { textChars: content.length, imageCount: 0, imageChars: 0 }
+type ImagePrice = (block: Record<string, unknown>) => number
+
+/** Prefer the official adapter’s synchronous request projection. Do not read or decode attachments here. */
+function imagePriceFor(llm: unknown, provider?: string, model?: string): ImagePrice {
+  if (!provider || !model || !DEEPSEEK_OFFICIAL_PROVIDERS.has(provider)
+    || resolveDeepSeekFlashGeneration({ provider, model }) !== '1214') return () => ESTIMATED_TOKENS_PER_IMAGE
+  let pricing: unknown
+  try {
+    if (isRecord(llm) && typeof llm.imageRequestPricing === 'function') pricing = llm.imageRequestPricing(provider, model)
+  } catch { /* Older hosts may not expose request pricing. */ }
+  return block => {
+    if (block.offloaded === true) return 0
+    if (isRecord(block.attachment) && isRecord(pricing) && typeof pricing.priceImages === 'function') {
+      try {
+        const tokens = pricing.priceImages([block])?.[0]?.visualTokens
+        if (Number.isSafeInteger(tokens) && tokens >= 0 && tokens <= FLASH_IMAGE_TOKEN_CAP) return tokens
+      } catch { /* Unknown attachment shapes use the per-image upper bound. */ }
+    }
+    return FLASH_IMAGE_TOKEN_CAP
   }
-  if (!Array.isArray(content)) return { textChars: 0, imageCount: 0, imageChars: 0 }
+}
+
+function measureContentBlocks(content: unknown, price: ImagePrice): { textChars: number; imageTokens: number; imageChars: number } {
+  if (typeof content === 'string') return { textChars: content.length, imageTokens: 0, imageChars: 0 }
+  if (!Array.isArray(content)) return { textChars: 0, imageTokens: 0, imageChars: 0 }
   let textChars = 0
-  let imageCount = 0
+  let imageTokens = 0
   let imageChars = 0
   for (const block of content) {
     if (!isRecord(block)) continue
     const type = block['type']
     if (type === 'image' || type === 'image_url') {
-      imageCount += 1
+      imageTokens += price(block)
       const data = block['data']
       if (typeof data === 'string') imageChars += data.length
       else if (isRecord(block['image_url']) && typeof block['image_url']['url'] === 'string') {
@@ -129,7 +151,7 @@ function measureContentBlocks(content: unknown): { readonly textChars: number; r
     else if (typeof block['thinking'] === 'string') textChars += block['thinking'].length
     else if (typeof block['arguments'] === 'string') textChars += block['arguments'].length
   }
-  return { textChars, imageCount, imageChars }
+  return { textChars, imageTokens, imageChars }
 }
 
 function readWindowOf(session: SessionLike, meterWindow?: number): number | undefined {
@@ -181,12 +203,19 @@ export function analyzeSessionContextBreakdown(
   session: SessionLike,
   deps: Pick<
     ContextBreakdownDeps,
-    'meterCollector' | 'compactController' | 'resolveModelLimits' | 'softRatio' | 'compactBeforeCacheExpiry' | 'cacheTtlMs' | 'now'
+    'meterCollector' | 'compactController' | 'resolveModelLimits' | 'softRatio' | 'compactBeforeCacheExpiry' | 'cacheTtlMs' | 'now' | 'llm'
   >,
 ): ContextBreakdownDetailDto | undefined {
   const sessionId = sessionIdOf(session)
   if (sessionId === undefined) return undefined
 
+  const route = readSessionRoute(session)
+  const meter = deps.meterCollector?.()
+  const meterSnap = meter?.latestSnapshot(sessionId)
+  const compactionStats = meter?.compactionStats?.(sessionId)
+  const provider = route.provider ?? meterSnap?.provider
+  const model = route.model ?? meterSnap?.model
+  const priceImage = imagePriceFor(deps.llm, provider, model)
   const allEvents = eventsOf(session)
   let startIndex = 0
   for (let i = allEvents.length - 1; i >= 0; i -= 1) {
@@ -200,7 +229,7 @@ export function analyzeSessionContextBreakdown(
   let systemChars = 0
   let conversationChars = 0
   let toolResultChars = 0
-  let imageCount = 0
+  let imageTokens = 0
   let imageChars = 0
   let latestEventTime = 0
 
@@ -222,8 +251,10 @@ export function analyzeSessionContextBreakdown(
       continue
     }
     if (type === 'system/prompt' || type === 'session/system-prompt') {
-      const measured = measureContentBlocks(data['text'] ?? data['content'])
+      const measured = measureContentBlocks(data['text'] ?? data['content'], priceImage)
       systemChars += measured.textChars
+      imageTokens += measured.imageTokens
+      imageChars += measured.imageChars
       continue
     }
     if (type === 'tool/call') {
@@ -245,9 +276,9 @@ export function analyzeSessionContextBreakdown(
     }
     if (type === 'tool/result') {
       const msg = isRecord(data['message']) ? data['message'] : data
-      const measured = measureContentBlocks(msg['content'])
+      const measured = measureContentBlocks(msg['content'], priceImage)
       toolResultChars += measured.textChars
-      imageCount += measured.imageCount
+      imageTokens += measured.imageTokens
       imageChars += measured.imageChars
 
       const source = isRecord(msg['source']) ? msg['source'] : undefined
@@ -258,8 +289,8 @@ export function analyzeSessionContextBreakdown(
       const toolName = meta?.name
         ?? (typeof data['name'] === 'string' ? data['name'] : undefined)
         ?? (typeof source?.['toolName'] === 'string' ? source['toolName'] : 'tool')
-      const estimatedTokens = estimateTokensFromChars(measured.textChars) + measured.imageCount * ESTIMATED_TOKENS_PER_IMAGE
-      if (measured.textChars > 0 || measured.imageCount > 0) {
+      const estimatedTokens = estimateTokensFromChars(measured.textChars) + measured.imageTokens
+      if (estimatedTokens > 0) {
         toolEntries.push({
           toolName,
           ...(callId === undefined ? {} : { callId }),
@@ -273,14 +304,14 @@ export function analyzeSessionContextBreakdown(
     }
 
     const msg = isRecord(data['message']) ? data['message'] : data
-    const measured = measureContentBlocks(msg['content'] ?? msg['text'])
+    const measured = measureContentBlocks(msg['content'] ?? msg['text'], priceImage)
     const role = typeof msg['role'] === 'string' ? msg['role'] : ''
     if (role === 'system') {
       systemChars += measured.textChars
     } else {
       conversationChars += measured.textChars
     }
-    imageCount += measured.imageCount
+    imageTokens += measured.imageTokens
     imageChars += measured.imageChars
   }
 
@@ -290,15 +321,8 @@ export function analyzeSessionContextBreakdown(
   const systemTokens = estimateTokensFromChars(systemChars)
   const conversationTokens = estimateTokensFromChars(conversationChars)
   const toolTokens = estimateTokensFromChars(toolResultChars)
-  const imageTokens = imageCount * ESTIMATED_TOKENS_PER_IMAGE
   const rawTotalTokens = systemTokens + conversationTokens + toolTokens + imageTokens
 
-  const route = readSessionRoute(session)
-  const meter = deps.meterCollector?.()
-  const meterSnap = meter?.latestSnapshot(sessionId)
-  const compactionStats = meter?.compactionStats?.(sessionId)
-  const provider = route.provider ?? meterSnap?.provider
-  const model = route.model ?? meterSnap?.model
 
   const reports = cacheWarmupUsageReports(sessionId, provider)
   const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined

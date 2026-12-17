@@ -11,6 +11,26 @@ const action = (id: string, name: string, args: object, value: object = {}) => [
 ]
 
 describe('local compaction task evidence', () => {
+  it('resets evidence only on actual user switches, independently of the summary lifecycle', () => {
+    const handoff = new CompactionHandoff(() => false)
+    const session = {}
+    let event!: (owner: object, item: unknown) => void
+    let removed = false
+    const dispose = handoff.bindTaskBoundary({ on: (name: string, fn: typeof event) => {
+      expect(name).toBe('session/event')
+      event = fn
+      return () => { removed = true }
+    } })
+    handoff.evidence.record({ agent: { session }, name: 'bash', arguments: { command: 'npm test' } }, { value: { exitCode: 1 } }, {})
+    event(session, { type: 'user/message', data: user('New task: look here', 'runtime-context') })
+    event(session, { type: 'user/message', data: user('继续') })
+    expect(handoff.evidence.inProgress(session)).toBe(true)
+    event(session, { type: 'user/message', data: user('新任务：修复登录') })
+    expect(handoff.evidence.inProgress(session)).toBe(false)
+    dispose()
+    expect(removed).toBe(true)
+  })
+
   it('works without TODOs, ignores automatic noise and keeps later user corrections', () => {
     const evidence = new TaskEvidence()
     const facts = evidence.collect({}, [user('Use the red theme'), user('Actually use green'),
@@ -60,11 +80,113 @@ describe('local compaction task evidence', () => {
     expect(evidence.inProgress(session)).toBe(true)
     evidence.record({ ...exec, rootCallId: 'tail', arguments: { input: '*** Add File: unseen.ts' } }, {}, {})
     evidence.record({ ...exec, name: 'win_bash', arguments: { command: 'npm test --token=hide-secret' } }, { value: { exitCode: 0 } }, {})
-    expect(evidence.inProgress(session)).toBe(false)
+    // The unseen edit is still unverified, even though another call already passed a check.
+    expect(evidence.inProgress(session)).toBe(true)
     const messages = action('selected', 'code_run', {})
     expect(evidence.collect(session, messages)).toEqual({ requests: [], files: ['src/a.ts (tool returned)'], checks: [expect.stringMatching(/^test #[0-9a-f]+: exit 0$/)] })
     expect(evidence.collect({}, messages).checks).toEqual([])
     expect(evidence.collect({}, messages).files).toEqual([])
+  })
+  it('keeps independent check failures across record order and clears only the same check in a later batch', () => {
+    for (const failFirst of [true, false]) {
+      const evidence = new TaskEvidence()
+      const session = {}
+      const record = (command: string, exitCode: number) =>
+        evidence.record({ agent: { session }, rootCallId: 'batch', name: 'win_bash', arguments: { command } }, { value: { exitCode } }, {})
+      if (failFirst) {
+        record('npm test', 1)
+        record('npm run typecheck', 0)
+      } else {
+        record('npm run typecheck', 0)
+        record('npm test', 1)
+      }
+      expect(evidence.inProgress(session)).toBe(true)
+      const checks = evidence.collect(session, action('batch', 'code_run', {})).checks
+      expect(checks.filter(check => check.includes('exit 1'))).toHaveLength(1)
+      expect(checks.filter(check => check.includes('exit 0'))).toHaveLength(1)
+    }
+    const evidence = new TaskEvidence()
+    const session = {}
+    const record = (rootCallId: string, command: string, exitCode: number, workdir = 'repo') =>
+      evidence.record({ agent: { session }, rootCallId, name: 'win_bash', arguments: { command, workdir } }, { value: { exitCode } }, {})
+    record('one', 'npm test', 1)
+    record('two', 'npm run typecheck', 0)
+    expect(evidence.inProgress(session)).toBe(true)
+    record('three', 'npm test', 0, 'other-repo')
+    expect(evidence.inProgress(session)).toBe(true)
+    record('four', 'npm test', 0)
+    expect(evidence.inProgress(session)).toBe(false)
+    record('five', 'npm run typecheck', 1)
+    record('six', 'npm test', 0)
+    expect(evidence.inProgress(session)).toBe(true)
+  })
+  it('treats edits as unresolved across unrelated batches and resets only the named session on demand', () => {
+    const evidence = new TaskEvidence()
+    const session = {}
+    const other = {}
+    const edit = (target: object) =>
+      evidence.record({ agent: { session: target }, rootCallId: 'edit', name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch' } }, {}, {})
+    edit(session)
+    expect(evidence.inProgress(session)).toBe(true)
+    expect(evidence.inProgress(other)).toBe(false)
+    evidence.record({ agent: { session }, rootCallId: 'verify', name: 'win_bash', arguments: { command: 'npm test', workdir: 'repo' } }, { value: { exitCode: 0 } }, {})
+    expect(evidence.inProgress(session)).toBe(true)
+    edit(other)
+    expect(evidence.inProgress(other)).toBe(true)
+    expect(evidence.collect(session, [user('新任务：检查另一个仓库')])).toEqual({ requests: ['新任务：检查另一个仓库'], files: [], checks: [] })
+    expect(evidence.inProgress(session)).toBe(true)
+    evidence.reset(session)
+    expect(evidence.inProgress(session)).toBe(false)
+    expect(evidence.inProgress(other)).toBe(true)
+    evidence.reset(other)
+    expect(evidence.inProgress(other)).toBe(false)
+  })
+  it('merges outer observations without losing confirmed child evidence', () => {
+    const evidence = new TaskEvidence()
+    const session = {}
+    const exec = { agent: { session }, rootCallId: 'outer', name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch' } }
+    evidence.record(exec, {}, {})
+    evidence.record({ ...exec, name: 'win_bash', arguments: { command: 'npm test', workdir: 'repo' } }, { value: { exitCode: 0 } }, {})
+    evidence.record({ ...exec, name: 'code_run', arguments: {} }, { isError: true }, {})
+    const messages = action('outer', 'code_run', {}).map((message, index) => index === 1 ? { ...message, isError: true } : message)
+    const facts = evidence.collect(session, messages)
+    expect(facts.files).toEqual(['src/a.ts (tool returned)'])
+    expect(facts.checks).toEqual(['code_run: failed', expect.stringContaining('exit 0')])
+    expect(evidence.inProgress(session)).toBe(true)
+    const confirmed = new TaskEvidence()
+    const only = {}
+    confirmed.record({ agent: { session: only }, rootCallId: 'same', name: 'win_bash', arguments: { command: 'npm test', workdir: 'repo' } }, { value: { exitCode: 0 } }, {})
+    expect(confirmed.inProgress(only)).toBe(false)
+    expect(confirmed.collect(only, action('same', 'win_bash', { command: 'npm test', workdir: 'repo' }, { stdout: 'no exit' })).checks)
+      .toEqual([expect.stringMatching(/exit 0$/)])
+    expect(confirmed.inProgress(only)).toBe(false)
+  })
+  it('keeps a newly failing check in a full window and chooses one deterministic failure label', () => {
+    const evidence = new TaskEvidence()
+    const session = {}
+    const record = (command: string, result: object) =>
+      evidence.record({ agent: { session }, rootCallId: 'batch', name: 'win_bash', arguments: { command } }, result, {})
+    for (let i = 0; i < 16; i++) record('npm run typecheck --project ' + i, { value: { exitCode: 0 } })
+    expect(evidence.inProgress(session)).toBe(false)
+    record('npm test', { value: { exitCode: 1 } })
+    expect(evidence.inProgress(session)).toBe(true)
+    for (let i = 0; i < 20; i++) record('npm run typecheck --later ' + i, { value: { exitCode: 0 } })
+    expect(evidence.inProgress(session)).toBe(true)
+    const handoff = evidence.collect(session, action('batch', 'code_run', {}))
+    expect(handoff.checks).toHaveLength(5)
+    expect(handoff.checks).toContainEqual(expect.stringMatching(/^test .*: exit 1$/))
+
+    const failures: object[] = [{ value: { exitCode: 1 } }, { value: { exitCode: 2 } }, { value: { exitCode: 0 }, isError: true }, { stdout: 'no exit' }]
+    const snapshot = (order: readonly number[]) => {
+      const sample = new TaskEvidence()
+      const own = {}
+      for (const index of order) sample.record({ agent: { session: own }, rootCallId: 'same', name: 'win_bash', arguments: { command: 'npm test', workdir: 'repo' } }, failures[index]!, {})
+      return sample.collect(own, action('same', 'win_bash', { command: 'npm test', workdir: 'repo' })).checks
+    }
+    const baseline = snapshot([0, 1, 2, 3])
+    expect(baseline).toEqual([expect.stringMatching(/: failed$/)])
+    expect(snapshot([3, 2, 1, 0])).toEqual(baseline)
+    expect(snapshot([1, 3, 0, 2])).toEqual(baseline)
   })
   it('does not infer test success from prose, missing exit codes, or an orphan result', () => {
     const facts = new TaskEvidence().collect({}, [user('token=abc123'), ...action('1', 'bash', { command: 'npm test' }, { stdout: 'success' }),

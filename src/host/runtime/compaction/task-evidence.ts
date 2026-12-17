@@ -91,9 +91,45 @@ function observe(name: string, raw: unknown, result: unknown, blocked = false): 
   return failed ? [{ key: name, label: excerpt(name, 64) + ': failed', kind: 'failure', passed: false }] : []
 }
 
-interface Activity {
-  nested: Map<string, Observation[]>
-  phase: 'editing' | 'failed' | 'checked' | undefined
+interface BatchEvidence {
+  edited: boolean
+  outcomes: Map<string, Observation>
+}
+
+// Map insertion order is the batch order. A legacy call with no root id is a batch of one.
+type Activity = Map<string | symbol, BatchEvidence>
+const MAX_BATCHES = 128
+const MAX_BATCH_OUTCOMES = 16
+
+function severity(fact: Observation): number {
+  if (fact.passed) return 0
+  if (fact.label.endsWith(': exit unconfirmed')) return 1
+  return fact.label.endsWith(': failed') ? 3 : 2
+}
+
+/** Within an unordered batch, prefer failures with deterministic tie-breaking and bounded storage. */
+function addFacts(batch: BatchEvidence, facts: readonly Observation[]): void {
+  for (const fact of facts) {
+    if (fact.kind === 'file') batch.edited = true
+    const prior = batch.outcomes.get(fact.key)
+    if (prior && (severity(prior) > severity(fact) || (severity(prior) === severity(fact) && prior.label <= fact.label))) continue
+    batch.outcomes.set(fact.key, fact)
+    if (batch.outcomes.size > MAX_BATCH_OUTCOMES) {
+      let victim = fact
+      for (const entry of batch.outcomes.values()) {
+        if (severity(entry) < severity(victim) || (severity(entry) === severity(victim) && entry.key > victim.key)) victim = entry
+      }
+      batch.outcomes.delete(victim.key)
+    }
+  }
+}
+
+function recentChecks(labels: string[]): string[] {
+  if (labels.length <= 5) return labels
+  // A long batch of successful siblings must not push an unresolved failure out of the handoff.
+  const unresolved = labels.filter(label => !label.endsWith(': exit 0'))
+  if (unresolved.length >= 5) return unresolved.slice(-5)
+  return [...labels.filter(label => label.endsWith(': exit 0')).slice(unresolved.length - 5), ...unresolved]
 }
 
 /** PTC only persists the outer tool call. Retain bounded, session-local observations keyed by that call, not by turn. */
@@ -105,19 +141,34 @@ export class TaskEvidence {
     const session = exec.agent.session
     const facts = observe(exec.name, exec.arguments, result, record(decision) && decision.kind === 'block')
     if (!facts.length) return
-    const state: Activity = this.activity.get(session) ?? { nested: new Map(), phase: undefined }
+    const state: Activity = this.activity.get(session) ?? new Map()
     this.activity.set(session, state)
-    const last = facts.at(-1)!
-    state.phase = !last.passed ? 'failed' : last.kind === 'file' ? 'editing' : 'checked'
-    if (typeof exec.rootCallId !== 'string' || !exec.rootCallId || exec.rootCallId.length > 512) return
-    const batch = state.nested.get(exec.rootCallId) ?? []
-    state.nested.set(exec.rootCallId, [...batch, ...facts].slice(-16))
-    if (state.nested.size > 128) state.nested.delete(state.nested.keys().next().value!)
+    const id = typeof exec.rootCallId === 'string' && exec.rootCallId && exec.rootCallId.length <= 512
+      ? exec.rootCallId : Symbol()
+    const batch = state.get(id) ?? { edited: false, outcomes: new Map<string, Observation>() }
+    state.set(id, batch)
+    if (state.size > MAX_BATCHES) state.delete(state.keys().next().value!)
+    addFacts(batch, facts)
   }
 
   inProgress(session: object | undefined): boolean {
-    const phase = session && this.activity.get(session)?.phase
-    return phase === 'editing' || phase === 'failed'
+    const state = session && this.activity.get(session)
+    if (!state) return false
+    const unresolved = new Set<string>()
+    for (const batch of state.values()) {
+      // No unrelated check proves an edit was verified. This only defers optional idle compaction.
+      if (batch.edited) return true
+      for (const [key, outcome] of batch.outcomes) {
+        if (outcome.passed) unresolved.delete(key)
+        else unresolved.add(key)
+      }
+    }
+    return unresolved.size > 0
+  }
+
+  /** Host hook for a real new-task boundary; collect itself never mutates retained activity. */
+  reset(session: object): void {
+    this.activity.delete(session)
   }
 
   collect(session: object, messages: readonly unknown[], previous?: TaskFacts): TaskFacts {
@@ -125,7 +176,7 @@ export class TaskEvidence {
     const files = new Map<string, string>()
     const checks = new Map<string, string>()
     const calls = new Map<string, { name: string; args: unknown }>()
-    const nested = this.activity.get(session)?.nested
+    const state = this.activity.get(session)
     for (const message of messages.slice(-2048)) {
       if (!record(message)) continue
       if (message.role === 'user') {
@@ -151,9 +202,12 @@ export class TaskEvidence {
         const call = calls.get(message.toolCallId)
         if (!call) continue
         calls.delete(message.toolCallId)
-        const observed = nested?.get(message.toolCallId)
-        const observations = !observed || message.isError === true ? observe(call.name, call.args, message) : observed
-        for (const fact of observations) {
+        const children = state?.get(message.toolCallId)?.outcomes
+        const merged = new Map<string, Observation>()
+        if (children) for (const key of [...children.keys()].sort()) merged.set(key, children.get(key)!)
+        // Recorded child evidence wins over a coarser outer observation of the same check.
+        for (const fact of observe(call.name, call.args, message)) if (!merged.has(fact.key)) merged.set(fact.key, fact)
+        for (const fact of merged.values()) {
           const map = fact.kind === 'file' ? files : checks
           map.delete(fact.key)
           map.set(fact.key, fact.label)
@@ -167,7 +221,7 @@ export class TaskEvidence {
     return {
       requests: requests.size ? [...requests].slice(-2) : previous?.requests ?? [],
       files: [...priorFiles, ...files.values()].slice(-6),
-      checks: [...priorChecks, ...checks.values()].slice(-5),
+      checks: recentChecks([...priorChecks, ...checks.values()]),
     }
   }
 }

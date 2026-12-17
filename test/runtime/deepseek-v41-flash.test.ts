@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { OPENCODE_ZEN_MODEL_CATALOG } from '../../src/host/providers/opencode-zen/model-catalog.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
@@ -9,6 +10,8 @@ import {
   DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
   DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
   DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
+  DEEPSEEK_FLASH_1214_DISCIPLINE,
+  resolveDeepSeekFlashGeneration,
   DEEPSEEK_V41_FLASH_RUNAWAY_SOURCE_KIND,
   OBSERVATION_HEADER_PREFIX,
   createStateAnchorSessionStore,
@@ -113,6 +116,30 @@ function makeAgent(provider: string, model: string, sessionId = 'sess-1', reason
 }
 
 describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
+  it.each([
+    ['deepseek-official', 'deepseek-flash', '1214'],
+    ['deepseek-account', 'deepseek-flash-1017', '1017'],
+    ['deepseek', 'deepseek/deepseek-flash', '1214'],
+    ['alibaba-token-plan', 'deepseek-v4.1-flash-1214', '1214'],
+    ['minimax-code', 'DeepSeek-Flash', '1214'],
+    ['relayone', 'deepseek-v4-flash', '1214'],
+    ['relayone', 'deepseek-v4.1-flash-1017', '1017'],
+    ['opencode-zen', 'deepseek-v4.1-flash-fast', '1214'],
+    ['opencode-zen', 'deepseek-v4.1-flash-free', '1017'],
+    ['opencode-zen', 'deepseek-v4.1-flash-ultra-fast', '1017'],
+    ['opencode-zen', 'deepseek-v4.1-flash', '1017'],
+    ['command-code', 'deepseek-v4.1-flash-fast', 'unknown'],
+    ['qoder', 'dfmodel', 'unknown'],
+    ['other', 'deepseek-flash', 'unknown'],
+    ['deepseek-official', 'deepseek-v4.1-flash-12140', 'unknown'],
+    ['deepseek-official', 'deepseek-v4.1-flash-1214:free', 'unknown'],
+    ['other', 'deepseek-v4.2-flash-1214', 'unknown'],
+  ])('routes the verified snapshot %s/%s without guessing suffixes', (provider, model, expected) => {
+    const generation = resolveDeepSeekFlashGeneration({ provider, model },
+      id => OPENCODE_ZEN_MODEL_CATALOG.find(entry => entry.id === id)?.canonicalId)
+    expect(generation).toBe(expected)
+  })
+
   it('matches all DeepSeek V4.1 Flash variants and official deepseek-flash alias only', () => {
     const positive: Array<[string, string | undefined]> = [
       ['deepseek-v4.1-flash', undefined],
@@ -195,6 +222,29 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
 })
 
 describe('DeepSeek V4.1 Flash discipline section', () => {
+  it('uses a shorter 1214 directive and keeps the selected route stable through a catalog refresh', async () => {
+    const { ctx, emitWaterfall } = createEventHost()
+    let canonical = 'deepseek/deepseek-v4.1-flash-1214'
+    const dispose = installDeepSeekV41FlashDiscipline(ctx, {
+      generationOf: route => resolveDeepSeekFlashGeneration(route, () => canonical),
+    })
+    const first = makeAgent('opencode-zen', 'deepseek-v4.1-flash-fast')
+    const assemble = async (scope: unknown) => {
+      const base = { sections: [{ name: 'persona', text: 'base' }] }
+      const result = await emitWaterfall('system-prompt/assemble', [base, { scope }], () => base)
+      return result.sections.at(-1)?.text
+    }
+    expect(await assemble(first)).toBe(DEEPSEEK_FLASH_1214_DISCIPLINE)
+    canonical = 'deepseek/deepseek-v4.1-flash-1017'
+    expect(await assemble(first)).toBe(DEEPSEEK_FLASH_1214_DISCIPLINE)
+    expect(await assemble(makeAgent('opencode-zen', 'deepseek-v4.1-flash-fast', 'new'))).toBe(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT)
+    expect(await assemble(makeAgent('qoder', 'dfmodel'))).toBe(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT)
+    expect(DEEPSEEK_FLASH_1214_DISCIPLINE.length).toBeLessThan(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT.length * 0.4)
+    expect(DEEPSEEK_FLASH_1214_DISCIPLINE).toContain('Promise.allSettled')
+    expect(DEEPSEEK_FLASH_1214_DISCIPLINE).not.toMatch(/free or cheap|budget is ample/)
+    dispose()
+  })
+
   it('injects static constant discipline only for V4.1 Flash and leaves other models untouched by reference', async () => {
     const { ctx, emitWaterfall } = createEventHost()
     let enabled = true
@@ -220,7 +270,7 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(out1.sections[3]).toEqual({
       name: DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
       order: DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
-      text: DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
+      text: DEEPSEEK_FLASH_1214_DISCIPLINE,
       interpolate: false,
     })
     expect(Number.isFinite((out1.sections[3] as { order?: unknown })?.order)).toBe(true)
@@ -265,6 +315,38 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
 })
 
 describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift guard', () => {
+  it('sizes all 1214 watermarks against reserved completion space while the 1017 schedule stays unchanged', async () => {
+    const { ctx, emitWaterfall } = createEventHost()
+    let tokens = 0
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      resolveContextWindow: () => 1_048_576,
+      resolveReservedOutputTokens: () => 256_000,
+      estimateContextTokens: () => tokens,
+    })
+    const flash = makeAgent('deepseek-official', 'deepseek-flash')
+    const legacy = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'legacy')
+    const step = async (agent: typeof flash, amount: number) => {
+      tokens = amount
+      const result = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+      return JSON.stringify(result.messages)
+    }
+    expect(await step(legacy, 250_000)).not.toContain('trigger=watermark')
+    expect(await step(legacy, 294_000)).toContain('trigger=watermark')
+    for (const mark of [204_000, 407_000, 582_000]) {
+      expect(await step(flash, mark - 1)).not.toContain('trigger=watermark')
+      expect(await step(flash, mark)).toContain('trigger=watermark')
+    }
+    const custom = Object.assign(makeAgent('deepseek-official', 'deepseek-flash', 'custom'), {
+      ctx: { get: (name: string) => name === 'compaction' ? { config: { thresholdRatio: 0.6, modelPolicies: [
+        { provider: 'other', model: 'deepseek-flash', thresholdRatio: 0.4 },
+        { provider: 'deepseek-official', model: 'deepseek-flash', thresholdRatio: 0.5 },
+      ] } } : undefined },
+    })
+    expect(await step(custom, 146_999)).not.toContain('trigger=watermark')
+    expect(await step(custom, 147_000)).toContain('trigger=watermark')
+    dispose()
+  })
+
   it('appends compact anchors on step interval and context watermark, but not on tool errors — never for other models', async () => {
     const { ctx, warnings, emitWaterfall } = createEventHost()
     let mockTokens = 50_000

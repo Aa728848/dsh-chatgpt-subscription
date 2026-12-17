@@ -1243,6 +1243,39 @@ function canonicalBatchReadRecords(value: readonly unknown[]): BatchReadRecord[]
   return records.length > 0 ? records : undefined
 }
 
+const MAX_PARALLEL_READS = 64
+const MAX_PARALLEL_CHARS = 4 * 1024 * 1024
+
+/** Only project known read results. Keep every failed index in the preview or keep the original. */
+function parallelReadPlan(values: readonly unknown[]): ProjectionPlan | undefined {
+  if (values.length < 2 || values.length > MAX_PARALLEL_READS) return
+  const lines: string[] = []
+  let readCount = 0
+  for (const [index, member] of values.entries()) {
+    if (!isPlainRecord(member)) return
+    if (member.status === 'rejected') {
+      if (!('reason' in member) || Object.keys(member).length !== 2) return
+      lines.push(`  [${index}] rejected (see ref for reason)`)
+      continue
+    }
+    if (member.status !== 'fulfilled' || Object.keys(member).length !== 2 || !isPlainRecord(member.value)) return
+    if (Object.keys(member.value).some(key => !['path', 'lines', 'offset', 'totalLines'].includes(key))) return
+    const record = canonicalBatchReadRecords([member.value])?.[0]
+    if (!record) return
+    readCount++
+    lines.push(`  [${index}] ${JSON.stringify(clip(record.path, 140))} lines ${record.first}-${record.last}`)
+  }
+  if (!readCount) return
+  return { kind: 'preview', strategy: 'batch-results', sections: [{
+    lines: [`parallel reads: ${readCount} fulfilled, ${values.length - readCount} rejected (zero-based; full results in ref)`, ...lines],
+  }] }
+}
+
+function allowParallelReads(input: ProjectToolResultInput): boolean {
+  return input.parallelReads === true && isPtcTransportName(input.toolName) && input.navigation === true
+    && !input.preserveVerbatim && !input.isError
+}
+
 interface BatchEditRecord {
   path: string
   beforeChars: number
@@ -1745,14 +1778,23 @@ async function decide(args: {
   input: ProjectToolResultInput
   budget: PreviewBudget
   at: number
+  batchPlan?: ProjectionPlan
 }): Promise<Decision> {
   const { input, budget } = args
   // 正文可能已被 DSH 的输出上限截断：先试着读回全文，读不到就剥掉提示尾部。
-  const spill = await resolveSpillText(args.text)
+  const spill = args.batchPlan ? { text: args.text, spilled: false, recovered: false } : await resolveSpillText(args.text)
   const text = spill.text
   if (text.length <= budget.maxChars) return { reason: 'verbatim-small' }
 
-  const plan = planProjection(
+  let batch = args.batchPlan
+  if (!batch && allowParallelReads(input) && text.length <= MAX_PARALLEL_CHARS && text.trimStart().startsWith('[')
+    && text.slice(0, 512).includes('"status"')) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (Array.isArray(parsed)) batch = parallelReadPlan(parsed)
+    } catch { /* Unrecognized output follows the ordinary projection rules. */ }
+  }
+  const plan = batch ?? planProjection(
     text,
     input.toolName,
     input.navigation,
@@ -1861,6 +1903,26 @@ export async function projectToolResult(input: ProjectToolResultInput): Promise<
   if (!singleTextBlock) {
     const chars = textCharsOf(blocks)
     const hasNonText = blocks.some((block) => block.type !== 'text')
+    if (!hasNonText && allowParallelReads(input) && blocks.length <= MAX_PARALLEL_READS
+      && chars > budget.maxChars && chars <= MAX_PARALLEL_CHARS
+      && blocks.every(block => typeof block.text === 'string' && Object.keys(block).length === 2)) {
+      // Multiple inspect() outputs share one budget. Store their original strings with boundaries intact.
+      const texts = blocks.map(block => block.text!)
+      let batchPlan: ProjectionPlan | undefined
+      try {
+        const values = texts.map(text => JSON.parse(text) as unknown)
+        batchPlan = parallelReadPlan(values.map(value => isPlainRecord(value) && !('status' in value)
+          ? { status: 'fulfilled', value } : value))
+      } catch { /* Mixed or non-JSON evidence stays verbatim. */ }
+      if (batchPlan) {
+        const decision = await decide({ text: JSON.stringify(texts), input, budget, at, batchPlan })
+        if ('preview' in decision) return {
+          ...base, content: [{ type: 'text', text: decision.preview }], changed: true,
+          refId: decision.refId, preview: decision.preview,
+          metrics: { inputChars: chars, outputChars: decision.preview.length, omittedChars: chars - decision.preview.length, strategy: decision.strategy },
+        }
+      }
+    }
     return {
       ...base,
       content: input.content,

@@ -66,6 +66,43 @@ async function readAllPages(
 const TIGHT: PreviewBudget = { maxChars: 700, warmup: true, consecutiveHits: 0, hitRatio: 0 }
 const STARVED: PreviewBudget = { maxChars: 300, warmup: true, consecutiveHits: 0, hitRatio: 0 }
 
+describe('1214 bounded parallel reads', () => {
+  const success = { status: 'fulfilled', value: { path: 'src/one.ts', offset: 1, totalLines: 1,
+    lines: [{ number: 1, text: 'some long text '.repeat(1100) }] } }
+  const rejection = { status: 'rejected', reason: { message: 'private error' } }
+  const base = { toolName: 'code_run', sessionId: 'batch-1214', budget: WARMUP, parallelReads: true, navigation: true }
+  it('keeps the full result and all failed indices even when responses interleave', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const content = JSON.stringify([rejection, success, rejection])
+    const out = await projectToolResult({ ...base, content, store })
+    expect(out.metrics.strategy).toBe('batch-results')
+    expect(out.preview!.length).toBeLessThanOrEqual(base.budget.maxChars)
+    expect(out.preview).toContain('[0] rejected')
+    expect(out.preview).toContain('[1] "src/one.ts"')
+    expect(out.preview).toContain('[2] rejected')
+    expect(out.preview).not.toContain('private error')
+    expect(await readAllPages(store, base.sessionId, out.refId!)).toBe(content)
+  })
+  it('groups only text reads under one budget, losslessly preserving member boundaries', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const texts = [JSON.stringify(success.value, null, 2), JSON.stringify(rejection)]
+    const blocks = texts.map(text => ({ type: 'text', text }))
+    const out = await projectToolResult({ ...base, content: blocks, store })
+    expect(out.content).toHaveLength(1)
+    expect(out.metrics.outputChars).toBeLessThanOrEqual(base.budget.maxChars)
+    expect(JSON.parse(await readAllPages(store, base.sessionId, out.refId!))).toEqual(texts)
+    for (const flags of [{ navigation: false }, { parallelReads: false }, { preserveVerbatim: true }, { isError: true },
+      { toolName: 'bash' }, { budget: { ...WARMUP, maxChars: 50 } }]) {
+      expect((await projectToolResult({ ...base, content: blocks, store, ...flags })).content).toBe(blocks)
+    }
+    expect((await projectToolResult({ ...base, content: blocks })).content).toBe(blocks)
+    for (const extra of [{ type: 'image' }, { type: 'text', text: 'unparsed' }, { type: 'text', text: '{"exitCode":1}' }]) {
+      const content = [...blocks, extra]
+      expect((await projectToolResult({ ...base, content, store })).content).toBe(content)
+    }
+  })
+})
+
 function failingTestLog(failures = 4): string {
   const lines = [' RUN  v4.1.8 C:/repo']
   for (let index = 0; index < 60; index += 1) lines.push(` ✓ test/case-${index}.test.ts > works ${index} (2ms)`)

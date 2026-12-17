@@ -98,6 +98,8 @@ export interface ProjectToolResultInput {
   isError?: boolean
   navigation?: boolean
   preserveVerbatim?: boolean
+  /** Allow a lossless read-only manifest for independent Code Mode calls. */
+  parallelReads?: boolean
   retrievalOnly?: boolean
   budget?: PreviewBudget
   store?: ResultReferenceStore

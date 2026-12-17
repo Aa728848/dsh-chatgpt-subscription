@@ -417,6 +417,33 @@ describe('WS-3: Code Mode 报错自解释、精简段、dispatch_ledger 指南�
 })
 
 describe('WS-4: 上下文构成分析与里程碑保留清单协同', () => {
+  it('prices official 1214 images via the host and falls back without exporting the attachment', () => {
+    const provider = 'deepseek-official'
+    const model = 'deepseek-flash'
+    const shot = { type: 'image', attachment: { id: 'raw-screenshot', width: 1080, height: 720 } }
+    const session = {
+      id: 'image-meter', requestHeader: () => ({ config: { provider, model } }),
+      events: [
+        { type: 'tool/result', data: { message: { role: 'tool', content: [shot, { ...shot, offloaded: true }] } } },
+        { type: 'user/message', data: { role: 'user', content: [shot] } },
+      ],
+    }
+    const imagePrice = (llm: unknown) => analyzeSessionContextBreakdown(session, { llm })!
+    const detail = imagePrice({ imageRequestPricing: (route: string, id: string) => {
+      expect([route, id]).toEqual([provider, model])
+      return { priceImages: () => [{ visualTokens: 450 }] }
+    } })
+    expect(detail.buckets.find(bucket => bucket.kind === 'images')?.estimatedTokens).toBe(900)
+    expect(detail.topTools[0]?.estimatedTokens).toBe(450)
+    expect(JSON.stringify(detail)).not.toContain('raw-screenshot')
+    for (const llm of [undefined, { imageRequestPricing: () => { throw new Error() } },
+      { imageRequestPricing: () => ({ priceImages: () => [{ visualTokens: NaN }] }) }]) {
+      expect(imagePrice(llm).totalEstimatedTokens).toBe(2048)
+    }
+    const other = { ...session, requestHeader: () => ({ config: { provider: 'qoder', model: 'deepseek-v4.1-flash-1214' } }) }
+    expect(analyzeSessionContextBreakdown(other, {})?.totalEstimatedTokens).toBe(4800)
+  })
+
   it('按最近一次 compaction/end 后分桶估算并排序 Top 工具，不泄漏原文', () => {
     const secretMarker = 'SUPER_SECRET_RAW_PAYLOAD_DO_NOT_LEAK'
     const session = {

@@ -101,12 +101,35 @@ export function buildCompactionInstruction(
   ].join('\n')
 }
 
+const DESKTOP_HANDOFF = [
+  'Desktop handoff: name the app and task, last observed state, verified changes, unresolved errors, pending actions and required user approvals.',
+  'A dispatched input is not proof of success. Omit handles, element IDs, coordinates, credentials and screenshot data.',
+  'Tell the next agent to observe the current window again before acting and never replay an uncertain input or assume consent.',
+].join(' ')
+
+/** Only actual calls in the selected region count. Never copy program text or screen contents into the directive. */
+function hasDesktopCalls(messages: readonly PromptMessage[]): boolean {
+  for (let i = messages.length - 2; i >= Math.max(0, messages.length - 2049); i--) {
+    const message = messages[i]
+    if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue
+    for (const block of message.content.slice(0, 128)) {
+      if (block?.type !== 'tool-call') continue
+      if (block.name === 'cua' || block.name === 'cua_run_code') return true
+      if (block.name !== 'code_run' && block.name !== 'run_code') continue
+      const code = typeof block.arguments === 'string' ? block.arguments : block.arguments?.code
+      if (typeof code === 'string' && /\bcua[.](?:getCapabilities|getApp|findApps|listApps|getState)\s*[(]/.test(code.slice(0, 65_536))) return true
+    }
+  }
+  return false
+}
+
 export function replaceCompactionInstruction<M extends PromptMessage>(
   messages: readonly M[],
   handoffNotes?: string,
   prefix?: readonly M[],
   maxTokens?: number,
   regionTokens?: number,
+  desktopHandoff = false,
 ): readonly M[] {
   // Earlier user messages may quote a directive. Only the appended message is ours to change.
   const target = messages.at(-1)
@@ -114,9 +137,10 @@ export function replaceCompactionInstruction<M extends PromptMessage>(
   const head = messages[0]?.role === 'system' ? 1 : 0
   const selected = messages.length - head - 1
   const targetTokens = summaryTargetTokens(selected, maxTokens, regionTokens)
-  const instruction = buildCompactionInstruction(
+  let instruction = buildCompactionInstruction(
     handoffNotes, prefix?.length ? selected : undefined, targetTokens, selected > 0 ? messages[head] : undefined,
   )
+  if (desktopHandoff && hasDesktopCalls(messages)) instruction += `\n${DESKTOP_HANDOFF}`
   const blocks = (target.content ?? []).map((block) => (
     block.type === 'text' && typeof block.text === 'string' && startsWithShippedInstruction(block.text)
       ? { ...block, text: instruction }
@@ -144,6 +168,7 @@ export interface PromptStreamOptions {
 }
 
 export interface CompactionPromptOptions {
+  readonly desktopHandoff?: (request: PromptStreamOptions) => boolean
   readonly readRegionTokens?: (request: PromptStreamOptions) => number | undefined
   readonly readPrefix?: (request: PromptStreamOptions) => readonly PromptMessage[] | undefined
   readonly readHandoffNotes?: (sessionId?: string) => string | undefined
@@ -211,6 +236,7 @@ export function installCompactionPrompt(
     }
     const replaced = replaceCompactionInstruction(
       messages, handoffNotes, options.readPrefix?.(streamOptions), streamOptions.maxTokens, options.readRegionTokens?.(streamOptions),
+      options.desktopHandoff?.(streamOptions),
     )
     // No directive means the harness reworded it or this is another call shape;
     // leaving it alone preserves the harness's own text.

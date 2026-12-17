@@ -378,6 +378,8 @@ import {
   installDeepSeekV41FlashOptimizations,
   isDeepSeekV41Flash,
   isDeepSeekV41FlashScope,
+  resolveDeepSeekFlashGeneration,
+  type FlashGenerationResolver,
   resolveDeepSeekV41FlashOptimizationEnabled,
 } from './host/runtime/deepseek-v41-flash/index.ts'
 import { setPromptInjectionSettingsReader } from './host/runtime/prompt-injection.ts'
@@ -1106,6 +1108,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }, 'dsh-chatgpt-subscription: compaction route')
 
   const handoff = new CompactionHandoff(() => resolveCacheWarmupSettings(pluginConfig).retrievalEnabled === true)
+  ctx.effect(() => handoff.bindTaskBoundary(ctx), 'dsh-chatgpt-subscription: compaction task boundary')
   const rolling = new RollingCompaction((sessionId, provider, model) => {
     if (!resolveRollingCompaction(pluginConfig)) return undefined
     if (!resolveCompactionRouteSkipWarmCache(pluginConfig)) {
@@ -1117,6 +1120,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       cacheWarmupUsageReports(sessionId, provider).at(-1))
   }, (...args) => runtimeMeterCollector?.recordCompaction(...args))
 
+  const zenCatalog = new OpenCodeZenCatalogManager()
+  const flashGeneration: FlashGenerationResolver = route => resolveDeepSeekFlashGeneration(route,
+    id => zenCatalog.entriesNow().find(entry => entry.id === id)?.canonicalId)
+
   // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
   ctx.effect(() => {
@@ -1127,6 +1134,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }, {
       readPrefix: request => rolling.prefixFor(request),
       readRegionTokens: request => rolling.regionTokensFor(request.sessionId),
+      desktopHandoff: request => deepSeekV41FlashEnabled() && flashGeneration(request) === '1214',
       readHandoffNotes: (sessionId) => (
         typeof sessionId === 'string' && sessionId !== ''
           ? compactAfterTurnController?.handoffNotes(sessionId)
@@ -1285,10 +1293,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 内置坍塌守卫，避免叠两层监听器。
   ctx.effect(() => {
     const handle = installDeepSeekV41FlashOptimizations(ctx, {
+      generationOf: flashGeneration,
       enabled: () => deepSeekV41FlashEnabled() && cognitiveScaffoldingAllowed(),
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
-      stateAnchorOptions: { goalSummary, sessionStore: stateAnchorStore },
+      stateAnchorOptions: {
+        goalSummary, sessionStore: stateAnchorStore,
+        resolveReservedOutputTokens: (agent, route) => defaultResolveReservedOutputTokens(agent)
+          ?? readCachedModelLimits(route.provider, route.model)?.reservedOutputTokens,
+      },
     })
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash optimizations')
@@ -1583,8 +1596,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // 函数而非快照：设置卡保存后就地生效，不重挂插件行。
     settings: () => resolveCacheWarmupSettings(pluginConfig),
     store: getSharedRefStore,
-    observeTool: (exec, result, decision) => handoff.evidence.record(exec, result, decision),
-    cacheTtlMs: providerCacheTtlMs,
+      observeTool: (exec, result, decision) => handoff.evidence.record(exec, result, decision),
+      parallelReads: route => deepSeekV41FlashEnabled() && flashGeneration(route) === '1214',
+      cacheTtlMs: providerCacheTtlMs,
     admitRoute: route =>
       resolveCacheWarmupAllProviders(pluginConfig)
       || (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
@@ -1922,6 +1936,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       }
     }
     return ctx.webServer.register(makeContextBreakdownRoute({
+      llm: ctx.llm,
       listSessions,
       getSession,
       meterCollector: () => runtimeMeterCollector,
@@ -2836,7 +2851,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // OpenCode Zen works with no credential; the public catalog's cache scope names the tier.
     const zenStore = new OpenCodeZenCredentialStore()
     const zenSettings = new OpenCodeZenSettingsStore()
-    const zenCatalog = new OpenCodeZenCatalogManager()
     const zenAdapter = new OpenCodeZenAdapter(zenStore, zenSettings, {
       fetchFn: modelFetch[OPENCODE_ZEN_PROVIDER_ID],
       attachments: ctx.attachments,

@@ -132,6 +132,8 @@
 - **目录快照持久化（`catalog-snapshot.ts`）**：将实时拉取的上游模型清单快照落盘到 `<DSH_HOME>/storages/`，重启后零网络等待即可渲染模型选择器。
 - **模型事实证据表（`model-facts.ts` + `model-facts-data.ts`）**：按 `(provider, wireId)` 精确记录上下文、输出、模态、推理、缓存等字段；每个字段独立携带 `confirmed` / `conflicting` / `not-disclosed` / `not-applicable` 与来源。动态路由不绑定固定后端，未披露不等于不支持。
 - **分代运行时身份（`src/host/runtime/open-models/identity.ts`）**：只用显式型号和 provider 作用域别名选择运行时画像，不以宽泛前缀继承新点版本能力；DeepSeek V4.1 Flash 仍由专属模块隔离处理。
+  - `deepseek-v41-flash/match.ts` 在家族准入后再区分快照，优先使用显式日期、官方模型名、线路事实或 OpenCode Zen 当前目录的精确标识。会话内同一路由的提示段不随目录刷新而改变。1214 状态锚复用实际压缩预算计算，具体模型策略覆盖全局设置；不修改工具调度权限。
+  - 批次观察按会话和根调用隔离，同批冲突优先保留失败，后续批次只有同一检查的确认成功才消除对应失败。压缩仅读取选区内的证据；明确切换任务时由真实用户消息事件重置运行态，而不是在摘要生成过程中清理近期证据。
 - **双阶段流式空闲看门狗（`idle-watchdog.ts`）**：默认 120 秒阈值，并在**收到响应头时脉冲重置一次**，从而将「慢首包预填充」与「流中途卡死」解耦。Kimi 使用 360 秒首帧预算和 420 秒专用响应头传输兜底，首 chunk 后恢复 120 秒；其看门狗 TIMEOUT 不自动重试，避免重复发送长前缀。是否重试由线路策略决定，不再由看门狗隐式保证。
 - **上下文溢出与输出预留（`context-overflow.ts` + `output-reservation.ts`）**：统一识别各网关的 token 超限报错并转为 `CONTEXT_WINDOW_EXCEEDED` 交由宿主压缩恢复；对「输入能放下但输入 + 输出预留超限」的 HTTP 400/422 自动下调单次输出上限重试一次。
 - **实际载荷图片预算（`request-images.ts`）**：遵循 `normalize → resolveRequestImages → offloadOldestRequestImages` 顺序，按实际上线 base64 体积计量（大体积 data URL 采用零拷贝索引扫描）并按最旧优先替换为明确文字占位，每条线路保留各自经实测验证的字节上限；嵌套 `tool-result` 遍历受显式深度上限保护。

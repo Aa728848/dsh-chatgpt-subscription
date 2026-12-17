@@ -3,7 +3,9 @@
  * 追加目标、任务、活动文件与完成条件，并在模型切换时发出缓存失效诊断。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import { isDeepSeekV41Flash, readScopeRoute } from './match.ts'
+import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
+import { resolveDshCompactionCeiling } from '../compaction-gate.ts'
+import { serviceOf } from '../guards/cache-guard-shared.ts'
 type ScopeRoute = ReturnType<typeof readScopeRoute>
 import {
   asRuntimeEventHost,
@@ -291,6 +293,8 @@ export function createStateAnchorSessionStore(): StateAnchorSessionStore {
 }
 
 export interface StateAnchorOptions {
+  readonly generationOf?: FlashGenerationResolver | undefined
+  readonly resolveReservedOutputTokens?: (agent: unknown, route: ScopeRoute) => number | undefined
   readonly enabled?: () => boolean
   readonly mode?: StateAnchorMode | (() => StateAnchorMode)
   readonly stepInterval?: number
@@ -446,7 +450,9 @@ function resolveCachedModelWindow(
     const pending = (llm['resolveModelInfo'] as (provider: string, model: string) => unknown)(route.provider, route.model)
     void Promise.resolve(pending)
       .then((info) => {
-        const win = isRecord(info) ? positiveInt(info['contextWindow']) : undefined
+        if (!isRecord(info)) return
+        const win = (isRecord(info.context) ? positiveInt(info.context.contextWindow) : undefined)
+          ?? positiveInt(info.contextWindow)
         if (win !== undefined) setBoundedMap(store.modelWindowCache, key, win, MAX_CACHED_MODEL_WINDOWS)
       })
       .catch(() => undefined)
@@ -1152,6 +1158,23 @@ export function installStateAnchorCore<TData>(
   }
 }
 
+/** The agent realm can override the pressure budget globally or for one exact route. */
+function flashPressureWindow(agent: unknown, route: ScopeRoute, contextWindow: number, reservedOutputTokens?: number): number | undefined {
+  const service = serviceOf(isRecord(agent) ? agent.ctx : undefined, 'compaction')
+  const engine = isRecord(service) && isRecord(service.engine) ? service.engine : service
+  const config = isRecord(engine) && isRecord(engine.config) ? engine.config : undefined
+  const policy = Array.isArray(config?.modelPolicies)
+    ? config.modelPolicies.find(row => isRecord(row) && row.provider === route.provider && row.model === route.model)
+    : undefined
+  const thresholdRatio = policy?.thresholdRatio ?? config?.thresholdRatio
+  const headroomTokens = policy?.headroomTokens ?? config?.headroomTokens
+  return resolveDshCompactionCeiling({
+    contextWindow, reservedOutputTokens,
+    thresholdRatio: typeof thresholdRatio === 'number' ? thresholdRatio : undefined,
+    headroomTokens: typeof headroomTokens === 'number' ? headroomTokens : undefined,
+  })
+}
+
 function resolveAnchorModeOption(mode: StateAnchorOptions['mode']): StateAnchorMode {
   if (mode === undefined) return 'full'
   if (typeof mode === 'function') {
@@ -1186,8 +1209,13 @@ export function installDeepSeekV41FlashStateAnchor(
       if (!isDeepSeekV41Flash(route.model, route.provider)) return undefined
       const mode = resolveAnchorModeOption(options.mode)
       if (mode === 'off') return undefined
-      const schedule = contextWindow !== undefined
-        ? deriveAnchorSchedule(contextWindow, ANCHOR_TIER_SPECS['v41-flash'])
+      // A large request reservation can cause compaction before the last raw-window watermark.
+      const usePressure = (options.generationOf ?? resolveDeepSeekFlashGeneration)(route) === '1214'
+      const basis = usePressure && contextWindow !== undefined
+        ? flashPressureWindow(agent, route, contextWindow, options.resolveReservedOutputTokens?.(agent, route))
+        : contextWindow
+      const schedule = basis !== undefined
+        ? deriveAnchorSchedule(basis, ANCHOR_TIER_SPECS['v41-flash'])
         : DEFAULT_V41_SCHEDULE
       return {
         route,

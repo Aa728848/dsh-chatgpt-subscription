@@ -12,6 +12,7 @@ import {
   DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
   DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
   DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
+  DEEPSEEK_FLASH_1214_DISCIPLINE,
   installDeepSeekV41FlashDiscipline,
 } from './discipline.ts'
 import {
@@ -21,6 +22,8 @@ import {
   isDeepSeekV41FlashSession,
   readScopeRoute,
   readSessionRoute,
+  resolveDeepSeekFlashGeneration,
+  type FlashGenerationResolver,
   type DetectedRoute,
 } from './match.ts'
 import {
@@ -82,6 +85,7 @@ export {
   DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
   DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
   DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
+  DEEPSEEK_FLASH_1214_DISCIPLINE,
   DEEPSEEK_V41_FLASH_PROGRESS_PREFIX,
   DEEPSEEK_V41_FLASH_RUNAWAY_SOURCE_KIND,
   EFFORT_DRIFT_WARN_MIN_TOKENS,
@@ -103,6 +107,7 @@ export {
   isDeepSeekV41FlashSession,
   readScopeRoute,
   readSessionRoute,
+  resolveDeepSeekFlashGeneration,
   PROGRESS_REASONING_CHAR_THRESHOLDS,
   PROGRESS_STEP_THRESHOLDS,
   PROGRESS_STREAM_CUT_CHARS,
@@ -116,6 +121,7 @@ export type {
   AnchorTier,
   DerivedAnchorSchedule,
   DetectedRoute,
+  FlashGenerationResolver,
   ProgressGovernorOptions,
   StateAnchorMode,
   StateAnchorOptions,
@@ -141,6 +147,7 @@ export function resolveDeepSeekV41FlashOptimizationEnabled(
 }
 
 export interface DeepSeekV41FlashOptimizationOptions {
+  readonly generationOf?: FlashGenerationResolver
   readonly enabled?: () => boolean
   readonly runawayEnabled?: () => boolean
   readonly skipCollapseGuard?: boolean
@@ -191,9 +198,10 @@ export function installDeepSeekV41FlashOptimizations(
 
   const disposers: Array<() => void> = []
 
-  disposers.push(installDeepSeekV41FlashDiscipline(ctx, { enabled }))
+  disposers.push(installDeepSeekV41FlashDiscipline(ctx, { enabled, generationOf: options.generationOf }))
   disposers.push(installDeepSeekV41FlashStateAnchor(ctx, {
     ...options.stateAnchorOptions,
+    generationOf: options.generationOf,
     enabled,
   }))
   disposers.push(installDeepSeekV41FlashObservationTagger(ctx, {

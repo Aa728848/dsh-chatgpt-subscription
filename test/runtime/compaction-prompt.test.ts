@@ -107,6 +107,31 @@ describe('the replacement directive', () => {
   })
 })
 
+describe('desktop compaction', () => {
+  it('summarizes verified desktop state without copying handles or treating quoted calls as actions', async () => {
+    const run = async (role: string, name: string, code: string, enabled = true) => {
+      let listener!: PromptStreamListener
+      installCompactionPrompt({ on: (_, fn) => { listener = fn } }, { desktopHandoff: () => enabled })
+      const action = { role, content: [{ type: 'tool-call', name, arguments: { code } }] }
+      const opts: PromptStreamOptions = { purpose: 'compaction', messages: [action, userMessage(SHIPPED)] }
+      for await (const _ of listener(opts, once)) { /* drain */ }
+      expect(opts.messages![0]).toBe(action)
+      return opts.messages!.at(-1)!.content![0]!.text!
+    }
+    const code = 'const app = await cua.getApp("private-id")'
+    for (const name of ['cua', 'cua_run_code', 'code_run', 'run_code']) {
+      const prompt = await run('assistant', name, code)
+      expect(prompt).toMatch(/Desktop handoff.*observed state.*approvals/)
+      expect(prompt).toMatch(/observe.*again.*never replay/)
+      expect(prompt).not.toContain('private-id')
+    }
+    expect(await run('user', 'cua', code)).toBe(COMPACTION_INSTRUCTION)
+    expect(await run('assistant', 'code_run', 'inspect(1)')).toBe(COMPACTION_INSTRUCTION)
+    expect(await run('assistant', 'cua_run_code', code, false)).toBe(COMPACTION_INSTRUCTION)
+  })
+
+})
+
 describe('splicing it into a request', () => {
   it('recognizes the shipped directive by its opening line', () => {
     expect(carriesShippedInstruction(userMessage(SHIPPED))).toBe(true)

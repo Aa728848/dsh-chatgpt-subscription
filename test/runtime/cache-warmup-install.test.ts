@@ -181,6 +181,7 @@ function makeHost(options: { tools?: boolean, systemPrompt?: boolean } = {}): { 
 }
 
 function install(options: {
+  parallelReads?: () => boolean,
   tools?: boolean,
   systemPrompt?: boolean,
   store?: 'injected' | 'absent' | 'throwing' | 'default',
@@ -192,6 +193,7 @@ function install(options: {
   const mode = options.store ?? 'injected'
   const dispose = installCacheWarmup(ctx as never, {
     settings: () => settings,
+    ...(options.parallelReads ? { parallelReads: options.parallelReads } : {}),
     ...(mode === 'default' ? {} : {
       store: () => {
         if (mode === 'throwing') {
@@ -298,6 +300,16 @@ describe('cache warmup host integration', () => {
     const editing = await listener(retrievalExec('run_code', '请读取并修复这个文件'), fullResult(), acceptAll(decision))
     expect(editing).toBe(decision)
     expect(projectionCalls()).toBe(1)
+  })
+
+  it('uses the parallel read path only for opted-in navigation, not edits or ordinary tools', async () => {
+    settings = { enabled: true, retrievalEnabled: true }
+    const { listener } = install({ parallelReads: () => true })
+    const accepted = acceptAll({ kind: 'accept' })
+    await listener(retrievalExec('code_run', '请定位并列出函数'), fullResult(), accepted)
+    await listener(retrievalExec('run_code', '请读取并修复这个文件'), fullResult(), accepted)
+    await listener(retrievalExec('read', '请定位并列出函数'), fullResult(), accepted)
+    expect(core.calls.map(call => call.parallelReads)).toEqual([true, undefined, undefined])
   })
 
   it('admits a value-carrying PTC read for navigation', async () => {

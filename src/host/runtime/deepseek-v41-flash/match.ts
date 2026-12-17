@@ -3,6 +3,8 @@
  * V4.1 Flash（含 1017、1214、eco/fast/ultrafast 变体及受控别名）才命中，其余线路保持通用路径。
  */
 
+import { resolveModelFacts } from '../../common/model-facts.ts'
+
 /** DeepSeek 官方第一方线路；其目录中 `deepseek-flash` 明确指向 V4.1 Flash。 */
 export const DEEPSEEK_OFFICIAL_PROVIDERS: ReadonlySet<string> = new Set([
   'deepseek-official',
@@ -73,6 +75,32 @@ export interface DetectedRoute {
   readonly model?: string
   readonly sessionId?: string
   readonly reasoningEffort?: string
+}
+
+export type DeepSeekFlashGeneration = '1017' | '1214' | 'unknown'
+export type FlashGenerationResolver = (route: DetectedRoute) => DeepSeekFlashGeneration
+
+/** Runtime tactics require a dated identity, not just a family match or a speed suffix. */
+export function resolveDeepSeekFlashGeneration(
+  { provider, model }: DetectedRoute,
+  zenCanonicalId?: (id: string) => string | null | undefined,
+): DeepSeekFlashGeneration {
+  if (!model || !isDeepSeekV41Flash(model, provider)) return 'unknown'
+  const id = model.trim()
+  const line = provider?.trim().toLowerCase()
+  const bare = bareModelId(id).toLowerCase()
+  const dated = /[-_.](1017|1214)$/.exec(bare)?.[1]
+  if (dated === '1214' || dated === '1017') return dated
+  if (line && DEEPSEEK_OFFICIAL_PROVIDERS.has(line) && bare === 'deepseek-flash') return '1214'
+  if (line === 'opencode-zen' && (id === bare || id === `deepseek/${bare}`)) {
+    const canonical = zenCanonicalId?.(bare)
+    if (canonical === 'deepseek/deepseek-v4.1-flash-1214') return '1214'
+    if (canonical === 'deepseek/deepseek-v4.1-flash-1017') return '1017'
+  }
+  const version = resolveModelFacts(line, id)?.resolvedVersion
+  if (version === 'DeepSeek-V4.1-Flash-1214') return '1214'
+  if (version === 'DeepSeek-V4.1-Flash-1017') return '1017'
+  return 'unknown'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,7 +1,8 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { isObjectRecord as record, serviceOf } from '../guards/cache-guard-shared.ts'
-import { checkpointData, encodeCheckpoint, TaskEvidence, type CheckpointData } from './task-evidence.ts'
+import { checkpointData, encodeCheckpoint, startsNewTask, TaskEvidence, type CheckpointData } from './task-evidence.ts'
+import { asRuntimeEventHost, subscribeRuntimeEvent } from '../event-host.ts'
 import { historyRef } from './history.ts'
 
 interface Meter {
@@ -62,6 +63,15 @@ export class CompactionHandoff {
 
   constructor(historyEnabled: () => boolean) {
     this.historyEnabled = historyEnabled
+  }
+
+  /** A selected summary region can exclude the live tail. Reset only on a real incoming boundary. */
+  bindTaskBoundary(ctx: unknown): () => void {
+    return subscribeRuntimeEvent(asRuntimeEventHost(ctx), 'session/event', (session: unknown, event: unknown) => {
+      if (record(session) && record(event) && event.type === 'user/message' && startsNewTask(event.data)) {
+        this.evidence.reset(session)
+      }
+    }) ?? (() => {})
   }
 
   async summarize(

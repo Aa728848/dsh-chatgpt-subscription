@@ -227,9 +227,9 @@ describe('minimax thinking replay', () => {
     expect(assistants[1]?.content.map(b => b.type)).toEqual(['thinking', 'text'])
   })
 
-  it('fails safely and omits thinking blocks when model is switched', () => {
+  it.each(['minimax-M3', 'DeepSeek-Flash'])('omits %s signed blocks when the model is switched', (model) => {
     const authOwner = 'owner-model-switch'
-    const state = createStreamState({ model: 'minimax-M3', authOwner, route: PROVIDER_ID })
+    const state = createStreamState({ model, authOwner, route: PROVIDER_ID })
     const send = (event: unknown) => processMinimaxStreamLine('data: ' + JSON.stringify(event), state)
     const out = [
       ...send({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
@@ -266,8 +266,8 @@ describe('minimax thinking replay', () => {
     expect(assistant?.content ?? []).toEqual([{ type: 'text', text: 'm3 thought' }])
   })
 
-  it('keeps the signed block when the account pool rotates to another account', () => {
-    const state = createStreamState({ model: 'minimax-M3', authOwner: 'account-A', route: PROVIDER_ID })
+  it.each(['minimax-M3', 'DeepSeek-Flash'])('keeps the %s signed block on same-route account rotation', (model) => {
+    const state = createStreamState({ model, authOwner: 'account-A', route: PROVIDER_ID })
     const send = (event: unknown) => processMinimaxStreamLine('data: ' + JSON.stringify(event), state)
     const out = [
       ...send({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
@@ -283,7 +283,7 @@ describe('minimax thinking replay', () => {
     const replayed = buildMinimaxRequest(
       {
         provider: PROVIDER_ID,
-        model: 'minimax-M3',
+        model,
         messages: [
           { role: 'user', content: [{ type: 'text', text: 'hello' }] },
           {

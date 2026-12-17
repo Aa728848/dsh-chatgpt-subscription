@@ -115,6 +115,7 @@ export interface CacheWarmupOptions {
   observeTool?: (exec: unknown, result: unknown, decision: unknown) => void
   durableHint?: (sessionId: string, provider?: string) => CacheWarmupDurableHint | undefined
   admitRoute?: (route: CacheWarmupRoute) => boolean
+  parallelReads?: (route: CacheWarmupRoute) => boolean
   /** Optional provider cache TTL lookup used by passive stream usage recording. */
   cacheTtlMs?: (provider: string) => number | undefined
   /** Optional milestone checkpoint handler wired to CompactAfterTurnController. */
@@ -438,6 +439,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       isError: result.isError === true,
       ...(navigation === undefined ? {} : { navigation }),
       ...(preserveVerbatim ? { preserveVerbatim: true } : {}),
+      ...(ptcRetrieval && navigation && !preserveVerbatim && options.parallelReads?.(route) ? { parallelReads: true } : {}),
       ...(sourceTool && !settings.enabled && ptcRetrieval ? { retrievalOnly: true } : {}),
       budget,
       store,

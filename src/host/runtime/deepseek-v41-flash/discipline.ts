@@ -2,7 +2,7 @@
  * DeepSeek V4.1 Flash 专属静态纪律段：鼓励以查询代替长时间推理，减少工具噪声，
  * 并保持面向用户的输出可读。正文逐字节恒定，不随步数或工具列表变化。
  */
-import { isDeepSeekV41FlashScope } from './match.ts'
+import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
 import { installSystemPromptTailSection } from '../event-host.ts'
 
 /** 注入系统提示词的分节名（全局唯一）。 */
@@ -44,8 +44,19 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
   'Use formatting sparingly. Reserve bold for occasional genuine emphasis—never bold every bullet lead-in, full sentences, or inline code spans. Keep lists flat (at most two levels deep, 3–6 concise items per group). Use Markdown tables only for compact multi-column comparisons (2–4 short columns), never for multi-sentence prose. Summarize tool work by outcome and verified evidence rather than narrating every read or command, and cite paths or symbols instead of pasting long unmodified code blocks.',
 ].join('\n')
 
+/** Fixed per route; leave formatting and tool mechanics to the host. */
+export const DEEPSEEK_FLASH_1214_DISCIPLINE = [
+  '## DeepSeek Flash execution',
+  'Follow the latest user goal and corrections. Use tools to check decision-changing facts, then act. Do not re-read unchanged evidence or rerun a passing check without a reason.',
+  'Batch independent read-only checks. In Code Mode use Promise.allSettled when partial results are useful; keep each result linked to its source and report failed members. Return concise evidence, not entire logs.',
+  'Keep dependent operations and mutations ordered. Check affected callers before changing shared behavior. Verify the resulting state; a dispatched action or a successful sibling check does not prove the whole task succeeded.',
+  'If attempts stop producing evidence, change approach or report the blocker. Preserve user approvals and scope. On desktop tasks, observe fresh state after changes or resuming; never repeat uncertain input blindly.',
+  'Finish against the requested criteria. Answer in the user’s language with verified outcomes, remaining risks and unresolved work.',
+].join('\n')
+
 export interface DisciplineGuardOptions {
   readonly enabled?: () => boolean
+  readonly generationOf?: FlashGenerationResolver | undefined
 }
 
 /** 安装仅对 V4.1 Flash 生效的纪律注入器；宿主无事件总线时返回空操作。 */
@@ -53,17 +64,29 @@ export function installDeepSeekV41FlashDiscipline(
   ctx: unknown,
   options: DisciplineGuardOptions = {},
 ): () => void {
+  // A live gateway catalog refresh must not rewrite the system prefix of an active route.
+  const sections = new WeakMap<object, { provider?: string; model: string; text: string }>()
   return installSystemPromptTailSection(ctx, {
     enabled: options.enabled,
-    resolveSection: (scope, modelSelection) => (
-      isDeepSeekV41FlashScope(scope, modelSelection)
-        ? {
-          name: DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
-          order: DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
-          text: DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
-          interpolate: false,
-        }
-        : undefined
-    ),
+    resolveSection: (scope, modelSelection) => {
+      const route = readScopeRoute(scope, modelSelection)
+      const { provider, model } = route
+      if (!model || !isDeepSeekV41Flash(model, provider)) return undefined
+      const session = scope && typeof scope === 'object' && 'session' in scope ? scope.session : scope
+      const owner = session && typeof session === 'object' ? session : undefined
+      const cached = owner && sections.get(owner)
+      const unchanged = cached && cached.model === model && cached.provider === provider
+      const text = unchanged
+        ? cached.text
+        : (options.generationOf ?? resolveDeepSeekFlashGeneration)(route) === '1214'
+          ? DEEPSEEK_FLASH_1214_DISCIPLINE : DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT
+      if (owner && !unchanged) sections.set(owner, { ...(provider ? { provider } : {}), model, text })
+      return {
+        name: DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
+        order: DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
+        text,
+        interpolate: false,
+      }
+    },
   })
 }
