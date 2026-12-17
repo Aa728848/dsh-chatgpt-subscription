@@ -47,6 +47,9 @@ export interface MandateHeader {
   readonly prompt_ref: string
   readonly policy: MandatePolicyRef
   readonly role?: SubagentRole
+  readonly review_chain?: string
+  readonly review_target?: string
+  readonly review_axis?: 'standards' | 'spec'
   readonly task?: readonly string[]
   readonly boundary?: readonly string[]
   readonly followup?: readonly string[]
@@ -95,6 +98,9 @@ const HEADER_SCHEMA = z.strictObject({
   prompt_ref: ID_SCHEMA,
   policy: POLICY_SCHEMA,
   role: z.enum(SUBAGENT_ROLE_IDS).optional(),
+  review_chain: ID_SCHEMA.optional(),
+  review_target: ID_SCHEMA.optional(),
+  review_axis: z.enum(['standards', 'spec']).optional(),
   task: z.array(TASK_REFERENCE_SCHEMA).max(4).optional(),
   boundary: z.array(BOUNDARY_SCHEMA).max(16).optional(),
   followup: z.array(CONTEXT_SCHEMA).max(8).optional(),
@@ -104,7 +110,7 @@ const HEADER_SCHEMA = z.strictObject({
 })
 
 export const MANDATE_KIND_FIELDS: Readonly<Record<MandateKind, string>> = {
-  dispatch: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, role, task, boundary, followup, parent_mandate',
+  dispatch: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, role, review_chain, review_target, review_axis, task, boundary, followup, parent_mandate',
   report: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, status',
   steer: 'v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, grant',
 }
@@ -117,6 +123,9 @@ function kindRepairHint(kind: MandateKind): string {
 function kindViolation(header: MandateHeader): string | undefined {
   const carriedParent = header.parent_mandate !== undefined && header.parent_mandate !== null
   const carriedGrant = header.grant !== undefined && header.grant !== null
+  const carriedReview = header.review_chain !== undefined
+    || header.review_target !== undefined
+    || header.review_axis !== undefined
   if (header.kind === 'dispatch') {
     if (header.task === undefined) return 'a dispatch header must carry task' + kindRepairHint('dispatch')
     if (header.boundary === undefined) return 'a dispatch header must carry boundary' + kindRepairHint('dispatch')
@@ -124,6 +133,9 @@ function kindViolation(header: MandateHeader): string | undefined {
     if (header.parent_mandate === undefined) return 'a dispatch header must carry parent_mandate' + kindRepairHint('dispatch')
     if (carriedGrant) return 'a dispatch header must not carry grant' + kindRepairHint('dispatch')
     if (header.status !== undefined) return 'a dispatch header must not carry status' + kindRepairHint('dispatch')
+    if (carriedReview && header.role !== 'reviewer') {
+      return 'only a reviewer dispatch may carry review_chain, review_target, or review_axis' + kindRepairHint('dispatch')
+    }
     return undefined
   }
   if (header.kind === 'report') {
@@ -134,10 +146,12 @@ function kindViolation(header: MandateHeader): string | undefined {
     if (carriedParent) return 'a report header must not carry parent_mandate' + kindRepairHint('report')
     if (carriedGrant) return 'a report header must not carry grant' + kindRepairHint('report')
     if (header.role !== undefined) return 'a report header must not carry role' + kindRepairHint('report')
+    if (carriedReview) return 'a report header must not carry review fields' + kindRepairHint('report')
     return undefined
   }
   if (header.grant === undefined) return 'a steer header must carry grant' + kindRepairHint('steer')
   if (header.status !== undefined) return 'a steer header must not carry status' + kindRepairHint('steer')
+  if (carriedReview) return 'a steer header must not carry review fields' + kindRepairHint('steer')
   if (header.task !== undefined) return 'a steer header must not carry task' + kindRepairHint('steer')
   if (header.boundary !== undefined) return 'a steer header must not carry boundary' + kindRepairHint('steer')
   if (header.followup !== undefined) return 'a steer header must not carry followup' + kindRepairHint('steer')

@@ -558,6 +558,10 @@ describe('the dispatch workflow disciplines', () => {
       'Keep reports separate', 'neither reviewer approves', 'Lead handles every finding and owns the verdict',
       'no spec available', '[Review Re-run]', 're-run only when',
       'Never re-review an unchanged low-risk diff',
+      '[Bounded Review Loop]', 'at most 2 immutable targets per review_chain',
+      'exactly 1 shared target, one run per axis', 'review_chain + review_target',
+      'optional review_axis', 'rejects missing fields, mixed modes, duplicate axes, and every extra round',
+      'whole user task is review-locked', 'never open a new review_chain',
     ]) {
       expect(reviewGuide).toContain(token)
     }
@@ -684,6 +688,9 @@ describe('the mandate protocol', () => {
       'MANDATE_KIND',
       'MANDATE_DUPLICATE',
       'MANDATE_BRIEF_BUSY',
+      'MANDATE_REVIEW_TARGET_REQUIRED',
+      'MANDATE_REVIEW_LIMIT',
+      'MANDATE_REVIEW_QUOTA_EXHAUSTED',
       'MANDATE_LINEAGE_REQUIRED',
       'MANDATE_LINEAGE',
       'MANDATE_POLICY_STALE',

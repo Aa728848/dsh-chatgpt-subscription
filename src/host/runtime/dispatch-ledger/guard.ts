@@ -16,6 +16,7 @@ import {
 } from './binding.ts'
 import {
   briefIsBusy,
+  detectGuardDenialCode,
   foldDispatchLedger,
   initialDispatchLedgerState,
   runOf,
@@ -40,6 +41,9 @@ export type DispatchDenialCode =
   | 'MANDATE_KIND'
   | 'MANDATE_DUPLICATE'
   | 'MANDATE_BRIEF_BUSY'
+  | 'MANDATE_REVIEW_TARGET_REQUIRED'
+  | 'MANDATE_REVIEW_LIMIT'
+  | 'MANDATE_REVIEW_QUOTA_EXHAUSTED'
   | 'MANDATE_LINEAGE_REQUIRED'
   | 'MANDATE_LINEAGE'
   | 'MANDATE_POLICY_STALE'
@@ -104,6 +108,31 @@ function eventsOfSession(session: DispatchLedgerSessionLike): readonly DispatchL
   } catch {
     return []
   }
+}
+
+function reviewQuotaLocked(session: DispatchLedgerSessionLike): boolean {
+  const events = eventsOfSession(session)
+  let latestUserSeq = -1
+  for (const event of events) {
+    if (event.type !== 'user/message' || typeof event.seq !== 'number') continue
+    if (!isRecord(event.data)) continue
+    const message = isRecord(event.data['message']) ? event.data['message'] : event.data
+    const source = isRecord(message['source'])
+      ? message['source']
+      : (isRecord(event.data['source']) ? event.data['source'] : undefined)
+    const form = source?.['form']
+    const kind = source?.['kind']
+    if (form === 'notice' || form === 'snapshot') continue
+    if (kind !== undefined && kind !== 'user' && kind !== 'webhook' && kind !== 'user-question-reply') continue
+    latestUserSeq = Math.max(latestUserSeq, event.seq)
+  }
+  return events.some((event) => {
+    if (event.type !== 'tool/result' || typeof event.seq !== 'number' || event.seq <= latestUserSeq) return false
+    if (!isRecord(event.data)) return false
+    const message = event.data['message']
+    if (!isRecord(message) || message['isError'] !== true) return false
+    return detectGuardDenialCode(message['content']) === 'MANDATE_REVIEW_QUOTA_EXHAUSTED'
+  })
 }
 
 interface LedgerCacheEntry {
@@ -346,6 +375,72 @@ function runClaimedByDispatch(run: LedgerRun, ownPending: boolean): boolean {
   return totals.succeeded > 0 || totals.toolError > 0 || unknownOthers > 0
 }
 
+function checkReviewMandate(
+  header: MandateHeader,
+  state: DispatchLedgerState,
+  currentNs: string,
+  callId: string | undefined,
+): string | undefined {
+  if (header.role !== 'reviewer') return undefined
+  if (header.review_chain === undefined || header.review_target === undefined) {
+    return dispatchDenial(
+      'MANDATE_REVIEW_TARGET_REQUIRED',
+      'a reviewer dispatch must carry review_chain and review_target.'
+        + ' Next: reuse review_chain for the whole review loop and set review_target to the immutable diff being reviewed.',
+    )
+  }
+  const previous = Object.values(state.runs).filter((run) => {
+    if (run.role !== 'reviewer' || run.review_chain !== header.review_chain) return false
+    if (run.ns === currentNs && run.createdByCallId === callId) return false
+    const ownPending = callId !== undefined && state.pending[callId] === run.ns
+    return runClaimedByDispatch(run, ownPending)
+  })
+  const usedBidirectional = previous.some(run => run.review_axis !== undefined)
+  const usedUnidirectional = previous.some(run => run.review_axis === undefined)
+  if ((header.review_axis === undefined && usedBidirectional)
+    || (header.review_axis !== undefined && usedUnidirectional)) {
+    return dispatchDenial(
+      'MANDATE_REVIEW_LIMIT',
+      'review chain "' + header.review_chain + '" cannot mix unidirectional and bidirectional reviews.'
+        + ' Next: keep one review mode for the chain and let Lead verify the final diff directly.',
+    )
+  }
+  if (header.review_axis === undefined) {
+    const targets = new Set(previous.map(run => run.review_target))
+    if (targets.size >= 2) {
+      return dispatchDenial(
+        'MANDATE_REVIEW_QUOTA_EXHAUSTED',
+        'review chain "' + header.review_chain + '" already used 2 unidirectional rounds.'
+          + ' Next: stop reviewing; Lead verifies the final diff directly.',
+      )
+    }
+    if (targets.has(header.review_target)) {
+      return dispatchDenial(
+        'MANDATE_REVIEW_LIMIT',
+        'review target "' + header.review_target + '" was already reviewed in chain "' + header.review_chain + '".'
+          + ' Next: use a new immutable diff target only for the second and final unidirectional round.',
+      )
+    }
+    return undefined
+  }
+  const targets = new Set(previous.map(run => run.review_target))
+  if (targets.size > 0 && !targets.has(header.review_target)) {
+    return dispatchDenial(
+      'MANDATE_REVIEW_QUOTA_EXHAUSTED',
+      'review chain "' + header.review_chain + '" already used its one bidirectional round.'
+        + ' Next: stop reviewing; Lead verifies the final diff directly.',
+    )
+  }
+  if (previous.some(run => run.review_axis === header.review_axis)) {
+    return dispatchDenial(
+      'MANDATE_REVIEW_LIMIT',
+      'the ' + header.review_axis + ' axis already reviewed target "' + header.review_target + '".'
+        + ' Next: run the other axis once on the same immutable target, or stop and let Lead verify.',
+    )
+  }
+  return undefined
+}
+
 export function checkDispatchMandate(
   header: MandateHeader,
   state: DispatchLedgerState,
@@ -414,6 +509,8 @@ export function checkDispatchMandate(
       'another run of the brief "' + header.brief_id + '" is still booked. Wait for it, or use a new brief_id.',
     )
   }
+  const reviewDenial = checkReviewMandate(header, state, ns, callId)
+  if (reviewDenial !== undefined) return reviewDenial
   const previous = latestOtherRunOfBrief(state, header.brief_id, ns)
   const parent = header.parent_mandate
   if (previous === undefined) {
@@ -618,6 +715,13 @@ export function createDispatchLedgerGuard(
         }
       }
       const session = sessionOfAgent(execution?.agent)
+      if (header.role === 'reviewer' && session !== undefined && reviewQuotaLocked(session)) {
+        return dispatchDenial(
+          'MANDATE_REVIEW_QUOTA_EXHAUSTED',
+          'this user task already exhausted its review quota.'
+            + ' Next: do not open a new review_chain or dispatch another reviewer; Lead verifies the final diff directly.',
+        )
+      }
       const state = session === undefined ? initialDispatchLedgerState() : cache.fold(session)
       const policy = options.policyFor?.(session ?? { id: '' })
       const callId = asString(execution?.callId)

@@ -73,6 +73,9 @@ export interface LedgerRun {
   readonly prompt_ref: string
   readonly policy: { readonly id: string; readonly version: string; readonly sha256: string }
   readonly role?: SubagentRole
+  readonly review_chain?: string
+  readonly review_target?: string
+  readonly review_axis?: 'standards' | 'spec'
   readonly task: readonly string[]
   readonly boundary: readonly string[]
   readonly followup: readonly string[]
@@ -188,6 +191,9 @@ const RUN_SCHEMA = z.strictObject({
   prompt_ref: z.string(),
   policy: POLICY_REF_SCHEMA,
   role: z.enum(SUBAGENT_ROLE_IDS).optional(),
+  review_chain: z.string().optional(),
+  review_target: z.string().optional(),
+  review_axis: z.enum(['standards', 'spec']).optional(),
   task: z.array(z.string()),
   boundary: z.array(z.string()),
   followup: z.array(z.string()),
@@ -390,6 +396,9 @@ function createRun(
     prompt_ref: header.prompt_ref,
     policy: { id: header.policy.id, version: header.policy.version, sha256: header.policy.sha256 },
     ...(header.role === undefined ? {} : { role: header.role }),
+    ...(header.review_chain === undefined ? {} : { review_chain: header.review_chain }),
+    ...(header.review_target === undefined ? {} : { review_target: header.review_target }),
+    ...(header.review_axis === undefined ? {} : { review_axis: header.review_axis }),
     task: [...(header.task ?? [])],
     boundary: [...(header.boundary ?? [])],
     followup: [...(header.followup ?? [])],
@@ -464,6 +473,9 @@ function recordAttempt(
       mandate_version: header.mandate_version,
       prompt_ref: header.prompt_ref,
       role: header.role,
+      review_chain: header.review_chain,
+      review_target: header.review_target,
+      review_axis: header.review_axis,
       body_sha256: sha256Hex(body),
       tool,
     }
