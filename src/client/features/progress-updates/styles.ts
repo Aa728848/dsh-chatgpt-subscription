@@ -122,11 +122,9 @@ const CSS = `
 .dsh-progress-chip[data-tone=info]{background:color-mix(in srgb,#4d6bfe 14%,transparent);color:#5b78f5}
 .dsh-progress-card[data-enabled=false] .dsh-progress-chip{opacity:.85}
 .dsh-progress-card-match{color:var(--dsw-alias-button-info-fill,#397ee8);font-size:11.5px;line-height:1.4}
-.dsh-progress-nav{align-items:center;background:transparent;border:none;border-radius:6px;color:var(--dsw-alias-label-caption,#a6a094);cursor:pointer;display:inline-flex;flex:none;height:24px;justify-content:center;padding:0;transition:color .15s ease,transform .15s ease;width:24px}
-.dsh-progress-nav::after{border-radius:inherit;content:"";inset:0;position:absolute}
+.dsh-progress-nav{align-items:center;color:var(--dsw-alias-label-caption,#a6a094);display:inline-flex;flex:none;height:24px;justify-content:center;transition:color .15s ease,transform .15s ease;width:24px}
 .dsh-progress-card[data-nav]:hover .dsh-progress-nav{color:var(--dsw-alias-label-primary,#141413);transform:translateX(2px)}
-.dsh-progress-nav:focus-visible{outline:none}
-.dsh-progress-nav:focus-visible::after{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:-2px}
+.dsh-progress-card[data-nav]:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:-2px}
 `
 
 /** Idempotent install; the tag belongs to the document and is never removed on teardown. */

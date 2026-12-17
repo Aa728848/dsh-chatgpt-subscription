@@ -395,6 +395,22 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
   })
 
+  it('点击一级设置行的文字或空白区域也能进入二级页', async () => {
+    const form = fakeForm({ progressUpdates: true, cacheWarmup: false, scaffoldingMode: 'minimal' })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+
+    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('.dsh-progress-card[data-nav]'))
+    expect(rows).toHaveLength(9)
+    expect(rows.every((row) => row.tagName === 'BUTTON' && row.type === 'button')).toBe(true)
+    expect(rows.every((row) => row.querySelectorAll('button').length === 0)).toBe(true)
+
+    const cacheRow = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-row-cache-group"]')!
+    await act(async () => { cacheRow.querySelector<HTMLElement>('.dsh-progress-card-copy')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
+  })
+
   it('主列表按分组展示状态标签，搜索能命中二级页里的设置名', async () => {
     const form = fakeForm({ progressUpdates: false, cacheWarmup: false, scaffoldingMode: 'minimal' })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
@@ -440,9 +456,11 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')).toBeNull()
 
-    const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!
-    expect(configure.getAttribute('aria-label')).toBe(`${zh.settingsAdvisorEnabledName} · ${zh.settingsAdvisorConfigure}`)
-    await act(async () => { configure.click() })
+    const row = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-row-advisor"]')!
+    expect(row.tagName).toBe('BUTTON')
+    expect(row.getAttribute('aria-label')).toBe(`${zh.settingsAdvisorEnabledName} · ${zh.settingsAdvisorConfigure}`)
+    expect(row.querySelector('[data-dsh-part="settings-advisor-configure"]')).not.toBeNull()
+    await act(async () => { row.click() })
 
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).not.toBeNull()
     expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(7)

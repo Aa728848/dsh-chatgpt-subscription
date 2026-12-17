@@ -454,21 +454,22 @@ function CardRow(props: {
   chips?: ReactNode
   /** Secondary line under the note, such as search hits. */
   extra?: ReactNode
-  /** Main-list entry: its single button stretches over the whole row, so the row itself is the click target. */
+  /** Main-list entry: the row itself is the single navigation button. */
   nav?: boolean
+  /** Stable marker for the trailing chevron in navigation rows. */
+  navPart?: string
+  /** Accessible label for the row-wide navigation button. */
+  navLabel?: string
+  onOpen?: () => void
   /** Read-only overview entry pinned above the grouped list. */
   feature?: boolean
   tile?: number
   children: ReactNode
 }): ReactNode {
-  const { part, brand, mark, name, note, danger, enabled, chips, extra, nav, feature, tile = 40, children } = props
-  return (
-    <div
-      className={feature === true ? 'dsh-progress-card dsh-progress-card-feature' : 'dsh-progress-card'}
-      data-dsh-part={part}
-      data-enabled={enabled === false ? 'false' : 'true'}
-      {...(nav === true ? { 'data-nav': 'true' } : {})}
-    >
+  const { part, brand, mark, name, note, danger, enabled, chips, extra, nav, navPart, navLabel, onOpen, feature, tile = 40, children } = props
+  const className = feature === true ? 'dsh-progress-card dsh-progress-card-feature' : 'dsh-progress-card'
+  const content = (
+    <>
       <span
         className="dsh-progress-brand-tile"
         aria-hidden="true"
@@ -490,7 +491,35 @@ function CardRow(props: {
         </span>
         {extra}
       </span>
-      <span className="dsh-progress-card-side">{children}</span>
+      <span className="dsh-progress-card-side">
+        {nav === true
+          ? <span className="dsh-progress-nav" data-dsh-part={navPart} aria-hidden="true">{children}</span>
+          : children}
+      </span>
+    </>
+  )
+  if (nav === true) {
+    return (
+      <button
+        type="button"
+        className={className}
+        data-dsh-part={part}
+        data-enabled={enabled === false ? 'false' : 'true'}
+        data-nav="true"
+        aria-label={navLabel}
+        onClick={onOpen}
+      >
+        {content}
+      </button>
+    )
+  }
+  return (
+    <div
+      className={className}
+      data-dsh-part={part}
+      data-enabled={enabled === false ? 'false' : 'true'}
+    >
+      {content}
     </div>
   )
 }
@@ -2462,6 +2491,9 @@ if (detailView === 'advisor') {
       name={entry.name}
       note={entry.note}
       nav
+      navPart={entry.configurePart}
+      navLabel={`${entry.name} · ${entry.action}`}
+      onOpen={entry.onOpen}
       tile={32}
       {...(entry.section === 'overview' ? { feature: true } : {})}
       {...(entry.danger === undefined ? {} : { danger: entry.danger })}
@@ -2475,16 +2507,7 @@ if (detailView === 'advisor') {
         ),
       })}
     >
-      <button
-        type="button"
-        className="dsh-progress-nav"
-        data-dsh-part={entry.configurePart}
-        aria-label={`${entry.name} · ${entry.action}`}
-        title={entry.action}
-        onClick={entry.onOpen}
-      >
-        <Chevron />
-      </button>
+      <Chevron />
     </CardRow>
   )
 
