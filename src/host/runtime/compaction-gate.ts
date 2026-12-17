@@ -33,6 +33,7 @@ export interface CompactGateConfigFields {
   compactSoftRatio?: number | ConfigRef<number> | undefined
   compactBeforeCacheExpiry?: boolean | ConfigRef<boolean> | undefined
   compactionRouteSkipWarmCache?: boolean | ConfigRef<boolean> | undefined
+  rollingCompaction?: boolean | ConfigRef<boolean> | undefined
   deferredBatchPruning?: boolean | ConfigRef<boolean> | undefined
 }
 
@@ -68,6 +69,10 @@ export function resolveCompactBeforeCacheExpiry(config?: CompactGateConfigFields
 
 export function resolveCompactionRouteSkipWarmCache(config?: CompactGateConfigFields): boolean {
   return readConfigField(config?.compactionRouteSkipWarmCache) !== false
+}
+
+export function resolveRollingCompaction(config?: CompactGateConfigFields): boolean {
+  return readConfigField(config?.rollingCompaction) !== false
 }
 
 export function resolveDeferredBatchPruning(config?: CompactGateConfigFields): boolean {

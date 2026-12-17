@@ -475,6 +475,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'compactBeforeCacheExpiry'
     | 'deferredBatchPruning'
     | 'compactionRouteSkipWarmCache'
+    | 'rollingCompaction'
     | 'cacheAffinity'
     | 'kimiSpeedAffinity'
     | 'deepseekV41FlashOptimization'
@@ -566,6 +567,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const compactBeforeCacheExpiry = value.compactBeforeCacheExpiry !== false
   const deferredBatchPruning = value.deferredBatchPruning === true
   const compactionRouteSkipWarmCache = value.compactionRouteSkipWarmCache !== false
+  const rollingCompaction = value.rollingCompaction !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while affinity still runs.
   const cacheAffinity = value.cacheAffinity !== false
   const kimiSpeedAffinity = value.kimiSpeedAffinity !== false
@@ -858,7 +860,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
   const cacheFailure = failureIn([
     'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'idleCacheWarmup', 'compactThreshold',
-    'compactSoftRatio', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache',
+    'compactSoftRatio', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache', 'rollingCompaction',
     'cacheAffinity', 'kimiSpeedAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
   const scaffoldingFailure = failureIn(['scaffoldingMode', 'runtimeMeter', 'pollingLoopGuard'])
@@ -1173,6 +1175,27 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           data-dsh-part="settings-compaction-route-skip-warm-cache-switch"
           disabled={!writable}
           onClick={() => { write('compactionRouteSkipWarmCache', 'compactionRouteSkipWarmCache', !compactionRouteSkipWarmCache) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-rolling-compaction"
+        brand="#2d7c7a"
+        mark={<CacheWarmupMark />}
+        name={translate('settingsRollingCompactionName')}
+        note={failure?.row === 'rollingCompaction' ? failure.text : translate('settingsRollingCompactionNote')}
+        danger={failure?.row === 'rollingCompaction'}
+        enabled={rollingCompaction}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={rollingCompaction}
+          aria-label={translate('settingsRollingCompactionName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-rolling-compaction-switch"
+          disabled={!writable}
+          onClick={() => { write('rollingCompaction', 'rollingCompaction', !rollingCompaction) }}
         />
       </CardRow>
 

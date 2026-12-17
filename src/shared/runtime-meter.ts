@@ -93,8 +93,19 @@ export interface ContextBreakdownSessionSummaryDto {
   readonly updatedAt: number
 }
 
+/** Successful, measurable local replacements since plugin load. Counts exclude the untouched tail. */
+export interface CompactionStatsDto {
+  readonly count: number
+  readonly rollingCount: number
+  readonly lastInputTokens: number
+  readonly lastSummaryTokens: number
+  readonly lastRetainedTokens: number
+  readonly lastIntervalMs?: number
+}
+
 export interface ContextBreakdownDetailDto {
   readonly summary: ContextBreakdownSessionSummaryDto
+  readonly compactionStats?: CompactionStatsDto
   readonly buckets: readonly ContextBreakdownBucketDto[]
   readonly topTools: readonly ContextBreakdownToolEntryDto[]
   readonly totalEstimatedTokens: number

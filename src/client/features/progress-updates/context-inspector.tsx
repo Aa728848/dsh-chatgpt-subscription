@@ -1,7 +1,8 @@
 /**
  * Context Inspector & Milestone Compaction subpage rendered inside Progress Updates settings.
  * Displays sanitized per-bucket token estimates, prefix cache health, Top-N heavy tool
- * outputs, and an optional milestone handoff checklist paired with compact-after-turn.
+ * outputs, measured local compaction results, and an optional milestone handoff checklist
+ * paired with compact-after-turn.
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
@@ -13,6 +14,7 @@ import {
   COMPACT_HANDOFF_NOTES_MAX_CHARS,
   RUNTIME_CONTEXT_BREAKDOWN_PATH,
   type ContextBreakdownBucketKind,
+  type CompactionStatsDto,
   type ContextBreakdownResponseDto,
 } from '../../../shared/runtime-meter.ts'
 
@@ -60,6 +62,33 @@ function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
   if (tokens >= 1_000) return `${tokens >= 100_000 ? Math.round(tokens / 1_000) : (tokens / 1_000).toFixed(1)}k`
   return String(Math.round(tokens))
+}
+
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0
+}
+
+/**
+ * Older hosts omit the stats; any malformed or inconsistent field hides the whole panel
+ * instead of being coerced, so a bad payload can never show a fabricated saving.
+ */
+function readCompactionStats(stats: CompactionStatsDto | undefined): CompactionStatsDto | undefined {
+  if (stats === undefined || stats === null || typeof stats !== 'object') return undefined
+  const { count, rollingCount, lastInputTokens, lastSummaryTokens, lastRetainedTokens, lastIntervalMs } = stats
+  if (!isCount(count) || count < 1) return undefined
+  if (!isCount(rollingCount) || rollingCount > count) return undefined
+  if (!isCount(lastInputTokens) || !isCount(lastSummaryTokens) || !isCount(lastRetainedTokens)) return undefined
+  if (!(lastInputTokens > lastSummaryTokens && lastSummaryTokens > 0)) return undefined
+  if (lastIntervalMs !== undefined && !isCount(lastIntervalMs)) return undefined
+  return stats
+}
+
+function formatInterval(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
 async function defaultLoadContextBreakdown(sessionId?: string): Promise<ContextBreakdownResponseDto> {
@@ -139,6 +168,11 @@ export function ContextInspectorDetail(props: ContextInspectorProps): ReactNode 
   const selected = data?.selected
   const summary = selected?.summary
   const compactPhase = summary?.compactPhase ?? 'off'
+  const compactionStats = readCompactionStats(selected?.compactionStats)
+  // Saving compares only the replaced span with its summary; the retained head was never replaced.
+  const compactionSaving = compactionStats !== undefined
+    ? Math.round((1 - compactionStats.lastSummaryTokens / compactionStats.lastInputTokens) * 100)
+    : undefined
 
   const toggleCompactArm = async (armed: boolean): Promise<void> => {
     if (summary === undefined) return
@@ -327,6 +361,57 @@ export function ContextInspectorDetail(props: ContextInspectorProps): ReactNode 
               ))}
             </div>
           </section>
+
+          {compactionStats !== undefined && (
+            <section
+              className="dsh-progress-context-panel"
+              aria-labelledby="dsh-progress-context-compaction-title"
+              data-dsh-part="settings-context-compaction-stats"
+            >
+              <div className="dsh-progress-context-section-title" id="dsh-progress-context-compaction-title">
+                {translate('settingsContextCompactionStatsTitle')}
+              </div>
+              <div className="dsh-progress-context-metrics">
+                <div className="dsh-progress-context-metric">
+                  <span className="dsh-progress-context-metric-label">{translate('settingsContextCompactionCountLabel')}</span>
+                  <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-compaction-count">
+                    {`${compactionStats.count} · ${translate('settingsContextCompactionRollingValue').replace('{n}', String(compactionStats.rollingCount))}`}
+                  </strong>
+                </div>
+                <div className="dsh-progress-context-metric">
+                  <span className="dsh-progress-context-metric-label">{translate('settingsContextCompactionLastLabel')}</span>
+                  <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-compaction-last">
+                    {`${formatTokens(compactionStats.lastInputTokens)} → ${formatTokens(compactionStats.lastSummaryTokens)}`}
+                  </strong>
+                </div>
+                {compactionSaving !== undefined && (
+                  <div className="dsh-progress-context-metric">
+                    <span className="dsh-progress-context-metric-label">{translate('settingsContextCompactionSavedLabel')}</span>
+                    <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-compaction-saved">
+                      {`${compactionSaving}%`}
+                    </strong>
+                  </div>
+                )}
+                <div className="dsh-progress-context-metric">
+                  <span className="dsh-progress-context-metric-label">{translate('settingsContextCompactionRetainedLabel')}</span>
+                  <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-compaction-retained">
+                    {compactionStats.lastRetainedTokens > 0
+                      ? formatTokens(compactionStats.lastRetainedTokens)
+                      : translate('settingsContextCompactionRegular')}
+                  </strong>
+                </div>
+                {compactionStats.lastIntervalMs !== undefined && compactionStats.lastIntervalMs > 0 && (
+                  <div className="dsh-progress-context-metric">
+                    <span className="dsh-progress-context-metric-label">{translate('settingsContextCompactionIntervalLabel')}</span>
+                    <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-compaction-interval">
+                      {formatInterval(compactionStats.lastIntervalMs)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+              <p className="dsh-progress-card-note">{translate('settingsContextCompactionStatsNote')}</p>
+            </section>
+          )}
 
           <section className="dsh-progress-context-panel">
             <div className="dsh-progress-context-section-title">{translate('settingsContextTopToolsTitle')}</div>

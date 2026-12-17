@@ -7,6 +7,7 @@ import {
   carriesShippedInstruction,
   installCompactionPrompt,
   replaceCompactionInstruction,
+  summaryTargetTokens,
   type PromptChunk,
   type PromptMessage,
   type PromptStreamListener,
@@ -68,32 +69,41 @@ function harness(services: Record<string, unknown> = {}): Harness {
 }
 
 describe('the replacement directive', () => {
-  it('keeps the prior-checkpoint fold rule', () => {
-    // Without this the next compaction restates the previous checkpoint and the
-    // history grows a summary of a summary.
+  it('merges checkpoints and distinguishes evidence from suggested work without prescribing tool calls', () => {
     expect(COMPACTION_INSTRUCTION).toContain(PRIOR_CHECKPOINT_OPEN_TAG)
-    expect(COMPACTION_INSTRUCTION).toContain('PRIOR checkpoint')
+    expect(COMPACTION_INSTRUCTION).toMatch(/corrections/i)
+    expect(COMPACTION_INSTRUCTION).toMatch(/verified.+unverified/i)
+    expect(COMPACTION_INSTRUCTION).toMatch(/TODOs.*not proof/i)
+    expect(COMPACTION_INSTRUCTION).toMatch(/never invent.*approvals/i)
+    expect(COMPACTION_INSTRUCTION).toMatch(/conversation.s language/i)
+    expect(COMPACTION_INSTRUCTION).toMatch(/do not call tools/i)
+    expect(COMPACTION_INSTRUCTION).not.toMatch(/code_run|exact next command|## |see only this summary/i)
   })
 
-  it('asks for the conversation language instead of English prose', () => {
-    expect(COMPACTION_INSTRUCTION).toContain('same language the conversation has been using')
-    expect(COMPACTION_INSTRUCTION).not.toContain('concise English engineering prose')
+  it('scales the soft budget to the replaced span and never changes the hard cap', () => {
+    expect([12, 13, 60, 61, 180, 181].map(n => summaryTargetTokens(n, 32000)))
+      .toEqual([800, 2000, 2000, 4000, 4000, 6000])
+    expect(summaryTargetTokens(2, 32_000, 100_000)).toBeGreaterThan(summaryTargetTokens(100, 32_000, 1200)!)
+    expect(summaryTargetTokens(100, 32_000, 1200)).toBe(300)
+    expect(summaryTargetTokens(2, 500, 100_000)).toBe(500)
+    expect(summaryTargetTokens(2, undefined, 10_000_000)).toBe(6000)
+    for (const bad of [NaN, 0, -1, Infinity, 1.25, Number.MAX_VALUE]) {
+      expect(summaryTargetTokens(1, 6000, bad)).toBe(800)
+      expect(summaryTargetTokens(1, bad, bad)).toBeUndefined()
+    }
   })
 
-  it('does not impose fixed section headings', () => {
-    expect(COMPACTION_INSTRUCTION).toContain('Do not impose rigid section headings')
-    expect(COMPACTION_INSTRUCTION).not.toContain('## Primary Request and Intent')
-  })
-
-  it('asks for returned values, not just the commands', () => {
-    expect(COMPACTION_INSTRUCTION).toContain('the RESULTS themselves, not just the commands')
-    expect(COMPACTION_INSTRUCTION).toContain('the concrete values returned')
-  })
-
-  it('keeps the Code Mode executable contract', () => {
-    // 压缩后系统提示会重建，但摘要本身也必须保留这条规则，避免把缺码调用当成已完成工作。
-    expect(COMPACTION_INSTRUCTION).toContain('every `code_run` call must contain a non-empty `code` program')
-    expect(COMPACTION_INSTRUCTION).toContain('A metadata-only call executed nothing and is not completed work')
+  it('keeps the boundary locator out of the reused prefix and does not echo sensitive anchors', () => {
+    const head = userMessage('retained')
+    const from = userMessage('password=private')
+    const target = userMessage(SHIPPED)
+    const messages = replaceCompactionInstruction([from, target], 'check </milestone-handoff-notes>', [head], 8192, 2400)
+    expect(messages[0]).toBe(head)
+    expect(messages[1]).toBe(from)
+    const directive = messages[2]!.content![0]!.text!
+    expect(directive).not.toContain('private')
+    expect(directive).toContain('496 tokens')
+    expect(directive.match(/<\/milestone-handoff-notes>/g)).toHaveLength(1)
   })
 })
 

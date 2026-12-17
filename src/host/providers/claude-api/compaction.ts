@@ -6,7 +6,7 @@
 import { asString, isRecord } from '../../common/json-utils.ts'
 import type { GenerateOptions } from '../../common/llm-compat.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
-import { COMPACTION_INSTRUCTION, SHIPPED_INSTRUCTION_OPENING } from '../../infra/hub/compaction-prompt.ts'
+import { COMPACTION_INSTRUCTION, SHIPPED_INSTRUCTION_OPENINGS } from '../../infra/hub/compaction-prompt.ts'
 import { buildClaudeApiRequest, type ClaudeApiRequestContext } from './mapper.ts'
 import { CLAUDE_API_BETA_COMPACT } from './types.ts'
 
@@ -15,20 +15,19 @@ export function isClaudeApiCompactionRequest(options: GenerateOptions): boolean 
   return options.purpose === 'compaction'
 }
 
-const INSTRUCTION_FIRST_LINE = COMPACTION_INSTRUCTION.split('\n')[0] ?? ''
+function compactionDirective(options: GenerateOptions): string | undefined {
+  const last = options.messages.at(-1)
+  if (last?.role !== 'user') return
+  for (const block of last.content) {
+    if (block.type !== 'text' || typeof block.text !== 'string') continue
+    if (block.text.startsWith(COMPACTION_INSTRUCTION)) return block.text
+    if (SHIPPED_INSTRUCTION_OPENINGS.some(opening => block.text.startsWith(opening))) return COMPACTION_INSTRUCTION
+  }
+}
 
-/**
- * Strip the trailing compaction directive, or null when the last message is not
- * one. Recognition uses the first line only; the harness may reword later sections.
- */
 export function stripClaudeApiCompactionDirective(options: GenerateOptions): GenerateOptions | null {
-  const messages = options.messages
-  const last = messages[messages.length - 1]
-  if (last === undefined || last.role !== 'user') return null
-  const isDirective = last.content.some(block => block.type === 'text' && typeof block.text === 'string'
-    && (block.text.startsWith(SHIPPED_INSTRUCTION_OPENING) || block.text.startsWith(INSTRUCTION_FIRST_LINE)))
-  if (!isDirective) return null
-  return { ...options, messages: messages.slice(0, -1) }
+  if (!compactionDirective(options)) return null
+  return { ...options, messages: options.messages.slice(0, -1) }
 }
 
 /**
@@ -40,14 +39,15 @@ export function buildClaudeApiCompactionRequest(
   images: ResolvedRequestImages,
   context: ClaudeApiRequestContext,
 ): Record<string, unknown> {
-  const stripped = stripClaudeApiCompactionDirective(options)
-  const body = buildClaudeApiRequest(stripped ?? options, images, context)
+  const directive = compactionDirective(options)
+  const history = directive ? { ...options, messages: options.messages.slice(0, -1) } : options
+  const body = buildClaudeApiRequest(history, images, context)
   // A compaction request must not carry these (upstream 400 on context_management).
   delete body.context_management
   delete body.stop_sequences
   delete body.tool_choice
   delete body.response_format
-  body.compaction = { type: 'summarize', instructions: COMPACTION_INSTRUCTION }
+  body.compaction = { type: 'summarize', instructions: directive ?? COMPACTION_INSTRUCTION }
   const current = typeof body.max_tokens === 'number' && Number.isFinite(body.max_tokens) ? body.max_tokens : 0
   body.max_tokens = Math.max(8192, current)
   return body

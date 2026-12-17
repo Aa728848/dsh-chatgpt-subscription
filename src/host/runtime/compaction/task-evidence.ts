@@ -38,6 +38,14 @@ export function userRequest(message: unknown): string | undefined {
   if ('text' in intake) return intake.text
 }
 
+/** Only an explicit change of task from a human invalidates the retained head. */
+export function startsNewTask(message: unknown, request?: string): boolean {
+  if (!record(message) || message.role !== 'user' || !record(message.source)
+    || message.source.kind !== 'user' || message.source.form === 'snapshot' || message.source.form === 'notice') return false
+  const text = (request ?? userRequest(message))?.slice(0, 128)
+  return !!text && /^(?:新任务|换个(?:任务|话题)|切换(?:到)?(?:新)?任务|开始(?:一个)?新任务|new (?:task|topic)|switch (?:tasks|to a new task)|новая (?:задача|тема))(?:[：:，,。.!！、\n]|$)/iu.test(text)
+}
+
 function objectArgs(value: unknown): Record<string, unknown> {
   if (typeof value === 'string' && value.length <= 131072) {
     try { value = JSON.parse(value) } catch { return {} }
@@ -123,6 +131,12 @@ export class TaskEvidence {
       if (message.role === 'user') {
         const request = userRequest(message)
         if (request) {
+          if (startsNewTask(message, request)) {
+            requests.clear()
+            files.clear()
+            checks.clear()
+            calls.clear()
+          }
           const item = excerpt(request, 320)
           requests.delete(item)
           requests.add(item)

@@ -9,6 +9,8 @@ import { readCompactedText } from '../../src/host/runtime/compaction/history.ts'
 import { createCacheWarmupResultTool } from '../../src/host/runtime/cache-warmup/result-tool.ts'
 import { installCompactionPolicyGuard } from '../../src/host/runtime/guards/compaction-policy-guard.ts'
 import { RollingCompaction, rollingCacheBudget } from '../../src/host/runtime/guards/rolling-compaction.ts'
+import { RuntimeMeterCollector } from '../../src/host/runtime/meter/collector.ts'
+import { buildContextBreakdownResponse } from '../../src/host/runtime/meter/context-breakdown.ts'
 import {
   installCompactionPrompt, SHIPPED_INSTRUCTION_OPENING_V2, type PromptStreamListener, type PromptStreamOptions,
 } from '../../src/host/infra/hub/compaction-prompt.ts'
@@ -44,9 +46,10 @@ describe('rolling cache eligibility', () => {
 // Use the real DSH pressure loop and durable session. Only the token prices and upstream stream are synthetic.
 async function compact(
   trigger: 'pressure' | 'context-overflow', cached: number | undefined, target = route,
-  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1 }: {
+  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1, changeTask = false }: {
     window?: number; stepTokens?: number; reserved?: number; requestMax?: number
     rounds?: number
+    changeTask?: boolean
   } = {},
 ) {
   const ctx = new Context()
@@ -63,7 +66,7 @@ async function compact(
   session.append('request/header', { header: { config }, reason: 'initial' })
   for (let step = 1; step <= 10; step++) {
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: `question ${step}` }], source: { kind: 'user' },
+      content: [{ type: 'text', text: changeTask && step === 10 ? '新任务：检查设置' : `question ${step}` }], source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('assistant/message', {
       turn: 1, step, stream: [],
@@ -72,10 +75,15 @@ async function compact(
   }
   const messages = () => session.surface.nodes.map(seq => session.deriveEventMessage(session.eventAt(seq)!))
   const before = messages()
-  const rolling = new RollingCompaction(() => cached)
+  let now = 0
+  const meter = new RuntimeMeterCollector({ now: () => now })
+  const rolling = new RollingCompaction(() => cached, (...args) => meter.recordCompaction(...args))
   const requests: PromptStreamOptions[] = []
   let listener!: PromptStreamListener
-  installCompactionPrompt({ on: (_, fn) => { listener = fn } }, { readPrefix: options => rolling.prefixFor(options) })
+  installCompactionPrompt({ on: (_, fn) => { listener = fn } }, {
+    readPrefix: options => rolling.prefixFor(options),
+    readRegionTokens: options => rolling.regionTokensFor(options.sessionId),
+  })
   ctx.provide('sessionProjections', { register: () => Promise.resolve({ stateOf: () => target }) })
   ctx.provide('tokenMeter', {
     measure: () => ({
@@ -103,13 +111,17 @@ async function compact(
     const result = await engine.compactIfNeeded({ session } as never, trigger, new AbortController().signal)
     const prefixes = [messages().findIndex(message => checkpointData(message)?.roll === 1)]
     for (let round = 1; round < rounds; round++) {
+      now += 15_000
       while (session.surface.nodes.length < 21) {
         session.append('user/message', createUserMessage({ content: [{ type: 'text', text: `request ${round}` }], source: { kind: 'user' } }), { surfaceOp: 'append' })
       }
       await engine.compactIfNeeded({ session } as never, 'pressure', new AbortController().signal)
       prefixes.push(messages().findLastIndex(message => checkpointData(message) !== undefined))
     }
-    return { before, after: messages(), requests, result, lookups, session, prefixes }
+    const stats = buildContextBreakdownResponse({
+      listSessions: () => [{ id: session.id }], meterCollector: () => meter,
+    }).selected?.compactionStats
+    return { before, after: messages(), requests, result, lookups, session, prefixes, stats }
   } finally {
     guard.dispose()
   }
@@ -139,23 +151,25 @@ describe('DSH pressure compaction', () => {
     expect(Lookup.prototype.resolveModelInfo).toBe(original)
   })
   it('replays the same leading messages and replaces only the middle, preserving the active tail', async () => {
-    const { before, after, requests, result } = await compact('pressure', 180_000)
+    const { before, after, requests, result, stats } = await compact('pressure', 180_000)
     expect(requests).toHaveLength(1)
     expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -1))
     const instruction = requests[0]!.messages!.at(-1)!.content![0]!.text
-    expect(instruction).toContain('last 15')
+    expect(instruction).toContain('last 17')
+    expect(instruction).toContain('question 2')
     expect(instruction).toContain('superseded')
-    expect(result?.shadowedSeqs).toHaveLength(15)
-    expect(after.slice(0, 5)).toEqual(before.slice(0, 5))
-    expect(after[5]?.content).toContainEqual({ type: 'text', text: 'checkpoint' })
-    expect(after.slice(6)).toEqual(before.slice(-1))
+    expect(result?.shadowedSeqs).toHaveLength(17)
+    expect(after.slice(0, 3)).toEqual(before.slice(0, 3))
+    expect(after[3]?.content).toContainEqual({ type: 'text', text: 'checkpoint' })
+    expect(after.slice(4)).toEqual(before.slice(-1))
+    expect(stats).toEqual({ count: 1, rollingCount: 1, lastInputTokens: 170_000, lastSummaryTokens: 500, lastRetainedTokens: 20_000 })
   })
   it.each([
     // Without a request cap the adapter reservation wins. An explicit cap replaces it.
-    { window: 262_144, stepTokens: 11_000, reserved: 0, kept: 5 },
-    { window: 262_144, stepTokens: 11_000, reserved: 80_000, kept: 3 },
-    { window: 262_144, stepTokens: 11_000, reserved: 80_000, requestMax: 10_000, kept: 4 },
-    { window: 1_048_576, stepTokens: 43_000, reserved: 0, kept: 5 },
+    { window: 262_144, stepTokens: 11_000, reserved: 0, kept: 2 },
+    { window: 262_144, stepTokens: 11_000, reserved: 90_000, kept: 1 },
+    { window: 262_144, stepTokens: 11_000, reserved: 90_000, requestMax: 10_000, kept: 2 },
+    { window: 1_048_576, stepTokens: 43_000, reserved: 0, kept: 0 },
   ])('sizes retention against the live Kimi pressure spec %j', async ({ kept, ...limits }) => {
     const { before, after, lookups, requests, result } = await compact('pressure', 910_000, route, limits)
     expect(lookups).toBe(1)
@@ -165,20 +179,27 @@ describe('DSH pressure compaction', () => {
     expect(after.slice(kept + 2)).toEqual(before.slice(-1))
   })
   it('decays the preserved prefix, resets with a deep checkpoint, and starts a fresh cycle', async () => {
-    const { requests, prefixes } = await compact('pressure', 180_000, route, { rounds: 6 })
-    expect(requests).toHaveLength(6)
-    expect(prefixes).toEqual([5, 4, 3, 2, 1, 5])
+    const { requests, prefixes, stats } = await compact('pressure', 180_000, route, { rounds: 5, stepTokens: 9000 })
+    expect(requests).toHaveLength(5)
+    expect(prefixes).toEqual([4, 3, 2, 1, 4])
+    expect(stats).toMatchObject({ count: 5, rollingCount: 4, lastIntervalMs: 15_000 })
+  })
+  it('honors an explicit switch to another task without retaining the old goal', async () => {
+    const { result, stats, after } = await compact('pressure', 180_000, route, { changeTask: true })
+    expect(result?.shadowedSeqs).toHaveLength(19)
+    expect(stats).toMatchObject({ count: 1, rollingCount: 0, lastRetainedTokens: 0 })
+    expect(checkpointData(after[1])?.requests).toEqual(['新任务：检查设置'])
   })
   it('replays only the selected visible text through the same-session page tool', async () => {
     const { session, after } = await compact('pressure', 180_000)
-    const data = checkpointData(after[5])
+    const data = checkpointData(after[3])
     expect(data?.requests).toEqual(['question 9', 'question 10'])
     const refId = data?.history
     expect(refId).toBeDefined()
     const exec = { agent: { session } }
     const text = readCompactedText(exec, session.id, refId!)
-    expect(text).toContain('question 3')
-    expect(text).not.toMatch(/immutable system|answer 10|answer 2/)
+    expect(text).toContain('question 2')
+    expect(text).not.toMatch(/immutable system|answer 1(?:0|\b)/)
     expect(readCompactedText(exec, 'other-session', refId!)).toBeUndefined()
     expect(readCompactedText(exec, session.id, refId! + 'x')).toBeUndefined()
     const incomplete = { id: session.id, seq: session.seq - 1, eventAt: session.eventAt.bind(session), deriveEventMessage: session.deriveEventMessage.bind(session) }
@@ -196,9 +217,9 @@ describe('DSH pressure compaction', () => {
     const { before, after, requests, result } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
     expect(requests).toHaveLength(1)
     expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -4))
-    expect(result?.shadowedSeqs).toHaveLength(11)
-    expect(after.slice(0, 6)).toEqual(before.slice(0, 6))
-    expect(after.slice(7)).toEqual(before.slice(-4))
+    expect(result?.shadowedSeqs).toHaveLength(13)
+    expect(after.slice(0, 4)).toEqual(before.slice(0, 4))
+    expect(after.slice(5)).toEqual(before.slice(-4))
   })
   it.each([['pressure', undefined], ['context-overflow', 180_000]] as const)('keeps full reduction on %s with %s cached', async (trigger, cached) => {
     const { before, after, result } = await compact(trigger, cached)
@@ -252,14 +273,80 @@ describe('rolling region boundaries', () => {
     expect(seen[0]!.messages!.at(-1)!.content![0]!.text).toContain('keep this decision')
   })
 
+  it('caps an otherwise reusable long-window prefix at 32 Ki tokens', async () => {
+    const { engine, agent, request, args, nodes } = fixture('large')
+    nodes[0]!.tokens = 32_768
+    nodes.at(-1)!.tokens = 420_000
+    engine.ctx.get = () => ({ measure: () => ({ nodes, totalTokens: nodes.reduce((n, it) => n + it.tokens, 0) }) })
+    const rolling = new RollingCompaction(() => 460_000)
+    await rolling.pressure(agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 524_288 } })
+      await rolling.region(engine, args, next => {
+        expect(next[0]).toBe(3)
+        expect(rolling.prefixFor(request)).toHaveLength(1)
+        expect(rolling.regionTokensFor(request.sessionId)).toBe(470_000)
+      })
+    })
+  })
+
+  it('does not pin the previous task when only the untouched tail contains an explicit switch', async () => {
+    const { engine, agent, session, args } = fixture('new-goal')
+    args[1] = 12
+    const event = session.eventAt
+    session.eventAt = seq => seq === 13
+      ? { ...event(seq), data: { role: 'user', source: { kind: 'user' }, content: 'New task: summarize this' } }
+      : event(seq)
+    const rolling = new RollingCompaction(() => 180_000)
+    await rolling.pressure(agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
+      await rolling.region(engine, args, next => expect(next).toBe(args))
+    })
+  })
+
+  it('does not report partial or failed regions and clears pricing after abort', async () => {
+    const { engine, args, session } = fixture('aborted')
+    let calls = 0
+    const rolling = new RollingCompaction(() => 180_000, () => { calls++ })
+    await rolling.region(engine, args, () => ({ summarySeq: 6, compactionId: 'missing' }))
+    await expect(rolling.region(engine, args, async () => {
+      expect(rolling.regionTokensFor(session.id)).toBe(60_000)
+      throw new Error('cancelled')
+    })).rejects.toThrow('cancelled')
+    expect(rolling.regionTokensFor(session.id)).toBeUndefined()
+    expect(calls).toBe(0)
+  })
+
+  it('counts valid replacements once, separately by session, without leaking transaction IDs', () => {
+    let now = 20_000
+    const meter = new RuntimeMeterCollector({ now: () => now, maxSessions: 2 })
+    meter.recordCompaction('a', 'private-id', 2000, 200, 0)
+    meter.recordCompaction('a', 'private-id', 2000, 200, 0)
+    meter.recordCompaction('a', 'bad', 2000, NaN, 10)
+    meter.recordCompaction('b', 'other', 3000, 100, 0)
+    meter.onCompactionEnd('a')
+    now += 10_000
+    meter.recordCompaction('a', 'second', 10_000, 800, 9500)
+    const stats = meter.compactionStats('a')
+    expect(stats).toEqual({ count: 2, rollingCount: 1, lastInputTokens: 10_000, lastSummaryTokens: 800, lastRetainedTokens: 9500, lastIntervalMs: 10_000 })
+    expect(meter.compactionStats('b')?.count).toBe(1)
+    meter.recordCompaction('c', 'third', 5000, 100, 0)
+    expect(meter.compactionStats('b')).toBeUndefined()
+    meter.clear()
+    expect(meter.compactionStats('a')).toBeUndefined()
+  })
+
   it('backs up before parallel calls and forwards full range on retry', async () => {
     const { engine, agent, request, args } = fixture('balanced')
+    // Five entries fit the cap but the fifth opens two parallel calls.
+    engine.ctx.get = () => ({ measure: () => ({ nodes: agent.session.surface.nodes.map(seq => ({ seq, tokens: 3300 })), totalTokens: 112_000 }) })
     const rolling = new RollingCompaction(() => 180_000)
     await rolling.pressure(agent, async () => {
       await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
       await rolling.region(engine, args, ([start, end]) => {
         expect([start, end]).toEqual([6, 13])
         expect(rolling.prefixFor(request)).toHaveLength(4)
+        expect(rolling.regionTokensFor(request.sessionId)).toBe(26_400)
+        expect(rolling.regionTokensFor('another')).toBeUndefined()
         expect(rolling.prefixFor({ ...request, model: 'different' })).toBeUndefined()
         expect(rolling.prefixFor({ ...request, provider: 'different' })).toBeUndefined()
         expect(rolling.prefixFor({ ...request, sessionId: 'another' })).toBeUndefined()
@@ -268,6 +355,7 @@ describe('rolling region boundaries', () => {
       rolling.region(engine, args, next => expect(next).toBe(args))
     })
     expect(rolling.prefixFor(request)).toBeUndefined()
+    expect(rolling.regionTokensFor(request.sessionId)).toBeUndefined()
     rolling.region(engine, args, next => expect(next).toBe(args))
   })
 

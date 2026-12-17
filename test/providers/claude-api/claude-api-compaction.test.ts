@@ -70,6 +70,15 @@ describe('claude-api compaction request', () => {
     expect(stripClaudeApiCompactionDirective(options([userText('task'), msg('assistant', [{ type: 'text', text: COMPACTION_INSTRUCTION }])]))).toBeNull()
   })
 
+  it('forwards a generated target and milestone notes only in the server directive', () => {
+    const instructions = `${COMPACTION_INSTRUCTION}\nAim for at most 750 tokens.\n<milestone-handoff-notes>keep file</milestone-handoff-notes>`
+    const opts = options([userText('task'), userText(instructions)], { purpose: 'compaction' })
+    const body = buildClaudeApiCompactionRequest(opts, NO_RESOLVED_IMAGES, contextFor())
+    expect(body.compaction).toEqual({ type: 'summarize', instructions })
+    expect(JSON.stringify(body.messages)).not.toContain('keep file')
+    expect(opts.messages).toHaveLength(2)
+  })
+
   it('builds system and tools byte-identical to the main turn, then adjusts the compaction fields', () => {
     const history = [userText('task'), msg('assistant', [{ type: 'text', text: 'work' }])]
     const opts = options([...history, userText(COMPACTION_INSTRUCTION)], { purpose: 'compaction', system: 'prompt', tools: [tool], stop: ['STOP'], maxTokens: 4096 })

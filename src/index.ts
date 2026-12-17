@@ -51,6 +51,7 @@ import {
   resolveCompactThreshold,
   resolveCompactionRouteSkipWarmCache,
   resolveDeferredBatchPruning,
+  resolveRollingCompaction,
   type ArmedTaskFacts,
 } from './host/runtime/compaction-gate.ts'
 import { resolveModelCapabilityTier } from './host/common/model-capability-tier.ts'
@@ -656,6 +657,8 @@ export interface Config {
   deferredBatchPruning?: Volatile<boolean>
   /** 原会话前缀缓存仍热时跳过异构模型压缩改派，避免高价冷写整段历史。 */
   compactionRouteSkipWarmCache?: Volatile<boolean>
+  /** 仅在热缓存下保留早期原文，不影响常规压缩和溢出恢复。 */
+  rollingCompaction?: Volatile<boolean>
   /** 部署级缓存语义覆盖；非 volatile，修改后重载插件。 */
   promptCacheOverrides?: Record<string, PromptCacheOverride>
   /** Web fetch 选择；auto 沿用代理/搜索驱动的选择，plugin 使用插件目标策略。 */
@@ -910,6 +913,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('仅在前缀缓存失效或切模型重建前缀时，批量将陈旧大工具结果无损转为 ref 句柄（自动排除带思考签名约束的线路）。'),
   compactionRouteSkipWarmCache: z.boolean().default(true).volatile()
     .description('原会话前缀缓存仍热时跳过异构压缩路由改派，由原模型低价读取缓存直接压缩；缓存过期后再改派。'),
+  rollingCompaction: z.boolean().default(true).volatile()
+    .description('支持的线路在缓存仍热时可保留部分早期原文；关闭后仍正常压缩。'),
   promptCacheOverrides: z.object({}).default({})
     .description('按线路覆盖缓存策略参数（修改后需重载插件生效）。'),
   codexStreamIdleTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
@@ -1102,6 +1107,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   const handoff = new CompactionHandoff(() => resolveCacheWarmupSettings(pluginConfig).retrievalEnabled === true)
   const rolling = new RollingCompaction((sessionId, provider, model) => {
+    if (!resolveRollingCompaction(pluginConfig)) return undefined
     if (!resolveCompactionRouteSkipWarmCache(pluginConfig)) {
       const target = readCompactionTarget(provider)
       if (target && (target.provider !== provider || target.model !== model)) return undefined
@@ -1109,7 +1115,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const override = promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)]
     return rollingCacheBudget(provider, override, sessionLiveness(sessionId, provider, model),
       cacheWarmupUsageReports(sessionId, provider).at(-1))
-  })
+  }, (...args) => runtimeMeterCollector?.recordCompaction(...args))
 
   // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
@@ -1120,6 +1126,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       logger: ctx.logger,
     }, {
       readPrefix: request => rolling.prefixFor(request),
+      readRegionTokens: request => rolling.regionTokensFor(request.sessionId),
       readHandoffNotes: (sessionId) => (
         typeof sessionId === 'string' && sessionId !== ''
           ? compactAfterTurnController?.handoffNotes(sessionId)

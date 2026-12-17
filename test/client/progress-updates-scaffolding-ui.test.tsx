@@ -170,12 +170,16 @@ describe('进展更新一级 + 二级分组 UI', () => {
     const beforeExpirySwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-compact-before-cache-expiry-switch"]')!
     const deferredBatchSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-deferred-batch-pruning-switch"]')!
     const skipWarmRouteSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-compaction-route-skip-warm-cache-switch"]')!
+    const rollingSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-rolling-compaction-switch"]')!
 
     expect(allProvidersSwitch.getAttribute('aria-checked')).toBe('true')
     expect(softRatioSelect.value).toBe('0.6')
     expect(beforeExpirySwitch.getAttribute('aria-checked')).toBe('true')
     expect(deferredBatchSwitch.getAttribute('aria-checked')).toBe('false')
     expect(skipWarmRouteSwitch.getAttribute('aria-checked')).toBe('true')
+    // Older profiles omit the key; it must read as on, like the host default.
+    expect(rollingSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(rollingSwitch.getAttribute('aria-label')).toBe(zh.settingsRollingCompactionName)
 
     await act(async () => { allProvidersSwitch.click() })
     await act(async () => {
@@ -185,14 +189,121 @@ describe('进展更新一级 + 二级分组 UI', () => {
     await act(async () => { beforeExpirySwitch.click() })
     await act(async () => { deferredBatchSwitch.click() })
     await act(async () => { skipWarmRouteSwitch.click() })
+    await act(async () => { rollingSwitch.click() })
+    expect(rollingSwitch.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { rollingSwitch.click() })
 
-    expect(form.writes.slice(-5)).toEqual([
+    expect(form.writes.slice(-7, -2)).toEqual([
       ['cacheWarmupAllProviders', false],
       ['compactSoftRatio', 0.7],
       ['compactBeforeCacheExpiry', false],
       ['deferredBatchPruning', true],
       ['compactionRouteSkipWarmCache', false],
     ])
+    expect(form.writes.slice(-2)).toEqual([
+      ['rollingCompaction', false],
+      ['rollingCompaction', true],
+    ])
+  })
+
+  it('滚动压缩开关读取已保存的关闭值', async () => {
+    const form = fakeForm({ rollingCompaction: false })
+    await act(async () => {
+      root.render(createElement(ProgressUpdatesSettingsSection, { openPanel: () => {}, close: () => {}, settings: form }))
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-configure"]')!.click() })
+    const rollingSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-rolling-compaction-switch"]')!
+    expect(rollingSwitch.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { rollingSwitch.click() })
+    expect(form.writes).toEqual([['rollingCompaction', true]])
+  })
+
+  async function openInspectorWith(response: ContextBreakdownResponseDto): Promise<void> {
+    await act(async () => {
+      root.render(createElement(ProgressUpdatesSettingsSection, {
+        openPanel: () => {},
+        close: () => {},
+        settings: fakeForm(),
+        loadContextBreakdown: async () => response,
+      }))
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-context-inspector-configure"]')!.click() })
+  }
+
+  const part = (name: string): string | null | undefined =>
+    container.querySelector(`[data-dsh-part="${name}"]`)?.textContent
+
+  it('上下文透视展示滚动压缩的本地测得效果与节省比例', async () => {
+    await openInspectorWith({
+      ...SAMPLE_BREAKDOWN,
+      selected: {
+        ...SAMPLE_BREAKDOWN.selected!,
+        compactionStats: {
+          count: 3,
+          rollingCount: 2,
+          lastInputTokens: 40_000,
+          lastSummaryTokens: 4_000,
+          lastRetainedTokens: 12_000,
+          lastIntervalMs: 754_000,
+        },
+      },
+    })
+    const section = container.querySelector('[data-dsh-part="settings-context-compaction-stats"]')!
+    expect(section).not.toBeNull()
+    const titleId = section.getAttribute('aria-labelledby')!
+    expect(document.getElementById(titleId)?.textContent).toBe(zh.settingsContextCompactionStatsTitle)
+    expect(part('settings-context-compaction-count')).toBe('3 · 滚动 2')
+    expect(part('settings-context-compaction-last')).toBe('40.0k → 4.0k')
+    expect(part('settings-context-compaction-saved')).toBe('90%')
+    expect(part('settings-context-compaction-retained')).toBe('12.0k')
+    expect(part('settings-context-compaction-interval')).toBe('13m')
+  })
+
+  it('常规压缩显示为常规，无间隔时不显示间隔', async () => {
+    await openInspectorWith({
+      ...SAMPLE_BREAKDOWN,
+      selected: {
+        ...SAMPLE_BREAKDOWN.selected!,
+        compactionStats: { count: 1, rollingCount: 0, lastInputTokens: 30_000, lastSummaryTokens: 3_000, lastRetainedTokens: 0 },
+      },
+    })
+    expect(part('settings-context-compaction-retained')).toBe(zh.settingsContextCompactionRegular)
+    expect(container.querySelector('[data-dsh-part="settings-context-compaction-interval"]')).toBeNull()
+  })
+
+  it('旧版宿主无统计或统计无效时不显示压缩效果', async () => {
+    await openInspectorWith(SAMPLE_BREAKDOWN)
+    expect(container.querySelector('[data-dsh-part="settings-context-body"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-compaction-stats"]')).toBeNull()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await openInspectorWith({
+      ...SAMPLE_BREAKDOWN,
+      selected: {
+        ...SAMPLE_BREAKDOWN.selected!,
+        compactionStats: { count: Number.NaN, rollingCount: 0, lastInputTokens: 0, lastSummaryTokens: 0, lastRetainedTokens: 0 },
+      },
+    })
+    expect(container.querySelector('[data-dsh-part="settings-context-compaction-stats"]')).toBeNull()
+    expect(container.textContent).not.toContain('NaN')
+  })
+
+  it('压缩次数有效但摘要量无效时整体隐藏，不显示虚假节省', async () => {
+    const invalidSummaries: unknown[] = [undefined, 0, Number.NaN, 1.5, 40_000, 50_000]
+    for (const lastSummaryTokens of invalidSummaries) {
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await openInspectorWith({
+        ...SAMPLE_BREAKDOWN,
+        selected: {
+          ...SAMPLE_BREAKDOWN.selected!,
+          compactionStats: { count: 2, rollingCount: 1, lastInputTokens: 40_000, lastSummaryTokens, lastRetainedTokens: 0 } as never,
+        },
+      })
+      expect(container.querySelector('[data-dsh-part="settings-context-compaction-stats"]')).toBeNull()
+      expect(container.textContent).not.toContain('100%')
+    }
   })
 
   it('上下文透视二级页展示分桶占比、缓存命中、Top 工具并支持里程碑压缩预约与取消', async () => {

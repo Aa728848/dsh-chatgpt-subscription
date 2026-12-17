@@ -323,13 +323,16 @@ export function installCompactionPolicyGuard(
           let nextArgs = args
           if (name === 'summarize' && isObjectRecord(args[0]) && Array.isArray(args[0]['messages'])) {
             const messages = args[0]['messages']
-            const replaced = replaceCompactionInstruction(messages as readonly PromptMessage[])
+            const agent = args[1]
+            const session = isObjectRecord(agent) ? agent.session : undefined
+            const regionTokens = isObjectRecord(session) ? rolling?.regionTokensFor(session.id) : undefined
+            const replaced = replaceCompactionInstruction(messages as readonly PromptMessage[], undefined, undefined, undefined, regionTokens)
             if (replaced !== messages) {
               nextArgs = [{ ...args[0], messages: replaced }, ...args.slice(1)]
             }
             if (options.handoff) {
-              return options.handoff.summarize(this, args[1], messages, rolling?.generation() ?? 0,
-                () => original.apply(this ?? engine, nextArgs))
+              return options.handoff.summarize(this, agent, messages, rolling?.generation() ?? 0,
+                () => original.apply(this ?? engine, nextArgs), regionTokens)
             }
           }
           return original.apply(this ?? engine, nextArgs)

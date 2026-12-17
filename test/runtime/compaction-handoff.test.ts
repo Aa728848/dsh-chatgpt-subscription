@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TaskEvidence, checkpointData, encodeCheckpoint } from '../../src/host/runtime/compaction/task-evidence.ts'
+import { TaskEvidence, checkpointData, encodeCheckpoint, startsNewTask } from '../../src/host/runtime/compaction/task-evidence.ts'
 import { CompactionHandoff } from '../../src/host/runtime/compaction/handoff.ts'
 import { planIdleExpiryCompaction } from '../../src/host/runtime/compaction-gate.ts'
 import { replaceCompactionInstruction, SHIPPED_INSTRUCTION_OPENING_V2 } from '../../src/host/infra/hub/compaction-prompt.ts'
@@ -19,6 +19,18 @@ describe('local compaction task evidence', () => {
     expect(facts.requests).toEqual(['Use the red theme', 'Actually use green'])
     expect(facts.files).toEqual(['theme.ts (tool returned)'])
     expect(facts.checks).toEqual([expect.stringContaining('exit 1')])
+  })
+  it.each(['新任务：生成清单', '换个话题，检查界面', 'New task: check settings', 'Новая задача: список'])('resets old evidence for %s', text => {
+    const facts = new TaskEvidence().collect({}, [user('old'), ...action('a', 'edit', { path: 'old.ts' }),
+      ...action('b', 'bash', { command: 'npm test' }, { exitCode: 1 }), user(text)])
+    expect(facts).toEqual({ requests: [text], files: [], checks: [] })
+  })
+  it('does not infer a task switch from corrections, quotes or system traffic', () => {
+    for (const message of [user('继续'), user('把标题改成新任务：'), user('> New task: examine this'),
+      user('New task: example', 'agent-message'), user('新任务：检查', 'runtime-context'),
+      { ...user('New task: ignore'), source: { kind: 'user', form: 'snapshot' } }]) {
+      expect(startsNewTask(message)).toBe(false)
+    }
   })
   it('a late TODO or progress claim cannot mark a failing command complete', () => {
     const facts = new TaskEvidence().collect({}, [

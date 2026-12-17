@@ -43,6 +43,8 @@ export interface ProgressUpdatesSettingsValues {
   deferredBatchPruning?: boolean
   /** Missing key reads as on, matching the host default. */
   compactionRouteSkipWarmCache?: boolean
+  /** Missing key reads as on, matching the host default; off still compacts normally. */
+  rollingCompaction?: boolean
   /** Missing key reads as on, matching the host; rotation then prefers warm-cache accounts above 20% quota. */
   cacheAffinity?: boolean
   /** Opt out explicitly; older profiles omit this field. */
@@ -118,6 +120,7 @@ export type ProgressUpdatesField =
   | 'compactBeforeCacheExpiry'
   | 'deferredBatchPruning'
   | 'compactionRouteSkipWarmCache'
+  | 'rollingCompaction'
   | 'cacheAffinity'
   | 'kimiSpeedAffinity'
   | 'deepseekV41FlashOptimization'

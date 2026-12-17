@@ -294,7 +294,9 @@ export function analyzeSessionContextBreakdown(
   const rawTotalTokens = systemTokens + conversationTokens + toolTokens + imageTokens
 
   const route = readSessionRoute(session)
-  const meterSnap = deps.meterCollector?.()?.latestSnapshot(sessionId)
+  const meter = deps.meterCollector?.()
+  const meterSnap = meter?.latestSnapshot(sessionId)
+  const compactionStats = meter?.compactionStats?.(sessionId)
   const provider = route.provider ?? meterSnap?.provider
   const model = route.model ?? meterSnap?.model
 
@@ -401,6 +403,7 @@ export function analyzeSessionContextBreakdown(
 
   return {
     summary,
+    ...(compactionStats ? { compactionStats } : {}),
     buckets,
     topTools,
     totalEstimatedTokens,

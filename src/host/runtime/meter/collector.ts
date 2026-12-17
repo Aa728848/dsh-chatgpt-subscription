@@ -3,7 +3,7 @@
  * append-only trailing runtime meter. Reuses existing cache-warmup usage reports
  * and context estimators without scanning full transcripts on every step.
  */
-import type { RuntimeMeterMode, RuntimeMeterSnapshot } from '../../../shared/runtime-meter.ts'
+import type { CompactionStatsDto, RuntimeMeterMode, RuntimeMeterSnapshot } from '../../../shared/runtime-meter.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
 import { resolveDshCompactionCeiling } from '../compaction-gate.ts'
@@ -33,6 +33,7 @@ export interface MeterSessionState {
   lastCacheHitRatio?: number
   lastDriftAt?: number
   lastSnapshot?: RuntimeMeterSnapshot
+  compaction?: { id: string; at: number; stats: CompactionStatsDto }
 }
 
 export interface MeterEmissionCheck {
@@ -316,6 +317,30 @@ export class RuntimeMeterCollector {
     if (snapshot.driftCause !== undefined) {
       state.lastDriftAt = snapshot.at
     }
+  }
+
+  recordCompaction(sessionId: string, id: string, input: number, summary: number, retained: number): void {
+    const key = sessionId.trim()
+    if (!key || !id || !Number.isSafeInteger(input) || !Number.isSafeInteger(summary) || input <= summary || summary <= 0
+      || !Number.isSafeInteger(retained) || retained < 0) return
+    const state = this.ensure(key)
+    const previous = state.compaction
+    if (previous?.id === id) return
+    const at = this.now()
+    const interval = previous ? at - previous.at : 0
+    state.compaction = {
+      id, at,
+      stats: {
+        count: (previous?.stats.count ?? 0) + 1,
+        rollingCount: (previous?.stats.rollingCount ?? 0) + (retained > 0 ? 1 : 0),
+        lastInputTokens: input, lastSummaryTokens: summary, lastRetainedTokens: retained,
+        ...(Number.isSafeInteger(interval) && interval > 0 ? { lastIntervalMs: interval } : {}),
+      },
+    }
+  }
+
+  compactionStats(sessionId: string): CompactionStatsDto | undefined {
+    return this.sessions.get(sessionId.trim())?.compaction?.stats
   }
 
   latestSnapshot(sessionId: string): RuntimeMeterSnapshot | undefined {

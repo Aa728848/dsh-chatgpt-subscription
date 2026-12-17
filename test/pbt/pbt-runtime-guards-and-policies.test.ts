@@ -93,6 +93,7 @@ import {
   SHIPPED_INSTRUCTION_OPENING,
   carriesShippedInstruction,
   replaceCompactionInstruction,
+  summaryTargetTokens,
 } from '../../src/host/infra/hub/compaction-prompt.ts'
 import {
   PLAN_MODE_EVENT,
@@ -109,6 +110,20 @@ import {
 } from '../../src/host/runtime/widget-board/line-quota.ts'
 
 describe('Runtime Guards & Policies (PBT)', () => {
+  it('bounds the summary target by the priced span and output cap, monotonically in span size', () => {
+    assertProperty(
+      arb.tuple(arb.integer({ min: 1, max: 1000 }), arb.integer({ min: 1, max: 2_000_000 }), arb.integer({ min: 1, max: 80_000 })),
+      ([messages, tokens, cap]) => {
+        const target = summaryTargetTokens(messages, cap, tokens)!
+        expect(Number.isSafeInteger(target)).toBe(true)
+        expect(target).toBeGreaterThan(0)
+        expect(target).toBeLessThanOrEqual(Math.min(cap, 6000, Math.max(1, Math.floor(tokens / 4))))
+        expect(summaryTargetTokens(messages, cap, tokens + 1)).toBeGreaterThanOrEqual(target)
+      },
+      { numRuns: 160, seed: 7187 },
+    )
+  })
+
   it('PROVES open-models identity is conservative on unknown/dynamic/DeepSeek-V4.1-Flash IDs and discipline orders are finite', () => {
     expect(Number.isFinite(OPEN_MODEL_DISCIPLINE_ORDER)).toBe(true)
     expect(Number.isFinite(DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER)).toBe(true)

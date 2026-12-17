@@ -3,11 +3,21 @@ import {
   COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT,
   belowThreshold,
   resolveCompactThreshold,
+  resolveRollingCompaction,
   taskCompleteSkipReason,
   armedTaskDecision,
 } from '../../src/host/runtime/compaction-gate.ts'
 
 const MINUTE = 60_000
+
+it('leaves normal compaction available while the rolling option changes live', () => {
+  let enabled = false
+  const config = { rollingCompaction: { get: () => enabled } }
+  expect(resolveRollingCompaction()).toBe(true)
+  expect(resolveRollingCompaction(config)).toBe(false)
+  enabled = true
+  expect(resolveRollingCompaction(config)).toBe(true)
+})
 
 describe('resolveCompactThreshold', () => {
   it('reads a live volatile field and falls back to "no limit"', () => {

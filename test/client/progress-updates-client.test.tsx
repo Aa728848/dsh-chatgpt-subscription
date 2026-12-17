@@ -353,7 +353,8 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('cache')
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(15)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(16)
+    expect(container.querySelector('[data-dsh-part="settings-row-rolling-compaction"]')).not.toBeNull()
     expect(container.textContent).toContain(zh.settingsCacheGroupNote)
     expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-deepseek-v41-flash-optimization"]')).not.toBeNull()

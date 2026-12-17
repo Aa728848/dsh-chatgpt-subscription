@@ -10,7 +10,7 @@ interface Meter {
 }
 
 /** Bound supplementary data by the actual selected message prices, not by the full session size. */
-function fits(engine: unknown, session: Record<string, unknown>, messages: readonly unknown[], summary: unknown[]): boolean {
+function fits(engine: unknown, session: Record<string, unknown>, messages: readonly unknown[], summary: unknown[], regionTokens?: number): boolean {
   if (!record(engine) || typeof session.eventAt !== 'function' || typeof session.deriveEventMessage !== 'function') return false
   const meter = serviceOf<Meter>(engine.ctx, 'tokenMeter')
   if (!meter) return false
@@ -20,6 +20,7 @@ function fits(engine: unknown, session: Record<string, unknown>, messages: reado
   })
   const price = meter.estimateMessage(framed)
   if (!Number.isSafeInteger(price) || price < 0) return false
+  if (regionTokens !== undefined) return regionTokens > price + 256
   const ids = new Set<string>()
   for (const message of messages.slice(-2048)) {
     if (record(message) && message.role !== 'system' && typeof message.id === 'string') ids.add(message.id)
@@ -63,7 +64,9 @@ export class CompactionHandoff {
     this.historyEnabled = historyEnabled
   }
 
-  async summarize(engine: unknown, agent: unknown, messages: readonly unknown[], roll: number, run: () => unknown): Promise<unknown> {
+  async summarize(
+    engine: unknown, agent: unknown, messages: readonly unknown[], roll: number, run: () => unknown, regionTokens?: number,
+  ): Promise<unknown> {
     if (!record(agent) || !record(agent.session)) return run()
     const session = agent.session
     let data: CheckpointData
@@ -83,7 +86,7 @@ export class CompactionHandoff {
       const text = encodeCheckpoint(data)
       if (text.length > 4096) return result
       const summary = [...result.summary, { type: 'text', text }]
-      if (fits(engine, session, messages, summary)) return { ...result, summary }
+      if (fits(engine, session, messages, summary, regionTokens)) return { ...result, summary }
     } catch { /* A missing optional host feature must not invalidate an otherwise usable summary. */ }
     return result
   }
