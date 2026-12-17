@@ -411,6 +411,46 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
   })
 
+  it('二级页沿用一级页的紧凑行距和图标但不加外框', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+
+    const pages = [
+      ['progress', 'settings-row-progress-group'],
+      ['advisor', 'settings-row-advisor'],
+      ['prompt-injection', 'settings-row-prompt-injection'],
+      ['cache', 'settings-row-cache-group'],
+      ['execution', 'settings-row-execution-group'],
+      ['scaffolding', 'settings-row-scaffolding-group'],
+      ['tools', 'settings-row-tools-group'],
+    ] as const
+
+    for (const [page, rowPart] of pages) {
+      const row = container.querySelector<HTMLButtonElement>(`[data-dsh-part="${rowPart}"]`)!
+      await act(async () => { row.click() })
+      const detail = container.querySelector(`[data-dsh-part="settings-${page}-detail"]`)!
+      expect(detail, page).not.toBeNull()
+
+      const lists = detail.querySelectorAll('.dsh-progress-cards-detail')
+      expect(lists, page).toHaveLength(1)
+      expect(detail.querySelector('.dsh-progress-cards-grouped'), page).toBeNull()
+      const rows = Array.from(lists[0]!.children).filter((child) => child.classList.contains('dsh-progress-card'))
+      expect(rows.length, page).toBeGreaterThan(0)
+      for (const card of rows) {
+        const tile = card.querySelector<HTMLElement>('.dsh-progress-brand-tile')!
+        expect(tile.style.width, page).toBe('32px')
+        expect(tile.style.height, page).toBe('32px')
+      }
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-dsh-part="settings-${page}-back"]`)!.click()
+      })
+      expect(container.querySelector(`[data-dsh-part="${rowPart}"]`)).not.toBeNull()
+    }
+  })
+
   it('主列表按分组展示状态标签，搜索能命中二级页里的设置名', async () => {
     const form = fakeForm({ progressUpdates: false, cacheWarmup: false, scaffoldingMode: 'minimal' })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {

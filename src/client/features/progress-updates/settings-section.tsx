@@ -466,7 +466,7 @@ function CardRow(props: {
   tile?: number
   children: ReactNode
 }): ReactNode {
-  const { part, brand, mark, name, note, danger, enabled, chips, extra, nav, navPart, navLabel, onOpen, feature, tile = 40, children } = props
+  const { part, brand, mark, name, note, danger, enabled, chips, extra, nav, navPart, navLabel, onOpen, feature, tile = 32, children } = props
   const className = feature === true ? 'dsh-progress-card dsh-progress-card-feature' : 'dsh-progress-card'
   const content = (
     <>
@@ -1599,7 +1599,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <p className="dsh-progress-hint">{translate('settingsProgressDetailHint')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           <CardRow
             part="settings-row-enabled"
             brand="#4d6bfe"
@@ -1709,7 +1709,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <p className="dsh-progress-hint">{translate('settingsScaffoldingGroupDetailHint')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           {renderScaffoldingRows()}
         </div>
       </div>
@@ -1745,7 +1745,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <p className="dsh-progress-hint">{translate('settingsCacheGroupNote')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           {renderCacheRows()}
         </div>
       </div>
@@ -1769,7 +1769,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <p className="dsh-progress-hint">{translate('settingsExecutionGroupNote')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           {renderExecutionRows()}
         </div>
       </div>
@@ -1793,7 +1793,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <p className="dsh-progress-hint">{translate('settingsToolsGroupNote')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           {renderToolsRows()}
         </div>
       </div>
@@ -1817,7 +1817,7 @@ if (detailView === 'advisor') {
           <p className="dsh-progress-hint">{translate('settingsAdvisorDetailHint')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           <CardRow
             part="settings-row-advisor-feature"
             brand="#3f7d8c"
@@ -2016,7 +2016,7 @@ if (detailView === 'advisor') {
           <p className="dsh-progress-hint">{translate('settingsPromptInjectionDetailHint')}</p>
         </div>
 
-        <div className="dsh-progress-cards">
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
           <CardRow
             part="settings-row-prompt-injection-enabled"
             brand={PROMPT_INJECTION_BRAND}

@@ -107,11 +107,12 @@ const CSS = `
 .dsh-progress-section{margin-top:18px}
 .dsh-progress-section-title{color:var(--dsw-alias-label-tertiary,#8f8d84);font-size:12px;font-weight:600;letter-spacing:.02em;line-height:1.4;margin:0 0 6px;padding:0 4px}
 .dsh-progress-cards-grouped{border:0.5px solid var(--dsw-alias-border-l2,#eceadf);border-radius:12px;overflow:hidden}
-.dsh-progress-card[data-nav]{box-sizing:border-box;cursor:pointer;gap:12px;min-height:58px;padding:10px 12px;position:relative;transition:background .15s ease}
+.dsh-progress-card[data-nav]{cursor:pointer;transition:background .15s ease}
 .dsh-progress-card[data-nav]:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
-.dsh-progress-cards-grouped>.dsh-progress-card:last-child{border-bottom:none}
-.dsh-progress-card[data-nav] .dsh-progress-brand-tile{border-radius:8px}
-.dsh-progress-card[data-nav] .dsh-progress-brand-tile>svg{height:18px;width:18px}
+.dsh-progress-cards-grouped>.dsh-progress-card,.dsh-progress-cards-detail>.dsh-progress-card{box-sizing:border-box;gap:12px;min-height:58px;padding:10px 12px}
+.dsh-progress-cards-grouped>.dsh-progress-card:last-child,.dsh-progress-cards-detail>.dsh-progress-card:last-child{border-bottom:none}
+.dsh-progress-cards-grouped>.dsh-progress-card .dsh-progress-brand-tile,.dsh-progress-cards-detail>.dsh-progress-card .dsh-progress-brand-tile{border-radius:8px}
+.dsh-progress-cards-grouped>.dsh-progress-card .dsh-progress-brand-tile>svg,.dsh-progress-cards-detail>.dsh-progress-card .dsh-progress-brand-tile>svg{height:18px;width:18px}
 .dsh-progress-card[data-nav] .dsh-progress-card-note{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .dsh-progress-card-feature{background:color-mix(in srgb,var(--dsh-progress-feature,#168a9c) 7%,transparent);border:0.5px solid color-mix(in srgb,var(--dsh-progress-feature,#168a9c) 28%,var(--dsw-alias-border-l2,#eceadf));border-radius:12px}
 .dsh-progress-card-feature[data-nav]:hover{background:color-mix(in srgb,var(--dsh-progress-feature,#168a9c) 12%,transparent)}
