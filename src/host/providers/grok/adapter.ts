@@ -203,7 +203,7 @@ export class GrokAdapter extends LlmAdapter {
               yield chunk
             }
           } finally {
-            if (usage !== undefined) recordStreamUsage(options.sessionId, usage, startedAt)
+            if (usage !== undefined) recordStreamUsage(options.sessionId, options.model, usage, startedAt)
           }
           return
         }
@@ -226,7 +226,7 @@ export class GrokAdapter extends LlmAdapter {
           }
         } finally {
           const usage = readGrokCacheUsage(state)
-          if (usage !== undefined) recordStreamUsage(options.sessionId, usage, startedAt)
+          if (usage !== undefined) recordStreamUsage(options.sessionId, options.model, usage, startedAt)
         }
         return
       } catch (error) {
@@ -253,7 +253,7 @@ export class GrokAdapter extends LlmAdapter {
   }
 }
 
-function recordStreamUsage(sessionId: string | undefined, usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number }, startedAt: number): void {
+function recordStreamUsage(sessionId: string | undefined, model: string, usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number }, startedAt: number): void {
   const normalized = {
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
@@ -265,7 +265,7 @@ function recordStreamUsage(sessionId: string | undefined, usage: { inputTokens: 
   const totalTokens = grokPromptTokens(normalized)
   activityStore.record(sessionId, totalTokens, startedAt)
   if (sessionId !== undefined) recordCacheWarmupUsage({
-    sessionId, provider: PROVIDER_ID,
+    sessionId, provider: PROVIDER_ID, model,
     inputTokens: normalized.inputTokens, cacheReadTokens: normalized.cacheReadTokens,
     outputTokens: normalized.outputTokens, totalTokens, at: startedAt,
     cacheTtlMs: ASSUMED_CACHE_TTL_MS, blockAlignedContinuation: false,

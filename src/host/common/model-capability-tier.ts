@@ -25,6 +25,7 @@
  * return `undefined` and fall back conservatively to `standard`.
  */
 import type { ModelCapabilityTier } from '../../shared/runtime-meter.ts'
+import { runtimeModelId } from './runtime-model-id.ts'
 
 export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = Object.freeze({
   // Frontier tier: passes all 4 cross-source gates (coding agent, long-context retention,
@@ -223,6 +224,12 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'claude-haiku-4-5-20251001': 'lightweight',
   // Google Flash & Gemma
   'gemini-3-flash': 'lightweight',
+  'gemini-3.8-flash': 'lightweight',
+  'gemini-3.7-flash': 'lightweight',
+  'gemini-3.6-flash': 'lightweight',
+  'gemini-3.5-flash': 'lightweight',
+  'gemini-3.5-flash-lite': 'lightweight',
+  'gemini-3.1-flash-lite': 'lightweight',
   'gemini-3-flash-preview': 'lightweight',
   'gemini-2.5-flash': 'lightweight',
   'gemini-2.5-flash-lite': 'lightweight',
@@ -283,6 +290,19 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
 
 /** Provider-scoped exact aliases so short gateway IDs never leak across lines. */
 export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<string, ModelCapabilityTier>>>> = Object.freeze({
+  'ollama': Object.freeze({
+    'gemma4:31b': 'lightweight',
+    'gemma4:26b': 'lightweight',
+    'qwen3:32b': 'lightweight',
+    'qwen2.5:32b-instruct': 'lightweight',
+    'qwq:32b': 'lightweight',
+    'gpt-oss:20b': 'lightweight',
+    'gpt-oss:120b': 'standard',
+    'deepseek-r1:70b': 'standard',
+  }),
+  'opendesign': Object.freeze({
+    'claude-fable-5.1': 'frontier',
+  }),
   'kimi-code': Object.freeze({
     'k3': 'standard',
     'k3-256k': 'standard',
@@ -299,6 +319,10 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
     'qwen3.7plus': 'standard',
   }),
   'relayone': Object.freeze({
+    'gemini-4-argon-按次': 'frontier',
+    'gemini-4-carbon-按次': 'frontier',
+    'gemini-4-neon-按次': 'frontier',
+    'gemini-4-hydrogen-按次': 'standard',
     'deepseek-flash': 'standard',
     'qwen-3.8-flash': 'lightweight',
   }),
@@ -317,15 +341,6 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   }),
 })
 
-function normalizeModelId(model: string): string {
-  const trimmed = model.trim().toLowerCase()
-  if (trimmed.length === 0) return ''
-  const slash = trimmed.lastIndexOf('/')
-  const bare = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim()
-  // Only strip explicit context-window brackets (e.g. `[1m]`, `[256k]`); never strip route qualifiers.
-  return bare.replace(/\[(?:1m|256k)\]$/i, '')
-}
-
 /**
  * Resolve the exact capability tier for a `(model, provider)` pair.
  * Returns `undefined` for unregistered models so callers can distinguish
@@ -336,9 +351,9 @@ export function resolveModelCapabilityTier(
   provider?: unknown,
 ): ModelCapabilityTier | undefined {
   if (typeof model !== 'string') return undefined
-  const normalized = normalizeModelId(model)
-  if (normalized.length === 0) return undefined
   const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : ''
+  const normalized = runtimeModelId(model, providerId)
+  if (normalized.length === 0) return undefined
   if (providerId.length > 0) {
     const scoped = PROVIDER_SCOPED_TIERS[providerId]
     if (scoped !== undefined) {

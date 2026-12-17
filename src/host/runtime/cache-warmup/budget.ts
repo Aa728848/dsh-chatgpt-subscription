@@ -5,6 +5,7 @@ import { CACHE_WARMUP_DEFAULTS, type PreviewBudget } from './contracts.ts'
 import {
   cacheWarmupHitRatio,
   cacheWarmupUsageReports,
+  cacheWarmupModelChanged,
   cacheWarmupUsageSessions,
   consecutiveWarmupHits,
 } from './usage.ts'
@@ -28,9 +29,11 @@ export function cacheWarmupBudget(
   now: number = Date.now(),
   durable?: CacheWarmupDurableHint,
   provider?: string,
+  model?: string,
 ): PreviewBudget {
   try {
     if (typeof sessionId !== 'string' || sessionId.trim() === '') return { ...WARMUP_BUDGET }
+    if (cacheWarmupModelChanged(sessionId, provider, model)) return { ...WARMUP_BUDGET }
     const reports = cacheWarmupUsageReports(sessionId, provider)
     if (reports.length === 0) {
       if (durable !== undefined && durable !== null && typeof durable === 'object') {
@@ -103,7 +106,7 @@ export interface CacheWarmupSnapshot {
   sessions: number
 }
 
-export function cacheWarmupSnapshot(sessionId?: string, now: number = Date.now(), provider?: string): CacheWarmupSnapshot {
+export function cacheWarmupSnapshot(sessionId?: string, now: number = Date.now(), provider?: string, model?: string): CacheWarmupSnapshot {
   const fallback: CacheWarmupSnapshot = {
     budget: { ...WARMUP_BUDGET },
     defaults: CACHE_WARMUP_DEFAULTS,
@@ -116,9 +119,9 @@ export function cacheWarmupSnapshot(sessionId?: string, now: number = Date.now()
     sessions: 0,
   }
   try {
-    const budget = cacheWarmupBudget(sessionId, now, undefined, provider)
+    const budget = cacheWarmupBudget(sessionId, now, undefined, provider, model)
     const reports = typeof sessionId === 'string' && sessionId.trim() !== ''
-      ? cacheWarmupUsageReports(sessionId, provider)
+      ? cacheWarmupUsageReports(sessionId, provider, model)
       : []
     const totals: CacheWarmupUsageTotals = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0 }
     const driftCauses: string[] = []

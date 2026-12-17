@@ -107,6 +107,7 @@ function normalizeUsage(input: CacheWarmupUsage | null | undefined): CacheWarmup
   const normalized: CacheWarmupUsage = {
     sessionId,
     provider: typeof input.provider === 'string' && input.provider.trim() !== '' ? input.provider.trim() : DEFAULT_USAGE_PROVIDER,
+    ...(typeof input.model === 'string' && input.model.trim() ? { model: input.model.trim() } : {}),
     inputTokens: finiteCount(input.inputTokens),
     cacheReadTokens: finiteCount(input.cacheReadTokens),
     outputTokens: finiteCount(input.outputTokens),
@@ -140,7 +141,8 @@ export function recordCacheWarmupUsage(input: CacheWarmupUsage): CacheWarmupUsag
     provider = usage.provider
     const scope = usageScopeKey(usage.sessionId, usage.provider)
     const previous = registry.get(scope)
-    const kept = previous === undefined ? [] : [...previous]
+    // Only the current contiguous model run can prove a warm prefix, even after A → B → A.
+    const kept = previous && previous.at(-1)?.model === usage.model ? [...previous] : []
     kept.push(Object.freeze({ ...usage }) as CacheWarmupUsage)
     while (kept.length > CACHE_WARMUP_DEFAULTS.maxUsageReportsPerSession) kept.shift()
     // 命中即移到队尾，保持 Map 的插入顺序就是 LRU 顺序。
@@ -164,11 +166,17 @@ export function recordCacheWarmupUsage(input: CacheWarmupUsage): CacheWarmupUsag
   }
 }
 
-export function cacheWarmupUsageReports(sessionId: string, provider?: string): readonly CacheWarmupUsage[] {
+export function cacheWarmupModelChanged(sessionId: string, provider?: string, model?: string): boolean {
+  if (!model) return false
+  const last = registry.get(usageScopeKey(sessionId, provider))?.at(-1)?.model
+  return !!last && last !== model.trim()
+}
+
+export function cacheWarmupUsageReports(sessionId: string, provider?: string, model?: string): readonly CacheWarmupUsage[] {
   try {
     if (typeof sessionId !== 'string' || sessionId === '') return []
     const reports = registry.get(usageScopeKey(sessionId, provider))
-    return reports === undefined ? [] : [...reports]
+    return reports === undefined || cacheWarmupModelChanged(sessionId, provider, model) ? [] : [...reports]
   } catch {
     return []
   }

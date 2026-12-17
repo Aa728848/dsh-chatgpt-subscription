@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { withoutRelayOnePrice } from '../../common/runtime-model-id.ts'
 import { createHash } from 'node:crypto'
 import { RELAYONE_REASONING_EFFORTS } from '../../../shared/relayone-contracts.ts'
 import type {
@@ -111,7 +112,6 @@ interface AdaptiveThinkingPolicy {
   allowsTemperatureWhenOff: boolean
 }
 
-const GATEWAY_PRICE_SUFFIX = /\s*\(\s*\d+(?:\.\d+)?\s*x\s*\)$/i
 const GATEWAY_LONG_CONTEXT_SUFFIX = /\S\[1m\]$/
 const GATEWAY_LONG_CONTEXT_WINDOW = 1_000_000
 
@@ -122,7 +122,7 @@ interface GatewayModelIdentity {
 
 /** Strip only gateway decorations whose meaning is known; other suffixes stay in the identity. */
 function gatewayModelIdentity(id: string): GatewayModelIdentity {
-  const normalized = id.trim().toLowerCase().replace(GATEWAY_PRICE_SUFFIX, '')
+  const normalized = withoutRelayOnePrice(id)
   const longContext = GATEWAY_LONG_CONTEXT_SUFFIX.test(normalized)
   const base = longContext ? normalized.slice(0, -4) : normalized
   return { model: base.slice(base.lastIndexOf('/') + 1), longContext }

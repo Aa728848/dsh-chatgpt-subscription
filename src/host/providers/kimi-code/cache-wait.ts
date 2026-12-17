@@ -137,7 +137,7 @@ export interface CacheWaitOptions {
   readonly now?: () => number
   readonly timer?: CacheWaitTimer
   readonly agents?: CacheWaitAgents
-  readonly activity?: (sessionId: string, provider?: string) => CacheWaitActivity | undefined
+  readonly activity?: (sessionId: string, provider?: string, model?: string) => CacheWaitActivity | undefined
   readonly kimiSession?: (session: CacheWaitSession) => boolean
   /** Deployment policy overrides; unknown providers remain inert. */
   readonly overrides?: Readonly<Record<string, PromptCacheOverride>>
@@ -340,7 +340,7 @@ export class KimiCacheWaitController {
   private readonly now: () => number
   private readonly timer: CacheWaitTimer
   private readonly agents?: CacheWaitAgents
-  private readonly activity: (sessionId: string, provider?: string) => CacheWaitActivity | undefined
+  private readonly activity: (sessionId: string, provider?: string, model?: string) => CacheWaitActivity | undefined
   private readonly kimiSession?: (session: CacheWaitSession) => boolean
   private readonly warmup: () => boolean
   private readonly logger?: CacheWaitLogger
@@ -914,7 +914,7 @@ export class KimiCacheWaitController {
     const childCount = state.children.size - state.unverifiedChildren.size
     const jobCount = waitPolicy.waitJobs ? state.jobs.size - state.unverifiedJobs.size : 0
     if (childCount === 0 && jobCount === 0) return
-    const activity = this.activity(session.id, provider)
+    const activity = this.activity(session.id, provider, this.modelForSession(session))
     // Tier gating: a session whose last request wrote another cache lifetime is not on
     // this policy's tier. The timer was already cleared above, so nothing stays armed.
     if (activity?.ttlMs !== undefined && activity.ttlMs !== waitPolicy.ttlMs) return

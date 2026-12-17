@@ -18,6 +18,7 @@ import { resolveEffectiveCacheTtl } from '../../common/cache-liveness.ts'
 import { resolveModelCapabilityTier } from '../../common/model-capability-tier.ts'
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
 import { evaluateCompactionWatermarks } from '../compaction-gate.ts'
+import { matchingRouteSample } from '../compaction/pressure.ts'
 import { summarizeToolTarget } from '../deepseek-v41-flash/observation-tagger.ts'
 import { DEEPSEEK_OFFICIAL_PROVIDERS, readSessionRoute, resolveDeepSeekFlashGeneration } from '../deepseek-v41-flash/match.ts'
 import type { RuntimeMeterCollector } from './collector.ts'
@@ -107,29 +108,47 @@ function eventsOf(session: SessionLike): readonly SessionEventLike[] {
   return []
 }
 
-type ImagePrice = (block: Record<string, unknown>) => number
+const MAX_PRICED_IMAGES = 2048
+// Bound the sum even if an adapter returns an invalid per-image estimate.
+const MAX_IMAGE_TOKEN_ESTIMATE = 1_048_576
+type ImageOccurrence = { block: Record<string, unknown>; toolIndex?: number }
 
-/** Prefer the official adapter’s synchronous request projection. Do not read or decode attachments here. */
-function imagePriceFor(llm: unknown, provider?: string, model?: string): ImagePrice {
-  if (!provider || !model || !DEEPSEEK_OFFICIAL_PROVIDERS.has(provider)
-    || resolveDeepSeekFlashGeneration({ provider, model }) !== '1214') return () => ESTIMATED_TOKENS_PER_IMAGE
-  let pricing: unknown
+/** The adapter prices an ordered request. Missing or misaligned prices keep the whole batch on estimates. */
+function priceImages(
+  llm: unknown, provider: string | undefined, model: string | undefined,
+  images: readonly ImageOccurrence[], fallback: number, toolEntries: ContextBreakdownToolEntryDto[],
+): number {
+  if (!images.length) return 0
+  let prices: unknown
   try {
-    if (isRecord(llm) && typeof llm.imageRequestPricing === 'function') pricing = llm.imageRequestPricing(provider, model)
-  } catch { /* Older hosts may not expose request pricing. */ }
-  return block => {
-    if (block.offloaded === true) return 0
-    if (isRecord(block.attachment) && isRecord(pricing) && typeof pricing.priceImages === 'function') {
-      try {
-        const tokens = pricing.priceImages([block])?.[0]?.visualTokens
-        if (Number.isSafeInteger(tokens) && tokens >= 0 && tokens <= FLASH_IMAGE_TOKEN_CAP) return tokens
-      } catch { /* Unknown attachment shapes use the per-image upper bound. */ }
+    if (provider && model && isRecord(llm) && typeof llm.imageRequestPricing === 'function') {
+      const pricing = llm.imageRequestPricing(provider, model)
+      if (isRecord(pricing) && typeof pricing.priceImages === 'function') {
+        prices = pricing.priceImages(images.map(image => image.block))
+      }
     }
-    return FLASH_IMAGE_TOKEN_CAP
+  } catch { /* Request pricing is optional. */ }
+  const aligned = Array.isArray(prices) && prices.length === images.length ? prices : undefined
+  const limit = fallback === FLASH_IMAGE_TOKEN_CAP ? FLASH_IMAGE_TOKEN_CAP : MAX_IMAGE_TOKEN_ESTIMATE
+  let total = 0
+  for (const [i, { block, toolIndex }] of images.entries()) {
+    const price = aligned?.[i]
+    const visual = price?.visualTokens
+    const valid = Number.isSafeInteger(visual) && visual >= 0 && visual <= limit
+    const tokens = (block.offloaded === true ? 0 : valid ? visual : fallback)
+      + (valid && typeof price.text === 'string' ? estimateTokensFromChars(price.text.length) : 0)
+    total += tokens
+    if (toolIndex !== undefined) {
+      const entry = toolEntries[toolIndex]!
+      toolEntries[toolIndex] = { ...entry, estimatedTokens: entry.estimatedTokens + tokens }
+    }
   }
+  return total
 }
 
-function measureContentBlocks(content: unknown, price: ImagePrice): { textChars: number; imageTokens: number; imageChars: number } {
+function measureContentBlocks(
+  content: unknown, images: ImageOccurrence[], fallback: number, toolIndex?: number,
+): { textChars: number; imageTokens: number; imageChars: number } {
   if (typeof content === 'string') return { textChars: content.length, imageTokens: 0, imageChars: 0 }
   if (!Array.isArray(content)) return { textChars: 0, imageTokens: 0, imageChars: 0 }
   let textChars = 0
@@ -139,7 +158,11 @@ function measureContentBlocks(content: unknown, price: ImagePrice): { textChars:
     if (!isRecord(block)) continue
     const type = block['type']
     if (type === 'image' || type === 'image_url') {
-      imageTokens += price(block)
+      if (type === 'image' && isRecord(block.attachment) && images.length < MAX_PRICED_IMAGES) {
+        images.push(toolIndex === undefined ? { block } : { block, toolIndex })
+      } else if (block.offloaded !== true) {
+        imageTokens += fallback
+      }
       const data = block['data']
       if (typeof data === 'string') imageChars += data.length
       else if (isRecord(block['image_url']) && typeof block['image_url']['url'] === 'string') {
@@ -211,11 +234,13 @@ export function analyzeSessionContextBreakdown(
 
   const route = readSessionRoute(session)
   const meter = deps.meterCollector?.()
-  const meterSnap = meter?.latestSnapshot(sessionId)
+  const meterSnap = matchingRouteSample(meter?.latestSnapshot(sessionId), route)
   const compactionStats = meter?.compactionStats?.(sessionId)
   const provider = route.provider ?? meterSnap?.provider
   const model = route.model ?? meterSnap?.model
-  const priceImage = imagePriceFor(deps.llm, provider, model)
+  const images: ImageOccurrence[] = []
+  const fallback = provider && model && DEEPSEEK_OFFICIAL_PROVIDERS.has(provider)
+    && resolveDeepSeekFlashGeneration({ provider, model }) === '1214' ? FLASH_IMAGE_TOKEN_CAP : ESTIMATED_TOKENS_PER_IMAGE
   const allEvents = eventsOf(session)
   let startIndex = 0
   for (let i = allEvents.length - 1; i >= 0; i -= 1) {
@@ -251,7 +276,7 @@ export function analyzeSessionContextBreakdown(
       continue
     }
     if (type === 'system/prompt' || type === 'session/system-prompt') {
-      const measured = measureContentBlocks(data['text'] ?? data['content'], priceImage)
+      const measured = measureContentBlocks(data['text'] ?? data['content'], images, fallback)
       systemChars += measured.textChars
       imageTokens += measured.imageTokens
       imageChars += measured.imageChars
@@ -276,7 +301,8 @@ export function analyzeSessionContextBreakdown(
     }
     if (type === 'tool/result') {
       const msg = isRecord(data['message']) ? data['message'] : data
-      const measured = measureContentBlocks(msg['content'], priceImage)
+      const imageStart = images.length
+      const measured = measureContentBlocks(msg['content'], images, fallback, toolEntries.length)
       toolResultChars += measured.textChars
       imageTokens += measured.imageTokens
       imageChars += measured.imageChars
@@ -290,7 +316,7 @@ export function analyzeSessionContextBreakdown(
         ?? (typeof data['name'] === 'string' ? data['name'] : undefined)
         ?? (typeof source?.['toolName'] === 'string' ? source['toolName'] : 'tool')
       const estimatedTokens = estimateTokensFromChars(measured.textChars) + measured.imageTokens
-      if (estimatedTokens > 0) {
+      if (estimatedTokens > 0 || images.length > imageStart) {
         toolEntries.push({
           toolName,
           ...(callId === undefined ? {} : { callId }),
@@ -304,7 +330,7 @@ export function analyzeSessionContextBreakdown(
     }
 
     const msg = isRecord(data['message']) ? data['message'] : data
-    const measured = measureContentBlocks(msg['content'] ?? msg['text'], priceImage)
+    const measured = measureContentBlocks(msg['content'] ?? msg['text'], images, fallback)
     const role = typeof msg['role'] === 'string' ? msg['role'] : ''
     if (role === 'system') {
       systemChars += measured.textChars
@@ -315,8 +341,9 @@ export function analyzeSessionContextBreakdown(
     imageChars += measured.imageChars
   }
 
+  imageTokens += priceImages(deps.llm, provider, model, images, fallback, toolEntries)
   toolEntries.sort((left, right) => right.estimatedTokens - left.estimatedTokens || right.chars - left.chars)
-  const topTools = toolEntries.slice(0, TOP_TOOLS_LIMIT)
+  const topTools = toolEntries.filter(entry => entry.estimatedTokens > 0).slice(0, TOP_TOOLS_LIMIT)
 
   const systemTokens = estimateTokensFromChars(systemChars)
   const conversationTokens = estimateTokensFromChars(conversationChars)
@@ -324,7 +351,7 @@ export function analyzeSessionContextBreakdown(
   const rawTotalTokens = systemTokens + conversationTokens + toolTokens + imageTokens
 
 
-  const reports = cacheWarmupUsageReports(sessionId, provider)
+  const reports = cacheWarmupUsageReports(sessionId, provider, model)
   const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
   let cacheHitRatio: number | undefined = meterSnap?.cacheHitRatio
   let driftCause: string | undefined = meterSnap?.driftCause
@@ -384,6 +411,7 @@ export function analyzeSessionContextBreakdown(
     contextTokens: totalEstimatedTokens,
     contextWindow,
     reservedOutputTokens,
+    ...meterSnap?.pressurePolicy,
     capabilityTier,
     softRatio: deps.softRatio?.(),
     cacheRemainingMs,

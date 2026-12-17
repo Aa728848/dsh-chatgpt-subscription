@@ -6,9 +6,14 @@
 import type { CompactionStatsDto, RuntimeMeterMode, RuntimeMeterSnapshot } from '../../../shared/runtime-meter.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
-import { resolveDshCompactionCeiling } from '../compaction-gate.ts'
+import { resolveDshCompactionCeiling, type DshPressurePolicy } from '../compaction-gate.ts'
+import { defaultResolveContextWindow, defaultResolveReservedOutputTokens, readPressurePolicy } from '../compaction/pressure.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { defaultEstimateContextTokens } from '../deepseek-v41-flash/state-anchor.ts'
+
+export { defaultResolveContextWindow, defaultResolveReservedOutputTokens } from '../compaction/pressure.ts'
+
+type MeterSample = RuntimeMeterSnapshot & { readonly pressurePolicy?: DshPressurePolicy }
 
 export const METER_MAX_TRACKED_SESSIONS = 256
 export const METER_WATERMARK_STEP_PERCENT = 15
@@ -32,7 +37,7 @@ export interface MeterSessionState {
   lastEmittedBand: number
   lastCacheHitRatio?: number
   lastDriftAt?: number
-  lastSnapshot?: RuntimeMeterSnapshot
+  lastSnapshot?: MeterSample
   compaction?: { id: string; at: number; stats: CompactionStatsDto }
 }
 
@@ -49,10 +54,6 @@ export interface RuntimeMeterCollectorOptions {
   readonly maxSessions?: number
 }
 
-function readPositiveNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
-}
-
 export function readAgentSessionId(agent: unknown): string | undefined {
   if (!isRecord(agent)) return undefined
   if (isRecord(agent['session'])) {
@@ -66,67 +67,6 @@ export function readAgentSessionId(agent: unknown): string | undefined {
   }
   if (typeof agent['id'] === 'string' && agent['id'].trim() !== '') {
     return agent['id'].trim()
-  }
-  return undefined
-}
-
-export function defaultResolveContextWindow(agent: unknown): number | undefined {
-  if (!isRecord(agent)) return undefined
-  if (isRecord(agent['model']) && typeof agent['model']['current'] === 'function') {
-    try {
-      const current = (agent['model']['current'] as () => unknown)()
-      if (isRecord(current)) {
-        const direct = readPositiveNumber(current['contextWindow'])
-          ?? readPositiveNumber(current['maxContextTokens'])
-          ?? readPositiveNumber(current['contextLength'])
-        if (direct !== undefined) return direct
-      }
-    } catch {
-      // Ignore unavailable runtime accessor on older hosts.
-    }
-  }
-  if (isRecord(agent['session']) && typeof agent['session']['requestHeader'] === 'function') {
-    try {
-      const header = (agent['session']['requestHeader'] as () => unknown)()
-      if (isRecord(header) && isRecord(header['config'])) {
-        const cfg = header['config']
-        const fromHeader = readPositiveNumber(cfg['contextWindow'])
-          ?? readPositiveNumber(cfg['maxContextTokens'])
-        if (fromHeader !== undefined) return fromHeader
-      }
-    } catch {
-      // Ignore unreadable header before turn settlement.
-    }
-  }
-  return undefined
-}
-
-export function defaultResolveReservedOutputTokens(agent: unknown): number | undefined {
-  if (!isRecord(agent)) return undefined
-  // Mirrors DSH `reservedCompletionTokens(header, info.defaultMaxTokens)`: explicit request maxTokens wins.
-  if (isRecord(agent['session']) && typeof agent['session']['requestHeader'] === 'function') {
-    try {
-      const header = (agent['session']['requestHeader'] as () => unknown)()
-      if (isRecord(header) && isRecord(header['config'])) {
-        const fromHeader = readPositiveNumber(header['config']['maxTokens'])
-        if (fromHeader !== undefined) return fromHeader
-      }
-    } catch {
-      // Ignore unreadable header before turn settlement.
-    }
-  }
-  if (isRecord(agent['model']) && typeof agent['model']['current'] === 'function') {
-    try {
-      const current = (agent['model']['current'] as () => unknown)()
-      if (isRecord(current)) {
-        const direct = readPositiveNumber(current['defaultMaxTokens'])
-          ?? readPositiveNumber(current['maxOutputTokens'])
-          ?? readPositiveNumber(current['maxTokens'])
-        if (direct !== undefined) return direct
-      }
-    } catch {
-      // Ignore unavailable runtime accessor on older hosts.
-    }
   }
   return undefined
 }
@@ -229,6 +169,7 @@ export class RuntimeMeterCollector {
         ...(state.lastSnapshot.contextWindow === undefined ? {} : { contextWindow: state.lastSnapshot.contextWindow }),
         ...(state.lastSnapshot.reservedOutputTokens === undefined ? {} : { reservedOutputTokens: state.lastSnapshot.reservedOutputTokens }),
         ...(state.lastSnapshot.compactionCeiling === undefined ? {} : { compactionCeiling: state.lastSnapshot.compactionCeiling }),
+        ...(state.lastSnapshot.pressurePolicy && { pressurePolicy: state.lastSnapshot.pressurePolicy }),
         step: state.step,
         elapsedMs: 0,
         at: this.now(),
@@ -244,7 +185,7 @@ export class RuntimeMeterCollector {
 
     const now = this.now()
     const route = readScopeRoute(agent)
-    const reports = cacheWarmupUsageReports(sessionId, route.provider)
+    const reports = cacheWarmupUsageReports(sessionId, route.provider, route.model)
     const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
 
     let cacheHitRatio: number | undefined
@@ -274,10 +215,8 @@ export class RuntimeMeterCollector {
 
     const contextWindow = this.resolveContextWindow(agent, route.provider, route.model)
     const reservedOutputTokens = this.resolveReservedOutputTokens(agent, route.provider, route.model)
-    const compactionCeiling = resolveDshCompactionCeiling({
-      contextWindow,
-      reservedOutputTokens,
-    })
+    const pressurePolicy = readPressurePolicy(agent, route)
+    const compactionCeiling = resolveDshCompactionCeiling({ contextWindow, reservedOutputTokens, ...pressurePolicy })
     const percentBase = compactionCeiling !== undefined && compactionCeiling > 0
       ? compactionCeiling
       : contextWindow
@@ -285,7 +224,8 @@ export class RuntimeMeterCollector {
       ? Math.min(100, Math.max(0, Math.round((contextTokens / percentBase) * 100)))
       : undefined
 
-    const snapshot: RuntimeMeterSnapshot = {
+    const snapshot: MeterSample = {
+      ...(pressurePolicy && { pressurePolicy }),
       sessionId,
       ...(route.provider === undefined ? {} : { provider: route.provider }),
       ...(route.model === undefined ? {} : { model: route.model }),
@@ -343,7 +283,7 @@ export class RuntimeMeterCollector {
     return this.sessions.get(sessionId.trim())?.compaction?.stats
   }
 
-  latestSnapshot(sessionId: string): RuntimeMeterSnapshot | undefined {
+  latestSnapshot(sessionId: string): MeterSample | undefined {
     return this.sessions.get(sessionId.trim())?.lastSnapshot
   }
 

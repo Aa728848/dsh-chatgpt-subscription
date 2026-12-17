@@ -190,7 +190,7 @@ export interface DeferredBatchPrunerDeps {
   readonly getRefStore: () => Pick<ResultReferenceStore, 'put'> | undefined
   readonly cacheTtlMs: (provider: string, model?: string) => number | undefined
   readonly resolveEffectiveTtl?: (provider: string, model?: string) => EffectiveCacheTtl
-  readonly lastActiveAt: (sessionId: string, provider: string) => number | undefined
+  readonly lastActiveAt: (sessionId: string, provider: string, model?: string) => number | undefined
   readonly now?: () => number
 }
 
@@ -236,7 +236,7 @@ export function installDeferredBatchPruner(
       return next()
     }
     // Never prune on the very first turn of a brand-new session with no prior activity.
-    const recordedAt = deps.lastActiveAt(sessionId, provider) ?? lastSeen?.lastSeenAt
+    const recordedAt = deps.lastActiveAt(sessionId, provider, model) ?? lastSeen?.lastSeenAt
     if (recordedAt === undefined && !routeSwitched) {
       return next()
     }
@@ -249,7 +249,7 @@ export function installDeferredBatchPruner(
             ? { ttlMs: explicit, source: 'policy' as const }
             : resolveEffectiveCacheTtl({ provider, model: model || undefined })
         })()
-    const reports = cacheWarmupUsageReports(sessionId, provider)
+    const reports = cacheWarmupUsageReports(sessionId, provider, model)
     const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
     const previousReport = reports.length > 1 ? reports[reports.length - 2] : undefined
     const latestPromptTokens = latestReport !== undefined

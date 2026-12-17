@@ -5,7 +5,7 @@
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
 import { resolveDshCompactionCeiling } from '../compaction-gate.ts'
-import { serviceOf } from '../guards/cache-guard-shared.ts'
+import { defaultResolveReservedOutputTokens, readPressurePolicy } from '../compaction/pressure.ts'
 type ScopeRoute = ReturnType<typeof readScopeRoute>
 import {
   asRuntimeEventHost,
@@ -397,7 +397,9 @@ function addBoundedSet<T>(set: Set<T>, value: T, maxSize: number): void {
 
 function readInlineContextWindow(agent: unknown, modelSelection?: unknown): number | undefined {
   const pick = (candidate: unknown): number | undefined =>
-    isRecord(candidate) ? positiveInt(candidate['contextWindow']) : undefined
+    isRecord(candidate)
+      ? (isRecord(candidate.context) ? positiveInt(candidate.context.contextWindow) : undefined) ?? positiveInt(candidate.contextWindow)
+      : undefined
   const direct = pick(modelSelection)
   if (direct !== undefined) return direct
   if (!isRecord(agent)) return undefined
@@ -876,7 +878,7 @@ export function installStateAnchorCore<TData>(
       : undefined
     return fromOverride
       ?? readInlineContextWindow(agent, modelSelection)
-      ?? resolveCachedModelWindow(host, store, route)
+      ?? (config.resolveContextWindow ? undefined : resolveCachedModelWindow(host, store, route))
   }
 
   const approxTokensFor = (agent: unknown, state: AnchorSessionState): number => {
@@ -1158,21 +1160,16 @@ export function installStateAnchorCore<TData>(
   }
 }
 
-/** The agent realm can override the pressure budget globally or for one exact route. */
-function flashPressureWindow(agent: unknown, route: ScopeRoute, contextWindow: number, reservedOutputTokens?: number): number | undefined {
-  const service = serviceOf(isRecord(agent) ? agent.ctx : undefined, 'compaction')
-  const engine = isRecord(service) && isRecord(service.engine) ? service.engine : service
-  const config = isRecord(engine) && isRecord(engine.config) ? engine.config : undefined
-  const policy = Array.isArray(config?.modelPolicies)
-    ? config.modelPolicies.find(row => isRecord(row) && row.provider === route.provider && row.model === route.model)
-    : undefined
-  const thresholdRatio = policy?.thresholdRatio ?? config?.thresholdRatio
-  const headroomTokens = policy?.headroomTokens ?? config?.headroomTokens
+/** Scale enabled reminders to the usable pressure budget, preserving per-family ratios. */
+export function anchorPressureWindow(
+  agent: unknown, route: ScopeRoute, contextWindow: number,
+  resolveReserved?: StateAnchorOptions['resolveReservedOutputTokens'],
+): number {
   return resolveDshCompactionCeiling({
-    contextWindow, reservedOutputTokens,
-    thresholdRatio: typeof thresholdRatio === 'number' ? thresholdRatio : undefined,
-    headroomTokens: typeof headroomTokens === 'number' ? headroomTokens : undefined,
-  })
+    contextWindow,
+    reservedOutputTokens: resolveReserved?.(agent, route) ?? defaultResolveReservedOutputTokens(agent),
+    ...readPressurePolicy(agent, route),
+  }) ?? contextWindow
 }
 
 function resolveAnchorModeOption(mode: StateAnchorOptions['mode']): StateAnchorMode {
@@ -1212,7 +1209,7 @@ export function installDeepSeekV41FlashStateAnchor(
       // A large request reservation can cause compaction before the last raw-window watermark.
       const usePressure = (options.generationOf ?? resolveDeepSeekFlashGeneration)(route) === '1214'
       const basis = usePressure && contextWindow !== undefined
-        ? flashPressureWindow(agent, route, contextWindow, options.resolveReservedOutputTokens?.(agent, route))
+        ? anchorPressureWindow(agent, route, contextWindow, options.resolveReservedOutputTokens)
         : contextWindow
       const schedule = basis !== undefined
         ? deriveAnchorSchedule(basis, ANCHOR_TIER_SPECS['v41-flash'])

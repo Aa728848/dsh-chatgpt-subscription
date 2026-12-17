@@ -109,9 +109,9 @@ describe('the replacement directive', () => {
 
 describe('desktop compaction', () => {
   it('summarizes verified desktop state without copying handles or treating quoted calls as actions', async () => {
-    const run = async (role: string, name: string, code: string, enabled = true) => {
+    const run = async (role: string, name: string, code: string, enabled?: boolean) => {
       let listener!: PromptStreamListener
-      installCompactionPrompt({ on: (_, fn) => { listener = fn } }, { desktopHandoff: () => enabled })
+      installCompactionPrompt({ on: (_, fn) => { listener = fn } }, enabled === undefined ? {} : { desktopHandoff: () => enabled })
       const action = { role, content: [{ type: 'tool-call', name, arguments: { code } }] }
       const opts: PromptStreamOptions = { purpose: 'compaction', messages: [action, userMessage(SHIPPED)] }
       for await (const _ of listener(opts, once)) { /* drain */ }

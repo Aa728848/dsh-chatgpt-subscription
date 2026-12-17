@@ -6,11 +6,14 @@
  * 2. Covers official documented TTLs for built-in DSH routes (OpenAI 5m / GPT-5.6+ 30m,
  *    Anthropic 5m/1h, Kimi 25m, MiniMax 30m, Gemini 1h, Alibaba 5m) and Ollama's
  *    `OLLAMA_KEEP_ALIVE` duration (default 5m, negative = resident).
- * 3. Infers upstream model-family TTLs for multi-provider gateways (Copilot, RelayOne, etc.).
+ * 3. Infers upstream model-family TTLs for registered models on multi-provider gateways (Copilot, RelayOne, etc.).
  * 4. Combines TTL countdown with real upstream `cacheReadTokens` hit-ratio telemetry so
  *    dynamic LRU providers (DeepSeek disk cache, GLM, MiMo, high-load Gemini) self-detect
  *    warm vs. evicted cache states accurately without guessing fixed timers.
  */
+import { isCodexModelId } from '../../shared/model-catalog.ts'
+import { resolveModelCapabilityTier } from './model-capability-tier.ts'
+import { runtimeModelId } from './runtime-model-id.ts'
 import { promptCachePolicyKey, promptCachePolicyOf, type PromptCacheOverrides } from './prompt-cache-policy.ts'
 import { cacheExpiryLeadWindowMs } from '../runtime/compaction-gate.ts'
 
@@ -65,13 +68,6 @@ export interface EffectiveCacheTtlInput {
 
 function normalizedProvider(provider: string | undefined): string {
   return typeof provider === 'string' ? provider.trim().toLowerCase() : ''
-}
-
-function normalizedBareModel(model: string | undefined): string {
-  if (typeof model !== 'string') return ''
-  const trimmed = model.trim().toLowerCase()
-  const slash = trimmed.lastIndexOf('/')
-  return (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).replace(/\[(?:1m|256k)\]$/i, '')
 }
 
 function positiveMs(value: number | undefined): number | undefined {
@@ -131,9 +127,19 @@ function openAiOfficialTtlMs(bareModel: string): number {
   return 5 * MINUTE_MS
 }
 
-/** Upstream model-family baseline TTL used for multi-upstream gateways when the gateway publishes none. */
-function gatewayModelBaselineTtlMs(bareModel: string): number | undefined {
-  if (bareModel === '') return undefined
+/** Exact model identity is route-scoped; a matching family prefix alone is not a registration. */
+function isRegisteredModel(provider: string, bareModel: string): boolean {
+  if (bareModel === '') return false
+  return isCodexModelId(bareModel) || resolveModelCapabilityTier(bareModel, provider) !== undefined
+}
+
+function isRegisteredOpenAiModel(provider: string, bareModel: string): boolean {
+  return /^(?:gpt-|o[134](?:-|$))/.test(bareModel) && isRegisteredModel(provider, bareModel)
+}
+
+/** Upstream model-family baseline TTL used for registered models on multi-upstream gateways when the gateway publishes none. */
+function gatewayModelBaselineTtlMs(provider: string, bareModel: string): number | undefined {
+  if (!isRegisteredModel(provider, bareModel)) return undefined
   if (bareModel.startsWith('claude-')) return 5 * MINUTE_MS
   if (/^(?:gpt-|o[134](?:-|$))/.test(bareModel)) return openAiOfficialTtlMs(bareModel)
   if (bareModel.startsWith('kimi-')) return 25 * MINUTE_MS
@@ -151,7 +157,7 @@ function gatewayModelBaselineTtlMs(bareModel: string): number | undefined {
  */
 export function resolveEffectiveCacheTtl(input: EffectiveCacheTtlInput): EffectiveCacheTtl {
   const provider = normalizedProvider(input.provider)
-  const bareModel = normalizedBareModel(input.model)
+  const bareModel = typeof input.model === 'string' ? runtimeModelId(input.model, provider) : ''
   if (provider === '') return { source: 'unknown' }
 
   const override = input.overrides?.[provider] ?? input.overrides?.[promptCachePolicyKey(provider)]
@@ -183,7 +189,7 @@ export function resolveEffectiveCacheTtl(input: EffectiveCacheTtlInput): Effecti
     return { ttlMs: keepAlive, source: 'ollama-keep-alive' }
   }
 
-  if (provider === 'openai' || provider === 'chatgpt-api' || provider === 'codex-chatgpt') {
+  if ((provider === 'openai' || provider === 'chatgpt-api' || provider === 'codex-chatgpt') && isRegisteredOpenAiModel(provider, bareModel)) {
     return { ttlMs: openAiOfficialTtlMs(bareModel), source: 'official-provider' }
   }
   if (provider === 'anthropic') {
@@ -203,7 +209,7 @@ export function resolveEffectiveCacheTtl(input: EffectiveCacheTtlInput): Effecti
   }
   // DeepSeek (disk LRU), GLM, MiMo, Tencent TokenHub publish no fixed timer; rely on hit-ratio liveness.
   if (MULTI_UPSTREAM_GATEWAYS.has(provider)) {
-    const inferred = gatewayModelBaselineTtlMs(bareModel)
+    const inferred = gatewayModelBaselineTtlMs(provider, bareModel)
     if (inferred !== undefined) {
       return { ttlMs: inferred, source: 'gateway-model' }
     }

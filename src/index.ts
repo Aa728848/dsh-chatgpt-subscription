@@ -38,7 +38,7 @@ import {
   type EffectiveCacheTtl,
 } from './host/common/cache-liveness.ts'
 import { promptCacheActivityStore } from './host/common/cache-activity.ts'
-import { cacheWarmupHitRatio, cacheWarmupUsageReports } from './host/runtime/cache-warmup/usage.ts'
+import { cacheWarmupHitRatio, cacheWarmupModelChanged, cacheWarmupUsageReports } from './host/runtime/cache-warmup/usage.ts'
 import {
   COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT,
   COMPACT_SOFT_RATIO_DEFAULT,
@@ -54,6 +54,8 @@ import {
   resolveRollingCompaction,
   type ArmedTaskFacts,
 } from './host/runtime/compaction-gate.ts'
+import { matchingRouteSample, modelLimitsOf, readPressurePolicy } from './host/runtime/compaction/pressure.ts'
+import type { DetectedRoute } from './host/runtime/deepseek-v41-flash/match.ts'
 import { resolveModelCapabilityTier } from './host/common/model-capability-tier.ts'
 import {
   PRUNER_SERVICE_NAME,
@@ -73,6 +75,7 @@ import { registerRoutes } from './host/providers/codex-chatgpt/routes.ts'
 import {
   installCompactAfterTurn,
   resolveCompactAgentProvider,
+  type CompactAfterTurnAgent,
   type CompactAfterTurnController,
   type CompactAfterTurnHost,
 } from './host/runtime/compact-after-turn/index.ts'
@@ -378,6 +381,7 @@ import {
   installDeepSeekV41FlashOptimizations,
   isDeepSeekV41Flash,
   isDeepSeekV41FlashScope,
+  readScopeRoute,
   resolveDeepSeekFlashGeneration,
   type FlashGenerationResolver,
   resolveDeepSeekV41FlashOptimizationEnabled,
@@ -1036,8 +1040,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const sessionActivity = (
     provider: string,
     sessionId: string | undefined,
+    model?: string,
   ): { totalTokens?: number; ttlMs?: number; lastActiveAt?: number } => {
     if (sessionId === undefined || sessionId === '') return {}
+    if (cacheWarmupModelChanged(sessionId, provider, model)) return {}
     if (provider === KIMI_CODE_PROVIDER_ID) {
       const record = sessionCacheState.read(sessionId)
       return record === undefined
@@ -1055,11 +1061,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }
 
   const sessionLiveness = (sessionId: string, provider: string, model?: string) => {
-    const activity = sessionActivity(provider, sessionId)
-    const reports = cacheWarmupUsageReports(sessionId, provider)
+    const activity = sessionActivity(provider, sessionId, model)
+    const reports = cacheWarmupUsageReports(sessionId, provider, model)
     const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
     const previousReport = reports.length > 1 ? reports[reports.length - 2] : undefined
-    const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
+    const meterSnap = matchingRouteSample(runtimeMeterCollector?.latestSnapshot(sessionId), { provider, model })
     const ttl = resolveSessionEffectiveTtl(provider, model ?? meterSnap?.model, activity.ttlMs ?? latestReport?.cacheTtlMs)
     const lastActiveAt = activity.lastActiveAt ?? latestReport?.at ?? meterSnap?.at
     const latestPromptTokens = latestReport !== undefined
@@ -1117,7 +1123,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
     const override = promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)]
     return rollingCacheBudget(provider, override, sessionLiveness(sessionId, provider, model),
-      cacheWarmupUsageReports(sessionId, provider).at(-1))
+      cacheWarmupUsageReports(sessionId, provider, model).at(-1))
   }, (...args) => runtimeMeterCollector?.recordCompaction(...args))
 
   const zenCatalog = new OpenCodeZenCatalogManager()
@@ -1134,7 +1140,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }, {
       readPrefix: request => rolling.prefixFor(request),
       readRegionTokens: request => rolling.regionTokensFor(request.sessionId),
-      desktopHandoff: request => deepSeekV41FlashEnabled() && flashGeneration(request) === '1214',
       readHandoffNotes: (sessionId) => (
         typeof sessionId === 'string' && sessionId !== ''
           ? compactAfterTurnController?.handoffNotes(sessionId)
@@ -1209,6 +1214,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const MODEL_LIMITS_MAX_ENTRIES = 128
   const modelLimitsCache = new Map<string, { at: number; contextWindow?: number; reservedOutputTokens?: number }>()
   const modelLimitsInflight = new Set<string>()
+  let limitsGeneration = 0
+  ctx.effect(() => ctx.on('llm/adapters-updated', () => {
+    limitsGeneration++
+    modelLimitsCache.clear()
+    modelLimitsInflight.clear()
+  }), 'dsh-chatgpt-subscription: invalidate model budgets')
   const readCachedModelLimits = (
     provider: string | undefined,
     model: string | undefined,
@@ -1222,31 +1233,45 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
     if (!modelLimitsInflight.has(key) && typeof ctx.llm?.resolveModelInfo === 'function') {
       modelLimitsInflight.add(key)
-      void Promise.resolve(ctx.llm.resolveModelInfo(provider, model))
+      const generation = limitsGeneration
+      void Promise.resolve().then(() => ctx.llm.resolveModelInfo(provider, model))
         .then((info) => {
-          const contextWindow = typeof info?.context?.contextWindow === 'number' && Number.isFinite(info.context.contextWindow) && info.context.contextWindow > 0
-            ? info.context.contextWindow
-            : undefined
-          const reservedOutputTokens = typeof info?.defaultMaxTokens === 'number' && Number.isFinite(info.defaultMaxTokens) && info.defaultMaxTokens > 0
-            ? info.defaultMaxTokens
-            : undefined
-          modelLimitsCache.set(key, {
-            at: Date.now(),
-            ...(contextWindow === undefined ? {} : { contextWindow }),
-            ...(reservedOutputTokens === undefined ? {} : { reservedOutputTokens }),
-          })
+          if (generation !== limitsGeneration) return
+          modelLimitsCache.set(key, { at: Date.now(), ...modelLimitsOf(info) })
           if (modelLimitsCache.size > MODEL_LIMITS_MAX_ENTRIES) {
             const oldest = modelLimitsCache.keys().next().value
             if (typeof oldest === 'string') modelLimitsCache.delete(oldest)
           }
         })
         .catch(() => undefined)
-        .finally(() => { modelLimitsInflight.delete(key) })
+        .finally(() => { if (generation === limitsGeneration) modelLimitsInflight.delete(key) })
     }
     return cached
   }
 
   let runtimeMeterCollector: RuntimeMeterCollector | undefined
+  const anchorLimits = {
+    resolveContextWindow: (agent: unknown, route: DetectedRoute) => defaultResolveContextWindow(agent)
+      ?? readCachedModelLimits(route.provider, route.model)?.contextWindow,
+    resolveReservedOutputTokens: (agent: unknown, route: DetectedRoute) => defaultResolveReservedOutputTokens(agent)
+      ?? readCachedModelLimits(route.provider, route.model)?.reservedOutputTokens,
+  }
+  const pressureBudget = (agent: CompactAfterTurnAgent, provider: string, sessionId?: string) => {
+    const activeModel = readScopeRoute(agent).model
+    const sample = matchingRouteSample(sessionId ? runtimeMeterCollector?.latestSnapshot(sessionId) : undefined,
+      { provider, model: activeModel })
+    const model = activeModel ?? sample?.model
+    const limits = readCachedModelLimits(provider, model)
+    return {
+      model,
+      contextTokens: sample?.contextTokens,
+      contextWindow: defaultResolveContextWindow(agent) ?? limits?.contextWindow ?? sample?.contextWindow,
+      reservedOutputTokens: defaultResolveReservedOutputTokens(agent) ?? limits?.reservedOutputTokens ?? sample?.reservedOutputTokens,
+      capabilityTier: resolveModelCapabilityTier(model, provider),
+      ...(readPressurePolicy(agent, { provider, model }) ?? sample?.pressurePolicy),
+    }
+  }
+
   ctx.effect(() => {
     const handle = installRuntimeMeter(ctx, {
       mode: () => resolveRuntimeMeterMode(pluginConfig),
@@ -1299,8 +1324,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
         goalSummary, sessionStore: stateAnchorStore,
-        resolveReservedOutputTokens: (agent, route) => defaultResolveReservedOutputTokens(agent)
-          ?? readCachedModelLimits(route.provider, route.model)?.reservedOutputTokens,
+        ...anchorLimits,
       },
     })
     return () => handle.dispose()
@@ -1373,6 +1397,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
         sessionStore: stateAnchorStore,
+        ...anchorLimits,
         stateAnchorMode: () => resolveOpenModelsStateAnchorMode(pluginConfig),
       },
     })
@@ -1589,16 +1614,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return sharedRefStore
   }
 
-  // 将 Kimi 超大 run_code 结果换成 ref:// 预览，原文由 cache_warmup_result 补读。
+  // 受控线路共用同一套按意图和结果形状判定的无损预览。
   // 没有安装期开关：volatile 值在 apply 时不是最终值，每次投影由 projectDecision
   // 重读，关闭是逐次判断。
   ctx.effect(() => installCacheWarmup(ctx as unknown as CacheWarmupContext, {
     // 函数而非快照：设置卡保存后就地生效，不重挂插件行。
     settings: () => resolveCacheWarmupSettings(pluginConfig),
     store: getSharedRefStore,
-      observeTool: (exec, result, decision) => handoff.evidence.record(exec, result, decision),
-      parallelReads: route => deepSeekV41FlashEnabled() && flashGeneration(route) === '1214',
-      cacheTtlMs: providerCacheTtlMs,
+    observeTool: (exec, result, decision) => handoff.evidence.record(exec, result, decision),
+    cacheTtlMs: providerCacheTtlMs,
     admitRoute: route =>
       resolveCacheWarmupAllProviders(pluginConfig)
       || (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
@@ -1649,8 +1673,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     getRefStore: getSharedRefStore,
     cacheTtlMs: providerCacheTtlMs,
     resolveEffectiveTtl: (provider, model) => resolveSessionEffectiveTtl(provider, model),
-    lastActiveAt: (sessionId, provider) =>
-      sessionActivity(provider, sessionId).lastActiveAt ?? runtimeMeterCollector?.latestSnapshot(sessionId)?.at,
+    lastActiveAt: (sessionId, provider, model) => sessionActivity(provider, sessionId, model).lastActiveAt
+      ?? matchingRouteSample(runtimeMeterCollector?.latestSnapshot(sessionId), { provider, model })?.at,
   }), 'dsh-chatgpt-subscription: deferred batch pruner')
 
   // Parent waiting is separate from provider cache lifetime: watch turn/delegation
@@ -1674,8 +1698,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }
 
   /** 实际请求缓存档：先看记录，再看线路设置；订阅线默认 1 小时档，API 线默认 5 分钟档。 */
-  const mainTierMs = async (provider: string, sessionId: string | undefined): Promise<number | undefined> => {
-    const recorded = sessionActivity(provider, sessionId).ttlMs
+  const mainTierMs = async (provider: string, sessionId: string | undefined, model?: string): Promise<number | undefined> => {
+    const recorded = sessionActivity(provider, sessionId, model).ttlMs
     if (recorded !== undefined) return recorded
     if (provider === CLAUDE_PROVIDER_ID || provider === 'claude') {
       return claudePreferences.status().cacheTtl === '5m' ? 5 * 60_000 : 60 * 60_000
@@ -1713,8 +1737,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       idle: idleWarmup,
       warmup: () => resolveCacheWaitWarmupEnabled(pluginConfig, process.env),
       overrides: promptCacheOverrides,
-      activity: (sessionId, provider = KIMI_CODE_PROVIDER_ID) => {
-        const direct = sessionActivity(provider, sessionId)
+      activity: (sessionId, provider = KIMI_CODE_PROVIDER_ID, model) => {
+        const direct = sessionActivity(provider, sessionId, model)
         if (direct.lastActiveAt !== undefined) {
           return {
             lastActiveAt: direct.lastActiveAt,
@@ -1722,7 +1746,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
             ...(direct.ttlMs === undefined ? {} : { ttlMs: direct.ttlMs }),
           }
         }
-        const reports = cacheWarmupUsageReports(sessionId, provider)
+        const reports = cacheWarmupUsageReports(sessionId, provider, model)
         const latest = reports.length > 0 ? reports[reports.length - 1] : undefined
         if (latest !== undefined) {
           return {
@@ -1731,7 +1755,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
             ...(latest.cacheTtlMs === undefined ? {} : { ttlMs: latest.cacheTtlMs }),
           }
         }
-        const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
+        const meterSnap = matchingRouteSample(runtimeMeterCollector?.latestSnapshot(sessionId), { provider, model })
         if (meterSnap === undefined) return undefined
         return {
           lastActiveAt: meterSnap.at,
@@ -1739,9 +1763,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         }
       },
       resolveFallbackWaitPolicy: (session, provider, model) => {
-        const recordedTtlMs = sessionActivity(provider, session.id).ttlMs
+        const recordedTtlMs = sessionActivity(provider, session.id, model).ttlMs
           ?? (() => {
-            const reports = cacheWarmupUsageReports(session.id, provider)
+            const reports = cacheWarmupUsageReports(session.id, provider, model)
             return reports.length > 0 ? reports[reports.length - 1]?.cacheTtlMs : undefined
           })()
         const effective = resolveSessionEffectiveTtl(provider, model, recordedTtlMs)
@@ -1803,7 +1827,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           || (typeof sessionId === 'string' && isDelegatedSession(sessionId, ctx))
         const threshold = resolveCompactThreshold(pluginConfig)
         const activity = typeof sessionId === 'string' && provider !== undefined
-          ? sessionActivity(provider, sessionId)
+          ? sessionActivity(provider, sessionId, readScopeRoute(agent).model)
           : {}
         const contextTokens = activity.totalTokens
         if (delegated) {
@@ -1828,30 +1852,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         }
         const delegated = isDelegatedCaller(agent, ctx) || isDelegatedSession(sessionId, ctx)
         if (delegated) return { kind: 'none' }
-        const activity = sessionActivity(provider, sessionId)
-        const meterSnap = runtimeMeterCollector?.latestSnapshot(sessionId)
-        const rawAgentModel = (() => {
-          try {
-            const fromCurrent = (agent.model?.current?.() as { model?: unknown; id?: unknown } | undefined)
-            if (typeof fromCurrent?.model === 'string' && fromCurrent.model !== '') return fromCurrent.model
-            if (typeof fromCurrent?.id === 'string' && fromCurrent.id !== '') return fromCurrent.id
-            const fromHeader = (agent.session?.requestHeader?.()?.config as { model?: unknown } | undefined)?.model
-            if (typeof fromHeader === 'string' && fromHeader !== '') return fromHeader
-          } catch { /* ignore unreadable host seam */ }
-          return undefined
-        })()
-        const model = meterSnap?.model ?? rawAgentModel
-        const modelLimits = readCachedModelLimits(provider, model)
-        const liveness = sessionLiveness(sessionId, provider, model)
-        const contextTokens = activity.totalTokens ?? meterSnap?.contextTokens
+        const budget = pressureBudget(agent, provider, sessionId)
+        const activity = sessionActivity(provider, sessionId, budget.model)
+        const liveness = sessionLiveness(sessionId, provider, budget.model)
         return planIdleExpiryCompaction({
           enabled: resolveCompactBeforeCacheExpiry(pluginConfig),
           pendingWork: cacheWaitPendingWork?.(sessionId) ?? false,
           unfinishedWork: handoff.evidence.inProgress(agent.session),
-          contextTokens,
-          contextWindow: meterSnap?.contextWindow ?? defaultResolveContextWindow(agent) ?? modelLimits?.contextWindow,
-          reservedOutputTokens: meterSnap?.reservedOutputTokens ?? defaultResolveReservedOutputTokens(agent) ?? modelLimits?.reservedOutputTokens,
-          capabilityTier: resolveModelCapabilityTier(model, provider),
+          ...budget,
+          contextTokens: activity.totalTokens ?? budget.contextTokens,
           softRatio: resolveCompactSoftRatio(pluginConfig),
           fixedThreshold: resolveCompactThreshold(pluginConfig),
           cacheTtlMs: liveness.effectiveTtlMs,
@@ -1870,27 +1879,22 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           return { enabled: false, pendingWork: false, eligible: true }
         }
         // 5 分钟档没有续热窗口，回到一次性开关原本的时点。
-        const writtenTtlMs = await mainTierMs(provider, typeof sessionId === 'string' ? sessionId : undefined)
+        const writtenTtlMs = await mainTierMs(provider, typeof sessionId === 'string' ? sessionId : undefined, readScopeRoute(agent).model)
         const keepaliveTtlMs = keepaliveTierMs(provider)
         if (writtenTtlMs !== undefined && keepaliveTtlMs !== undefined && writtenTtlMs !== keepaliveTtlMs) {
           return { enabled: false, pendingWork: false, eligible: true }
         }
         const threshold = resolveCompactThreshold(pluginConfig)
-        const activity = typeof sessionId === 'string'
-          ? sessionActivity(provider, sessionId)
-          : {}
-        const contextTokens = activity.totalTokens
-        const meterSnap = typeof sessionId === 'string' ? runtimeMeterCollector?.latestSnapshot(sessionId) : undefined
-        const modelLimits = readCachedModelLimits(provider, meterSnap?.model)
+        const budget = pressureBudget(agent, provider, typeof sessionId === 'string' ? sessionId : undefined)
+        const contextTokens = typeof sessionId === 'string'
+          ? sessionActivity(provider, sessionId, budget.model).totalTokens
+          : undefined
         const softRatio = resolveCompactSoftRatio(pluginConfig)
-        const effectiveWindow = meterSnap?.contextWindow ?? modelLimits?.contextWindow
         let eligible = !belowThreshold(threshold, contextTokens)
-        if (eligible && threshold === 0 && softRatio > 0 && effectiveWindow !== undefined && contextTokens !== undefined) {
+        if (eligible && threshold === 0 && softRatio > 0 && budget.contextWindow !== undefined && contextTokens !== undefined) {
           const watermark = evaluateCompactionWatermarks({
+            ...budget,
             contextTokens,
-            contextWindow: effectiveWindow,
-            reservedOutputTokens: meterSnap?.reservedOutputTokens ?? modelLimits?.reservedOutputTokens,
-            capabilityTier: resolveModelCapabilityTier(meterSnap?.model, provider),
             softRatio,
             compactBeforeCacheExpiry: resolveCompactBeforeCacheExpiry(pluginConfig),
           })

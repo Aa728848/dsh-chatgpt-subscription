@@ -480,7 +480,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
       estimateContextTokens: () => tokens,
     })
 
-    // GLM-5.3 参考窗口 1M，但托管在 128K 线路时首水位自动缩放到 32% = 41K
+    // 128K 扣除 65,536 余量后为短窗口，首水位为 62,464 的 45%。
     const glmAgent = createFakeAgent({ provider: 'codearts', model: 'GLM-5.2', sessionId: 'glm-scaled' })
     await host.runWaterfall(
       'agent/pre-step',
@@ -495,7 +495,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     expect(wmRes.messages).toHaveLength(1)
     expect(wmRes.messages[0]!.content[0]!.text).toContain('trigger=watermark')
 
-    // 触发压缩后重置水位并立即补发 trigger=compaction，随后再次跨越 41K 仍可重新触发水位
+    // 压缩后重置水位并补发恢复锚，随后可再次触发水位。
     tokens = 12_000
     for (const listener of host.listeners.get('session/event') ?? []) {
       listener({ id: 'glm-scaled' }, { type: 'compaction/end' })
@@ -518,7 +518,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     expect(wmAgain.messages).toHaveLength(1)
     expect(wmAgain.messages[0]!.content[0]!.text).toContain('trigger=watermark')
 
-    // 切到 1M 线路（如 Qwen4-Max）后，首水位扩展到 320K，96K 不再过早触发
+    // 1M 上下文默认压力上限 800K，长窗档首水位为 256K。
     resolvedWin = 1_000_000
     tokens = 150_000
     const qwenAgent = createFakeAgent({ provider: 'qianwen-token-plan', model: 'qwen4-max', sessionId: 'qwen-1m' })
@@ -534,7 +534,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     ) as { messages: unknown[] }
     expect(below1m.messages).toHaveLength(0)
 
-    tokens = 330_000
+    tokens = 256_000
     const above1m = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: qwenAgent, messages: [] }],
@@ -566,8 +566,8 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
       expect(res.messages).toHaveLength(0)
     }
 
-    // 256K * 0.32 = 82K 水位仍正常触发
-    tokens = 90_000
+    // 恢复模式也按实际压力上限缩放水位。
+    tokens = 61_000
     const wm = await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
     expect(wm.messages).toHaveLength(1)
     expect(wm.messages[0]!.content[0]!.text).toContain('trigger=watermark')

@@ -393,7 +393,7 @@ export function bindSingleKeyAdapterSpec<
           if (options.sessionId !== undefined) {
             recordCacheWarmupUsage({
               sessionId: options.sessionId,
-              provider: spec.providerId,
+              provider: spec.providerId, model: options.model,
               inputTokens: usage.inputTokens,
               cacheReadTokens: usage.cacheReadTokens,
               outputTokens: usage.outputTokens,

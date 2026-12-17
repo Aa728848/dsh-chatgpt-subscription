@@ -125,12 +125,17 @@ export function armedTaskDecision(facts: ArmedTaskFacts | undefined): ArmedTaskD
   return facts.eligible ? 'compact' : 'skip'
 }
 
-export interface DshCompactionCeilingInput {
+export interface DshPressurePolicy {
+  readonly thresholdRatio?: number | undefined
+  readonly headroomTokens?: number | undefined
+  readonly retainRatio?: number | undefined
+  readonly retainTokens?: number | undefined
+}
+
+export interface DshCompactionCeilingInput extends DshPressurePolicy {
   readonly contextWindow?: number | undefined
   /** Effective completion reservation (`header.config.maxTokens ?? info.defaultMaxTokens ?? 0`). */
   readonly reservedOutputTokens?: number | undefined
-  readonly headroomTokens?: number | undefined
-  readonly thresholdRatio?: number | undefined
 }
 
 /** Exact pressure limit after DSH resolves the route policy. Never discard a real output reservation. */
@@ -168,28 +173,25 @@ export function resolveDshCompactionCeiling(
     ? Math.floor(input.reservedOutputTokens)
     : 0
 
-  const windowCap = window * thresholdRatio
-  const tryBudget = (res: number): number | undefined => {
-    const threshold = dshPressureThreshold(window, res, headroom, thresholdRatio)
-    const retain = Math.floor((window - res) * DSH_COMPACTION_RETAIN_RATIO)
-    return threshold !== undefined && retain < threshold ? threshold : undefined
-  }
+  const fixedRetain = input.retainTokens
+  const retainRatio = typeof input.retainRatio === 'number' && input.retainRatio >= 0 && input.retainRatio < 1
+    ? input.retainRatio : DSH_COMPACTION_RETAIN_RATIO
+  const retainTokens = typeof fixedRetain === 'number' && Number.isSafeInteger(fixedRetain) && fixedRetain >= 0
+    ? fixedRetain : undefined
 
+  // Try the real request first. Only retry without its reservation for inconsistent small-window defaults.
+  const threshold = dshPressureThreshold(window, reserved, headroom, thresholdRatio)
+  if (threshold !== undefined && (retainTokens ?? Math.floor((window - reserved) * retainRatio)) < threshold) return threshold
   if (reserved > 0) {
-    const withReserved = tryBudget(reserved)
-    if (withReserved !== undefined) return withReserved
+    const fallback = dshPressureThreshold(window, 0, headroom, thresholdRatio)
+    if (fallback !== undefined && (retainTokens ?? Math.floor(window * retainRatio)) < fallback) return fallback
   }
-  const withoutReserved = tryBudget(0)
-  if (withoutReserved !== undefined) return withoutReserved
-  return Math.max(1, Math.floor(windowCap))
+  return Math.max(1, Math.floor(window * thresholdRatio))
 }
 
-export interface CompactionWatermarkInput {
+export interface CompactionWatermarkInput extends DshCompactionCeilingInput {
   readonly contextTokens?: number | undefined
-  readonly contextWindow?: number | undefined
-  /** Effective completion token reservation subtracted by DSH `compaction-basic`. */
-  readonly reservedOutputTokens?: number | undefined
-  readonly headroomTokens?: number | undefined
+  /** Compatibility name for callers that distinguish DSH and local ratios. */
   readonly dshThresholdRatio?: number | undefined
   readonly capabilityTier?: ModelCapabilityTier | undefined
   readonly softRatio?: number | undefined
@@ -276,12 +278,8 @@ export function evaluateCompactionWatermarks(
 
   const tokens = input.contextTokens
   const window = input.contextWindow
-  const effectiveCeilingTokens = resolveDshCompactionCeiling({
-    contextWindow: window,
-    reservedOutputTokens: input.reservedOutputTokens,
-    headroomTokens: input.headroomTokens,
-    thresholdRatio: input.dshThresholdRatio,
-  })
+  const effectiveCeilingTokens = resolveDshCompactionCeiling(input.dshThresholdRatio === undefined
+    ? input : { ...input, thresholdRatio: input.dshThresholdRatio })
   if (
     typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0
     || typeof window !== 'number' || !Number.isFinite(window) || window <= 0
@@ -354,13 +352,11 @@ export function evaluateCompactionWatermarks(
   }
 }
 
-export interface IdleExpiryCompactionPlanInput {
+export interface IdleExpiryCompactionPlanInput extends DshCompactionCeilingInput {
   readonly enabled: boolean
   readonly pendingWork: boolean
   readonly unfinishedWork?: boolean
   readonly contextTokens?: number | undefined
-  readonly contextWindow?: number | undefined
-  readonly reservedOutputTokens?: number | undefined
   readonly capabilityTier?: ModelCapabilityTier | undefined
   readonly softRatio?: number | undefined
   readonly fixedThreshold?: number | undefined
@@ -399,16 +395,7 @@ export function planIdleExpiryCompaction(
   ) {
     return { kind: 'none' }
   }
-  const watermark = evaluateCompactionWatermarks({
-    contextTokens: input.contextTokens,
-    contextWindow: input.contextWindow,
-    reservedOutputTokens: input.reservedOutputTokens,
-    capabilityTier: input.capabilityTier,
-    softRatio: input.softRatio,
-    cacheTtlMs: ttlMs,
-    cacheRemainingMs: remainingMs,
-    compactBeforeCacheExpiry: true,
-  })
+  const watermark = evaluateCompactionWatermarks({ ...input, compactBeforeCacheExpiry: true })
   if (!watermark.shouldCompactAtMilestone) {
     return { kind: 'none' }
   }

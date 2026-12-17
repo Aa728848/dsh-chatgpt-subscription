@@ -242,6 +242,24 @@ describe('PBT: FreeHand 启发运行时不变量', () => {
     }, { seed: 20261215, numRuns: 300 })
   })
 
+  it('custom pressure thresholds keep valid reservations and match the idle planner', () => {
+    assertProperty(arb.record({
+      contextWindow: arb.constantFrom(200_000, 256_000, 1_000_000),
+      thresholdRatio: arb.constantFrom(0.45, 0.65, 0.85, 0.95),
+      headroomTokens: arb.constantFrom(0, 32_768, 65_536),
+      reservedOutputTokens: arb.integer({ min: 1, max: 115_000 }),
+    }), input => {
+      const cap = Math.floor(Math.min(input.contextWindow * input.thresholdRatio,
+        input.contextWindow - input.reservedOutputTokens - input.headroomTokens))
+      const budget = { ...input, retainTokens: 8192, contextTokens: Math.floor(cap * 0.6), softRatio: 0.6 }
+      const watermark = evaluateCompactionWatermarks(budget)
+      if (watermark.effectiveCeilingTokens !== cap) throw new Error(`unexpected cap ${cap}`)
+      const plan = planIdleExpiryCompaction({ ...budget, enabled: true, pendingWork: false,
+        cacheAlive: true, cacheRemainingMs: 100, cacheTtlMs: 300_000 })
+      if ((plan.kind === 'compact-now') !== watermark.shouldCompactAtMilestone) throw new Error('idle policy diverged')
+    }, { seed: 20261217, numRuns: 200 })
+  })
+
   it('deferred-batch-pruner: Claude/Anthropic 线路恒拒绝，热缓存且未切路由恒拒绝', () => {
     const winArb = arb.record({
       enabled: arb.boolean(),

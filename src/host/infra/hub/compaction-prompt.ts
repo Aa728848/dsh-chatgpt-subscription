@@ -129,7 +129,7 @@ export function replaceCompactionInstruction<M extends PromptMessage>(
   prefix?: readonly M[],
   maxTokens?: number,
   regionTokens?: number,
-  desktopHandoff = false,
+  desktopHandoff = true,
 ): readonly M[] {
   // Earlier user messages may quote a directive. Only the appended message is ours to change.
   const target = messages.at(-1)

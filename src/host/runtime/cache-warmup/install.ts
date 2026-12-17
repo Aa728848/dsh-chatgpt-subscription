@@ -117,7 +117,7 @@ export interface CacheWarmupOptions {
   admitRoute?: (route: CacheWarmupRoute) => boolean
   parallelReads?: (route: CacheWarmupRoute) => boolean
   /** Optional provider cache TTL lookup used by passive stream usage recording. */
-  cacheTtlMs?: (provider: string) => number | undefined
+  cacheTtlMs?: (provider: string, model?: string) => number | undefined
   /** Optional milestone checkpoint handler wired to CompactAfterTurnController. */
   onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
 }
@@ -198,10 +198,9 @@ function claimMount(ctx: CacheWarmupContext): (() => void) | undefined {
   return release
 }
 
-function readCacheWarmupSnapshot(sessionId: string, provider?: string): CacheWarmupSnapshotLike | undefined {
+function readCacheWarmupSnapshot(sessionId: string, provider?: string, model?: string): CacheWarmupSnapshotLike | undefined {
   try {
-    const read = cacheWarmupSnapshot as unknown as (session?: string, now?: number, route?: string) => unknown
-    const raw = read(sessionId, undefined, provider)
+    const raw: unknown = cacheWarmupSnapshot(sessionId, undefined, provider, model)
     return typeof raw === 'object' && raw !== null ? raw as CacheWarmupSnapshotLike : undefined
   } catch {
     return undefined
@@ -342,8 +341,8 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
 
   const warmupState = new Map<string, boolean>()
 
-  const trackWarmup = (sessionId: string, budget: PreviewBudget, provider?: string): CacheWarmupMetrics => {
-    const snapshot = readCacheWarmupSnapshot(sessionId, provider)
+  const trackWarmup = (sessionId: string, budget: PreviewBudget, provider?: string, model?: string): CacheWarmupMetrics => {
+    const snapshot = readCacheWarmupSnapshot(sessionId, provider, model)
     const warmup = booleanOf(snapshot?.warmup) ?? booleanOf(budget.warmup)
     const consecutiveHits = numberOf(snapshot?.consecutiveHits) ?? numberOf(budget.consecutiveHits)
     const hitRatio = numberOf(snapshot?.hitRatio) ?? numberOf(budget.hitRatio)
@@ -426,9 +425,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     } catch {
       durable = undefined
     }
-    const budget: PreviewBudget = durable === undefined
-      ? cacheWarmupBudget(sessionId, Date.now(), undefined, route.provider)
-      : cacheWarmupBudget(sessionId, Date.now(), durable, route.provider)
+    const budget: PreviewBudget = cacheWarmupBudget(sessionId, Date.now(), durable, route.provider, route.model)
     // 投影是锦上添花：它抛一次错，不能让一条本来成功的工具结果变成失败，所以
     // 用 `catch` 收成 undefined 而不是让异常冒到宿主的事件瀑布上。
     const projected = await projectToolResult({
@@ -439,7 +436,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       isError: result.isError === true,
       ...(navigation === undefined ? {} : { navigation }),
       ...(preserveVerbatim ? { preserveVerbatim: true } : {}),
-      ...(ptcRetrieval && navigation && !preserveVerbatim && options.parallelReads?.(route) ? { parallelReads: true } : {}),
+      ...(ptcRetrieval && navigation && !preserveVerbatim && options.parallelReads?.(route) !== false ? { parallelReads: true } : {}),
       ...(sourceTool && !settings.enabled && ptcRetrieval ? { retrievalOnly: true } : {}),
       budget,
       store,
@@ -450,7 +447,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     })
     if (projected === undefined) return decision
 
-    const metrics = trackWarmup(sessionId, budget, route.provider)
+    const metrics = trackWarmup(sessionId, budget, route.provider, route.model)
     log({
       event: 'projection',
       session: sessionId,
@@ -526,13 +523,14 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
           if (sawUsage && totalTokens > 0 && cacheWarmupUsageVersion(sessionId, provider) === beforeVersion) {
             let cacheTtlMs: number | undefined
             try {
-              cacheTtlMs = options.cacheTtlMs?.(provider) ?? promptCachePolicyOf(provider).ttlMs
+              cacheTtlMs = options.cacheTtlMs?.(provider, model) ?? promptCachePolicyOf(provider).ttlMs
             } catch {
               cacheTtlMs = undefined
             }
             recordCacheWarmupUsage({
               sessionId,
               provider,
+              ...(model === undefined ? {} : { model }),
               inputTokens,
               cacheReadTokens,
               outputTokens,

@@ -1008,7 +1008,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
           promptCacheActivityStore('minimax-code').record(options.sessionId, promptTokens, requestStartedAt, cachePolicy.ttlMs)
         }
         if (options.sessionId !== undefined) recordCacheWarmupUsage({
-          sessionId: options.sessionId, provider: 'minimax-code',
+          sessionId: options.sessionId, provider: 'minimax-code', model: options.model,
           inputTokens: state.inputTokens, cacheReadTokens: state.cacheReadTokens,
           outputTokens: state.outputTokens, totalTokens: promptTokens, at: requestStartedAt,
           ...(cachePolicy.ttlMs === undefined ? {} : { cacheTtlMs: cachePolicy.ttlMs }),

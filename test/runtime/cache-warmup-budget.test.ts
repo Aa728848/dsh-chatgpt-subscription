@@ -36,6 +36,27 @@ function usage(input: {
   return report
 }
 
+describe('gateway model switches', () => {
+  it('requires a new hit streak after a model change or a return to a previous model', () => {
+    const provider = 'copilot'
+    const sessionId = 'switch'
+    const a = 'gpt-6.1-sol'
+    const b = 'claude-sonnet-5-5'
+    const report = (model: string) => recordCacheWarmupUsage({
+      ...usage({ sessionId, provider, cached: 80_000, inputTokens: 10, at: 100 }), model,
+    })
+    report(a)
+    expect(report(a).consecutiveHits).toBe(2)
+    expect(cacheWarmupBudget(sessionId, 200, undefined, provider, a).warmup).toBe(false)
+    expect(cacheWarmupBudget(sessionId, 200, { consecutiveHits: 12, lastActiveAt: 100, hitRatio: 1 }, provider, b).warmup).toBe(true)
+    expect(cacheWarmupUsageReports(sessionId, provider, b)).toEqual([])
+    expect(report(b).consecutiveHits).toBe(1)
+    expect(cacheWarmupUsageReports(sessionId, provider, a)).toEqual([])
+    expect(report(a).consecutiveHits).toBe(1)
+    expect(cacheWarmupUsageReports(sessionId, provider, a)).toHaveLength(1)
+  })
+})
+
 describe('cacheWarmupHitRatio 定义', () => {
   it('命中率 = cached / (input + cached)，两字段是互斥的两半', () => {
     expect(cacheWarmupHitRatio({ inputTokens: 50, cacheReadTokens: 50 })).toBeCloseTo(0.5, 10)

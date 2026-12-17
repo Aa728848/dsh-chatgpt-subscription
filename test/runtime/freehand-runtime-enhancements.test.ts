@@ -431,17 +431,28 @@ describe('WS-4: 上下文构成分析与里程碑保留清单协同', () => {
     const imagePrice = (llm: unknown) => analyzeSessionContextBreakdown(session, { llm })!
     const detail = imagePrice({ imageRequestPricing: (route: string, id: string) => {
       expect([route, id]).toEqual([provider, model])
-      return { priceImages: () => [{ visualTokens: 450 }] }
+      return { priceImages: () => [{ visualTokens: 450 }, { visualTokens: 0 }, { visualTokens: 450 }] }
     } })
     expect(detail.buckets.find(bucket => bucket.kind === 'images')?.estimatedTokens).toBe(900)
     expect(detail.topTools[0]?.estimatedTokens).toBe(450)
     expect(JSON.stringify(detail)).not.toContain('raw-screenshot')
     for (const llm of [undefined, { imageRequestPricing: () => { throw new Error() } },
-      { imageRequestPricing: () => ({ priceImages: () => [{ visualTokens: NaN }] }) }]) {
+      { imageRequestPricing: () => ({ priceImages: () => Array(3).fill({ visualTokens: NaN }) }) }]) {
       expect(imagePrice(llm).totalEstimatedTokens).toBe(2048)
     }
     const other = { ...session, requestHeader: () => ({ config: { provider: 'qoder', model: 'deepseek-v4.1-flash-1214' } }) }
-    expect(analyzeSessionContextBreakdown(other, {})?.totalEstimatedTokens).toBe(4800)
+    expect(analyzeSessionContextBreakdown(other, {})?.totalEstimatedTokens).toBe(3200)
+    const priced = analyzeSessionContextBreakdown(other, { llm: { imageRequestPricing: () => ({
+      priceImages: (blocks: unknown[]) => {
+        expect(blocks).toEqual([shot, { ...shot, offloaded: true }, shot])
+        return [{ visualTokens: 1800 }, { visualTokens: 0, text: 'image' }, { visualTokens: 122 }]
+      },
+    }) } })!
+    expect(priced.totalEstimatedTokens).toBe(1924)
+    expect(priced.topTools[0]?.estimatedTokens).toBe(1802)
+    expect(JSON.stringify(priced)).not.toContain('raw-screenshot')
+    const misaligned = { imageRequestPricing: () => ({ priceImages: () => [{ visualTokens: 10 }] }) }
+    expect(analyzeSessionContextBreakdown(other, { llm: misaligned })?.totalEstimatedTokens).toBe(3200)
   })
 
   it('按最近一次 compaction/end 后分桶估算并排序 Top 工具，不泄漏原文', () => {

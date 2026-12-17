@@ -318,6 +318,22 @@ describe('KimiCacheWaitController', () => {
     expect(h.controller.snapshot(PARENT).childCount).toBe(0)
   })
 
+  it('passes the current model when looking up the parent activity', () => {
+    const clock = new ManualClock()
+    const agent = { id: PARENT, steer: vi.fn() }
+    const activity = vi.fn(() => undefined)
+    const controller = new KimiCacheWaitController({
+      now: () => clock.now, timer: clock.timer, warmup: true,
+      agents: { get: () => agent }, activity,
+    })
+    const parent = { ...session(PARENT, 'kimi-code'), requestHeader: () => ({ config: { provider: 'kimi-code', model: 'k3.1-pro' } }) }
+    controller.observe(parent, catalog())
+    controller.observe(parent, turn('turn/end'))
+    expect(activity).toHaveBeenCalledWith(PARENT, 'kimi-code', 'k3.1-pro')
+    expect(clock.pending).toBe(0)
+    controller.dispose()
+  })
+
   it('contains warmup failures and refuses a second attempt in the same batch', () => {
     const warn = vi.fn()
     const clock = new ManualClock()

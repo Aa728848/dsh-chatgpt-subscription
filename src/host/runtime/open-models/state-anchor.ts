@@ -1,5 +1,5 @@
 /**
- * 开源模型共享的 Append-Only 尾部状态锚。按三档基线与当前线路实际上下文窗口比例
+ * 开源模型共享的 Append-Only 尾部状态锚。按三档基线与线路压缩前可用空间比例
  * 动态派生静默门槛与水位线，支持压缩恢复补发与共享跨模型会话账本；追加发生在尾部，
  * 不改写既有前缀，因此缓存仍可命中。
  */
@@ -7,6 +7,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/mes
 import type { DetectedRoute } from '../deepseek-v41-flash/match.ts'
 import {
   ANCHOR_TIER_SPECS,
+  anchorPressureWindow,
   deriveAnchorSchedule,
   installStateAnchorCore,
   renderStateAnchorText,
@@ -76,6 +77,7 @@ export interface OpenModelStateAnchorOptions {
   readonly consecutiveErrorThreshold?: number
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
   readonly resolveContextWindow?: (agent: unknown, route: DetectedRoute) => number | undefined
+  readonly resolveReservedOutputTokens?: (agent: unknown, route: DetectedRoute) => number | undefined
   readonly sessionStore?: StateAnchorSessionStore
   readonly goalSummary?: GoalSummaryLookup
 }
@@ -147,7 +149,10 @@ export function installOpenModelStateAnchor(
       const mode = resolveEffectiveOpenModelAnchorMode(profile, setting, options.stateAnchorEnabledOverride)
       if (mode === 'off') return undefined
       const schedule = contextWindow !== undefined
-        ? deriveAnchorSchedule(contextWindow, ANCHOR_TIER_SPECS[profile.anchorTier])
+        ? deriveAnchorSchedule(
+          anchorPressureWindow(agent, route, contextWindow, options.resolveReservedOutputTokens),
+          ANCHOR_TIER_SPECS[profile.anchorTier],
+        )
         : undefined
       return {
         route,

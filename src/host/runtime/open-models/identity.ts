@@ -1,3 +1,4 @@
+import { runtimeModelId } from '../../common/runtime-model-id.ts'
 import { isDeepSeekV41Flash } from '../deepseek-v41-flash/match.ts'
 
 export type OpenModelFamily =
@@ -195,6 +196,16 @@ export const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.
 
 /** Provider-scoped aliases kept out of `EXACT_FAMILIES` so short or gateway-specific names cannot leak across lines. */
 export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<string, OpenModelFamily>>>> = Object.freeze({
+  'ollama': Object.freeze({
+    'gemma4:31b': 'gemma-4',
+    'gemma4:26b': 'gemma-4',
+    'qwen3:32b': 'qwen-dense',
+    'qwen2.5:32b-instruct': 'qwen-dense',
+    'qwq:32b': 'qwen-dense',
+    'gpt-oss:20b': 'gpt-oss',
+    'gpt-oss:120b': 'gpt-oss',
+    'deepseek-r1:70b': 'deepseek-r1',
+  }),
   'kimi-code': Object.freeze({
     'k3': 'kimi-k3',
     'k3-256k': 'kimi-k3',
@@ -218,25 +229,15 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
   }),
 })
 
-function normalizedModelName(model: string): string {
-  const trimmed = model.trim().toLowerCase()
-  const slash = trimmed.lastIndexOf('/')
-  let name = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim()
-  name = name.replace(/\[(?:1m|256k)\]$/i, '')
-  // Ollama size/quant tags do not change the model family; route suffixes such as :free do.
-  name = name.replace(/:(?:latest|\d+(?:\.\d+)?b(?:-[a-z0-9._-]+)?|q\d+[a-z0-9._-]*)$/i, '')
-  return name
-}
-
 export function bareOpenModelId(model: string): string {
-  return normalizedModelName(model)
+  return runtimeModelId(model)
 }
 
 export function matchOpenModelFamily(model: unknown, provider?: unknown): OpenModelFamily | undefined {
   if (typeof model !== 'string' || isDeepSeekV41Flash(model, provider)) return undefined
-  const name = normalizedModelName(model)
-  if (name.length === 0) return undefined
   const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : ''
+  const name = runtimeModelId(model, providerId)
+  if (name.length === 0) return undefined
   const scopedFamilies = providerId.length > 0 ? PROVIDER_SCOPED_FAMILIES[providerId] : undefined
   if (scopedFamilies !== undefined) {
     const aliasFamily = scopedFamilies[name]

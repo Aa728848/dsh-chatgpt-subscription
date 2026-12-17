@@ -175,7 +175,9 @@ export function readScopeRoute(scope: unknown, modelSelection?: unknown): Detect
     const modelService = scope['model']
     if (isRecord(modelService) && typeof modelService['current'] === 'function') {
       try {
-        absorb((modelService['current'] as () => unknown).call(modelService))
+        const current = (modelService['current'] as () => unknown).call(modelService)
+        absorb(current)
+        if (isRecord(current)) model ??= nonEmptyString(current.id)
       } catch {
       }
     }

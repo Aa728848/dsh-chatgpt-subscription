@@ -1061,7 +1061,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
             promptCacheActivityStore('qoder').record(options.sessionId, promptTokens, requestStartedAt, recordedTtlMs)
           }
           if (options.sessionId !== undefined) recordCacheWarmupUsage({
-            sessionId: options.sessionId, provider: 'qoder',
+            sessionId: options.sessionId, provider: 'qoder', model: options.model,
             inputTokens: state.inputTokens, cacheReadTokens: state.cacheReadTokens,
             outputTokens: state.outputTokens, totalTokens: promptTokens, at: requestStartedAt,
             ...(cachePolicy.ttlMs === undefined ? {} : { cacheTtlMs: cachePolicy.ttlMs }),

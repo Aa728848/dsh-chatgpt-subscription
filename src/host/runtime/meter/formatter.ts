@@ -53,7 +53,7 @@ export function formatRuntimeMeterLine(snapshot: RuntimeMeterSnapshot): string {
       const ceiling = typeof snapshot.compactionCeiling === 'number'
         && Number.isFinite(snapshot.compactionCeiling)
         && snapshot.compactionCeiling > 0
-        && snapshot.compactionCeiling < snapshot.contextWindow * 0.79
+        && snapshot.compactionCeiling < snapshot.contextWindow
         ? snapshot.compactionCeiling
         : undefined
       if (ceiling !== undefined) {

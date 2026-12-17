@@ -216,7 +216,7 @@ export class OpenCodeZenAdapter extends LlmAdapter {
         const totalTokens = openCodeZenPromptTokens(usage)
         activityStore.record(options.sessionId, totalTokens, startedAt)
         if (options.sessionId !== undefined) recordCacheWarmupUsage({
-          sessionId: options.sessionId, provider: PROVIDER_ID,
+          sessionId: options.sessionId, provider: PROVIDER_ID, model: options.model,
           inputTokens: usage.inputTokens, cacheReadTokens: usage.cacheReadTokens,
           outputTokens: usage.outputTokens, totalTokens, at: startedAt,
           cacheTtlMs: ASSUMED_CACHE_TTL_MS, blockAlignedContinuation: false,

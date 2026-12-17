@@ -31,6 +31,7 @@ export interface PreviewBudget {
 export interface CacheWarmupUsage {
   sessionId: string
   provider?: string
+  model?: string
   inputTokens: number
   cacheReadTokens: number
   outputTokens: number

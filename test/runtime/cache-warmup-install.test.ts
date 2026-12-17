@@ -302,14 +302,22 @@ describe('cache warmup host integration', () => {
     expect(projectionCalls()).toBe(1)
   })
 
-  it('uses the parallel read path only for opted-in navigation, not edits or ordinary tools', async () => {
+  it('enables parallel reads for admitted navigation, keeping exact evidence and ordinary calls intact', async () => {
     settings = { enabled: true, retrievalEnabled: true }
-    const { listener } = install({ parallelReads: () => true })
+    const { listener } = install()
     const accepted = acceptAll({ kind: 'accept' })
     await listener(retrievalExec('code_run', '请定位并列出函数'), fullResult(), accepted)
     await listener(retrievalExec('run_code', '请读取并修复这个文件'), fullResult(), accepted)
     await listener(retrievalExec('read', '请定位并列出函数'), fullResult(), accepted)
     expect(core.calls.map(call => call.parallelReads)).toEqual([true, undefined, undefined])
+  })
+
+  it('respects an explicit parallel read opt-out', async () => {
+    settings = { enabled: true, retrievalEnabled: true }
+    const disabled = install({ parallelReads: () => false })
+    await disabled.listener(retrievalExec('code_run', '请定位并列出函数'), fullResult(), acceptAll({ kind: 'accept' }))
+    expect(core.calls).toHaveLength(1)
+    expect(core.calls.at(-1)?.parallelReads).toBeUndefined()
   })
 
   it('admits a value-carrying PTC read for navigation', async () => {

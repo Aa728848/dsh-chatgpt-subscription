@@ -1026,6 +1026,7 @@ function noteSessionCacheState(
   const warmupState = recordCacheWarmupUsage({
     sessionId,
     provider: PROVIDER_ID,
+    ...(requestDiagnostic?.model ? { model: requestDiagnostic.model } : {}),
     inputTokens: state.inputTokens,
     cacheReadTokens: state.cacheReadTokens,
     outputTokens: state.outputTokens,
