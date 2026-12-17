@@ -1,14 +1,22 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SecretServiceCredentialStore } from '../../../src/host/infra/storage/credential-store-secret-service.ts'
+import { t } from '../../../src/host/common/i18n/index.ts'
+import {
+  SecretServiceCredentialStore,
+  SECRET_TOOL_MAX_CONCURRENCY,
+  SECRET_TOOL_TIMEOUT_MS,
+} from '../../../src/host/infra/storage/credential-store-secret-service.ts'
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn }))
 
-afterEach(() => { vi.resetAllMocks() })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.resetAllMocks()
+})
 
-function commandResult(code: number, stdout = '', stderr = '', error?: Error) {
+function commandResult(code: number | null, stdout = '', stderr = '', error?: Error, signal: NodeJS.Signals | null = null) {
   let input = ''
   spawn.mockImplementationOnce(() => {
     const child = Object.assign(new EventEmitter(), {
@@ -19,11 +27,19 @@ function commandResult(code: number, stdout = '', stderr = '', error?: Error) {
       if (error) return child.emit('error', error)
       child.stdout.end(stdout)
       child.stderr.end(stderr)
-      child.emit('close', code)
+      child.emit('close', code, signal)
     })
     return child
   })
   return () => input
+}
+
+function hangingCommand() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+  })
+  spawn.mockImplementationOnce(() => child)
+  return child
 }
 
 function store() {
@@ -65,7 +81,7 @@ describe('Linux Secret Service credential backend', () => {
   it('distinguishes a missing item from a locked or unavailable keyring', async () => {
     commandResult(1)
     expect(await store().load()).toBeNull()
-    commandResult(1, '', 'keyring locked: private error text')
+    for (let attempt = 0; attempt < 3; attempt += 1) commandResult(1, '', 'keyring locked: private error text')
     await expect(store().load()).rejects.toThrow('Secret Service')
     commandResult(1, '', '', new Error('spawn secret-tool ENOENT'))
     await expect(store().load()).rejects.toThrow('Secret Service')
@@ -84,7 +100,7 @@ describe('Linux Secret Service credential backend', () => {
     await store().clear()
     expect(spawn).toHaveBeenCalledTimes(1)
     expect(spawn.mock.calls[0][1]).toEqual(['lookup', 'service', 'dsh-kimi-code', 'account', 'test-account'])
-    commandResult(1, '', 'locked')
+    for (let attempt = 0; attempt < 3; attempt += 1) commandResult(1, '', 'locked')
     await expect(store().clear()).rejects.toThrow('Secret Service')
   })
 
@@ -227,5 +243,76 @@ describe('Linux Secret Service credential backend', () => {
     const calls = spawn.mock.calls.map((call) => call[1] as string[])
     // The primary entry was never touched: no envelope commit happened.
     expect(calls.filter((call) => call[0] === 'store' && call[5] === 'test-account')).toEqual([])
+  })
+
+  it('retries a lookup that times out under load instead of reporting an absent keyring', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const first = hangingCommand()
+      commandResult(0, JSON.stringify({ access: 'recovered' }))
+      const pending = store().load()
+      const assertion = expect(pending).resolves.toEqual({ access: 'recovered' })
+      await vi.advanceTimersByTimeAsync(SECRET_TOOL_TIMEOUT_MS)
+      await vi.advanceTimersByTimeAsync(500)
+      await assertion
+      expect(spawn).toHaveBeenCalledTimes(2)
+      expect(first.kill).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a helper killed by a signal instead of caching a false missing credential', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      commandResult(null, '', '', undefined, 'SIGKILL')
+      commandResult(0, JSON.stringify({ access: 'still-there' }))
+      const pending = store().load()
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(pending).resolves.toEqual({ access: 'still-there' })
+      expect(spawn).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a temporary Secret Service failure only after transient retries are exhausted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      hangingCommand()
+      hangingCommand()
+      hangingCommand()
+      const pending = store().load()
+      const assertion = expect(pending).rejects.toThrow(t('storage.secretServiceBusy'))
+      await vi.advanceTimersByTimeAsync(SECRET_TOOL_TIMEOUT_MS * 3 + 1_000)
+      await assertion
+      expect(spawn).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds concurrent helper launches so a burst of reads cannot exhaust the host', async () => {
+    let active = 0
+    let peak = 0
+    spawn.mockImplementation(() => {
+      active += 1
+      peak = Math.max(peak, active)
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+      })
+      queueMicrotask(() => {
+        child.stdout.end(JSON.stringify({ access: 'ok' }))
+        child.stderr.end('')
+        child.emit('close', 0)
+        active -= 1
+      })
+      return child
+    })
+    const count = SECRET_TOOL_MAX_CONCURRENCY * 2
+    const pending = Array.from({ length: count }, () => store().load())
+    await expect(Promise.all(pending)).resolves.toEqual(Array.from({ length: count }, () => ({ access: 'ok' })))
+    expect(spawn).toHaveBeenCalledTimes(count)
+    expect(peak).toBeLessThanOrEqual(SECRET_TOOL_MAX_CONCURRENCY)
   })
 })

@@ -280,6 +280,7 @@ promptCacheOverrides:
 
 **设计约束**：
 - **不设 `auto` 自动切换**：避免钥匙环锁定时静默切换到另一处存储，造成用户误以为“已登录账号全部丢失”；
+- **Linux 密钥环的临时故障**：`secret-tool` 读取会限制并发，并在超时、启动失败或被信号终止时做有界重试；只有确认密钥环不可用时才标记为缺少密钥环，临时无应答不会停用已选密钥环，也不会自动切换存储；
 - **不做跨存储自动搬迁**：在「设置 → 订阅服务 → ChatGPT → 账号存储位置」切换后端后立刻写入 `<dshHome>/storages/dsh-chatgpt-subscription-pool-storage.json` 并即时重解析全部号池，原后端中的账号原封不动保留在原处，切回即可恢复；
 - **单 Key 线路同样显式选择**：千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub 与阿里云百炼的 API Key 遵循同一个 `poolStorage`。选择 `credentials` 后写入上述 `single-key-` grant record；选择 `keyring` 时仍使用各平台密钥环，Secret Service 不可用会明确失败并提示切换，不会自动改用凭据库；
 - **单 Key 同样不迁移**：切换后只读取新后端，旧 keyring 凭据留在原处；首次切换到 `credentials` 后需要在所选后端重新保存 API Key；

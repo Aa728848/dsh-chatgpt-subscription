@@ -123,6 +123,7 @@ export const zh = {
   'sc.credentialRecordInvalid': '已保存的 API Key 记录无法读取，请在当前凭据存储中重新保存。',
   'sc.credentialRecordPayloadInvalid': '已保存的 API Key 无效，请在当前凭据存储中重新保存。',
   'storage.secretServiceUnavailable': 'Linux 系统密钥环当前不可用。请安装并解锁 Secret Service，或在「凭据存储位置」切换为 DSH 凭据库。',
+  'storage.secretServiceBusy': 'Linux Secret Service 暂时没有应答（可能是主机负载过高），请稍后重试。',
   'storage.secretServiceInvalid': '系统密钥环中的凭据数据无效，请重新保存。',
   'storage.secretServiceTooLarge': '凭据数据过大，系统密钥环无法保存。',
   'storage.dpapiPayloadInvalid': 'Windows 凭据数据无效，请重新保存。',

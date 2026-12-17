@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { CorruptStoredDocumentError } from './token-store.ts'
 import { CredentialReadCache, keyringCredentialIdentity } from '../../common/credential-read-cache.ts'
 import type { CredentialStore } from './token-store.ts'
@@ -16,6 +16,8 @@ function invalid(): string {
 export interface SecretServiceAvailability {
   available: boolean
   reason?: string
+  /** A timeout, launch failure or killed helper does not prove the keyring itself is absent. */
+  transient?: boolean
 }
 
 /**
@@ -37,6 +39,16 @@ const SHARD_PAYLOAD_SIZE = 7000
 
 /** Bounds lookups for a corrupt envelope; 128 shards still hold ~650 KiB. */
 const MAX_SHARDS = 128
+
+/** A normally instantaneous helper may need longer on a loaded host; a short timeout looks like a missing keyring. */
+export const SECRET_TOOL_TIMEOUT_MS = 20_000
+
+/** Bound process fan-out so bursts of reads cannot exhaust the host and turn into keyring failures. */
+export const SECRET_TOOL_MAX_CONCURRENCY = 4
+
+/** Lookups are safe to retry; writes are not, because a failed helper may already have stored the value. */
+const LOOKUP_ATTEMPTS = 3
+const LOOKUP_RETRY_DELAY_MS = 150
 
 /** Marks a primary entry as the envelope of a chunked value. */
 const ENVELOPE_KEY = '__dshChunked'
@@ -106,17 +118,21 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
    */
   async ping(): Promise<SecretServiceAvailability> {
     try {
-      const result = await runSecretTool(['lookup', ...this.attributes()])
+      const result = await lookupSecretTool(['lookup', ...this.attributes()])
       if (result.code === 0 || (result.code === 1 && !result.hasStderr)) return { available: true }
       return { available: false, reason: unavailable() }
     } catch (error) {
-      return { available: false, reason: error instanceof Error ? error.message : String(error) }
+      return {
+        available: false,
+        reason: error instanceof Error ? error.message : String(error),
+        ...(isTransientSecretToolError(error) ? { transient: true } : {}),
+      }
     }
   }
 
   async load(): Promise<T | null> {
     return this.cache.load(async () => {
-      const result = await runSecretTool(['lookup', ...this.attributes()])
+      const result = await lookupSecretTool(['lookup', ...this.attributes()])
       if (result.code === 1 && !result.hasStderr && result.stdout === '') return null
       if (result.code !== 0) throw new Error(unavailable())
       let parsed: unknown
@@ -135,8 +151,15 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
       }
       const pieces: string[] = []
       for (let index = 0; index < envelope.chunks; index += 1) {
-        const shard = await runSecretTool(['lookup', ...this.shardAttributes(envelope.gen, index)])
-        if (shard.code !== 0) throw new CorruptStoredDocumentError(invalid())
+        const shard = await lookupSecretTool(['lookup', ...this.shardAttributes(envelope.gen, index)])
+        if (shard.code !== 0) {
+          // A missing shard is corrupt data; a keyring refusal is not, or a transient
+          // outage would let recovery overwrite the live pool.
+          if (shard.code === 1 && !shard.hasStderr && shard.stdout === '') {
+            throw new CorruptStoredDocumentError(invalid())
+          }
+          throw new Error(unavailable())
+        }
         pieces.push(shard.stdout)
       }
       try {
@@ -197,12 +220,13 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
   }
 
   /**
-   * Null when missing, plain, or unreadable. A failed probe must not fail a save
-   * that would surface its own error.
+   * Missing, plain and malformed values carry no shard envelope to clean up. A
+   * failed lookup is different: saving then could orphan the old generation.
    */
   private async storedEnvelope(): Promise<ChunkEnvelope | null> {
-    const probe = await runSecretTool(['lookup', ...this.attributes()])
-    if (probe.code !== 0) return null
+    const probe = await lookupSecretTool(['lookup', ...this.attributes()])
+    if (probe.code === 1 && !probe.hasStderr && probe.stdout === '') return null
+    if (probe.code !== 0) throw new Error(unavailable())
     try {
       return envelopeFrom(JSON.parse(probe.stdout) as unknown)
     } catch {
@@ -216,8 +240,10 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
    */
   private async clearShards(gen: string, chunks: number): Promise<void> {
     for (let index = 0; index < chunks; index += 1) {
-      const result = await runSecretTool(['clear', ...this.shardAttributes(gen, index)])
-      if (result.code !== 0 && !(result.code === 1 && !result.hasStderr)) {
+      try {
+        const result = await runSecretTool(['clear', ...this.shardAttributes(gen, index)])
+        if (result.code !== 0 && !(result.code === 1 && !result.hasStderr)) return
+      } catch {
         // Cleanup is best-effort: an orphaned shard costs space but never answers a lookup.
         return
       }
@@ -227,7 +253,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
   async clear(): Promise<void> {
     // Probe first: the envelope names the shard generation, and a missing entry needs
     // no clear (also avoiding the secret-tool segfault noted above).
-    const probe = await runSecretTool(['lookup', ...this.attributes()])
+    const probe = await lookupSecretTool(['lookup', ...this.attributes()])
     if (probe.code !== 0 && !(probe.code === 1 && !probe.hasStderr)) throw new Error(unavailable())
     if (probe.code === 0) {
       let envelope: ChunkEnvelope | null = null
@@ -244,37 +270,129 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
   }
 }
 
-function runSecretTool(args: string[], stdin = ''): Promise<{ code: number; stdout: string; hasStderr: boolean }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('secret-tool', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+interface SecretToolResult {
+  code: number
+  stdout: string
+  hasStderr: boolean
+}
+
+function busy(): string {
+  return t('storage.secretServiceBusy')
+}
+
+class SecretToolError extends Error {
+  readonly transient: boolean
+
+  constructor(transient: boolean) {
+    super(transient ? busy() : unavailable())
+    this.name = 'SecretToolError'
+    this.transient = transient
+  }
+}
+
+function isTransientSecretToolError(error: unknown): boolean {
+  return error instanceof SecretToolError && error.transient
+}
+
+function isTransientSpawnError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? (error as { code?: unknown }).code
+    : undefined
+  if (typeof code !== 'string') return false
+  return !['ENOENT', 'EACCES', 'EPERM', 'EINVAL', 'ENOTDIR', 'ENOEXEC'].includes(code)
+}
+
+let activeSecretToolProcesses = 0
+const secretToolWaiters: Array<() => void> = []
+
+async function withSecretToolSlot<T>(operation: () => Promise<T>): Promise<T> {
+  if (activeSecretToolProcesses < SECRET_TOOL_MAX_CONCURRENCY) {
+    activeSecretToolProcesses += 1
+  } else {
+    await new Promise<void>((resolve) => { secretToolWaiters.push(resolve) })
+  }
+  try {
+    return await operation()
+  } finally {
+    const next = secretToolWaiters.shift()
+    if (next === undefined) activeSecretToolProcesses -= 1
+    else next()
+  }
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms) })
+}
+
+/** Retry only read-only lookups: a slow or failed helper must recover before a caller reports the keyring missing. */
+async function lookupSecretTool(args: string[]): Promise<SecretToolResult> {
+  let lastResult: SecretToolResult | undefined
+  for (let attempt = 0; attempt < LOOKUP_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) await wait(LOOKUP_RETRY_DELAY_MS * attempt)
+    try {
+      const result = await runSecretTool(args)
+      if (result.code === 0 || (result.code === 1 && !result.hasStderr)) return result
+      lastResult = result
+    } catch (error) {
+      if (!isTransientSecretToolError(error) || attempt + 1 === LOOKUP_ATTEMPTS) throw error
+    }
+  }
+  if (lastResult !== undefined) return lastResult
+  throw new SecretToolError(true)
+}
+
+function runSecretTool(args: string[], stdin = ''): Promise<SecretToolResult> {
+  return withSecretToolSlot(() => new Promise((resolve, reject) => {
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = spawn('secret-tool', args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      }) as ChildProcessWithoutNullStreams
+    } catch (error) {
+      reject(new SecretToolError(isTransientSpawnError(error)))
+      return
+    }
     let stdout = ''
     let stderrLength = 0
     let settled = false
-    const fail = () => {
+    const finish = (error?: Error, result?: SecretToolResult): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      child.kill()
-      reject(new Error(unavailable()))
+      if (error !== undefined) reject(error)
+      else resolve(result as SecretToolResult)
     }
-    const timer = setTimeout(fail, 10_000)
+    const fail = (transient: boolean, kill = false): void => {
+      if (settled) return
+      if (kill) child.kill()
+      finish(new SecretToolError(transient))
+    }
+    const timer = setTimeout(() => fail(true, true), SECRET_TOOL_TIMEOUT_MS)
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       stdout += chunk
-      if (stdout.length > 1 << 20) fail()
+      if (stdout.length > 1 << 20) fail(false, true)
     })
     child.stderr.on('data', (chunk: Buffer) => {
       stderrLength += chunk.length
-      if (stderrLength > 1 << 20) fail()
+      if (stderrLength > 1 << 20) fail(false, true)
     })
-    child.once('error', fail)
-    child.stdin.once('error', fail)
+    child.once('error', (error) => fail(isTransientSpawnError(error)))
+    child.stdin.once('error', () => fail(true, true))
     child.once('close', (code) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({ code: code ?? 1, stdout, hasStderr: stderrLength > 0 })
+      // A signal-killed helper (for example by the OOM killer) is a transient
+      // failure, not an absent credential: `code ?? 1` would cache a false null.
+      if (code === null) {
+        fail(true)
+        return
+      }
+      finish(undefined, { code, stdout, hasStderr: stderrLength > 0 })
     })
-    child.stdin.end(stdin)
-  })
+    try {
+      child.stdin.end(stdin)
+    } catch (error) {
+      fail(isTransientSpawnError(error), true)
+    }
+  }))
 }

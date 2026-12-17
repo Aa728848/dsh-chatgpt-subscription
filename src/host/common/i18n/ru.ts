@@ -120,6 +120,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'sc.credentialRecordInvalid': 'Сохранённую запись API-ключа не удалось прочитать. Сохраните ключ заново в текущем хранилище учётных данных.',
   'sc.credentialRecordPayloadInvalid': 'Сохранённый API-ключ недопустим. Сохраните ключ заново в текущем хранилище учётных данных.',
   'storage.secretServiceUnavailable': 'Системная связка ключей Linux недоступна. Установите и разблокируйте Secret Service или переключите «Хранилище учётных данных» на хранилище DSH.',
+  'storage.secretServiceBusy': 'Системная служба Secret Service в Linux временно не ответила (возможно, хост перегружен). Повторите попытку чуть позже.',
   'storage.secretServiceInvalid': 'Данные учётных данных в системной связке ключей недопустимы. Сохраните их заново.',
   'storage.secretServiceTooLarge': 'Данные учётных данных слишком велики для системной связки ключей.',
   'storage.dpapiPayloadInvalid': 'Данные учётных данных Windows недопустимы. Сохраните их заново.',

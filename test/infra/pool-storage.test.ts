@@ -95,7 +95,7 @@ class FakeKeyring<T = unknown> implements ProbeableKeyringStore<T> {
 
   constructor(private data: T | null = null, public available = true) {}
 
-  async ping(): Promise<{ available: boolean; reason?: string }> {
+  async ping(): Promise<{ available: boolean; reason?: string; transient?: boolean }> {
     this.pings += 1
     return this.available ? { available: true } : { available: false, reason: 'no Secret Service here' }
   }
@@ -315,11 +315,26 @@ describe('a Linux host with no secret service', () => {
     expect(await realKeyring().ping()).toEqual({ available: true })
 
     // A locked keyring or no session bus: exit 1 WITH a message.
-    secretToolAnswered(1, '', 'secret-tool: Невозможно автоматически запустить D-Bus без X11 $DISPLAY')
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      secretToolAnswered(1, '', 'secret-tool: Невозможно автоматически запустить D-Bus без X11 $DISPLAY')
+    }
     const unavailable = await realKeyring().ping()
     expect(unavailable.available).toBe(false)
     expect(unavailable.reason).toContain('Secret Service')
     expect(unavailable.reason).toContain('DSH')
+  })
+
+  it('keeps the keyring selected when a probe only timed out under load', async () => {
+    const keyring = new FakeKeyring()
+    vi.spyOn(keyring, 'ping').mockResolvedValue({
+      available: false,
+      reason: 'Secret Service timed out',
+      transient: true,
+    })
+    const resolution = await resolvePoolStorage(request({ mode: 'keyring', keyring }))
+    expect(resolution.store).toBe(keyring)
+    expect(resolution.storage).toEqual({ mode: 'keyring', backend: 'keyring', encrypted: true })
+    expect(silentLogger.warn).toHaveBeenCalledWith(expect.stringContaining('did not answer'))
   })
 
   it('fails a `keyring` save with a sentence telling the user to switch, never silently', async () => {

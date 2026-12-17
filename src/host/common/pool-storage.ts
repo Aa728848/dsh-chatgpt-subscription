@@ -4,7 +4,7 @@
  * not substituted.
  */
 import { MacKeychainCredentialStore } from '../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../infra/storage/credential-store-secret-service.ts'
+import { SecretServiceCredentialStore, type SecretServiceAvailability } from '../infra/storage/credential-store-secret-service.ts'
 import { WindowsDpapiCredentialStore } from '../infra/storage/token-store-windows.ts'
 import { CorruptStoredDocumentError, type CredentialStore } from '../infra/storage/token-store.ts'
 import { credentialsRecordKey, type CredentialsRecordSeam } from './credentials-compat.ts'
@@ -89,7 +89,7 @@ export function resetPoolStorage(): void {
 }
 
 export interface ProbeableKeyringStore<T> extends CredentialStore<T> {
-  ping(): Promise<{ available: boolean; reason?: string }>
+  ping(): Promise<SecretServiceAvailability>
 }
 
 export interface PoolStorageRequest<T> {
@@ -261,13 +261,19 @@ export async function resolvePoolStorage<T>(request: PoolStorageRequest<T>): Pro
   const keyring = request.keyring
     ?? new SecretServiceCredentialStore(request.keychainService, request.account, request.parsePoolData)
   const availability = await probeKeyring(keyring)
-  if (!availability.available) {
+  if (!availability.available && availability.transient !== true) {
     // No silent fallback: a save must fail with the sentence naming the fix, not
     // succeed invisibly in a store the user did not choose.
     const message = t('pool.keyringUnavailable')
     const reason = availability.reason === undefined ? message : `${message} (${availability.reason})`
     logger.warn(`[dsh-chatgpt-subscription] ${reason}`)
     return unusable<T>(mode, 'keyring', 'keyring-unreachable', reason)
+  }
+  if (!availability.available) {
+    // A timeout or killed helper does not prove the keyring is absent. Keep the
+    // selected backend so the next read can recover instead of stopping the line.
+    const reason = availability.reason ?? t('storage.secretServiceBusy')
+    logger.warn(`[dsh-chatgpt-subscription] Linux Secret Service did not answer; keeping the desktop keyring selected (${reason})`)
   }
   logger.info(`[dsh-chatgpt-subscription] account pool stored in ${BACKEND_LABELS.keyring}`)
   return resolved(keyring, mode, 'keyring')
@@ -303,7 +309,7 @@ function unusable<T>(
   }
 }
 
-async function probeKeyring<T>(keyring: ProbeableKeyringStore<T>): Promise<{ available: boolean; reason?: string }> {
+async function probeKeyring<T>(keyring: ProbeableKeyringStore<T>): Promise<SecretServiceAvailability> {
   if (typeof keyring.ping !== 'function') return { available: true }
   return keyring.ping()
 }

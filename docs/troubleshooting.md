@@ -22,6 +22,7 @@
 | 现象 | 原因分析 | 解决方法 |
 | --- | --- | --- |
 | **Linux 服务器登录成功但报凭据无法安全保存**（`credentials could not be saved securely`） | 默认 `poolStorage: keyring` 依赖桌面 Secret Service（`libsecret` / `secret-tool`），无头服务器通常未安装或未解锁钥匙环 | 在 **设置 → 订阅服务 → ChatGPT → 账号存储位置** 切换为 **DSH 凭据库（`credentials`）**，或在 `cordis.patch.yml` 中配置 `poolStorage: credentials` 后重载插件 |
+| **Linux 服务器高负载时提示没有可用的桌面密钥环，随后又自行恢复** | 高负载下 `secret-tool` 的启动或响应会变慢；以前一次超时或启动失败就会被当成密钥环缺失 | 插件现在会限制并发并自动重试临时失败，只有在重试后仍确认不可用才建议切换存储。若服务器经常出现，仍建议切到 **DSH 凭据库（`credentials`）**，避免桌面密钥环成为请求的单点 |
 | **Linux 单 Key 线路保存 API Key 失败**（千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼） | 这些线路同样遵循显式 `poolStorage`；默认 `keyring` 不会在 Secret Service 不可用时改写其它后端 | 在 **账号存储位置** 选择 **DSH 凭据库（`credentials`）**，或配置 `poolStorage: credentials` 后重载插件。切换不会迁移、复制或回退读取旧 keyring 凭据；首次切换后需在所选后端重新保存 API Key |
 | **ChatGPT 登录报 `1455` 端口被占用** | 旧登录回调或本机其它进程占用了 `localhost:1455` | 点击「取消登录」或结束占用 `1455` 端口的进程后重试；无本地浏览器或端口受限时直接改用卡片上的 **设备码登录** |
 | **Command Code 浏览器登录失败** | `127.0.0.1:5959–5968` 端口全部被占用，或跨次点击导致 `state` 不匹配 | 释放端口并重新发起一次登录；无浏览器环境可在 Command Code Studio 创建 API Key 后粘贴登录 |

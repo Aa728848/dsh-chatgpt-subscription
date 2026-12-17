@@ -119,6 +119,7 @@ export const en: Record<HostLocaleKey, string> = {
   'sc.credentialRecordInvalid': 'The saved API key record cannot be read. Save the key again in the current credential store.',
   'sc.credentialRecordPayloadInvalid': 'The saved API key is invalid. Save the key again in the current credential store.',
   'storage.secretServiceUnavailable': 'The Linux system keyring is unavailable. Install and unlock Secret Service, or switch Credential storage to the DSH credential store.',
+  'storage.secretServiceBusy': 'The Linux Secret Service did not answer in time (the host may be under heavy load). Try again shortly.',
   'storage.secretServiceInvalid': 'The credential data in the system keyring is invalid. Save it again.',
   'storage.secretServiceTooLarge': 'The credential data is too large for the system keyring to store.',
   'storage.dpapiPayloadInvalid': 'The Windows credential data is invalid. Save it again.',
