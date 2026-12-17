@@ -97,6 +97,7 @@ import {
   type ClaudeCodeFirstPartyContext,
 } from '../_claude-shared/claude-code-first-party.ts'
 import { signClaudeCodeRequest } from '../_claude-shared/claude-code-cch.ts'
+import { ClaudeRequestCompressor, fetchWithClaudeRequestCompression } from './request-compression.ts'
 import { ClaudeCapabilityMemory, claudeCapabilityMemoryPath } from '../_claude-shared/claude-capability-memory.ts'
 import {
   isClaudeSpeedNeedsBeta,
@@ -257,6 +258,7 @@ export class ClaudeAdapter extends LlmAdapter {
   private readonly version: ClaudeCodeVersionResolver
   private readonly capabilityMemory: ClaudeCapabilityMemory
   private readonly firstParty = new ClaudeCodeFirstPartyTracker()
+  private readonly requestCompressor = new ClaudeRequestCompressor()
   private readonly sessionEfforts = new Map<string, string | null>()
   private readonly cacheTouchRecords = new Map<string, ClaudeCacheTouchRecord>()
   private readonly cacheTouchFlights = new Map<string, Promise<boolean>>()
@@ -555,8 +557,9 @@ export class ClaudeAdapter extends LlmAdapter {
       const groupKey = cachePolicy.coldStart === 'off'
         ? undefined
         : sharedPrefixGroupKey('claude', requestOptions, 'subscription', credentials.account?.uuid ?? 'legacy')
+      const wireFetch = fetchWithClaudeRequestCompression(fetchFn, this.requestCompressor)
       return await fetchWithPrefixCoordination(
-        fetchWithContextBudgetRecovery(fetchFn, {
+        fetchWithContextBudgetRecovery(wireFetch, {
           serializeBody: nextBody => signClaudeCodeRequest(nextBody, version.seed),
         }),
         claudePrefixRequests,

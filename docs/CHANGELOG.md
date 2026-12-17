@@ -5,6 +5,11 @@
 ## Unreleased
 
  **[Linux 凭据] 高负载下不再把临时无应答误报为“没有密钥环”**：密钥环读取会限制并发，并在超时、启动失败或辅助进程被杀后自动重试；确实不可用时仍会提示切换到 DSH 凭据库，不会静默改用其他存储。
+- **[Claude 订阅] 大请求上传更轻**：长上下文 Messages 请求会先用 gzip 压缩再发送；官方端点不支持时自动按原文重试并暂时停用压缩，不改变签名内容，也不会因此切换账号。可用 `DSH_CLAUDE_REQUEST_COMPRESSION=0` 关闭。
+- **[Claude API] 官方端点改用 gzip**：官方 Anthropic 端点的大请求用 gzip 压缩，自定义网关仍用 zstd；上游不接受压缩时自动按原文重试并暂时停用压缩，不改变发给模型的内容，也不会因此切换账号。可用 `DSH_CLAUDE_API_REQUEST_COMPRESSION=0` 关闭。
+- **[ChatGPT API / Codex] 大请求上传更轻**：发往官方 OpenAI Responses 接口与 Codex 后端的 HTTP 大请求会先用 zstd 压缩，超出上游公布的大小或压缩比边界、压缩失败或上游不接受时自动使用原文，不会因此切换账号。可用 `DSH_CHATGPT_API_REQUEST_COMPRESSION=0` 或 `DSH_CODEX_REQUEST_COMPRESSION=0` 分别关闭。
+- **[OpenCode Go / Zen] 大请求上传更轻**：发往官方托管端点的大模型请求会先用 gzip 压缩；压缩失败或上游不接受时自动使用原文并暂时停用压缩，目录与用量查询不受影响。可用 `DSH_OPENCODE_GO_REQUEST_COMPRESSION=0` 或 `DSH_OPENCODE_ZEN_REQUEST_COMPRESSION=0` 分别关闭。
+- **[Sub2API] 长上下文上传更轻**：通过自托管网关发送的大请求会先用 zstd 压缩；网关不接受压缩时自动按原文重试并暂时停用压缩，不改变模型输入，也不会因此切换账号。可用 `DSH_SUB2API_REQUEST_COMPRESSION=0` 关闭。
 
 ## 1.52.1 - 2026-12-17
 

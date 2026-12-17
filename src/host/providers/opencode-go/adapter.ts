@@ -22,6 +22,7 @@ import { streamOpenCodeGoResponses } from './mapper-responses.ts'
 import { streamOpenCodeGoGeminiResponse } from './mapper-gemini.ts'
 import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { createOpenCodeGoLineDriver, isOpenCodeGoProtocolUnsupported, openCodeGoProtocolTarget } from './protocol.ts'
+import { OpenCodeGoRequestCompressor, fetchWithOpenCodeGoRequestCompression } from './request-compression.ts'
 
 const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'SERVER_ERROR', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.opencode-go.retry')
 
@@ -58,6 +59,7 @@ export function classifyOpenCodeGoFailure(status: number, detail: string): LlmEr
 
 export class OpenCodeGoAdapter extends LlmAdapter {
   private readonly summaries = new GatewaySummaryRequests()
+  private readonly requestCompressor = new OpenCodeGoRequestCompressor()
   private readonly pool: OpenCodeGoAccountPool | null
   private readonly settingsStore: OpenCodeGoSettingsStore
   private readonly catalog: OpenCodeGoCatalogManager
@@ -146,7 +148,7 @@ export class OpenCodeGoAdapter extends LlmAdapter {
       try {
         for (;;) {
           const target = openCodeGoProtocolTarget(protocol, requestOptions, images, entry, settings)
-          const send = fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch)
+          const send = fetchWithContextBudgetRecovery(fetchWithOpenCodeGoRequestCompression(this.options.fetchFn ?? fetch, this.requestCompressor))
           response = await this.summaries.send(target.body, target.url, picked.credentials.apiKey, signal, body => send(target.url, {
             method: 'POST',
             headers: { ...opencodeGoHeaders(picked.credentials, sessionId), accept: 'text/event-stream' },

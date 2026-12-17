@@ -383,9 +383,11 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **Codex** | `CODEX_HOME` | 本机 Codex CLI 配置目录（默认 `~/.codex`，用于探测 `auth.json`） |
 | | `DSH_CODEX_MAX_IMAGE_BYTES` | 单次请求图片负载字节上限的部署覆盖（优先于设置页的线路设置；默认 `2097152`，即 2 MiB） |
 | | `DSH_CODEX_REMOTE_COMPACTION` | 默认开启 Codex remote-v2 原生压缩；设为 `0` 恢复 DSH 压缩与工具结果剪裁 |
+| | `DSH_CODEX_REQUEST_COMPRESSION` | 默认对官方 Codex 后端的大 HTTP Responses 请求体使用 zstd 上传；设为 `0` 强制 identity。WebSocket 不在此开关范围 |
 | **Claude** | `CLAUDE_CONFIG_DIR` | 本机 Claude Code 配置目录（默认 `~/.claude`） |
 | | `DSH_CLAUDE_CLI_VERSION` | 覆盖两条 Claude 线路共享的客户端版本；与 API 专用别名同时设置时必须一致。未知版本需同时给 `DSH_CLAUDE_CCH_SEED` |
 | | `DSH_CLAUDE_OAUTH_AUTHORIZE_URL` | 覆盖 Claude OAuth 授权入口 URL |
+| | `DSH_CLAUDE_REQUEST_COMPRESSION` | 默认对 Claude 订阅线路的大 Messages 请求体使用 gzip 上传；设为 `0` 强制 identity |
 | **Kimi Code** | `DSH_KIMI_CODE_OAUTH_HOST` / `KIMI_CODE_OAUTH_HOST` | 覆盖 OAuth 主机（国际区设为 `https://auth.kimi.ai`） |
 | | `DSH_KIMI_CODE_BASE_URL` / `KIMI_CODE_BASE_URL` | 覆盖模型接口基址（国际区设为 `https://api.kimi.ai/coding`） |
 | | `DSH_KIMI_CODE_MAX_BODY_BYTES` | 强制覆盖单次请求序列化字节上限（最高优先级） |
@@ -425,9 +427,13 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **MOSBRIDGE** | `DSH_RELAYONE_REMOTE_COMPACTION` | 默认开启 GPT/OpenAI Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩 |
 | **Grok** | `GROK_AUTH_PATH` | 显式指定本机 Grok Build `auth.json` 路径（默认 `~/.grok/auth.json`；只读） |
 | **Sub2API** | `DSH_SUB2API_REMOTE_COMPACTION` | 默认开启 GPT/Codex Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩。原生端点不可用时自动回退 Chat |
+| | `DSH_SUB2API_REQUEST_COMPRESSION` | 默认开启 Responses / Messages / Chat / Gemini 大请求体的 zstd 上传压缩；设为 `0` 强制 identity 上传。模型列表、生图与 multipart 不压缩 |
 | **Claude API** | `DSH_CLAUDE_API_CLI_VERSION` | 两条 Claude 线路共享版本的兼容别名；与订阅变量冲突会报错。仅自动采用已有 cch 种子的 npm 版本，双方均超过各自缓存 TTL 后切换 |
 | | `DSH_CLAUDE_CCH_SEED` | 与未知版本的显式 pin 成对提供 cch 种子（64 位 hex）；没有种子的 pin 不会发出可能错误的签名 |
+| | `DSH_CLAUDE_API_REQUEST_COMPRESSION` | 默认对官方 Anthropic 端点的大 Messages 请求体使用 gzip、对自定义网关使用 zstd；设为 `0` 强制 identity 上传 |
 | **Codex 订阅** | `DSH_CODEX_CLIENT_VERSION` | 固定上报的 Codex CLI 版本（纯 x.y.z）；未设置时由 npm latest 的已核验版本自动同步，新版本等线路空闲 5 分钟后切换；缓存 `$DSH_HOME/storages/codex-client-version.json` |
+| **ChatGPT API** | `DSH_CHATGPT_API_REQUEST_COMPRESSION` | 默认仅对官方 `api.openai.com/v1/responses` 的大请求体使用 zstd 上传；设为 `0` 强制 identity，自定义 Base URL 与其它接口保持原文 |
+| **OpenCode Go / Zen** | `DSH_OPENCODE_GO_REQUEST_COMPRESSION` / `DSH_OPENCODE_ZEN_REQUEST_COMPRESSION` | 默认对官方托管端点的大模型请求体使用 gzip 上传；设为 `0` 强制 identity，目录与用量 GET 不压缩 |
 
 ---
 

@@ -14,6 +14,7 @@ import {
 import { ResponsesSummary } from '../_shared/responses-summary.ts'
 import { inBandResponsesCode } from '../../common/stream-error.ts'
 import { CODEX_RESPONSES_URL, CODEX_UPSTREAM_VERSION } from '../../../compat.ts'
+import { CodexRequestCompressor, fetchWithCodexRequestCompression } from './request-compression.ts'
 import { VIDEO_READ_TOOL_NAME } from '../../common/video-read-tool.ts'
 import { codexModelUsesResponsesLite, resolveCodexCatalogEntry, resolveCodexFallbackModel, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
@@ -180,7 +181,7 @@ export class ResponsesClient {
     private readonly attachments: Pick<AttachmentStore, 'readImage'> & Partial<Pick<AttachmentStore, 'imageLimits' | 'readFileStream' | 'readImageRequest'>>,
     private readonly options: ResponsesClientOptions = {},
   ) {
-    this.fetchFn = options.fetchFn ?? fetch
+    this.fetchFn = fetchWithCodexRequestCompression(options.fetchFn ?? fetch, new CodexRequestCompressor())
     this.localRawImages = options.localRawImages ?? {}
     this.onGenerationFinished = options.onGenerationFinished ?? (() => undefined)
     this.outputVerbosity = options.outputVerbosity ?? (() => null)

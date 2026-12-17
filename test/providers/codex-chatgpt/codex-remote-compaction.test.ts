@@ -1,3 +1,4 @@
+import { zstdDecompressSync } from 'node:zlib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { OAuthService } from '../../../src/host/providers/codex-chatgpt/oauth-service.ts'
@@ -15,6 +16,10 @@ import {
   resetCodexRemoteCompaction,
   shouldCompactCodexPayload,
 } from '../../../src/host/providers/codex-chatgpt/codex-remote-compaction.ts'
+
+function requestBodyText(body: unknown): string {
+  return typeof body === 'string' ? body : zstdDecompressSync(body as Uint8Array).toString('utf8')
+}
 
 const capabilities = {
   useResponsesLite: false,
@@ -153,7 +158,7 @@ describe('Codex remote compaction v2', () => {
   it('runs remote-v2 before the answer, persists the checkpoint, and projects later history', async () => {
     const bodies: Record<string, unknown>[] = []
     const fetchFn = vi.fn<typeof fetch>(async (_input, init) => {
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
       bodies.push(body)
       if (bodies.length === 1) return sse([
         { type: 'response.output_item.done', item: compaction },
@@ -205,7 +210,7 @@ describe('Codex remote compaction v2', () => {
   it('persists the server count with the answer and schedules the next request from it', async () => {
     const bodies: Record<string, unknown>[] = []
     const fetchFn = vi.fn<typeof fetch>(async (_input, init) => {
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
       bodies.push(body)
       if ((body.input as Record<string, unknown>[]).at(-1)?.type === 'compaction_trigger') return sse([
         { type: 'response.output_item.done', item: compaction },
@@ -271,7 +276,7 @@ describe('Codex remote compaction v2', () => {
   it('falls back to the untouched full window after a definite remote-v2 refusal', async () => {
     const bodies: Record<string, unknown>[] = []
     const fetchFn = vi.fn<typeof fetch>(async (_input, init) => {
-      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      bodies.push(JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>)
       if (bodies.length === 1) {
         return new Response(JSON.stringify({ error: { message: 'unsupported' } }), { status: 400 })
       }
@@ -284,7 +289,25 @@ describe('Codex remote compaction v2', () => {
     expect(JSON.stringify(bodies[1]!.input)).toContain('current task')
     expect(codexRemoteCompactionEnabled()).toBe(false)
   })
+  it('zstd-compresses large HTTP Responses payloads to the Codex backend', async () => {
+    const calls: Array<{ url: string; headers: Headers; body: unknown }> = []
+    const fetchFn = vi.fn<typeof fetch>(async (input, init) => {
+      calls.push({ url: String(input), headers: new Headers(init?.headers), body: init?.body })
+      return sse([{ type: 'response.completed', response: { id: 'answer-zstd', output: [], usage: { input_tokens: 10, output_tokens: 1 } } }])
+    })
+    const client = await clientWith(fetchFn)
+    const text = Array.from({ length: 500 }, (_, i) => '条目 ' + i + ': 工具结果与缓存前缀 ' + Math.imul(i, 2654435761)).join('\n')
+    await collect(client.stream(options(text), () => ({ ...capabilities, contextWindow: 1_000_000, autoCompactTokenLimit: null })))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url).toBe('https://chatgpt.com/backend-api/codex/responses')
+    expect(calls[0]!.headers.get('content-encoding')).toBe('zstd')
+    expect(calls[0]!.headers.has('content-length')).toBe(false)
+    expect(calls[0]!.body).toBeInstanceOf(Uint8Array)
+    const wire = zstdDecompressSync(calls[0]!.body as Uint8Array).toString('utf8')
+    expect(wire).toContain(JSON.stringify(text))
+  })
 })
+
 
 const compaction = { type: 'compaction', id: 'cp-1', encrypted_content: 'opaque-state' }
 

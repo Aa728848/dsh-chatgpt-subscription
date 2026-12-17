@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { LlmError, type StreamChunk } from '../../../src/host/common/llm-compat.ts'
@@ -110,5 +111,21 @@ describe('OpenCode Zen line protocol selection', () => {
     expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'selected ok' })
     expect(chunks.find(chunk => chunk.type === 'usage')).toMatchObject({ usage: { inputTokens: 12, outputTokens: 3 } })
     expect(chunks.at(-1)).toMatchObject({ type: 'finish', replayState: { response: { provider: 'opencode-zen', protocol: 'messages' } } })
+  })
+
+  it('gzip-compresses large hosted model requests', async () => {
+    const text = Array.from({ length: 500 }, (_, i) => '条目 ' + i + ': 工具结果与缓存前缀 ' + Math.imul(i, 2654435761)).join('\n')
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => sse([
+      { type: 'response.output_text.delta', delta: 'ok' },
+      { type: 'response.completed', response: { output: [], usage: { input_tokens: 12, output_tokens: 3 } } },
+    ]))
+    const big = { ...request(), messages: [{ role: 'user', content: [{ type: 'text', text }] }] } as unknown as GenerateOptions
+    await collect(adapter('responses', modelEntry(), fetchFn).stream(big))
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    const init = fetchFn.mock.calls[0]![1]!
+    expect(new Headers(init.headers).get('content-encoding')).toBe('gzip')
+    expect(new Headers(init.headers).has('content-length')).toBe(false)
+    expect(init.body).toBeInstanceOf(Uint8Array)
+    expect(gunzipSync(init.body as Uint8Array).toString('utf8')).toContain(JSON.stringify(text))
   })
 })

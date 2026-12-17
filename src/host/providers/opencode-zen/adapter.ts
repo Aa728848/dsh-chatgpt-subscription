@@ -40,6 +40,7 @@ import type { OpenCodeZenUsageMetadata } from './mapper-shared.ts'
 import { createOpenCodeZenLineDriver, isOpenCodeZenProtocolUnsupported, openCodeZenProtocolTarget } from './protocol.ts'
 import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { openCodeZenPromptTokens, recordOpenCodeZenCacheUsage } from './cache-stats.ts'
+import { OpenCodeZenRequestCompressor, fetchWithOpenCodeZenRequestCompression } from './request-compression.ts'
 
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'SERVER_ERROR', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
@@ -62,6 +63,7 @@ export interface OpenCodeZenAdapterOptions {
 
 export class OpenCodeZenAdapter extends LlmAdapter {
   private readonly summaries = new GatewaySummaryRequests()
+  private readonly requestCompressor = new OpenCodeZenRequestCompressor()
   private readonly store: OpenCodeZenCredentialStore
   private readonly settingsStore: OpenCodeZenSettingsStore
   private readonly catalog: OpenCodeZenCatalogManager | undefined
@@ -149,7 +151,7 @@ export class OpenCodeZenAdapter extends LlmAdapter {
         const target = openCodeZenProtocolTarget(protocol, requestOptions, images, entry, settings)
         response = await this.summaries.send(target.body, target.url, credentials?.apiKey ?? '', signal, body =>
           fetchWithPrefixCoordination(
-            fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
+            fetchWithContextBudgetRecovery(fetchWithOpenCodeZenRequestCompression(this.options.fetchFn ?? fetch, this.requestCompressor)),
             prefixRequests, sharedPrefixGroupKey(PROVIDER_ID, requestOptions, protocol, tier), undefined,
             target.url,
             { method: 'POST', headers, body, signal },

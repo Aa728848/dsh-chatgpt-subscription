@@ -4,6 +4,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -106,6 +107,12 @@ interface FetchCall {
 }
 
 /** A recording fetch. Headers are read through a real Headers object. */
+function requestBodyObject(body: unknown): Record<string, unknown> {
+  if (typeof body === 'string') return JSON.parse(body) as Record<string, unknown>
+  if (body instanceof Uint8Array) return JSON.parse(gunzipSync(body).toString('utf8')) as Record<string, unknown>
+  return {}
+}
+
 function recordingFetch(respond: (call: FetchCall, index: number) => Response | Promise<Response>) {
   const calls: FetchCall[] = []
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -116,7 +123,7 @@ function recordingFetch(respond: (call: FetchCall, index: number) => Response | 
       url: String(input),
       method: init?.method ?? 'GET',
       headers: flat,
-      body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {},
+      body: requestBodyObject(init?.body),
     }
     calls.push(call)
     return respond(call, calls.length - 1)
@@ -1322,7 +1329,7 @@ describe('Claude first-party protocol corrections', () => {
       const headers = new Headers((init?.headers ?? {}) as HeadersInit)
       const flat: Record<string, string> = {}
       headers.forEach((value, key) => { flat[key] = value })
-      first.calls.push({ url: String(input), method: init?.method ?? 'GET', headers: flat, body: typeof init?.body === 'string' ? JSON.parse(init.body) : {} })
+      first.calls.push({ url: String(input), method: init?.method ?? 'GET', headers: flat, body: requestBodyObject(init?.body) })
       return index === 0 ? refusal() : answerResponse('ok')
     })
     await drain(makeAdapter(store, settings, first.fn, { capabilityMemory: new ClaudeCapabilityMemory(file) }).stream(options()))
@@ -1421,5 +1428,84 @@ describe('Claude first-party protocol corrections', () => {
     expect(chunks.find(chunk => chunk.type === 'usage')).toMatchObject({
       usage: { speed: 'fast', service_tier: 'standard', inference_geo: 'test-region' },
     })
+  })
+})
+describe('Claude subscription request-body gzip compression', () => {
+  const BIG_TEXT = '缓存前缀与工具结果 '.repeat(1_200)
+  const largeOptions = () => options('claude-sonnet-4-6', {
+    reasoningEffort: 'none' as never,
+    messages: [{ role: 'user', content: [{ type: 'text', text: BIG_TEXT }] }],
+  })
+
+  it('gzip-compresses only large signed Messages bodies', async () => {
+    const { store, settings } = await mount()
+    const { fn, calls, mock } = recordingFetch(() => answerResponse('ok'))
+    const adapter = makeAdapter(store, settings, fn)
+    await drain(adapter.stream(largeOptions()))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.headers['content-encoding']).toBe('gzip')
+    expect(calls[0]!.headers['content-length']).toBeUndefined()
+    expect(JSON.stringify(calls[0]!.body)).toContain(BIG_TEXT.slice(0, 80))
+    const sent = mock.mock.calls[0]![1]!
+    expect(sent.body).toBeInstanceOf(Uint8Array)
+    const wire = gunzipSync(sent.body as Uint8Array).toString('utf8')
+    expect(wire).toContain(BIG_TEXT.slice(0, 80))
+    expect(wire).toContain('"model":"claude-sonnet-4-6"')
+
+    const small = recordingFetch(() => answerResponse('ok'))
+    await drain(makeAdapter(store, settings, small.fn).stream(options()))
+    expect(small.calls[0]!.headers['content-encoding']).toBeUndefined()
+    expect(typeof small.mock.mock.calls[0]![1]!.body).toBe('string')
+  })
+
+  it('retries identity on 415 with the same account and no account cooldown', async () => {
+    const { store, settings } = await mount()
+    const pool = new FakePool([{ id: 'a', credentials: credentials('ACCESS-1') }, { id: 'b', credentials: credentials('ACCESS-2') }])
+    const { fn, calls } = recordingFetch((_call, index) => index === 0
+      ? errorResponse(415, { error: { message: 'Unsupported Content-Encoding: gzip' } })
+      : answerResponse('ok'))
+    const adapter = makeAdapter(store, settings, fn, { accountPool: pool })
+    const chunks = await drain(adapter.stream(largeOptions()))
+    expect(chunks.some(chunk => chunk.type === 'text-delta')).toBe(true)
+    expect(calls).toHaveLength(2)
+    expect(calls[0]!.headers['content-encoding']).toBe('gzip')
+    expect(calls[1]!.headers['content-encoding']).toBeUndefined()
+    expect(calls[0]!.headers.authorization).toBe('Bearer ACCESS-1')
+    expect(calls[1]!.headers.authorization).toBe('Bearer ACCESS-1')
+    expect(calls[1]!.body).toEqual(calls[0]!.body)
+    expect(pool.cooldowns).toEqual([])
+  })
+
+  it('resigns and recompresses after context-budget recovery', async () => {
+    const { store, settings } = await mount()
+    let requested = 0
+    const { fn, calls, mock } = recordingFetch((call, index) => {
+      if (index === 0) {
+        requested = call.body.max_tokens as number
+        const prompt = 1_048_576 - requested + 100
+        return errorResponse(400, { error: { message: 'input length and `max_tokens` exceed context limit: ' + prompt + ' + ' + requested + ' > 1048576' } })
+      }
+      return answerResponse('ok')
+    })
+    const adapter = makeAdapter(store, settings, fn)
+    await drain(adapter.stream(options('claude-sonnet-4-6', { ...largeOptions(), maxTokens: 8192 })))
+    expect(calls).toHaveLength(2)
+    expect(calls[0]!.headers['content-encoding']).toBe('gzip')
+    expect(calls[1]!.headers['content-encoding']).toBe('gzip')
+    expect(calls[0]!.body.max_tokens).toBe(requested)
+    expect(calls[1]!.body.max_tokens).toBe(requested - 1124)
+    for (const call of mock.mock.calls) {
+      expect(call[1]!.body).toBeInstanceOf(Uint8Array)
+      expect(gunzipSync(call[1]!.body as Uint8Array).toString('utf8')).toContain(BIG_TEXT.slice(0, 80))
+    }
+  })
+
+  it('honors DSH_CLAUDE_REQUEST_COMPRESSION=0', async () => {
+    vi.stubEnv('DSH_CLAUDE_REQUEST_COMPRESSION', '0')
+    const { store, settings } = await mount()
+    const { fn, calls } = recordingFetch(() => answerResponse('ok'))
+    await drain(makeAdapter(store, settings, fn).stream(largeOptions()))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.headers['content-encoding']).toBeUndefined()
   })
 })

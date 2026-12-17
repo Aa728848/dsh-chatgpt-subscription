@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
+import * as zlib from 'node:zlib'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '../../../src/host/common/llm-compat.ts'
 import { flushCatalogSnapshots } from '../../../src/host/common/catalog-snapshot.ts'
@@ -156,7 +158,24 @@ function setup(generation?: (callIndex: number, url: string, init?: RequestInit)
     goLive: async () => { await resolver.refresh({ force: true }); await catalog.refresh(true) },
   }
 }
-const bodyOf = (call: { init?: RequestInit }): Record<string, any> => JSON.parse(String(call.init?.body))
+function bodyOf(call: { init?: RequestInit }): Record<string, any> {
+  const raw = call.init?.body
+  const bytes = Buffer.from(raw as Uint8Array)
+  const text = typeof raw === 'string'
+    ? raw
+    : bytes[0] === 0x1f && bytes[1] === 0x8b
+      ? zlib.gunzipSync(bytes).toString('utf8')
+      : zlib.zstdDecompressSync(bytes).toString('utf8')
+  return JSON.parse(text)
+}
+async function decompressedBodyOf(call: { init?: RequestInit }): Promise<string> {
+  const raw = call.init?.body
+  expect(raw).toBeInstanceOf(Uint8Array)
+  const bytes = Buffer.from(raw as Uint8Array)
+  return bytes[0] === 0x1f && bytes[1] === 0x8b
+    ? (await promisify(zlib.gunzip)(bytes)).toString('utf8')
+    : (await promisify(zlib.zstdDecompress)(bytes)).toString('utf8')
+}
 const headersOf = (call: { init?: RequestInit }): Headers => new Headers(call.init?.headers)
 function expectSignedBody(call: { init?: RequestInit }): void {
   const body = bodyOf(call)
@@ -193,6 +212,8 @@ describe('Claude API adapter wire shape', () => {
     expect(headers.get('anthropic-version')).toBe('2023-06-01')
     expect(headers.get('anthropic-dangerous-direct-browser-access')).toBe('true')
     expect(headers.get('x-api-key')).toBe(KEY)
+    expect(headers.get('content-encoding')).toBeNull()
+    expect(typeof call.init?.body).toBe('string')
     for (const [name, value] of Object.entries(CLAUDE_API_STAINLESS_HEADERS)) expect(headers.get(name)).toBe(value)
     const body = bodyOf(call)
     const version = headers.get('user-agent')!.match(/claude-cli\/(\d+\.\d+\.\d+)/)![1]
@@ -1171,5 +1192,116 @@ describe('Claude API wait-time cache activity', () => {
     const second = activityStore.read('act-rearm')!
     expect(second.lastActiveAt).toBeGreaterThanOrEqual(first.lastActiveAt)
     expect(second).toMatchObject({ ttlMs: 3_600_000, totalTokens: 112 })
+  })
+})
+
+describe('Claude API 请求体压缩', () => {
+  const bigText = '缓存前缀与工具结果 '.repeat(1_200)
+  const bigOptions = (extra: Record<string, unknown>) => options({
+    ...extra,
+    messages: [{ role: 'user', content: [{ type: 'text', text: bigText }] }],
+  })
+
+  it('大型 Messages 请求在签名后压缩，解压字节与签名仍一一对应', async () => {
+    const s = setup()
+    await s.goLive()
+    await collect(s.adapter.stream(bigOptions({ sessionId: 'zstd-sign' })))
+    expect(s.calls).toHaveLength(1)
+    const call = s.calls[0]!
+    const headers = headersOf(call)
+    expect(headers.get('content-encoding')).toBe('gzip')
+    expect(headers.has('content-length')).toBe(false)
+    const wire = await decompressedBodyOf(call)
+    expect(wire).toContain(bigText.slice(0, 80))
+    const body = JSON.parse(wire)
+    const actual = body.system[0]?.text.match(/cch=([0-9a-f]{5});/)?.[1]
+    expect(actual).toBe(claudeCodeCchToken(wire.replace(/cch=[0-9a-f]{5};/, 'cch=00000;'), 1n))
+    expect(headers.get('x-claude-code-prompt-id')).toBe(body.system[0]?.text.match(/cc_prompt_id=([^;]+)/)?.[1])
+    expect((call.init!.body as Uint8Array).byteLength).toBeLessThan(Buffer.byteLength(wire, 'utf8') / 5)
+  })
+
+  it('DSH_CLAUDE_API_REQUEST_COMPRESSION=0 时保持原文上传', async () => {
+    vi.stubEnv('DSH_CLAUDE_API_REQUEST_COMPRESSION', '0')
+    const s = setup()
+    await s.goLive()
+    await collect(s.adapter.stream(bigOptions({ sessionId: 'zstd-env-off' })))
+    const call = s.calls[0]!
+    expect(headersOf(call).get('content-encoding')).toBeNull()
+    expect(typeof call.init?.body).toBe('string')
+    expect(bodyOf(call).messages[0].content[0].text).toContain(bigText.slice(0, 80))
+  })
+
+  it('415 编码拒绝时同账号原文重发一次，不标故障且后续请求不再压缩', async () => {
+    const s = setup(async index => index === 0
+      ? Response.json({ error: { message: 'Unsupported Content-Encoding: gzip' } }, { status: 415 })
+      : textStream('identity-ok'))
+    await s.pool.addAccount({ apiKey: 'sk-backup', authenticatedAt: 2, baseUrl: 'https://backup.example' })
+    const chunks = await collect(s.adapter.stream(bigOptions({ sessionId: 'zstd-fallback' })))
+    expect(JSON.stringify(chunks)).toContain('identity-ok')
+    expect(s.calls).toHaveLength(2)
+    const first = s.calls[0]!
+    const retry = s.calls[1]!
+    expect(first.url).toBe(claudeApiUrl(CLAUDE_API_DEFAULT_BASE_URL, CLAUDE_API_MESSAGES_PATH))
+    expect(retry.url).toBe(first.url)
+    expect(headersOf(first).get('x-api-key')).toBe(KEY)
+    expect(headersOf(retry).get('x-api-key')).toBe(KEY)
+    expect(headersOf(first).get('content-encoding')).toBe('gzip')
+    expect(headersOf(retry).get('content-encoding')).toBeNull()
+    const signed = await decompressedBodyOf(first)
+    expect(retry.init?.body).toBe(signed)
+    const primary = (await s.pool.read()).accounts.find(account => account.isPrimary)!
+    expect(primary.cooldownUntil).toBeUndefined()
+    expect(primary.authStatus).not.toBe('invalid')
+
+    const next = await collect(s.adapter.stream(bigOptions({ sessionId: 'zstd-fallback-next' })))
+    expect(JSON.stringify(next)).toContain('identity-ok')
+    expect(s.calls).toHaveLength(3)
+    expect(headersOf(s.calls[2]!).get('content-encoding')).toBeNull()
+    expect(typeof s.calls[2]!.init?.body).toBe('string')
+  })
+
+  it('压缩请求触发预算恢复后重新签名并再次压缩', async () => {
+    let requested = 0
+    const s = setup(async (index, _url, init) => {
+      if (index !== 0) return textStream('budget-ok')
+      const raw = init?.body
+      const bytes = Buffer.from(raw as Uint8Array)
+      const wire = typeof raw === 'string'
+        ? raw
+        : bytes[0] === 0x1f && bytes[1] === 0x8b
+          ? zlib.gunzipSync(bytes).toString('utf8')
+          : zlib.zstdDecompressSync(bytes).toString('utf8')
+      requested = JSON.parse(wire).max_tokens
+      const diagnostic = 'input length and `max_tokens` exceed context limit: '
+        + (1_048_576 - requested + 100) + ' + ' + requested + ' > 1048576'
+      return Response.json({ error: { message: diagnostic } }, { status: 400 })
+    })
+    await s.goLive()
+    const chunks = await collect(s.adapter.stream(bigOptions({ sessionId: 'zstd-budget', maxTokens: 8192, reasoningEffort: 'none' })))
+    expect(JSON.stringify(chunks)).toContain('budget-ok')
+    expect(s.calls).toHaveLength(2)
+    expect(headersOf(s.calls[0]!).get('content-encoding')).toBe('gzip')
+    expect(headersOf(s.calls[1]!).get('content-encoding')).toBe('gzip')
+    const firstWire = await decompressedBodyOf(s.calls[0]!)
+    const secondWire = await decompressedBodyOf(s.calls[1]!)
+    const first = JSON.parse(firstWire)
+    const second = JSON.parse(secondWire)
+    expect(first.max_tokens).toBe(requested)
+    expect(second.max_tokens).toBe(requested - 1124)
+    expect(secondWire).not.toBe(firstWire)
+    const actual = second.system[0]?.text.match(/cch=([0-9a-f]{5});/)?.[1]
+    expect(actual).toBe(claudeCodeCchToken(secondWire.replace(/cch=[0-9a-f]{5};/, 'cch=00000;'), 1n))
+    expect(JSON.stringify(second.messages)).toContain(bigText.slice(0, 40))
+  })
+  it('自定义网关仍使用 zstd，并按该账号端点压缩', async () => {
+    const s = setup(undefined, null)
+    await s.pool.addAccount({ apiKey: 'sk-gateway', authenticatedAt: 2, baseUrl: 'https://gateway.example' })
+    await s.goLive()
+    await collect(s.adapter.stream(bigOptions({ sessionId: 'zstd-gateway' })))
+    expect(s.calls).toHaveLength(1)
+    expect(s.calls[0]!.url).toBe(claudeApiUrl('https://gateway.example', CLAUDE_API_MESSAGES_PATH))
+    expect(headersOf(s.calls[0]!).get('content-encoding')).toBe('zstd')
+    const wire = await decompressedBodyOf(s.calls[0]!)
+    expect(wire).toContain(bigText.slice(0, 80))
   })
 })

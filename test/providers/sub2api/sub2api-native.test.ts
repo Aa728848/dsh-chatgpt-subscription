@@ -7,7 +7,7 @@ import type { Sub2ApiSettingsStore } from '../../../src/host/providers/sub2api/t
 import { sub2ApiCredentialFingerprint, sub2ApiEffectiveProtocol } from '../../../src/host/providers/sub2api/token-store.ts'
 import { readSub2ApiCacheStats, resetSub2ApiCacheStats } from '../../../src/host/providers/sub2api/cache-stats.ts'
 import { noteSub2ApiModelProtocol, noteSub2ApiSessionProtocol, resetSub2ApiRemoteCompaction, sub2ApiRemoteCompactionOwns } from '../../../src/host/providers/sub2api/remote-compaction.ts'
-import { BASE_URL, credentials, jsonResponse, memoryBackend, modelEntry, settings, sse } from './helpers.ts'
+import { BASE_URL, credentials, jsonResponse, memoryBackend, modelEntry, settings, requestBodyText, sse } from './helpers.ts'
 
 function catalog(entries: Sub2ApiModelEntry[]): Sub2ApiCatalogManager {
   return {
@@ -47,7 +47,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     await pool.addAccount(nativeCredentials('auto'), 'GPT')
     const requests: Array<{ path: string; reasoning: unknown; key: string }> = []
     const fetchFn: typeof fetch = async (url, init) => {
-      const body = JSON.parse(String(init?.body))
+      const body = JSON.parse(requestBodyText(init?.body))
       requests.push({ path: new URL(String(url)).pathname, reasoning: body.reasoning, key: body.prompt_cache_key })
       if (body.reasoning?.summary) return jsonResponse({ error: { message: 'reasoning.summary is not supported' } }, 400)
       return sse([JSON.stringify({ type: 'response.completed', response: { output: [
@@ -84,7 +84,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     const fetchFn: typeof fetch = async (input, init) => {
       urls.push(String(input))
       headers.push(new Headers(init?.headers))
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
       bodies.push(body)
       const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
       const events = trigger
@@ -141,7 +141,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     const bodies: Array<Record<string, unknown>> = []
     const compaction = { type: 'compaction', id: 'cp-sub2api-anchor', encrypted_content: 'opaque-checkpoint' }
     const fetchFn: typeof fetch = async (_input, init) => {
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
       bodies.push(body)
       const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
       const events = trigger
@@ -193,7 +193,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     await pool.addAccount(nativeCredentials('messages'), '原生 Claude')
     const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = []
     const fetchFn: typeof fetch = async (input, init) => {
-      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) as Record<string, unknown> })
+      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(requestBodyText(init?.body)) as Record<string, unknown> })
       return sse([
         JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 3, cache_read_input_tokens: 1 } } }),
         JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
@@ -319,7 +319,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     await pool.addAccount(nativeCredentials('gemini'), '原生 Gemini')
     const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = []
     const fetchFn: typeof fetch = async (input, init) => {
-      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) as Record<string, unknown> })
+      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(requestBodyText(init?.body)) as Record<string, unknown> })
       return sse([JSON.stringify({
         candidates: [{ content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' }],
         usageMetadata: { promptTokenCount: 5, cachedContentTokenCount: 2, candidatesTokenCount: 1 },
@@ -345,7 +345,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     const fetchFn: typeof fetch = async (input, init) => {
       const url = String(input)
       urls.push(url)
-      calls.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) as Record<string, unknown> })
+      calls.push({ headers: new Headers(init?.headers), body: JSON.parse(requestBodyText(init?.body)) as Record<string, unknown> })
       if (url.endsWith('/v1/responses')) return jsonResponse({ error: { message: 'unsupported endpoint' } }, 404)
       return sse([JSON.stringify({ choices: [{ delta: { content: 'fallback' }, finish_reason: 'stop' }] })])
     }
@@ -378,7 +378,7 @@ describe('Sub2ApiAdapter native protocols', () => {
     const fetchFn: typeof fetch = async (input, init) => {
       const url = String(input)
       urls.push(url)
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
       bodies.push(body)
       if (url.endsWith('/v1/chat/completions')) return sse([JSON.stringify({ choices: [{ delta: { content: 'plain' }, finish_reason: 'stop' }] })])
       const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'

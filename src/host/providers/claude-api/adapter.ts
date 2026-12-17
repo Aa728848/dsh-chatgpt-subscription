@@ -57,6 +57,7 @@ import {
 } from './types.ts'
 import { buildClaudeApiHeaders, parseClaudeApiError } from './client.ts'
 import { buildClaudeApiRequest, deriveClaudeApiBetas, type ClaudeApiRequestContext } from './mapper.ts'
+import { ClaudeApiGzipRequestCompressor, ClaudeApiRequestCompressor, fetchWithClaudeApiRequestCompression, isOfficialClaudeApiHost } from './request-compression.ts'
 import {
   assertClaudeApiStreamComplete,
   closeClaudeApiStream,
@@ -202,6 +203,8 @@ export class ClaudeApiAdapter extends LlmAdapter {
   private readonly pool: ClaudeApiAccountPool
   private readonly fetchFn: typeof fetch
   private readonly rawFetchFn: typeof fetch
+  private readonly requestCompressor = new ClaudeApiRequestCompressor()
+  private readonly gzipRequestCompressor = new ClaudeApiGzipRequestCompressor()
   private readonly capabilityMemory: ClaudeApiCapabilityMemory
   private readonly firstParty = new ClaudeCodeFirstPartyTracker()
   /** Endpoint-level compaction refusals (30 min, in memory only); model-level facts live in the capability memory. */
@@ -321,7 +324,11 @@ export class ClaudeApiAdapter extends LlmAdapter {
     const groupKey = prefixOptions !== undefined && cachePolicy.coldStart !== 'off'
       ? sharedPrefixGroupKey(PROVIDER_ID, prefixOptions.requestOptions, baseUrl, prefixOptions.scope)
       : undefined
-    const guardedFetch = fetchWithContextBudgetRecovery(this.rawFetchFn, {
+    const wireFetchFn = fetchWithClaudeApiRequestCompression(
+      this.rawFetchFn,
+      isOfficialClaudeApiHost(baseUrl) ? this.gzipRequestCompressor : this.requestCompressor,
+    )
+    const guardedFetch = fetchWithContextBudgetRecovery(wireFetchFn, {
       serializeBody: nextBody => signClaudeCodeRequest(nextBody, version.seed),
     })
     try {

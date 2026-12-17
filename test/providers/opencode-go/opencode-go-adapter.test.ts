@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { OpenCodeGoAdapter } from '../../../src/host/providers/opencode-go/adapter.ts'
 import { OpenCodeGoAccountPool } from '../../../src/host/providers/opencode-go/account-pool.ts'
@@ -126,5 +127,24 @@ describe('OpenCodeGoAdapter', () => {
     await expect(collect(call.stream(options()))).rejects.toMatchObject({ code: 'SERVER' })
     expect(requests).toBe(1)
     expect((await pool.read()).accounts.every((account) => account.cooldownUntil === undefined)).toBe(true)
+  })
+
+  it('gzip-compresses large hosted model requests', async () => {
+    const pool = new OpenCodeGoAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(credential(), '主账号')
+    let sent: RequestInit | undefined
+    const fetchFn: typeof fetch = async (_url, init) => {
+      sent = init
+      return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' } }] }), JSON.stringify({ choices: [], usage: { prompt_tokens: 2, completion_tokens: 1 } })])
+    }
+    const adapter = new OpenCodeGoAdapter(store(), catalog(), { accountPool: pool, fetchFn })
+    const text = Array.from({ length: 500 }, (_, i) => '条目 ' + i + ': 工具结果与缓存前缀 ' + Math.imul(i, 2654435761)).join('\n')
+    const chunks = await collect((await adapter.prepareCall('opencode-go', 'deepseek-v4.1-flash')).stream({ ...(options() as unknown as Record<string, unknown>), messages: [{ role: 'user', content: [{ type: 'text', text }] }] } as never))
+    expect(chunks.some(chunk => (chunk as { type?: string }).type === 'finish')).toBe(true)
+    expect(sent).toBeDefined()
+    expect(new Headers(sent!.headers).get('content-encoding')).toBe('gzip')
+    expect(sent!.body).toBeInstanceOf(Uint8Array)
+    const wire = gunzipSync(sent!.body as Uint8Array).toString('utf8')
+    expect(wire).toContain(JSON.stringify(text))
   })
 })

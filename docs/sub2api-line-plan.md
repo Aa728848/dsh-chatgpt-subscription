@@ -35,6 +35,7 @@
 - `prompt_cache_retention` 与 request-side `prompt_cache_options` 在部分模型会直接返回 400，`cache_control` 又由部署侧按策略剥离并重写，因此本线路不发送客户端 TTL 或预热字段；`DSH_SUB2API_REMOTE_COMPACTION` 只控制 Responses 的服务端压缩，不是缓存 TTL。
 - Responses 在 GPT/Codex 模型上启用 remote compaction v2：请求带 `x-codex-beta-features: remote_compaction_v2`，正文追加 `compaction_trigger`，只接受恰好一个 `encrypted_content` 检查点。检查点按 Key+部署作用域写入 assistant replay，下一轮用加密项替换更早的 wire 输入；DSH 继续保留完整本地记录用于展示和编辑。
 - `DSH_SUB2API_REMOTE_COMPACTION=0` 可整体关闭该路径，回到完整 transcript 与 DSH 压缩。
+- 四个模型入口的最终 JSON 超过 4 KiB 时使用 zstd（level 1）请求体压缩；模型列表 GET、生图 JSON 与 multipart 不压缩。压缩失败直接原文；415 或明确的编码不支持 400 时同账号原文重发一次，并按协议入口冷却 30 分钟，不触发账号故障或换号。`DSH_SUB2API_REQUEST_COMPRESSION=0` 可关闭。
 - 压缩检查点被上游拒绝时，删除该轮检查点、按完整 transcript 重试一次，并释放本会话的本地压缩；跨 Key、跨模型或跨部署的检查点不会重放。
 - 同一个 DSH 会话优先回到上次服务它的账号；这保住了该账号上的前缀缓存，也避免轮换在会话中途把前缀搬到冷账号。
 - 新 Key 不要求覆盖当前账号池目录的全部模型；不同模型组的 Key 可以共存。运行期按账号解析请求模型，不支持的账号会在未产出前排除并尝试下一个。

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
+import { zstdDecompressSync } from 'node:zlib'
 import os from 'node:os'
 import path from 'node:path'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
@@ -200,5 +201,25 @@ describe('ChatGPT API adapter', () => {
     expect(String(fetchFn.mock.calls[0]?.[0])).toBe('https://first.example/v1/responses')
     expect(String(fetchFn.mock.calls[1]?.[0])).toBe('https://second.example/v1/responses')
     expect(new Headers(fetchFn.mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer sk-second')
+  })
+
+  it('zstd-compresses large official Responses bodies and recompresses the compaction retry', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
+    const text = Array.from({ length: 500 }, (_, i) => '条目 ' + i + ': 工具结果与缓存前缀 ' + Math.imul(i, 2654435761)).join('\n')
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (fetchFn.mock.calls.length === 1) return new Response(JSON.stringify({ error: { message: 'context_management is not supported' } }), { status: 400 })
+      return sse('ok')
+    })
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
+    await collect(adapter.stream({ ...options(), messages: [{ role: 'user', content: [{ type: 'text', text }] }] } as GenerateOptions))
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    for (let index = 0; index < 2; index += 1) {
+      const init = fetchFn.mock.calls[index]?.[1]
+      expect(new Headers(init?.headers).get('content-encoding')).toBe('zstd')
+      expect(init?.body).toBeInstanceOf(Uint8Array)
+      const wire = zstdDecompressSync(init?.body as Uint8Array).toString('utf8')
+      expect(wire).toContain(JSON.stringify(text))
+      if (index === 1) expect((JSON.parse(wire) as Record<string, unknown>).context_management).toBeUndefined()
+    }
   })
 })

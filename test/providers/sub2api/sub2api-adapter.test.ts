@@ -5,7 +5,7 @@ import type { Sub2ApiCatalogManager, Sub2ApiModelEntry } from '../../../src/host
 import type { Sub2ApiSettingsStore } from '../../../src/host/providers/sub2api/token-store.ts'
 import { resetSub2ApiCacheStats, readSub2ApiCacheStats } from '../../../src/host/providers/sub2api/cache-stats.ts'
 import { REASONING_SEED_EXCHANGES } from '../../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
-import { BASE_URL, credentials, jsonResponse, memoryBackend, modelEntry, settings, sse } from './helpers.ts'
+import { BASE_URL, credentials, jsonResponse, memoryBackend, modelEntry, settings, requestBodyText, sse } from './helpers.ts'
 
 function catalog(entries: Sub2ApiModelEntry[] = [modelEntry()]): Sub2ApiCatalogManager {
   return {
@@ -49,7 +49,7 @@ describe('Sub2ApiAdapter', () => {
       calls.push({
         url: String(input),
         headers: init?.headers as Record<string, string>,
-        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        body: JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>,
       })
       return sse([
         JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }),
@@ -72,7 +72,7 @@ describe('Sub2ApiAdapter', () => {
     await pool.addAccount(credentials(), '主力账号')
     const bodies: Array<{ messages: Array<{ role?: string; reasoning_content?: unknown }> }> = []
     const fetchFn: typeof fetch = async (_input, init) => {
-      bodies.push(JSON.parse(String(init?.body)) as { messages: Array<{ role?: string; reasoning_content?: unknown }> })
+      bodies.push(JSON.parse(requestBodyText(init?.body)) as { messages: Array<{ role?: string; reasoning_content?: unknown }> })
       return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })])
     }
     const adapter = new Sub2ApiAdapter(pool, store(), catalog([SEED_ENTRY]), {
@@ -97,7 +97,7 @@ describe('Sub2ApiAdapter', () => {
     await pool.addAccount({ ...credentials(), protocol: 'messages' }, '消息协议账号')
     const bodies: unknown[] = []
     const fetchFn: typeof fetch = async (_input, init) => {
-      bodies.push(JSON.parse(String(init?.body)) as unknown)
+      bodies.push(JSON.parse(requestBodyText(init?.body)) as unknown)
       return sse([
         JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 1 } } }),
         JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
@@ -124,7 +124,7 @@ describe('Sub2ApiAdapter', () => {
     let calls = 0
     const fetchFn: typeof fetch = async (_input, init) => {
       calls += 1
-      bodies.push(JSON.parse(String(init?.body)) as { messages: Array<{ role?: string; reasoning_content?: unknown }> })
+      bodies.push(JSON.parse(requestBodyText(init?.body)) as { messages: Array<{ role?: string; reasoning_content?: unknown }> })
       if (calls === 1) return jsonResponse({ error: { message: 'unsupported endpoint' } }, 404)
       return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })])
     }
@@ -197,7 +197,7 @@ describe('Sub2ApiAdapter', () => {
     await pool.addAccount(credentials(), '主力账号')
     const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
     const fetchFn: typeof fetch = async (_input, init) => {
-      bodies.push(JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: unknown }> })
+      bodies.push(JSON.parse(requestBodyText(init?.body)) as { messages: Array<{ role: string; content: unknown }> })
       return sse([
         JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }),
         JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 4 } } }),

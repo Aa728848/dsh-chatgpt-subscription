@@ -1,3 +1,4 @@
+import * as zlib from 'node:zlib'
 import type { CredentialStore } from '../../../src/host/infra/storage/token-store.ts'
 import type { PoolData } from '../../../src/host/common/account-pool.ts'
 import type { Sub2ApiPoolAccount } from '../../../src/host/providers/sub2api/account-pool.ts'
@@ -27,6 +28,12 @@ export function memoryBackend(initial?: PoolData<Sub2ApiPoolAccount>): Credentia
     async save(value) { holder.data = structuredClone(value); (this as { data: PoolData<Sub2ApiPoolAccount> | null }).data = holder.data },
     async clear() { holder.data = null; (this as { data: PoolData<Sub2ApiPoolAccount> | null }).data = null },
   }
+}
+
+export function requestBodyText(body: unknown): string {
+  if (typeof body === 'string') return body
+  if (body instanceof Uint8Array) return zlib.zstdDecompressSync(body).toString('utf8')
+  throw new Error('Unexpected request body type')
 }
 
 export function sse(lines: readonly string[]): Response {

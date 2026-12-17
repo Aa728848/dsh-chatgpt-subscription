@@ -35,6 +35,7 @@ import { assertSub2ApiStreamComplete, buildSub2ApiChatRequest, closeSub2ApiChatS
 import { buildSub2ApiResponsesRequest } from './mapper-responses.ts'
 import { assertSub2ApiAnthropicStreamComplete, buildSub2ApiMessagesRequest, closeSub2ApiAnthropicStream, createSub2ApiAnthropicStreamState, processSub2ApiAnthropicLine } from './mapper-messages.ts'
 import { buildSub2ApiGeminiRequest, streamSub2ApiGemini } from './mapper-gemini.ts'
+import { fetchWithSub2ApiRequestCompression, Sub2ApiRequestCompressor } from './request-compression.ts'
 import { recordSub2ApiUsage } from './cache-stats.ts'
 import {
   isDefiniteSub2ApiCompactionFailure,
@@ -143,7 +144,8 @@ export class Sub2ApiAdapter extends LlmAdapter {
     this.settingsStore = settingsStore
     this.catalog = catalog
     this.options = { ...options, accountPool: pool }
-    this.fetchFn = fetchWithContextBudgetRecovery(options.fetchFn ?? fetch)
+    const rawFetchFn = options.fetchFn ?? fetch
+    this.fetchFn = fetchWithContextBudgetRecovery(fetchWithSub2ApiRequestCompression(rawFetchFn, new Sub2ApiRequestCompressor()))
   }
 
   providerInfo(provider: string): LlmProviderInfo {

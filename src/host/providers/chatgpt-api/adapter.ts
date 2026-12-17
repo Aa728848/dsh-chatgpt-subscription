@@ -26,6 +26,7 @@ import {
 } from '../../common/request-images.ts'
 import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
+import { ChatGptApiRequestCompressor, fetchWithChatGptApiRequestCompression } from './request-compression.ts'
 import {
   chatGptApiContextWindow,
   chatGptApiModelOptions,
@@ -125,7 +126,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
   ) {
     super()
     this.pool = pool
-    this.fetchFn = options.fetchFn ?? fetch
+    this.fetchFn = fetchWithChatGptApiRequestCompression(options.fetchFn ?? fetch, new ChatGptApiRequestCompressor())
     this.cacheStats = options.cacheStats ?? new ChatGptApiCacheStats()
     this.affinity = options.affinityStore ?? new ChatGptApiAffinityStore()
   }

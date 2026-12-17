@@ -1,4 +1,4 @@
-import * as zlib from 'node:zlib'
+import { zstdCompressLevel1 } from '../../common/zstd-compression.ts'
 
 export const QODER_COMPRESSION_MIN_CHARS = 4_096
 /** 端点拒绝压缩后的冷却时间。 */
@@ -50,24 +50,6 @@ export function resetQoderCompressionForTests(): void {
   disabledUntil.clear()
 }
 
-function zstdCompress(input: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const fn = (zlib as unknown as {
-      zstdCompress?: (buffer: Buffer, options: unknown, callback: (error: Error | null, result: Buffer) => void) => void
-    }).zstdCompress
-    if (typeof fn !== 'function') {
-      reject(new Error('zstd is unavailable'))
-      return
-    }
-    const constants = zlib.constants as unknown as { ZSTD_c_compressionLevel?: number }
-    const level = constants.ZSTD_c_compressionLevel
-    fn(input, level === undefined ? {} : { params: { [level]: 1 } }, (error, result) => {
-      if (error !== null) reject(error)
-      else resolve(result)
-    })
-  })
-}
-
 export async function qoderWireBody(encodedBody: string, url: string, env: NodeJS.ProcessEnv = process.env): Promise<QoderWireBody> {
   const originalBytes = Buffer.byteLength(encodedBody, 'utf8')
   const key = endpointKey(url)
@@ -77,7 +59,7 @@ export async function qoderWireBody(encodedBody: string, url: string, env: NodeJ
     return { body: encodedBody, compressed: false, originalBytes, sentBytes: originalBytes }
   }
   try {
-    const compressed = await zstdCompress(Buffer.from(encodedBody, 'utf8'))
+    const compressed = await zstdCompressLevel1(Buffer.from(encodedBody, 'utf8'))
     if (compressed.byteLength >= originalBytes) {
       return { body: encodedBody, compressed: false, originalBytes, sentBytes: originalBytes }
     }
