@@ -225,8 +225,8 @@
         backgroundMode: one-shot
         maxDepth: provider-managed
 
-    # preset-sync rewrites this row to the workflow package spelling the running
-    # harness ships.
+    # preset-sync renames this row when needed and disables it after both
+    # workflow package spellings are removed from the running harness.
     - id: workflow-worker-thread
       name: '@deepseek-ai/dsh-workflow-worker-thread'
       config:

@@ -208,11 +208,11 @@
 
 ## 6. 跨代际 DSH Harness 兼容策略
 
-**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.3.0-rc.3` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.3.1-0`，逐包细节见 `peerDependencies`）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
+**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.3.0-rc.4` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.3.1-0`，逐包细节见 `peerDependencies`）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
 
 1. **消息与工具结果模型（0.1.7 分界）**：`<= 0.1.6` 将工具结果放在 user 消息的 `tool-result` 内容块中；`>= 0.1.7` 改为独立 `role: 'tool'` 消息（且 `toolCallId` 可能位于顶层、`source.callId` 或内部块上）。所有适配器统一经 `llm-compat` 归一化，严禁假设单一形态。
 2. **偏好设置持久化（0.1.7 分界）**：`<= 0.1.6` 使用 `settings.register`（经 `createRegisteredPreferenceStore` 复用）；`>= 0.1.7` 改用插件自持 `<dshHome>/storages/*` 原子 JSON 存储并在首次启动时无感迁移旧配置。
-3. **Agent Preset 分发（0.1.6 / 0.1.7 分界）**：`>= 0.1.7` 通过 `@deepseek-ai/dsh-agent-preset` 的 `agentPresets.register()` 运行时注册；`<= 0.1.6` 同步至 `<dshHome>/.agent-presets/` 并按运行环境自动探测重写 `@deepseek-ai/dsh-workflow-worker-thread` 与 `@deepseek-ai/dsh-workflow-ptc`。
+3. **Agent Preset 分发（0.1.6 / 0.1.7 分界）**：`>= 0.1.7` 通过 `@deepseek-ai/dsh-agent-preset` 的 `agentPresets.register()` 运行时注册；`<= 0.1.6` 同步至 `<dshHome>/.agent-presets/` 并按运行环境自动探测重写 `@deepseek-ai/dsh-workflow-worker-thread` 与 `@deepseek-ai/dsh-workflow-ptc`。两种包名都不可解析时，运行时声明省略 Workflow 行，旧文件同步则禁用该行，避免官方移除组件后阻断新建会话。
 4. **子代理配置拆分（0.2.1-rc.1 分界）**：`modelSelectionSettings` 拆分为 `modelSelection` + `modelDiscovery`，预设与守卫运行时动态探测工具参数定义以保持双向兼容；0.2.2 无 Session allowlist 时官方仍可能把显式选择限为父路由，提示词不得再称其为完全不受限。
 5. **客户端远程文件与图片解析**：同时兼容 `uiConversation.imageUrl` / `conversation.resolveImage`，以及 `workspaceFiles.readBytes(id, path, {})` / `workspaceFiles.readAll`。
 6. **PTC executor 拆分与 Code Mode 降级（0.2.2 / 0.2.3-alpha.3 分界）**：`resolveDispatchPreset` 按内核安装树能否解析到可选 peer `@deepseek-ai/dsh-tool-registry-native` / `@deepseek-ai/dsh-tool-executor-native` 优先挂载 `./codemode`；解析不到时检测对应 PTC 包，更早代次保留 `@deepseek-ai/dsh-agent-tool-presentation` 的 `{ mode: 'ptc' }` 兼容行。

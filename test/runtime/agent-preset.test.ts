@@ -282,7 +282,8 @@ describe('the dispatch definition', () => {
       || specifier === '@deepseek-ai/dsh-tool-schedule'
       || specifier === '@deepseek-ai/dsh-tool-present'
       || specifier === '@deepseek-ai/dsh-tool-document'
-      || specifier === '@deepseek-ai/dsh-plugin-manager/tools')).toBe(DISPATCH_PRESET)
+      || specifier === '@deepseek-ai/dsh-plugin-manager/tools'
+      || specifier === '@deepseek-ai/dsh-workflow-ptc')).toBe(DISPATCH_PRESET)
     const resolved021 = resolveDispatchPreset(specifier => specifier === WORKING_DIRECTORY_PACKAGE)
     const personaRow = resolved021.plugins.find(row => row.id === 'persona')
     expect(personaRow?.config).toBeDefined()
@@ -421,6 +422,17 @@ describe('the dispatch definition', () => {
     const workflowRow = (delegation?.config as PresetRow[]).find(row => row.id === 'workflow-worker-thread')
     expect(workflowRow?.name).toBe('@deepseek-ai/dsh-workflow-worker-thread')
   })
+
+  it('omits the workflow row from dispatch and explore after both package spellings are removed', () => {
+    const withoutWorkflow = (specifier: string) => specifier !== '@deepseek-ai/dsh-workflow-ptc'
+      && specifier !== '@deepseek-ai/dsh-workflow-worker-thread'
+    for (const resolve of [resolveDispatchPreset, resolveExplorePreset]) {
+      const preset = resolve(withoutWorkflow)
+      const delegation = preset.plugins.find(row => row.id === 'delegation')
+      const workflowRow = (delegation?.config as PresetRow[]).find(row => row.id === 'workflow-worker-thread')
+      expect(workflowRow).toBeUndefined()
+    }
+  })
 })
 
 describe('declaring the preset to the running harness', () => {
@@ -436,7 +448,8 @@ describe('declaring the preset to the running harness', () => {
       || specifier === '@deepseek-ai/dsh-tool-schedule'
       || specifier === '@deepseek-ai/dsh-tool-present'
       || specifier === '@deepseek-ai/dsh-tool-document'
-      || specifier === '@deepseek-ai/dsh-plugin-manager/tools')).toBe('registered')
+      || specifier === '@deepseek-ai/dsh-plugin-manager/tools'
+      || specifier === '@deepseek-ai/dsh-workflow-ptc')).toBe('registered')
     expect(pre021Host.effects).toHaveLength(1)
     expect(pre021.register).not.toHaveBeenCalled()
 

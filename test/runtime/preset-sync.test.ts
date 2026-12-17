@@ -321,6 +321,13 @@ describe('package name reconciliation', () => {
     expect(reconcilePackageNames(BUNDLED_ROW, () => false)).toBe(BUNDLED_ROW)
   })
 
+  it.each([
+    ['legacy', BUNDLED_ROW],
+    ['current', "      name: '@deepseek-ai/dsh-workflow-ptc'\n"],
+  ])('disables the %s workflow row after the package is removed', (_label, row) => {
+    expect(reconcilePreset(row, () => false)).toBe(`${row}      disabled: true\n`)
+  })
+
   it('leaves text naming no renamed package alone', () => {
     expect(reconcilePackageNames('name: A\n', () => false)).toBe('name: A\n')
   })

@@ -39,6 +39,9 @@ export const TOOL_PRESENT_PACKAGE = '@deepseek-ai/dsh-tool-present'
 export const TOOL_DOCUMENT_PACKAGE = '@deepseek-ai/dsh-tool-document'
 export const TOOL_PLUGIN_MANAGER_PACKAGE = '@deepseek-ai/dsh-plugin-manager/tools'
 
+const WORKFLOW_PTC_PACKAGE = '@deepseek-ai/dsh-workflow-ptc'
+const LEGACY_WORKFLOW_PACKAGE = '@deepseek-ai/dsh-workflow-worker-thread'
+
 const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
   TOOL_SCHEDULE_PACKAGE,
   TOOL_PRESENT_PACKAGE,
@@ -333,7 +336,7 @@ Task-scoped only (never carries into the next task). Outside planned direct exec
         },
         {
           id: 'workflow-worker-thread',
-          name: '@deepseek-ai/dsh-workflow-ptc',
+          name: WORKFLOW_PTC_PACKAGE,
           config: { provider: 'spawn' },
         },
         { id: 'tool-workflow', name: '@deepseek-ai/dsh-tool-workflow', disabled: true },
@@ -550,7 +553,7 @@ export const DIRECT_PRESET: PresetDefinition = derivePreset(
 /**
  * Reconcile the dispatch preset with the running harness: working-directory context,
  * Code Mode executor names and optional rows are all generation-dependent. Every
- * unresolved optional row is disabled, never left to break the whole preset.
+ * unresolved optional row is omitted or disabled, never left to break the whole preset.
  */
 export function resolveDispatchPreset(
   resolves: SpecifierResolver = resolvesFromHere,
@@ -614,7 +617,8 @@ function resolvePreset(
   const hasPtcRegistry = resolves(PTC_REGISTRY_PACKAGE)
   const hasPtcExecutor = resolves(PTC_EXECUTOR_PACKAGE)
   const hasNativeToolSupport = resolves(NATIVE_REGISTRY_PACKAGE) || resolves(NATIVE_EXECUTOR_PACKAGE)
-  const hasAllOptionalRows = withoutBoard.plugins.every(
+  const hasWorkflow = resolves(WORKFLOW_PTC_PACKAGE) || resolves(LEGACY_WORKFLOW_PACKAGE)
+  const hasAllOptionalRows = hasWorkflow && withoutBoard.plugins.every(
     row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name),
   )
   const needsRename = anyRowNeedsRename(withoutBoard.plugins, resolves)
@@ -647,6 +651,7 @@ function resolvePreset(
           if (currentRow.id === 'delegation' && Array.isArray(currentRow.config)) {
             const nestedRows = (currentRow.config as PresetRow[])
               .filter(nested => hasLegacyListAgents || nested.id !== 'tool-subagent-list-agents')
+              .filter(nested => hasWorkflow || (nested.name !== WORKFLOW_PTC_PACKAGE && nested.name !== LEGACY_WORKFLOW_PACKAGE))
               .map((nested) => {
                 const nextName = resolveRowPackageName(nested.name, resolves)
                 return nextName === nested.name ? nested : { ...nested, name: nextName }
