@@ -1,4 +1,4 @@
-/** Progress Updates settings section: main list plus advisor and reasoning-seed subpages, following the subscription hub card layout. Values are read and written through the shared form; without that service the controls render disabled rather than as switches that cannot save. */
+/** Progress Updates settings section: the main list plus grouped detail views, following the subscription hub card layout. Values are read and written through the shared form; without that service the controls render disabled rather than as switches that cannot save. */
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
@@ -208,6 +208,20 @@ function ReasoningSeedMark(): ReactNode {
     </svg>
   )
 }
+
+/** A prompt card plus an inserted-text sparkle; distinct from the reasoning-seed bulb. */
+function PromptInjectionMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.8 5.2a1.7 1.7 0 0 1 1.7-1.7h8.6A1.7 1.7 0 0 1 15.8 5.2v5.6a1.7 1.7 0 0 1-1.7 1.7H8.9L5.8 15v-2.5h-.3a1.7 1.7 0 0 1-1.7-1.7V5.2Z" />
+      <path d="M6.8 7.2h5.9M6.8 9.8h3.2" />
+      <path d="M16 2.2v2.1M15 3.3h2.1" />
+    </svg>
+  )
+}
+
+/** Rose accent keeps prompt injection distinct from the violet reasoning-seed card. */
+const PROMPT_INJECTION_BRAND = '#b35c7a'
 
 function PlanModeMark(): ReactNode {
   return (
@@ -506,7 +520,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'advisorRetry'
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; each opens from the main list and returns there.
-  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
+  const [detailView, setDetailView] = useState<'progress' | 'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
@@ -875,6 +889,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     'completionCheck', 'completionQuestionCheck', 'completionBlockerMarkers',
   ])
   const toolsFailure = failureIn(['teamPolicyCacheGuard', 'mediaTools'])
+  const progressFailure = failureIn(['enabled', 'threshold', 'language'])
 
   const renderScaffoldingRows = (): ReactNode => (
     <>
@@ -1506,6 +1521,116 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     </>
   )
 
+  if (detailView === 'progress') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-progress-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-progress-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsEnabledName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsProgressDetailHint')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          <CardRow
+            part="settings-row-enabled"
+            brand="#4d6bfe"
+            mark={<ProgressMark />}
+            name={translate('settingsEnabledName')}
+            note={unavailable
+              ?? (failure?.row === 'enabled' ? failure.text : translate('settingsEnabledNote'))}
+            danger={failure?.row === 'enabled' || unavailable !== undefined}
+            enabled={enabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enabled}
+              aria-label={translate('settingsEnabledName')}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-switch"
+              disabled={!writable}
+              onClick={() => { write('enabled', 'progressUpdates', !enabled) }}
+            />
+          </CardRow>
+
+          <CardRow
+            part="settings-row-threshold"
+            brand="#2f9e6e"
+            mark={<ThresholdMark />}
+            name={translate('settingsThresholdName')}
+            note={failure?.row === 'threshold' ? failure.text : translate('settingsThresholdNote')}
+            danger={failure?.row === 'threshold'}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              min={NUDGE_THRESHOLD_MIN}
+              max={NUDGE_THRESHOLD_MAX}
+              step={1}
+              className="dsh-progress-number"
+              data-dsh-part="settings-threshold"
+              aria-label={translate('settingsThresholdName')}
+              value={draft}
+              disabled={!writable}
+              onChange={(event) => { editThreshold(event.target.value) }}
+              onBlur={() => { setDraft(String(threshold)) }}
+            />
+          </CardRow>
+
+          <CardRow
+            part="settings-row-language"
+            brand="#c26d2f"
+            mark={<LanguageMark />}
+            name={translate('settingsLanguageName')}
+            note={failure?.row === 'language' ? failure.text : translate('settingsLanguageNote')}
+            danger={failure?.row === 'language'}
+          >
+            <select
+              className="dsh-progress-select"
+              data-dsh-part="settings-language"
+              aria-label={translate('settingsLanguageName')}
+              value={language}
+              disabled={!writable}
+              onChange={(event) => { write('language', 'progressUpdatesLanguage', event.target.value) }}
+            >
+              <option value="auto">{translate('settingsLanguageAuto')}</option>
+              <option value="zh">{translate('settingsLanguageZh')}</option>
+              <option value="en">{translate('settingsLanguageEn')}</option>
+              {/* Forced language, not UI language: 'auto' follows the conversation, while this is for Russian output in another UI language. */}
+              <option value="ru">{translate('settingsLanguageRu')}</option>
+            </select>
+          </CardRow>
+
+          <CardRow
+            part="settings-row-panel"
+            brand="#7c6aef"
+            mark={<PanelMark />}
+            name={translate('settingsPanelName')}
+            note={translate('settingsPanelNote')}
+          >
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-open"
+              onClick={open}
+            >
+              {translate('settingsOpen')}
+            </button>
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </CardRow>
+        </div>
+      </div>
+    )
+  }
+
   if (detailView === 'scaffolding') {
     return (
       <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-scaffolding-detail">
@@ -1801,6 +1926,24 @@ if (detailView === 'advisor') {
   }
 
   if (detailView === 'promptInjection') {
+    const promptInjectionAction = promptInjectionExtension?.installed === false ? (
+      installPromptInjectionExtension === undefined ? (
+        <a className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" href={promptInjectionExtension.downloadUrl} target="_blank" rel="noreferrer">
+          {translate('settingsPromptInjectionDownload')}
+        </a>
+      ) : (
+        <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" disabled={promptInjectionBusy} onClick={() => { void installPromptInjection() }}>
+          {translate(promptInjectionBusy ? 'settingsPromptInjectionInstalling' : 'settingsPromptInjectionDownload')}
+        </button>
+      )
+    ) : promptInjectionExtension?.updateAvailable === true && updatePromptInjectionExtension !== undefined ? (
+      <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-update" disabled={promptInjectionBusy} onClick={() => { void updatePromptInjection() }}>
+        {translate(promptInjectionBusy ? 'settingsPromptInjectionUpdating' : 'settingsPromptInjectionUpdate')}
+      </button>
+    ) : undefined
+    const promptInjectionNotice = promptInjectionDanger || promptInjectionRestart
+      || (promptInjectionExtension?.updateAvailable === true && updatePromptInjectionExtension !== undefined)
+      || promptInjectionExtension?.installed === false
     return (
       <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-prompt-injection-detail">
         <div className="dsh-progress-detail-head">
@@ -1811,7 +1954,39 @@ if (detailView === 'advisor') {
           <h3 className="dsh-progress-detail-title">{translate('settingsPromptInjectionName')}</h3>
           <p className="dsh-progress-hint">{translate('settingsPromptInjectionDetailHint')}</p>
         </div>
-        <p className="dsh-progress-hint">{translate('settingsPromptInjectionTextHint')}</p>
+
+        <div className="dsh-progress-cards">
+          <CardRow
+            part="settings-row-prompt-injection-enabled"
+            brand={PROMPT_INJECTION_BRAND}
+            mark={<PromptInjectionMark />}
+            name={translate('settingsPromptInjectionEnabledName')}
+            note={translate('settingsPromptInjectionNote')}
+            danger={promptInjectionDanger}
+            enabled={promptInjectionReady && promptInjectionEnabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={promptInjectionEnabled}
+              aria-label={`${translate('settingsPromptInjectionName')} · ${translate('settingsPromptInjectionEnabledName')}`}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-prompt-injection-switch"
+              disabled={!writable || !promptInjectionReady}
+              onClick={() => { write('promptInjection', 'promptInjectionEnabled', !promptInjectionEnabled) }}
+            />
+          </CardRow>
+        </div>
+        {promptInjectionNotice && (
+          <div
+            className={promptInjectionDanger ? 'dsh-progress-seed-status dsh-progress-seed-status-danger' : 'dsh-progress-seed-status'}
+            data-dsh-part="settings-prompt-injection-status"
+          >
+            <span>{promptInjectionNote}</span>
+            {promptInjectionAction}
+          </div>
+        )}
+        <p className="dsh-progress-hint" style={{ marginTop: '14px' }}>{translate('settingsPromptInjectionTextHint')}</p>
         <textarea
           className="dsh-progress-prompt-textarea"
           data-dsh-part="settings-prompt-injection-text"
@@ -2048,25 +2223,24 @@ if (detailView === 'advisor') {
       <p className="dsh-progress-hint" data-dsh-part="settings-hint">{translate('settingsHint')}</p>
       <div className="dsh-progress-cards">
         <CardRow
-          part="settings-row-enabled"
+          part="settings-row-progress-group"
           brand="#4d6bfe"
           mark={<ProgressMark />}
           name={translate('settingsEnabledName')}
-          note={unavailable
-            ?? (failure?.row === 'enabled' ? failure.text : translate('settingsEnabledNote'))}
-          danger={failure?.row === 'enabled' || unavailable !== undefined}
+          note={progressFailure ?? translate('settingsProgressGroupNote')}
+          danger={progressFailure !== undefined}
           enabled={enabled}
         >
           <button
             type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={translate('settingsEnabledName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-switch"
-            disabled={!writable}
-            onClick={() => { write('enabled', 'progressUpdates', !enabled) }}
-          />
+            className="dsh-progress-open"
+            data-dsh-part="settings-progress-configure"
+            aria-label={`${translate('settingsEnabledName')} · ${translate('settingsGroupConfigure')}`}
+            onClick={() => { setDetailView('progress') }}
+          >
+            {translate('settingsGroupConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow
@@ -2191,45 +2365,23 @@ if (detailView === 'advisor') {
 
         <CardRow
           part="settings-row-prompt-injection"
-          brand="#7a5cc4"
-          mark={<ReasoningSeedMark />}
+          brand={PROMPT_INJECTION_BRAND}
+          mark={<PromptInjectionMark />}
           name={translate('settingsPromptInjectionName')}
           note={promptInjectionNote}
           danger={promptInjectionDanger}
           enabled={promptInjectionReady && promptInjectionEnabled}
         >
-          {promptInjectionReady && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={promptInjectionEnabled}
-              aria-label={`${translate('settingsPromptInjectionName')} · ${translate('settingsPromptInjectionEnabledName')}`}
-              className="dsh-progress-switch"
-              data-dsh-part="settings-prompt-injection-switch"
-              disabled={!writable}
-              onClick={() => { write('promptInjection', 'promptInjectionEnabled', !promptInjectionEnabled) }}
-            />
-          )}
-          {promptInjectionExtension?.installed === false ? (
-            installPromptInjectionExtension === undefined ? (
-              <a className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" href={promptInjectionExtension.downloadUrl} target="_blank" rel="noreferrer">
-                {translate('settingsPromptInjectionDownload')}
-              </a>
-            ) : (
-              <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" disabled={promptInjectionBusy} onClick={() => { void installPromptInjection() }}>
-                {translate(promptInjectionBusy ? 'settingsPromptInjectionInstalling' : 'settingsPromptInjectionDownload')}
-              </button>
-            )
-          ) : promptInjectionExtension?.updateAvailable === true && updatePromptInjectionExtension !== undefined ? (
-            <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-update" disabled={promptInjectionBusy} onClick={() => { void updatePromptInjection() }}>
-              {translate(promptInjectionBusy ? 'settingsPromptInjectionUpdating' : 'settingsPromptInjectionUpdate')}
-            </button>
-          ) : (
-            <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-configure" onClick={() => { setDetailView('promptInjection') }}>
-              {translate('settingsGroupConfigure')}
-              <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="dsh-progress-open"
+            data-dsh-part="settings-prompt-injection-configure"
+            aria-label={`${translate('settingsPromptInjectionName')} · ${translate('settingsGroupConfigure')}`}
+            onClick={() => { setDetailView('promptInjection') }}
+          >
+            {translate('settingsGroupConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow
@@ -2252,72 +2404,6 @@ if (detailView === 'advisor') {
             {translate('settingsAdvisorConfigure')}
             <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
           </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-threshold"
-          brand="#2f9e6e"
-          mark={<ThresholdMark />}
-          name={translate('settingsThresholdName')}
-          note={failure?.row === 'threshold' ? failure.text : translate('settingsThresholdNote')}
-          danger={failure?.row === 'threshold'}
-        >
-          <input
-            type="number"
-            inputMode="numeric"
-            min={NUDGE_THRESHOLD_MIN}
-            max={NUDGE_THRESHOLD_MAX}
-            step={1}
-            className="dsh-progress-number"
-            data-dsh-part="settings-threshold"
-            aria-label={translate('settingsThresholdName')}
-            value={draft}
-            disabled={!writable}
-            onChange={(event) => { editThreshold(event.target.value) }}
-            onBlur={() => { setDraft(String(threshold)) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-language"
-          brand="#c26d2f"
-          mark={<LanguageMark />}
-          name={translate('settingsLanguageName')}
-          note={failure?.row === 'language' ? failure.text : translate('settingsLanguageNote')}
-          danger={failure?.row === 'language'}
-        >
-          <select
-            className="dsh-progress-select"
-            data-dsh-part="settings-language"
-            aria-label={translate('settingsLanguageName')}
-            value={language}
-            disabled={!writable}
-            onChange={(event) => { write('language', 'progressUpdatesLanguage', event.target.value) }}
-          >
-            <option value="auto">{translate('settingsLanguageAuto')}</option>
-            <option value="zh">{translate('settingsLanguageZh')}</option>
-            <option value="en">{translate('settingsLanguageEn')}</option>
-            {/* Forced language, not UI language: 'auto' follows the conversation, while this is for Russian output in another UI language. */}
-            <option value="ru">{translate('settingsLanguageRu')}</option>
-          </select>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-panel"
-          brand="#7c6aef"
-          mark={<PanelMark />}
-          name={translate('settingsPanelName')}
-          note={translate('settingsPanelNote')}
-        >
-          <button
-            type="button"
-            className="dsh-progress-open"
-            data-dsh-part="settings-open"
-            onClick={open}
-          >
-            {translate('settingsOpen')}
-          </button>
-          <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
         </CardRow>
       </div>
     </div>

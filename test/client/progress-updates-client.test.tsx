@@ -293,6 +293,12 @@ async function openSettingsGroup(part: 'cache' | 'execution' | 'tools'): Promise
   await act(async () => { button!.click() })
 }
 
+async function openProgressSettings(): Promise<void> {
+  const button = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-progress-configure"]')
+  expect(button).not.toBeNull()
+  await act(async () => { button!.click() })
+}
+
 describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () => {
   it('注册成独立的一格：id 是 progress-updates，order 与订阅服务那格不冲突', () => {
     const { ctx, registrations } = makeCtx({ sidebarRightTabs: { register: () => () => {} }, sidebarRight: { openTab: vi.fn() } })
@@ -307,12 +313,12 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(sections[0]!.locale).toBe(NS_PROGRESS_UPDATES)
   })
 
-  it('主列表只保留入口，详细设置进入二级页', async () => {
+  it('主列表只保留分组入口，进展更新相关控件全部进入二级页', async () => {
     const form = fakeForm({ progressUpdates: false, progressUpdatesNudgeThreshold: 8 })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
-    expect(container.querySelector('[data-dsh-part="settings-row-enabled"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-progress-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-scaffolding-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-context-inspector-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-cache-group"]')).not.toBeNull()
@@ -320,10 +326,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-threshold"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-language"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
     for (const moved of [
+      'settings-row-enabled', 'settings-row-threshold', 'settings-row-language', 'settings-row-panel',
+      'settings-switch', 'settings-threshold', 'settings-language', 'settings-open',
       'settings-row-cache-warmup', 'settings-row-cache-warmup-all-providers', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
       'settings-row-idle-cache-warmup',
       'settings-row-compact-threshold', 'settings-row-cache-affinity', 'settings-row-kimi-speed-affinity',
@@ -333,16 +338,27 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
       'settings-row-dispatch-execution-guard', 'settings-row-tool-runaway-guard',
       'settings-row-team-policy-cache-guard', 'settings-row-media-tools',
     ]) expect(container.querySelector(`[data-dsh-part="${moved}"]`)).toBeNull()
+    expect(container.textContent).toContain(zh.settingsProgressGroupNote)
     expect(container.textContent).toContain(zh.settingsCacheGroupName)
     expect(container.textContent).toContain(zh.settingsExecutionGroupName)
     expect(container.textContent).toContain(zh.settingsToolsGroupName)
     expect(container.textContent).toContain(zh.settingsReasoningSeedName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
-    expect(container.textContent).toContain(zh.settingsThresholdName)
-    expect(container.textContent).toContain(zh.settingsLanguageName)
-    expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(12)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(9)
+    expect(container.querySelectorAll('.dsh-progress-card [role="switch"]')).toHaveLength(0)
+
+    await openProgressSettings()
+    expect(container.querySelector('[data-dsh-part="settings-progress-detail"]')).not.toBeNull()
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(4)
+    expect(container.querySelector('[data-dsh-part="settings-row-enabled"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-threshold"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-language"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-switch"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')?.value).toBe('8')
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-progress-back"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-row-progress-group"]')).not.toBeNull()
   })
 
   it('三个分类入口分别打开对应二级页并可返回', async () => {
@@ -865,6 +881,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: face.openPanel, close, settings: fakeForm({ progressUpdates: true }),
     } as never)))
+    await openProgressSettings()
     const button = container.querySelector<HTMLElement>('[data-dsh-part="settings-open"]')!
     await act(async () => {
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
@@ -879,6 +896,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openProgressSettings()
     await act(async () => { container.querySelector<HTMLElement>('[data-dsh-part="settings-switch"]')!.click() })
     expect(form.writes).toEqual([['progressUpdates', true]])
     const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')!
@@ -894,6 +912,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openProgressSettings()
     const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')!
     expect(input.value).toBe(String(NUDGE_THRESHOLD))
   })
@@ -1154,6 +1173,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openProgressSettings()
     const select = container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-language"]')!
     expect(Array.from(select.options).map((option) => option.value)).toEqual(['auto', 'zh', 'en', 'ru'])
     await act(async () => {
@@ -1214,9 +1234,11 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(),
     } as never)))
+    await openProgressSettings()
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-switch"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-language"]')?.disabled).toBe(true)
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-progress-back"]')!.click() })
 
     await openSettingsGroup('cache')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-warmup-switch"]')?.disabled).toBe(true)
@@ -1502,6 +1524,7 @@ describe('G. 可选服务晚于本插件上线（入口缺失的真实原因）'
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
 
+    await openProgressSettings()
     expect(container.querySelector<HTMLElement>('[data-dsh-part="settings-switch"]')?.getAttribute('aria-checked')).toBe('true')
   })
 })
@@ -1686,23 +1709,27 @@ describe('H. 精简思考示范供应商图标', () => {
 })
 
 describe('I. 提示词注入设置', () => {
-  it('主列表显示开关并可进入二级页输入自己的提示词后保存', async () => {
+  it('一级只保留配置入口，进入二级页开关并输入自己的提示词后保存', async () => {
     const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionText: '' })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
       loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.3.0', latestVersion: '0.3.0', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
     } as never)))
     await act(async () => { await Promise.resolve() })
-    expect(container.querySelector('[data-dsh-part="settings-row-prompt-injection"]')).not.toBeNull()
+    const mainRow = container.querySelector<HTMLElement>('[data-dsh-part="settings-row-prompt-injection"]')!
+    expect(mainRow).not.toBeNull()
+    expect(mainRow.querySelector<HTMLElement>('.dsh-progress-brand-tile')?.style.getPropertyValue('--dsh-progress-brand')).toBe('#b35c7a')
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-switch"]')).toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')!
     expect(toggle).not.toBeNull()
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     await act(async () => { toggle.click() })
     expect(form.writes).toContainEqual(['promptInjectionEnabled', true])
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
     const textarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-text"]')!
     expect(textarea.value).toBe('')
+    expect(textarea.disabled).toBe(false)
     expect(container.querySelector('[data-dsh-part="settings-prompt-injection-load-default"]')).toBeNull()
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '我的提示词')
     await act(async () => { textarea.dispatchEvent(new Event('input', { bubbles: true })) })
@@ -1721,5 +1748,44 @@ describe('I. 提示词注入设置', () => {
     await act(async () => { exSessions.dispatchEvent(new Event('input', { bubbles: true })) })
     await act(async () => { exSessions.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(form.writes).toContainEqual(['promptInjectionExcludeSessions', 'session-1'])
+  })
+
+  it('扩展未安装时仍可从一级配置入口进入，下载操作与禁用的总开关位于二级页', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false })
+    const install = vi.fn(async () => ({ ok: true, version: '0.3.1' }))
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+      loadPromptInjectionExtension: async () => ({ installed: false, latestVersion: '0.3.1', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
+      installPromptInjectionExtension: install,
+    } as never)))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-configure"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-download"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-switch"]')).toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')?.disabled).toBe(true)
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-status"]')?.textContent).toContain(zh.settingsPromptInjectionNotInstalled)
+    const download = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-download"]')!
+    await act(async () => { download.click() })
+    expect(install).toHaveBeenCalledTimes(1)
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')?.disabled).toBe(false)
+  })
+
+  it('发现新版时把更新操作放在二级状态区，一级仍只有配置入口', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false })
+    const update = vi.fn(async () => ({ ok: true, changed: true, version: '0.4.0' }))
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.3.0', latestVersion: '0.4.0', updateAvailable: true, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
+      updatePromptInjectionExtension: update,
+    } as never)))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-update"]')).toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-status"]')?.textContent).toContain('0.4.0')
+    const updateButton = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-update"]')!
+    await act(async () => { updateButton.click() })
+    expect(update).toHaveBeenCalledTimes(1)
   })
 })
