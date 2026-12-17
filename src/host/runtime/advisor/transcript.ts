@@ -1,5 +1,6 @@
 import { createToolResultMessage, type ContentBlock, type Message } from '@deepseek-ai/dsh-llm'
-import { estimateAdvisorTokens } from './prompt.ts'
+import { ADVISOR_SOURCE_SYSTEM_CLOSE, ADVISOR_SOURCE_SYSTEM_OPEN, estimateAdvisorTokens } from './prompt.ts'
+import { LANGUAGE_NOTICE_SOURCE_KIND } from '../progress-updates/prompt.ts'
 
 export interface AdvisorTranscriptProjection {
   messages: Message[]
@@ -61,7 +62,13 @@ function trimToBudget(message: Message, characters: number): Message {
 }
 
 export function advisorSourceSystem(input: readonly Message[]): string {
-  return input.filter((message) => message.role === 'system').map(textOf).filter(Boolean).join('\n\n')
+  const source = input.filter((message) => message.role === 'system').map(textOf).filter(Boolean).join('\n\n')
+  if (source === '') return ''
+  return ADVISOR_SOURCE_SYSTEM_OPEN + '\n' + source + '\n' + ADVISOR_SOURCE_SYSTEM_CLOSE
+}
+
+function isProgressLanguageNotice(message: Message): boolean {
+  return message.role === 'user' && message.source?.kind === LANGUAGE_NOTICE_SOURCE_KIND
 }
 
 /**
@@ -73,7 +80,9 @@ export function projectAdvisorTranscript(
   options: { contextTokenBudget: number; maxTokens: number; includeImages: boolean; reservedTokens?: number },
 ): AdvisorTranscriptProjection {
   const sourceSystem = advisorSourceSystem(input)
-  const candidates = input.filter((message) => message.role !== 'system')
+  // The advisor already receives the current language directive with its own instructions.
+  // Remove only host notices by source kind; matching text in a real user message stays.
+  const candidates = input.filter((message) => message.role !== 'system' && !isProgressLanguageNotice(message))
   const projected = options.includeImages ? [...candidates] : withoutImages(candidates)
   const firstTaskIndex = projected.findIndex((message) => message.role === 'user' && textOf(message).trim() !== '')
   if (firstTaskIndex < 0) return { messages: projected, sourceSystem, omittedMessages: 0, orphanedToolCalls: 0 }
