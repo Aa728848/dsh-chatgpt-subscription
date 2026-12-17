@@ -8,6 +8,7 @@ import { checkpointData } from '../../src/host/runtime/compaction/task-evidence.
 import { readCompactedText } from '../../src/host/runtime/compaction/history.ts'
 import { createCacheWarmupResultTool } from '../../src/host/runtime/cache-warmup/result-tool.ts'
 import { installCompactionPolicyGuard } from '../../src/host/runtime/guards/compaction-policy-guard.ts'
+import { StepCompaction } from '../../src/host/runtime/compaction/step-compaction.ts'
 import { RollingCompaction, rollingCacheBudget } from '../../src/host/runtime/guards/rolling-compaction.ts'
 import { RuntimeMeterCollector } from '../../src/host/runtime/meter/collector.ts'
 import { buildContextBreakdownResponse } from '../../src/host/runtime/meter/context-breakdown.ts'
@@ -46,10 +47,11 @@ describe('rolling cache eligibility', () => {
 // Use the real DSH pressure loop and durable session. Only the token prices and upstream stream are synthetic.
 async function compact(
   trigger: 'pressure' | 'context-overflow', cached: number | undefined, target = route,
-  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1, changeTask = false }: {
+  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1, changeTask = false, busy }: {
     window?: number; stepTokens?: number; reserved?: number; requestMax?: number
     rounds?: number
     changeTask?: boolean
+    busy?: 'checkpoint' | 'native' | 'auto' | 'cancel' | 'conservative' | 'fail'
   } = {},
 ) {
   const ctx = new Context()
@@ -79,17 +81,28 @@ async function compact(
   const meter = new RuntimeMeterCollector({ now: () => now })
   const rolling = new RollingCompaction(() => cached, (...args) => meter.recordCompaction(...args))
   const requests: PromptStreamOptions[] = []
+  const coordinator = new StepCompaction({
+    mode: () => busy === 'conservative' ? 'conservative' : 'cooperative',
+    softRatio: () => 0.6, blocked: () => false, allowNotice: () => true,
+  })
+  let accepted = false
+  const steps: { messages: unknown[] }[] = []
   let listener!: PromptStreamListener
   installCompactionPrompt({ on: (_, fn) => { listener = fn } }, {
     readPrefix: options => rolling.prefixFor(options),
     readRegionTokens: options => rolling.regionTokensFor(options.sessionId),
+    readHandoffNotes: id => id ? coordinator.handoffNotes(id) : undefined,
   })
   ctx.provide('sessionProjections', { register: () => Promise.resolve({ stateOf: () => target }) })
+  let measures = 0
   ctx.provide('tokenMeter', {
-    measure: () => ({
-      totalTokens: session.surface.nodes.length * stepTokens,
-      nodes: session.surface.nodes.map(seq => ({ seq, tokens: stepTokens, heuristicTokens: stepTokens })),
-    }),
+    measure: () => {
+      measures++
+      return {
+        totalTokens: session.surface.nodes.length * stepTokens,
+        nodes: session.surface.nodes.map(seq => ({ seq, tokens: stepTokens, heuristicTokens: stepTokens })),
+      }
+    },
     estimateMessage: () => 500,
   })
   let lookups = 0
@@ -100,15 +113,35 @@ async function compact(
     },
     stream: (request: PromptStreamOptions) => listener(request, async function* () {
       requests.push(request)
+      if (busy === 'fail') throw new Error('synthetic upstream failure')
       yield { type: 'text-delta', index: 0, text: 'checkpoint' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     }),
   })
-  const engine = new BasicCompactionEngine(ctx, { auto: false })
-  const guard = installCompactionPolicyGuard({}, { rolling, handoff: new CompactionHandoff(() => true), contextWindowFor: () => window })
+  const engine = new BasicCompactionEngine(ctx, { auto: !!busy })
+  const guard = installCompactionPolicyGuard(busy ? ctx : {}, {
+    rolling, handoff: new CompactionHandoff(() => true), contextWindowFor: () => window,
+    ...(busy ? { steps: coordinator } : {}),
+  })
   try {
     guard.patchEngine(engine)
-    const result = await engine.compactIfNeeded({ session } as never, trigger, new AbortController().signal)
+    const agent = { session }
+    if (busy) {
+      for (const step of [1, 2]) {
+        const decision = await ctx.waterfall('agent/pre-step', {
+          agent: agent as never, messages: [], turn: 1, step: step + 1, signal: new AbortController().signal, modelSelection: target,
+        }, async () => ({ kind: 'enter' as const, messages: [] }))
+        if (decision.kind !== 'enter') throw new Error('unexpected rejected step')
+        steps.push(decision)
+        if (step === 1 && (busy === 'checkpoint' || busy === 'native' || busy === 'cancel')) {
+          const input = { agent, sessionId: session.id, arm: true, handoffNotes: 'handoff one' }
+          accepted = coordinator.checkpoint(input).armed
+          if (busy === 'native') stepTokens = 10_000
+          if (busy === 'cancel') coordinator.checkpoint({ ...input, arm: false })
+        }
+      }
+    }
+    const result = busy ? null : await engine.compactIfNeeded(agent as never, trigger, new AbortController().signal)
     const prefixes = [messages().findIndex(message => checkpointData(message)?.roll === 1)]
     for (let round = 1; round < rounds; round++) {
       now += 15_000
@@ -121,11 +154,55 @@ async function compact(
     const stats = buildContextBreakdownResponse({
       listSessions: () => [{ id: session.id }], meterCollector: () => meter,
     }).selected?.compactionStats
-    return { before, after: messages(), requests, result, lookups, session, prefixes, stats }
+    return { before, after: messages(), requests, result, lookups, session, prefixes, stats, accepted, steps, measures }
   } finally {
     guard.dispose()
   }
 }
+
+describe('same-turn checkpoints through the DSH pressure hook', () => {
+  it('passes pending notes to the native pressure winner without a second summary', async () => {
+    const check = await compact('pressure', undefined, route, { busy: 'native', stepTokens: 6000 })
+    expect(check.accepted).toBe(true)
+    expect(check.requests).toHaveLength(1)
+    expect(check.requests[0]?.messages?.at(-1)?.content?.[0]?.text).toContain('handoff one')
+  })
+  it('commits a model checkpoint between two steps with one ordered scoped handoff', async () => {
+    const check = await compact('pressure', undefined, route, { busy: 'checkpoint', stepTokens: 6000 })
+    expect(check.accepted).toBe(true)
+    expect(check.requests).toHaveLength(1)
+    expect(check.lookups).toBe(2)
+    expect(check.requests[0]?.messages?.at(-1)?.content?.[0]?.text).toContain('handoff one')
+    expect(check.after[0]).toEqual(check.before[0])
+    expect(check.after.at(-1)).toEqual(check.before.at(-1))
+    expect(check.stats?.count).toBe(1)
+  })
+  it('acts at 95% on a normal pressure no-op but leaves the native trigger alone', async () => {
+    const hard = await compact('pressure', undefined, route, { busy: 'auto', stepTokens: 8500 })
+    expect(hard.requests).toHaveLength(1)
+    expect(hard.stats?.count).toBe(1)
+    const native = await compact('pressure', 180_000, route, { busy: 'auto' })
+    expect(native.requests).toHaveLength(1)
+    expect(native.stats?.rollingCount).toBe(1)
+  })
+  it('does not compress on an 80% notice, cancelled request, or conservative mode', async () => {
+    for (const busy of ['auto', 'cancel', 'conservative'] as const) {
+      const check = await compact('pressure', undefined, route, { busy, stepTokens: busy === 'conservative' ? 8500 : 7400 })
+      expect(check.requests).toHaveLength(0)
+      if (busy === 'auto') {
+        expect(check.measures).toBe(2)
+        expect(check.steps[0]?.messages).toHaveLength(1)
+        expect(check.steps[1]?.messages).toHaveLength(0)
+      }
+    }
+  })
+  it('contains an early summary failure and does not immediately submit it again', async () => {
+    const check = await compact('pressure', undefined, route, { busy: 'fail', stepTokens: 8500 })
+    expect(check.requests).toHaveLength(1)
+    expect(check.after).toEqual(check.before)
+    expect(check.stats).toBeUndefined()
+  })
+})
 
 describe('DSH pressure compaction', () => {
   it('passes unrelated lookups through unchanged and restores the shared resolver', () => {

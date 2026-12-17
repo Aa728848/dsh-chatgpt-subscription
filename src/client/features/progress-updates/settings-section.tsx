@@ -25,6 +25,7 @@ import {
   type ContextBreakdownLoader,
 } from './context-inspector.tsx'
 import type {
+  CompactDecisionModeOption,
   ConfigFormSnapshot,
   OpenModelsStateAnchorOption,
   ProgressSettingsForm,
@@ -472,6 +473,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   | 'idleCacheWarmup'
     | 'compactThreshold'
     | 'compactSoftRatio'
+    | 'compactDecisionMode'
     | 'compactBeforeCacheExpiry'
     | 'deferredBatchPruning'
     | 'compactionRouteSkipWarmCache'
@@ -564,6 +566,10 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     : (['0.5', '0.6', '0.7', '0.8'].includes(String(Math.round(compactSoftRatioValue * 100) / 100))
       ? String(Math.round(compactSoftRatioValue * 100) / 100)
       : '0.6')
+  const compactDecisionMode: CompactDecisionModeOption = value.compactDecisionMode === 'conservative'
+    || value.compactDecisionMode === 'aggressive'
+    ? value.compactDecisionMode
+    : 'cooperative'
   const compactBeforeCacheExpiry = value.compactBeforeCacheExpiry !== false
   const deferredBatchPruning = value.deferredBatchPruning === true
   const compactionRouteSkipWarmCache = value.compactionRouteSkipWarmCache !== false
@@ -860,7 +866,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
   const cacheFailure = failureIn([
     'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'idleCacheWarmup', 'compactThreshold',
-    'compactSoftRatio', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache', 'rollingCompaction',
+    'compactSoftRatio', 'compactDecisionMode', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache', 'rollingCompaction',
     'cacheAffinity', 'kimiSpeedAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
   const scaffoldingFailure = failureIn(['scaffoldingMode', 'runtimeMeter', 'pollingLoopGuard'])
@@ -1112,6 +1118,28 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <option value="0.7">{translate('settingsCompactSoftRatio70')}</option>
           <option value="0.8">{translate('settingsCompactSoftRatio80')}</option>
           <option value="0">{translate('settingsCompactSoftRatioOff')}</option>
+        </select>
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compact-decision-mode"
+        brand="#7d4a2b"
+        mark={<CompactThresholdMark />}
+        name={translate('settingsCompactDecisionModeName')}
+        note={failure?.row === 'compactDecisionMode' ? failure.text : translate('settingsCompactDecisionModeNote')}
+        danger={failure?.row === 'compactDecisionMode'}
+      >
+        <select
+          className="dsh-progress-select"
+          data-dsh-part="settings-compact-decision-mode"
+          aria-label={translate('settingsCompactDecisionModeName')}
+          value={compactDecisionMode}
+          disabled={!writable}
+          onChange={(event) => { write('compactDecisionMode', 'compactDecisionMode', event.target.value) }}
+        >
+          <option value="conservative">{translate('settingsCompactDecisionModeConservative')}</option>
+          <option value="cooperative">{translate('settingsCompactDecisionModeCooperative')}</option>
+          <option value="aggressive">{translate('settingsCompactDecisionModeAggressive')}</option>
         </select>
       </CardRow>
 

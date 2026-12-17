@@ -37,6 +37,8 @@ export interface ProgressUpdatesSettingsValues {
   compactAfterTasksThreshold?: number
   /** Soft watermark ratio of context window (default 0.6; 0 disables ratio watermark). */
   compactSoftRatio?: number
+  /** Missing or unknown key reads as cooperative, matching the host default; the three literals are repeated because the browser bundle must not import host types. */
+  compactDecisionMode?: 'conservative' | 'cooperative' | 'aggressive'
   /** Missing key reads as on, matching the host default. */
   compactBeforeCacheExpiry?: boolean
   /** Missing key reads as off, matching the host default. */
@@ -100,6 +102,9 @@ export interface ProgressUpdatesSettingsValues {
 /** The three output-language values, repeated locally for typing. */
 export type ProgressUpdatesLanguage = NonNullable<ProgressUpdatesSettingsValues['progressUpdatesLanguage']>
 
+/** The three compaction decision modes, repeated locally for typing. */
+export type CompactDecisionModeOption = NonNullable<ProgressUpdatesSettingsValues['compactDecisionMode']>
+
 /** The four open-model state-anchor values, repeated locally for typing. */
 export type OpenModelsStateAnchorOption = NonNullable<ProgressUpdatesSettingsValues['openModelsStateAnchor']>
 
@@ -117,6 +122,7 @@ export type ProgressUpdatesField =
   | 'idleCacheWarmupMinTokens'
   | 'compactAfterTasksThreshold'
   | 'compactSoftRatio'
+  | 'compactDecisionMode'
   | 'compactBeforeCacheExpiry'
   | 'deferredBatchPruning'
   | 'compactionRouteSkipWarmCache'

@@ -174,9 +174,13 @@ export function installRuntimeMeter(
     if (mode === 'off') return decision
     if (!isRecord(payload)) return decision
     if (isRecord(payload['signal']) && payload['signal']['aborted'] === true) return decision
-    if (isRecord(decision) && decision['kind'] !== undefined && decision['kind'] !== 'continue') {
+    if (isRecord(decision) && decision['kind'] !== undefined && decision['kind'] !== 'continue' && decision['kind'] !== 'enter') {
       return decision
     }
+
+    // An empty admission can tell the host to skip a step. A notice must never wake it.
+    if (isRecord(decision) && decision.kind === 'enter' && readPreStepMessages(decision).length === 0
+      && (payload.step === 1 || (Array.isArray(payload.messages) && payload.messages.length > 0))) return decision
 
     const sampled = collector.sampleForPreStep(payload['agent'])
     if (sampled === undefined) return decision

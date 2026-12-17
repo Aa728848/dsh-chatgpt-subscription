@@ -56,7 +56,7 @@ interface TokenMeter {
   measure(session: Session): { totalTokens: number; nodes: readonly { seq: number; tokens: number }[] }
 }
 
-interface PressureModel {
+export interface PressureModel {
   provider: string
   model: string
   contextWindow: number
@@ -198,12 +198,23 @@ export class RollingCompaction {
     this.record = record
   }
 
-  pressure(agent: unknown, run: () => unknown): unknown {
+  pressure(
+    agent: unknown, run: () => unknown,
+    onBelow?: (info: PressureModel, generation: number) => void,
+  ): unknown {
     if (!isObjectRecord(agent) || !isObjectRecord(agent.session)) return run()
     const session = agent.session as unknown as Session
     const generation = session.surface?.replaceGeneration
     if (typeof session.id !== 'string' || !session.id || !Number.isSafeInteger(generation)) return run()
-    return this.scope.run({ sessionId: session.id, generation, attempted: false }, run)
+    const state: Pressure = { sessionId: session.id, generation, attempted: false }
+    const result = this.scope.run(state, run)
+    if (!onBelow) return result
+    return Promise.resolve(result).then(value => {
+      if (value === null && state.info && !state.attempted && generation === session.surface.replaceGeneration) {
+        onBelow(state.info, generation)
+      }
+      return value
+    })
   }
 
   /** Observe the exact adapter result used by the host, without resolving again or caching across turns. */

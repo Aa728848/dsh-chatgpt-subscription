@@ -19,15 +19,20 @@ type PageRequest = Parameters<NonNullable<ResultReferenceStore['page']>>[0]
 
 type ReleaseRequest = Parameters<NonNullable<ResultReferenceStore['release']>>[0]
 
+export type CacheWarmupCheckpointTiming = 'turn_end' | 'next_safe_step'
+
 export interface CacheWarmupCheckpointInput {
   readonly sessionId: string
   readonly arm: boolean
   readonly handoffNotes?: string
+  readonly timing?: CacheWarmupCheckpointTiming
+  readonly agent?: unknown
 }
 
 export interface CacheWarmupCheckpointResult {
   readonly armed: boolean
   readonly handoffNotes?: string
+  readonly reason?: string
 }
 
 export interface CacheWarmupResultValue {
@@ -45,6 +50,8 @@ export interface CacheWarmupResultValue {
   matchOffset?: number
   released?: boolean
   armed?: boolean
+  timing?: CacheWarmupCheckpointTiming
+  reason?: string
   notesChars?: number
   text?: string
   error?: {
@@ -155,7 +162,7 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
       'Keep slices small (a page defaults to 64 lines / 16 KB and is capped at 25 KB): every character a page returns is processed again on the next turn, so read only the slice you need.',
       'Every page reports `complete`, `nextOffset`, `omitted` and `totalChars`, so you can see whether more remains instead of assuming a slice is the whole thing.',
       'Use `action: "release"` with `refId` when the stored copy is no longer needed.',
-      'Use `action: "checkpoint"` at a clean task milestone (especially after `[METER]` shows high context usage) to pass structured `handoffNotes` and arm one-shot compaction at the end of this turn.',
+      'Use `action: "checkpoint"` at a clean task milestone (especially after `[METER]` shows high context usage) to pass structured `handoffNotes` and request one-shot compaction: by default at the end of this turn, or with `timing: "next_safe_step"` at the next safe step while busy (a one-time request, not immediate; `armCompaction: false` cancels it).',
     ].join(' '),
     parameters: {
       action: {
@@ -200,7 +207,12 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
       },
       armCompaction: {
         type: 'boolean',
-        description: 'For action "checkpoint": whether to arm one-shot compaction at the end of this turn (defaults to true).',
+        description: 'For action "checkpoint": whether to submit the checkpoint request (defaults to true); false cancels a pending request of this type.',
+      },
+      timing: {
+        type: 'string',
+        description: 'For action "checkpoint": "turn_end" (default when omitted) targets the end of this turn; "next_safe_step" requests one compaction at the next safe step while busy. A request is one-time and does not run immediately.',
+        enum: ['turn_end', 'next_safe_step'],
       },
     },
     output: {
@@ -221,7 +233,9 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
           matched: { type: 'boolean', description: 'Whether `query` matched in a text result.' },
           matchOffset: { type: 'number', description: 'UTF-8 byte offset of the first `query` match.' },
           released: { type: 'boolean', description: 'Whether a stored copy was actually released.' },
-          armed: { type: 'boolean', description: 'Whether end-of-turn compaction is armed after checkpoint.' },
+          armed: { type: 'boolean', description: 'Whether the checkpoint request is accepted. next_safe_step is a request, not an immediate or end-of-turn compaction.' },
+          timing: { type: 'string', enum: ['turn_end', 'next_safe_step'], description: 'The checkpoint timing requested by this call.' },
+          reason: { type: 'string', description: 'Short status code returned when a checkpoint request is refused.' },
           notesChars: { type: 'number', description: 'Character length of preserved milestone handoff notes.' },
           text: { type: 'string', description: 'This page of the stored result.' },
           error: {
@@ -241,16 +255,37 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
           return [{ type: 'text', text: 'cache_warmup_result ' + value.action + ' refused (' + code + '): ' + message }]
         }
         if (value.action === 'checkpoint') {
+          const notesPart = typeof value.notesChars === 'number' && value.notesChars > 0
+            ? ' (' + value.notesChars + ' chars of handoff notes saved)'
+            : ''
+          const reasonPart = typeof value.reason === 'string' && value.reason !== ''
+            ? ' (' + value.reason + ')'
+            : ''
+          if (value.timing === 'next_safe_step') {
+            if (value.armed === true) {
+              return [{
+                type: 'text',
+                text: 'Milestone checkpoint request recorded for the next safe step' + notesPart + '. This is a one-time request and does not run immediately; the runtime decides whether to compact at a safe step.',
+              }]
+            }
+            if (value.reason !== undefined) {
+              return [{
+                type: 'text',
+                text: 'Next-safe-step checkpoint request refused' + reasonPart + '. No compaction was scheduled, and the refusal does not fall back to end of turn.',
+              }]
+            }
+            if (_args.armCompaction === false) {
+              return [{ type: 'text', text: 'Next-safe-step checkpoint request cancelled; no compaction is scheduled.' }]
+            }
+            return [{ type: 'text', text: 'Next-safe-step checkpoint request not accepted; no compaction was scheduled and it does not fall back to end of turn.' }]
+          }
           if (value.armed === true) {
-            const notesPart = typeof value.notesChars === 'number' && value.notesChars > 0
-              ? ' (' + value.notesChars + ' chars of handoff notes saved)'
-              : ''
             return [{
               type: 'text',
               text: 'Milestone checkpoint armed for end-of-turn compaction' + notesPart + '.',
             }]
           }
-          return [{ type: 'text', text: 'Milestone checkpoint disarmed; no compaction scheduled for this turn.' }]
+          return [{ type: 'text', text: 'Milestone checkpoint disarmed; no compaction scheduled for this turn.' + reasonPart }]
         }
         if (value.action === 'release') {
           return [{
@@ -292,24 +327,35 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
         if (deps.onCheckpoint === undefined) {
           return failure(action, '', sessionId, 'CHECKPOINT_UNAVAILABLE', 'milestone checkpoint compaction is unavailable on this host')
         }
+        const rawTiming = args.timing
+        if (rawTiming !== undefined && rawTiming !== 'turn_end' && rawTiming !== 'next_safe_step') {
+          return failure(action, '', sessionId, 'BAD_ARGUMENT', 'timing must be "turn_end" or "next_safe_step"')
+        }
+        const nextSafeStep = rawTiming === 'next_safe_step'
         const arm = args.armCompaction !== false
         const rawNotes = typeof args.handoffNotes === 'string' ? args.handoffNotes.trim() : ''
         const normalizedNotes = rawNotes.length > COMPACT_HANDOFF_NOTES_MAX_CHARS
           ? rawNotes.slice(0, COMPACT_HANDOFF_NOTES_MAX_CHARS)
           : rawNotes
+        const agent = (exec as { agent?: unknown } | undefined)?.agent
         let result: CacheWarmupCheckpointResult | undefined
         try {
           result = deps.onCheckpoint({
             sessionId,
             arm,
             ...(normalizedNotes.length > 0 ? { handoffNotes: normalizedNotes } : {}),
+            ...(nextSafeStep ? {
+              timing: 'next_safe_step' as const,
+              ...(agent === undefined ? {} : { agent }),
+            } : {}),
           })
         } catch (error) {
           return failure(action, '', sessionId, errorCodeOf(error, 'CHECKPOINT_FAILED'), 'recording the milestone checkpoint failed: ' + describe(error))
         }
-        const armed = result?.armed ?? arm
+        const armed = nextSafeStep ? result?.armed === true : result?.armed ?? arm
+        const reason = result?.reason !== undefined && result.reason !== '' ? result.reason : undefined
         const notesChars = result?.handoffNotes?.length ?? (armed ? normalizedNotes.length : 0)
-        // Log only scalar length, never the handoff text itself.
+        // Log only scalar length, never the handoff text or agent.
         log({ event: 'checkpoint', session: sessionId, armed, notesChars })
         return {
           ok: true,
@@ -317,6 +363,8 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
           refId: '',
           sessionId,
           armed,
+          ...(reason === undefined ? {} : { reason }),
+          ...(nextSafeStep ? { timing: 'next_safe_step' as const } : {}),
           notesChars,
         }
       }

@@ -28,7 +28,10 @@ interface ConfigRef<T> {
   get(): T | undefined
 }
 
+export type CompactDecisionMode = 'conservative' | 'cooperative' | 'aggressive'
+
 export interface CompactGateConfigFields {
+  compactDecisionMode?: CompactDecisionMode | ConfigRef<CompactDecisionMode> | undefined
   compactAfterTasksThreshold?: number | ConfigRef<number> | undefined
   compactSoftRatio?: number | ConfigRef<number> | undefined
   compactBeforeCacheExpiry?: boolean | ConfigRef<boolean> | undefined
@@ -48,6 +51,11 @@ function readConfigField<T>(field: T | ConfigRef<T> | undefined): unknown {
   return field
 }
 
+export function resolveCompactDecisionMode(config?: CompactGateConfigFields): CompactDecisionMode {
+  const value = readConfigField(config?.compactDecisionMode)
+  return value === 'aggressive' || value === 'conservative' ? value : 'cooperative'
+}
+
 export function resolveCompactThreshold(config?: CompactGateConfigFields): number {
   const value = readConfigField(config?.compactAfterTasksThreshold)
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -57,10 +65,11 @@ export function resolveCompactThreshold(config?: CompactGateConfigFields): numbe
 
 export function resolveCompactSoftRatio(config?: CompactGateConfigFields): number {
   const value = readConfigField(config?.compactSoftRatio)
-  if (typeof value !== 'number' || !Number.isFinite(value)) return COMPACT_SOFT_RATIO_DEFAULT
   if (value === 0) return 0
-  if (value < COMPACT_SOFT_RATIO_MIN || value > COMPACT_SOFT_RATIO_MAX) return COMPACT_SOFT_RATIO_DEFAULT
-  return Math.round(value * 100) / 100
+  const base = typeof value === 'number' && value >= COMPACT_SOFT_RATIO_MIN && value <= COMPACT_SOFT_RATIO_MAX
+    ? value : COMPACT_SOFT_RATIO_DEFAULT
+  const advance = resolveCompactDecisionMode(config) === 'aggressive' ? 0.1 : 0
+  return Math.max(COMPACT_SOFT_RATIO_MIN, Math.round((base - advance) * 100) / 100)
 }
 
 export function resolveCompactBeforeCacheExpiry(config?: CompactGateConfigFields): boolean {
@@ -148,6 +157,20 @@ export function dshPressureThreshold(
     || !Number.isFinite(thresholdRatio) || thresholdRatio <= 0 || thresholdRatio > 1) return undefined
   const threshold = Math.floor(Math.min(contextWindow * thresholdRatio, contextWindow - reservedOutputTokens - headroomTokens))
   return threshold > 0 ? threshold : undefined
+}
+
+/** Strict budget for an early in-turn transaction. Never drop a real reservation to make it fit. */
+export function pressureBudgetForStep(
+  contextWindow: number, reserved: number, policy: DshPressurePolicy,
+): { ceiling: number; retain: number } | undefined {
+  const ceiling = dshPressureThreshold(contextWindow, reserved,
+    policy.headroomTokens ?? DSH_COMPACTION_HEADROOM_TOKENS, policy.thresholdRatio ?? DSH_COMPACTION_THRESHOLD_RATIO)
+  if (ceiling === undefined) return undefined
+  const fraction = policy.retainRatio ?? DSH_COMPACTION_RETAIN_RATIO
+  if (policy.retainTokens === undefined && (!Number.isFinite(fraction) || fraction < 0 || fraction >= 1)) return undefined
+  const retain = policy.retainTokens ?? Math.floor((contextWindow - reserved) * fraction)
+  if (!Number.isSafeInteger(retain) || retain < 0 || retain >= ceiling) return undefined
+  return { ceiling, retain }
 }
 
 /** Meter and soft-watermark estimates tolerate incomplete reservations on small windows. */
@@ -267,6 +290,7 @@ export function isSessionCacheWarm(
  */
 export function evaluateCompactionWatermarks(
   input: CompactionWatermarkInput,
+  verifiedCeiling?: number,
 ): CompactionWatermarkEvaluation {
   const baseSoft = input.softRatio === undefined ? COMPACT_SOFT_RATIO_DEFAULT : input.softRatio
   const effectiveSoftRatio = effectiveSoftWatermarkRatio(baseSoft, input.capabilityTier)
@@ -278,7 +302,7 @@ export function evaluateCompactionWatermarks(
 
   const tokens = input.contextTokens
   const window = input.contextWindow
-  const effectiveCeilingTokens = resolveDshCompactionCeiling(input.dshThresholdRatio === undefined
+  const effectiveCeilingTokens = verifiedCeiling ?? resolveDshCompactionCeiling(input.dshThresholdRatio === undefined
     ? input : { ...input, thresholdRatio: input.dshThresholdRatio })
   if (
     typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0

@@ -45,6 +45,7 @@ import {
   COMPACT_SOFT_RATIO_MAX,
   belowThreshold,
   evaluateCompactionWatermarks,
+  resolveCompactDecisionMode,
   planIdleExpiryCompaction,
   resolveCompactBeforeCacheExpiry,
   resolveCompactSoftRatio,
@@ -53,6 +54,7 @@ import {
   resolveDeferredBatchPruning,
   resolveRollingCompaction,
   type ArmedTaskFacts,
+  type CompactDecisionMode,
 } from './host/runtime/compaction-gate.ts'
 import { matchingRouteSample, modelLimitsOf, readPressurePolicy } from './host/runtime/compaction/pressure.ts'
 import type { DetectedRoute } from './host/runtime/deepseek-v41-flash/match.ts'
@@ -319,6 +321,7 @@ import {
   installTeamPolicyCacheGuard,
   resolveTeamPolicyCacheGuardEnabled,
 } from './host/runtime/guards/team-policy-cache-guard.ts'
+import { StepCompaction } from './host/runtime/compaction/step-compaction.ts'
 import { installCompactionPolicyGuard } from './host/runtime/guards/compaction-policy-guard.ts'
 import { RollingCompaction, rollingCacheBudget } from './host/runtime/guards/rolling-compaction.ts'
 import { CompactionHandoff } from './host/runtime/compaction/handoff.ts'
@@ -655,7 +658,9 @@ export interface Config {
   kimiSpeedAffinity?: Volatile<boolean>
   /** 全部任务完成后压缩的上下文阈值；0 不限，同时门控子代理完成后的自动压缩。 */
   compactAfterTasksThreshold?: Volatile<number>
-  /** 软水位压缩比例（占上下文窗口比例，默认 0.6；0 表示关闭比例软水位）。 */
+  /** 仅协同与积极模式启用回合内检查点。 */
+  compactDecisionMode?: Volatile<CompactDecisionMode>
+  /** 软水位以 DSH 的实际压力上限为分母。 */
   compactSoftRatio?: Volatile<number>
   /** 上下文过软水位且缓存即将到期时，优先在缓存失效前顺手压缩。 */
   compactBeforeCacheExpiry?: Volatile<boolean>
@@ -753,6 +758,7 @@ export interface ConfigInput {
   openModelsStateAnchor?: OpenModelsStateAnchorSetting
   scaffoldingMode?: ScaffoldingMode
   runtimeMeter?: RuntimeMeterMode
+  compactDecisionMode?: CompactDecisionMode
   pollingLoopGuard?: boolean
   cacheWarmupAllProviders?: boolean
   cacheWarmup?: boolean
@@ -910,6 +916,9 @@ export const Config: z<ConfigInput, Config> = z.object({
   compactAfterTasksThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1)
     .default(COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT).volatile()
     .description('会话完成后上下文不足该 token 数就不压缩；0 表示不限制。'),
+  compactDecisionMode: z.union([z.const('conservative'), z.const('cooperative'), z.const('aggressive')])
+    .default('cooperative').volatile()
+    .description('保守沿用原流程，智能协同允许在任务阶段之间申请压缩，积极更早开放申请。'),
   compactSoftRatio: z.number().min(0).max(COMPACT_SOFT_RATIO_MAX).step(0.05)
     .default(COMPACT_SOFT_RATIO_DEFAULT).volatile()
     .description('上下文占窗口达到该软水位比例时标记里程碑压缩时机（默认 0.6，设为 0 关闭比例水位）。'),
@@ -1132,6 +1141,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
+  let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
+  const stepCompaction = new StepCompaction({
+    mode: () => resolveCompactDecisionMode(pluginConfig),
+    softRatio: () => resolveCompactSoftRatio(pluginConfig),
+    blocked: id => (cacheWaitPendingWork?.(id) ?? false) || (compactAfterTurnController?.state(id).phase ?? 'off') !== 'off',
+    allowNotice: (agent, route) => {
+      const decision = resolveScaffoldingDecision({
+        mode: resolveScaffoldingMode(pluginConfig), meterMode: resolveRuntimeMeterMode(pluginConfig),
+        scope: agent, provider: route.provider, model: route.model,
+      })
+      return decision.allowRuntimeMeter && decision.allowModelCognitiveCrutches
+    },
+  })
   ctx.effect(() => {
     const handle = installCompactionPrompt({
       on: (event, listener, options) => (ctx as unknown as CompactionPromptContext).on?.(event, listener, options),
@@ -1142,7 +1164,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       readRegionTokens: request => rolling.regionTokensFor(request.sessionId),
       readHandoffNotes: (sessionId) => (
         typeof sessionId === 'string' && sessionId !== ''
-          ? compactAfterTurnController?.handoffNotes(sessionId)
+          ? stepCompaction.handoffNotes(sessionId) ?? compactAfterTurnController?.handoffNotes(sessionId)
           : undefined
       ),
     })
@@ -1461,6 +1483,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   ctx.effect(() => {
     const guard = installCompactionPolicyGuard(ctx, {
+      steps: stepCompaction,
       rolling,
       handoff,
       contextWindowFor: (model) =>
@@ -1627,7 +1650,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       resolveCacheWarmupAllProviders(pluginConfig)
       || (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
       || (openModelsEnabled() && isOpenModelCacheWarmupProtected(route.model, route.provider)),
-    onCheckpoint: ({ sessionId, arm, handoffNotes }) => {
+    onCheckpoint: input => {
+      if (input.timing === 'next_safe_step') return stepCompaction.checkpoint(input)
+      const { sessionId, arm, handoffNotes } = input
       if (compactAfterTurnController === undefined) return undefined
       const next = compactAfterTurnController.setArmed(sessionId, arm, handoffNotes)
       return {
@@ -1683,7 +1708,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   let claudeApiPreferences: ClaudeApiSettingsStore | undefined
   // 续热控制器回答“还有委托在跑吗”，压缩控制器接住“批次刚清空”；两个安装块互相引用，
   // 先声明后接线。
-  let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
   let requestTaskComplete: ((sessionId: string) => void) | undefined
 
   /** 该线路自动续热使用的缓存档；无续热时 undefined。 */

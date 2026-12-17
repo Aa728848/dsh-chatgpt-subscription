@@ -230,7 +230,10 @@ describe('WS-2: 前缀缓存友好的尾部量化 Meter', () => {
 
     // First pre-step crosses 15% band (20% >= 15%) -> emits one meter notice.
     const preStep = listeners.get('agent/pre-step')!
-    const first = await preStep({ agent }, async () => ({ kind: 'continue', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    const empty = { kind: 'enter', messages: [] }
+    expect(await preStep({ agent, step: 1 }, async () => empty)).toBe(empty)
+    const first = await preStep({ agent, step: 2 }, async () => ({ kind: 'enter', messages: [] })) as { kind: string; messages: Array<{ content: Array<{ text: string }> }> }
+    expect(first.kind).toBe('enter')
     expect(first.messages).toHaveLength(1)
     expect(first.messages[0]!.content[0]!.text.startsWith(RUNTIME_METER_PREFIX)).toBe(true)
 

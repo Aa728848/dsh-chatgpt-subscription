@@ -1,5 +1,6 @@
 // 调整 compaction-basic 的预算、自动压缩区间与摘要指令；始终保留调用方的 this。
 import type { RollingCompaction } from './rolling-compaction.ts'
+import type { StepCompaction } from '../compaction/step-compaction.ts'
 import type { CompactionHandoff } from '../compaction/handoff.ts'
 import { replaceCompactionInstruction, type PromptMessage } from '../../infra/hub/compaction-prompt.ts'
 import { codexRemoteCompactionEnabled } from '../../providers/codex-chatgpt/codex-remote-compaction.ts'
@@ -58,6 +59,7 @@ export const KIMI_CODE_MODELS: readonly string[] = Object.freeze([
 
 export interface CompactionPolicyGuardOptions {
   rolling?: RollingCompaction
+  steps?: StepCompaction
   handoff?: CompactionHandoff
   provider?: string
   thresholdRatio?: number
@@ -291,6 +293,20 @@ export function installCompactionPolicyGuard(
       )
       if (probe.status === 'patched') restoresForEngine.push(probe.restore)
     }
+    const steps = options.steps
+    if (steps) {
+      // Reuse the pressure measurement, including image prices and request-header accounting.
+      const measure = patchUnboundMethod(
+        serviceOf(engine['ctx'], 'tokenMeter'), 'measure', patchedMethods,
+        original => function (this: unknown, ...args: unknown[]): unknown {
+          const result = original.apply(this, args)
+          steps.observePrice(args[0], args[1], result)
+          return result
+        },
+        { guardTopOnRestore: true },
+      )
+      if (measure.status === 'patched') restoresForEngine.push(measure.restore)
+    }
 
     for (const name of ['compactIfNeeded', 'compactPressure', 'compactRegion', 'compact', 'summarize'] as const) {
       if (name === 'compactRegion' && !options.rolling) continue
@@ -318,7 +334,9 @@ export function installCompactionPolicyGuard(
               && sub2ApiRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
           }
           if (name === 'compactIfNeeded' && args[1] === 'pressure' && options.rolling) {
-            return options.rolling.pressure(args[0], () => original.apply(this ?? engine, args))
+            const steps = options.steps
+            return options.rolling.pressure(args[0], () => original.apply(this ?? engine, args),
+              steps ? (info, generation) => steps.observe(args[0], args[2], this ?? engine, info, generation) : undefined)
           }
           let nextArgs = args
           if (name === 'summarize' && isObjectRecord(args[0]) && Array.isArray(args[0]['messages'])) {
@@ -372,7 +390,10 @@ export function installCompactionPolicyGuard(
   }
 
   for (const event of GUARDED_AGENT_EVENTS) {
-    const disposer = subscribePrependedEvent(host, event, handleAgentEvent)
+    const listener: GuardListener = event === 'agent/pre-step' && options.steps
+      ? (...args) => options.steps!.preStep(args[0], () => handleAgentEvent(...args))
+      : handleAgentEvent
+    const disposer = subscribePrependedEvent(host, event, listener)
     if (disposer !== undefined) disposers.push(disposer)
   }
   scanAndPatch()
@@ -383,6 +404,7 @@ export function installCompactionPolicyGuard(
       if (disposed) return
       disposed = true
       options.rolling?.dispose()
+      options.steps?.dispose()
       runCleanups(disposers)
       runCleanups(restores, true)
     },

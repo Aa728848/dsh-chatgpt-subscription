@@ -218,6 +218,97 @@ describe('进展更新一级 + 二级分组 UI', () => {
     expect(form.writes).toEqual([['rollingCompaction', true]])
   })
 
+  describe('压缩决策模式', () => {
+    const openCacheDetail = async (form: ProgressSettingsForm): Promise<HTMLSelectElement> => {
+      // A fresh root per form: the open subpage is component state and would survive a re-render.
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await act(async () => {
+        root.render(createElement(ProgressUpdatesSettingsSection, { openPanel: () => {}, close: () => {}, settings: form }))
+      })
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-configure"]')!.click() })
+      return container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-compact-decision-mode"]')!
+    }
+
+    it('紧跟软水位行展示，缺省读作智能协同，切换即时保存', async () => {
+      const form = fakeForm()
+      const select = await openCacheDetail(form)
+      const row = container.querySelector('[data-dsh-part="settings-row-compact-decision-mode"]')!
+      expect(container.querySelector('[data-dsh-part="settings-row-compact-soft-ratio"]')!.nextElementSibling).toBe(row)
+      expect(select.getAttribute('aria-label')).toBe(zh.settingsCompactDecisionModeName)
+      expect(row.textContent).toContain(zh.settingsCompactDecisionModeNote)
+      expect(select.disabled).toBe(false)
+      expect(select.value).toBe('cooperative')
+      expect(Array.from(select.options).map((option) => [option.value, option.textContent])).toEqual([
+        ['conservative', zh.settingsCompactDecisionModeConservative],
+        ['cooperative', zh.settingsCompactDecisionModeCooperative],
+        ['aggressive', zh.settingsCompactDecisionModeAggressive],
+      ])
+
+      for (const next of ['aggressive', 'conservative', 'cooperative'] as const) {
+        await act(async () => {
+          select.value = next
+          select.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+        expect(select.value).toBe(next)
+      }
+      expect(form.writes).toEqual([
+        ['compactDecisionMode', 'aggressive'],
+        ['compactDecisionMode', 'conservative'],
+        ['compactDecisionMode', 'cooperative'],
+      ])
+    })
+
+    it('读取已保存的模式，未知值回落为智能协同', async () => {
+      expect((await openCacheDetail(fakeForm({ compactDecisionMode: 'conservative' }))).value).toBe('conservative')
+      expect((await openCacheDetail(fakeForm({ compactDecisionMode: 'aggressive' }))).value).toBe('aggressive')
+      expect((await openCacheDetail(fakeForm({ compactDecisionMode: 'bogus' as never }))).value).toBe('cooperative')
+    })
+
+    it('保存被拒绝时在该行显示失败提示', async () => {
+      const form = fakeForm()
+      form.set = async (field, next) => {
+        form.writes.push([field, next])
+        return false
+      }
+      const select = await openCacheDetail(form)
+      await act(async () => {
+        select.value = 'aggressive'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(form.writes).toEqual([['compactDecisionMode', 'aggressive']])
+      const row = container.querySelector('[data-dsh-part="settings-row-compact-decision-mode"]')!
+      expect(row.textContent).toContain(zh.settingsSaveFailed)
+      expect(row.textContent).not.toContain(zh.settingsCompactDecisionModeNote)
+    })
+
+    it('设置不可写时只读展示', async () => {
+      const form = fakeForm({ compactDecisionMode: 'aggressive' })
+      // useSyncExternalStore needs a stable snapshot reference.
+      const frozen = { ...form.getSnapshot(), writable: false }
+      const readOnly: ProgressSettingsForm = { ...form, getSnapshot: () => frozen }
+      const select = await openCacheDetail(readOnly)
+      expect(select.value).toBe('aggressive')
+      expect(select.disabled).toBe(true)
+    })
+
+    it('三语文案齐备且不泄露字段名', () => {
+      const keys = [
+        'settingsCompactDecisionModeName',
+        'settingsCompactDecisionModeNote',
+        'settingsCompactDecisionModeConservative',
+        'settingsCompactDecisionModeCooperative',
+        'settingsCompactDecisionModeAggressive',
+      ] as const
+      for (const dict of [zh, en, ru]) {
+        for (const key of keys) {
+          expect(dict[key].trim().length).toBeGreaterThan(0)
+          expect(dict[key]).not.toContain('compactDecisionMode')
+        }
+      }
+    })
+  })
+
   async function openInspectorWith(response: ContextBreakdownResponseDto): Promise<void> {
     await act(async () => {
       root.render(createElement(ProgressUpdatesSettingsSection, {

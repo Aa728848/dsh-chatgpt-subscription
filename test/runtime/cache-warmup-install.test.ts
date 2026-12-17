@@ -69,7 +69,11 @@ import {
   cacheWarmupRouteOf,
   installCacheWarmup,
 } from '../../src/host/runtime/cache-warmup/install.ts'
-import { CACHE_WARMUP_RESULT_TOOL } from '../../src/host/runtime/cache-warmup/result-tool.ts'
+import {
+  CACHE_WARMUP_RESULT_TOOL,
+  type CacheWarmupCheckpointInput,
+  type CacheWarmupCheckpointResult,
+} from '../../src/host/runtime/cache-warmup/result-tool.ts'
 import { CACHE_WARMUP_DEFAULTS } from '../../src/host/runtime/cache-warmup/index.ts'
 import { cacheWarmupErrorLabel } from '../../src/host/runtime/cache-warmup/logging.ts'
 
@@ -185,6 +189,7 @@ function install(options: {
   tools?: boolean,
   systemPrompt?: boolean,
   store?: 'injected' | 'absent' | 'throwing' | 'default',
+  onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined,
 } = {}): {
   host: FakeHost,
   listener: PostExecuteListener,
@@ -193,6 +198,7 @@ function install(options: {
   const mode = options.store ?? 'injected'
   const dispose = installCacheWarmup(ctx as never, {
     settings: () => settings,
+    ...(options.onCheckpoint === undefined ? {} : { onCheckpoint: options.onCheckpoint }),
     ...(options.parallelReads ? { parallelReads: options.parallelReads } : {}),
     ...(mode === 'default' ? {} : {
       store: () => {
@@ -623,6 +629,7 @@ describe('cache warmup host integration', () => {
     settings = { enabled: false }
     expect(section?.text()).toBe(text)
     expect(text).toContain('cache_warmup_result')
+    expect(text).toContain('next_safe_step')
 
     const kimiScope = { session: { header: { id: 's-kimi' }, requestHeader: () => ({ config: { provider: 'kimi-code', model: 'k3.1-pro' } }) } }
     const uncontrolledScope = { session: { header: { id: 's-openai' }, requestHeader: () => ({ config: { provider: 'openai', model: 'gpt-5' } }) } }
@@ -725,5 +732,33 @@ describe('cache warmup host integration', () => {
     const original: PostToolDecision = { kind: 'accept', content: result.content }
     expect(await listener(exec, result, async () => original)).toBe(original)
     expect(projectionCalls()).toBe(2)
+  })
+
+  it('forwards next_safe_step timing and exec.agent through the installed result tool', async () => {
+    const inputs: CacheWarmupCheckpointInput[] = []
+    const { host } = install({ onCheckpoint: (input) => { inputs.push(input); return { armed: true } } })
+    const tool = host.tools.get(CACHE_WARMUP_RESULT_TOOL)
+    expect(tool).toBeDefined()
+    const exec = runCodeExec()
+    const value = await tool!.execute(
+      { action: 'checkpoint', timing: 'next_safe_step', handoffNotes: 'keep' },
+      exec as never,
+    ) as { armed?: boolean, timing?: string }
+    expect(value.armed).toBe(true)
+    expect(value.timing).toBe('next_safe_step')
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0]?.timing).toBe('next_safe_step')
+    expect(inputs[0]?.agent).toBe(exec.agent)
+  })
+
+  it('keeps installed checkpoint calls on the legacy path by default', async () => {
+    const inputs: CacheWarmupCheckpointInput[] = []
+    const { host } = install({ onCheckpoint: (input) => { inputs.push(input); return { armed: true } } })
+    const tool = host.tools.get(CACHE_WARMUP_RESULT_TOOL)!
+    await tool.execute({ action: 'checkpoint', handoffNotes: 'keep' }, runCodeExec() as never)
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0]?.handoffNotes).toBe('keep')
+    expect(Object.hasOwn(inputs[0] ?? {}, 'timing')).toBe(false)
+    expect(Object.hasOwn(inputs[0] ?? {}, 'agent')).toBe(false)
   })
 })

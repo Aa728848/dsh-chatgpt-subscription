@@ -61,7 +61,7 @@ export const CACHE_WARMUP_GUIDANCE = [
   '- To read the original, call `cache_warmup_result` with `action: "page"` and that `refId` (pass `query` to jump directly to a literal keyword/error in text logs, or follow `offset` / `nextOffset` until `complete` is true).',
   '- Page in small slices (`limit` around 64-120 lines, `maxBytes` at most 8-16 KB) and read only the slice you actually need. Reading a whole stored result back in one call re-sends what the preview just saved.',
   '- `action: "release"` drops the stored copy. The preview already in the conversation stays identical; it simply can no longer be read back.',
-  '- When `[METER]` shows context crossing the soft watermark and you finish a logical milestone, you may call `cache_warmup_result` with `action: "checkpoint"` and concise `handoffNotes` to arm clean end-of-turn compaction.',
+  '- When `[METER]` shows context crossing the soft watermark and you finish a logical milestone, you may call `cache_warmup_result` with `action: "checkpoint"` and concise `handoffNotes` to request one-shot compaction at the end of the turn, or add `timing: "next_safe_step"` to request it at the next safe step while busy (a one-time request, not immediate; `armCompaction: false` cancels it).',
   '- Source code, type and contract definitions, and mixed evidence are never summarized: their bodies stay verbatim in the stored result. A composite `code_run` result may arrive as a member index; use the ref to read the exact body.',
   '- When a program returns many reads, matches or edits, return a filtered or summarized subset rather than the whole batch: everything you return is processed again on the next turn.',
 ].join('\n')
@@ -118,7 +118,7 @@ export interface CacheWarmupOptions {
   parallelReads?: (route: CacheWarmupRoute) => boolean
   /** Optional provider cache TTL lookup used by passive stream usage recording. */
   cacheTtlMs?: (provider: string, model?: string) => number | undefined
-  /** Optional milestone checkpoint handler wired to CompactAfterTurnController. */
+  /** Optional milestone checkpoint handler (including next_safe_step requests with timing and agent). */
   onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
 }
 

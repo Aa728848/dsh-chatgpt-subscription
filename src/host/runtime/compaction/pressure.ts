@@ -10,23 +10,26 @@ export function readPressurePolicy(agent: unknown, route: Route): DshPressurePol
     const service = serviceOf(isRecord(agent) ? agent.ctx : undefined, 'compaction')
     const engine = isRecord(service) && isRecord(service.engine) ? service.engine : service
     const config = isRecord(engine) && isRecord(engine.config) ? engine.config : undefined
-    if (!config) return undefined
-    const policy: unknown = route.provider && route.model && Array.isArray(config.modelPolicies)
-      ? config.modelPolicies.find(row => isRecord(row) && row.provider === route.provider && row.model === route.model)
-      : undefined
-    const local = isRecord(policy) ? policy : undefined
-    const thresholdRatio = local?.thresholdRatio ?? config.thresholdRatio
-    const headroomTokens = local?.headroomTokens ?? config.headroomTokens
-    const retention = local?.retainRatio !== undefined || local?.retainTokens !== undefined ? local : config
-    return {
-      ...(typeof thresholdRatio === 'number' ? { thresholdRatio } : {}),
-      ...(typeof headroomTokens === 'number' ? { headroomTokens } : {}),
-      ...(typeof retention.retainTokens === 'number' ? { retainTokens: retention.retainTokens } : {}),
-      ...(typeof retention.retainRatio === 'number' ? { retainRatio: retention.retainRatio } : {}),
-    }
+    return config ? pressurePolicyOf(config, route) : undefined
   } catch {
     // Older or disposing agents may no longer expose a readable engine.
     return undefined
+  }
+}
+
+export function pressurePolicyOf(config: Record<string, unknown>, route: Route): DshPressurePolicy {
+  const policy: unknown = route.provider && route.model && Array.isArray(config.modelPolicies)
+    ? config.modelPolicies.find(row => isRecord(row) && row.provider === route.provider && row.model === route.model)
+    : undefined
+  const local = isRecord(policy) ? policy : undefined
+  const thresholdRatio = local?.thresholdRatio ?? config.thresholdRatio
+  const headroomTokens = local?.headroomTokens ?? config.headroomTokens
+  const retention = local?.retainRatio !== undefined || local?.retainTokens !== undefined ? local : config
+  return {
+    ...(typeof thresholdRatio === 'number' ? { thresholdRatio } : {}),
+    ...(typeof headroomTokens === 'number' ? { headroomTokens } : {}),
+    ...(typeof retention.retainTokens === 'number' ? { retainTokens: retention.retainTokens } : {}),
+    ...(typeof retention.retainRatio === 'number' ? { retainRatio: retention.retainRatio } : {}),
   }
 }
 

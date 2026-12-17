@@ -3,7 +3,12 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 
 
-import { createCacheWarmupResultTool, type CacheWarmupResultValue } from '../../src/host/runtime/cache-warmup/result-tool.ts'
+import {
+  createCacheWarmupResultTool,
+  type CacheWarmupCheckpointInput,
+  type CacheWarmupCheckpointResult,
+  type CacheWarmupResultValue,
+} from '../../src/host/runtime/cache-warmup/result-tool.ts'
 
 const PROVIDER = 'kimi-code'
 
@@ -244,5 +249,139 @@ describe('cache_warmup_result render', () => {
     const text = render(await run({ action: 'page', refId: 'ref://sess-1/abc', offset: 50, query: 'NOT_THERE' }))
     expect(text).toContain('from offset 50 — no match found of 500, complete')
     expect(text).toContain('(no match)')
+  })
+})
+describe('cache_warmup_result checkpoint timing', () => {
+  function checkpointTool(
+    onCheckpoint: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined,
+  ): { tool: ToolDefinition, inputs: CacheWarmupCheckpointInput[] } {
+    const inputs: CacheWarmupCheckpointInput[] = []
+    const tool = createCacheWarmupResultTool({
+      provider: PROVIDER,
+      routeOf: () => route,
+      store: () => store as never,
+      onCheckpoint: (input) => {
+        inputs.push(input)
+        return onCheckpoint(input)
+      },
+      log: event => { logged.push(event as unknown as Record<string, unknown>) },
+    })
+    return { tool, inputs }
+  }
+
+  function textOf(tool: ToolDefinition, args: Record<string, unknown>, value: CacheWarmupResultValue): string {
+    return (tool.output.render(args as never, value as never) as ContentBlock[])
+      .map(block => (block as { text?: string }).text ?? '')
+      .join('\n')
+  }
+
+  it('keeps omitted and explicit turn_end on the legacy path without timing or agent', async () => {
+    const agent = { marker: 'AGENT_SECRET' }
+    for (const timing of [undefined, 'turn_end']) {
+      const { tool, inputs } = checkpointTool(() => ({ armed: true, handoffNotes: 'saved' }))
+      const value = await tool.execute(
+        { action: 'checkpoint', handoffNotes: ' note ', ...(timing === undefined ? {} : { timing }) },
+        { agent } as never,
+      ) as CacheWarmupResultValue
+      expect(value.ok).toBe(true)
+      expect(value.armed).toBe(true)
+      expect(value.timing).toBeUndefined()
+      expect(inputs[0]).toEqual({ sessionId: 'sess-1', arm: true, handoffNotes: 'note' })
+      expect(Object.keys(inputs[0] ?? {}).sort()).toEqual(['arm', 'handoffNotes', 'sessionId'])
+      expect(JSON.stringify(logged)).not.toContain('AGENT_SECRET')
+      expect(textOf(tool, {}, value)).toContain('end-of-turn compaction')
+    }
+  })
+
+  it('keeps the legacy arm default when a turn_end handler returns undefined', async () => {
+    const { tool } = checkpointTool(() => undefined)
+    const value = await tool.execute({ action: 'checkpoint' }, {} as never) as CacheWarmupResultValue
+    expect(value.ok).toBe(true)
+    expect(value.armed).toBe(true)
+  })
+
+  it('passes timing and exec.agent only for an explicit next_safe_step request', async () => {
+    const agent = { marker: 'AGENT_SECRET' }
+    const { tool, inputs } = checkpointTool(() => ({ armed: true }))
+    const value = await tool.execute(
+      { action: 'checkpoint', timing: 'next_safe_step', handoffNotes: ' keep this ' },
+      { agent } as never,
+    ) as CacheWarmupResultValue
+
+    expect(value.ok).toBe(true)
+    expect(value.armed).toBe(true)
+    expect(value.timing).toBe('next_safe_step')
+    expect(value.reason).toBeUndefined()
+    expect(inputs[0]?.sessionId).toBe('sess-1')
+    expect(inputs[0]?.arm).toBe(true)
+    expect(inputs[0]?.handoffNotes).toBe('keep this')
+    expect(inputs[0]?.timing).toBe('next_safe_step')
+    expect(inputs[0]?.agent).toBe(agent)
+    expect(JSON.stringify(value)).not.toContain('AGENT_SECRET')
+    expect(JSON.stringify(logged)).not.toContain('AGENT_SECRET')
+    const text = textOf(tool, { action: 'checkpoint', timing: 'next_safe_step' }, value)
+    expect(text).toContain('next safe step')
+    expect(text).toContain('one-time request')
+    expect(text).toContain('does not run immediately')
+    expect(text).not.toContain('end-of-turn compaction')
+  })
+
+  it('omits agent from checkpoint input when exec has none', async () => {
+    const { tool, inputs } = checkpointTool(() => ({ armed: true }))
+    await tool.execute({ action: 'checkpoint', timing: 'next_safe_step' }, {} as never)
+    expect(inputs[0]?.timing).toBe('next_safe_step')
+    expect(Object.hasOwn(inputs[0] ?? {}, 'agent')).toBe(false)
+  })
+
+  it('rejects an illegal timing before calling onCheckpoint', async () => {
+    const { tool, inputs } = checkpointTool(() => ({ armed: true }))
+    for (const timing of ['immediate', '', null, 3]) {
+      await expect(tool.execute({ action: 'checkpoint', timing }, {} as never)).rejects.toThrow(/timing/)
+    }
+    expect(inputs).toHaveLength(0)
+  })
+
+  it('propagates a next_safe_step refusal reason and never falls back to end of turn', async () => {
+    const { tool } = checkpointTool(() => ({ armed: false, reason: 'busy_now' }))
+    const value = await tool.execute({ action: 'checkpoint', timing: 'next_safe_step' }, {} as never) as CacheWarmupResultValue
+    expect(value.ok).toBe(true)
+    expect(value.armed).toBe(false)
+    expect(value.reason).toBe('busy_now')
+    expect(value.timing).toBe('next_safe_step')
+    const text = textOf(tool, { action: 'checkpoint', timing: 'next_safe_step' }, value)
+    expect(text).toContain('refused')
+    expect(text).toContain('busy_now')
+    expect(text).toContain('does not fall back to end of turn')
+    expect(text).not.toContain('Milestone checkpoint armed')
+  })
+
+  it('does not treat a missing next_safe_step result as an accepted end-of-turn arm', async () => {
+    const { tool } = checkpointTool(() => undefined)
+    const value = await tool.execute({ action: 'checkpoint', timing: 'next_safe_step' }, {} as never) as CacheWarmupResultValue
+    expect(value.armed).toBe(false)
+    expect(value.reason).toBeUndefined()
+    const text = textOf(tool, { action: 'checkpoint', timing: 'next_safe_step' }, value)
+    expect(text).toContain('not accepted')
+    expect(text).toContain('does not fall back to end of turn')
+    expect(text).not.toContain('Milestone checkpoint armed')
+  })
+
+  it('cancels a next_safe_step request with armCompaction=false while preserving timing and agent', async () => {
+    const agent = { marker: 'AGENT_SECRET' }
+    const { tool, inputs } = checkpointTool(() => ({ armed: false }))
+    const value = await tool.execute(
+      { action: 'checkpoint', timing: 'next_safe_step', armCompaction: false },
+      { agent } as never,
+    ) as CacheWarmupResultValue
+    expect(value.ok).toBe(true)
+    expect(value.armed).toBe(false)
+    expect(value.timing).toBe('next_safe_step')
+    expect(inputs[0]?.arm).toBe(false)
+    expect(inputs[0]?.timing).toBe('next_safe_step')
+    expect(inputs[0]?.agent).toBe(agent)
+    const text = textOf(tool, { action: 'checkpoint', timing: 'next_safe_step', armCompaction: false }, value)
+    expect(text).toContain('cancelled')
+    expect(text).toContain('no compaction is scheduled')
+    expect(text).not.toContain('end-of-turn compaction')
   })
 })
