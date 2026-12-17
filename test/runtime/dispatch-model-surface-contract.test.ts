@@ -558,9 +558,10 @@ describe('the dispatch workflow disciplines', () => {
       'Keep reports separate', 'neither reviewer approves', 'Lead handles every finding and owns the verdict',
       'no spec available', '[Review Re-run]', 're-run only when',
       'Never re-review an unchanged low-risk diff',
-      '[Bounded Review Loop]', 'at most 2 immutable targets per review_chain',
+      '[Bounded Review Loop]', 'at most 2 immutable targets per user task',
       'exactly 1 shared target, one run per axis', 'review_chain + review_target',
-      'optional review_axis', 'rejects missing fields, mixed modes, duplicate axes, and every extra round',
+      'review_chain groups a loop but never resets the user-task budget',
+      'optional review_axis', 'rejects missing fields, mixed modes, duplicate targets/axes, and every extra round',
       'whole user task is review-locked', 'never open a new review_chain',
     ]) {
       expect(reviewGuide).toContain(token)

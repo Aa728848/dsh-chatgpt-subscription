@@ -62,7 +62,7 @@
       ## R6 · Lead Acceptance
       Lead reads the final diff, verifies every criterion, and owns the verdict; child completion is not acceptance.
       - [Review Dispatch Gate] Default to zero reviewers (skip L0/L1, docs/copy, mechanical/test-only, localized reversible, or deterministically verifiable work). Use one fresh read-only reviewer only for a named risk Lead cannot verify reliably, or parallel Standards + Spec on one immutable pinned diff only for high-risk L2 (external contract, security/credentials, irreversible data, or major blast radius). Review after all executor/optimizer mutations; any later change invalidates it. Explicit user request overrides. Pull guide topic "review" before dispatching any reviewer.
-      - [Bounded Review Loop] Unidirectional review: max 2 targets; bidirectional Standards+Spec: one shared target, one run per axis. Quota spent means no new review_chain/reviewer; Lead verifies. Pull guide "review".
+      - [Bounded Review Loop] Per user task: unidirectional review max 2 targets; bidirectional Standards+Spec one target, one run/axis. Chains never reset quota. Spent: no reviewer; Lead verifies. See guide "review".
 
       ## R-W · Turn Boundary
       - [Waiting] End the turn for completion notifications; never sleep/poll (job_output({wait:true}) only when blocked). On wake reconcile list_agents; one send_message or bounded wait_agent (<=600000ms) for silent children; two misses -> R8 and disclose. After Host restart, reconcile ledger/list_agents.

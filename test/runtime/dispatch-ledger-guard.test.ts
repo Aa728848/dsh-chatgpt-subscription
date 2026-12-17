@@ -248,8 +248,8 @@ describe('调度账本守卫：派发', () => {
     ])
     const denial = guard(dispatch(third, session, 'call-c'))
     expect(denial).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
-    expect(denial).toContain('already used 2 unidirectional rounds')
-    expect(denial).toContain('Next: stop reviewing')
+    expect(denial).toContain('already used 2 unidirectional review targets')
+    expect(denial).toContain('do not open a new review_chain')
   })
 
   it('双向审查只允许同一目标上的 Standards 与 Spec 各一次', () => {
@@ -275,7 +275,7 @@ describe('调度账本守卫：派发', () => {
     ])
     const denial = guard(dispatch(extra, session, 'call-c'))
     expect(denial).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
-    expect(denial).toContain('already used its one bidirectional round')
+    expect(denial).toContain('already started its one bidirectional review round')
   })
 
   it('reviewer 缺少审查链或目标时给出可执行纠偏', () => {
@@ -287,61 +287,152 @@ describe('调度账本守卫：派发', () => {
     expect(denial).toContain('review_chain and review_target')
   })
 
-  it('额度耗尽后换新 review_chain 也不能再派 reviewer', () => {
+  it('单向第二轮合法完成后，换新 review_chain 的首个 reviewer 也被拒绝', () => {
     const { guard } = harness()
-    const exhausted = withHeader(dispatchFields({
-      role: 'reviewer', review_chain: 'review-old', review_target: 'diff-3',
+    const first = withHeader(dispatchFields({
+      role: 'reviewer', review_chain: 'review-old', review_target: 'diff-1',
     }))
+    const second = withHeader(dispatchFields({
+      run_id: 'r-2', idem: 'i-2', role: 'reviewer', review_chain: 'review-old', review_target: 'diff-2',
+      parent_mandate: { brief_id: 'b-7f', run_id: 'r-1', idem: 'i-1' },
+    }))
+    const deniedRetry = withHeader(dispatchFields({
+      run_id: 'r-3', idem: 'i-3', role: 'reviewer', review_chain: 'review-old', review_target: 'diff-3',
+      parent_mandate: { brief_id: 'b-7f', run_id: 'r-2', idem: 'i-2' },
+    }))
+    const fix = withHeader(dispatchFields({ brief_id: 'b-fix', role: 'executor' }))
     const bypass = withHeader(dispatchFields({
       brief_id: 'b-new', role: 'reviewer', review_chain: 'review-new', review_target: 'diff-1',
     }))
     const session = makeSession('dispatcher-1', [
-      nativeCall(1, 'call-a', exhausted),
-      nativeResult(2, 'call-a', true,
+      nativeCall(1, 'call-a', first),
+      nativeResult(2, 'call-a', true, 'Error: boom'),
+      nativeCall(3, 'call-b', second),
+      nativeResult(4, 'call-b', true, 'Error: boom'),
+      nativeCall(5, 'call-c', deniedRetry),
+      nativeResult(6, 'call-c', true,
         'DISPATCH_LEDGER_V2:MANDATE_REVIEW_QUOTA_EXHAUSTED: quota spent'),
-      nativeCall(3, 'call-b', bypass),
+      nativeCall(7, 'call-fix', fix),
+      nativeCall(8, 'call-d', bypass),
     ])
-    const denial = guard(dispatch(bypass, session, 'call-b'))
+    expect(guard(dispatch(fix, session, 'call-fix'))).toBeUndefined()
+    const denial = guard(dispatch(bypass, session, 'call-d'))
     expect(denial).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
     expect(denial).toContain('do not open a new review_chain')
   })
 
+  it('双向两轴合法完成后，换新 review_chain 的首个 reviewer 也被拒绝', () => {
+    const { guard } = harness()
+    const standards = withHeader(dispatchFields({
+      brief_id: 'b-standards', role: 'reviewer', review_chain: 'review-old',
+      review_target: 'diff-1', review_axis: 'standards',
+    }))
+    const spec = withHeader(dispatchFields({
+      brief_id: 'b-spec', role: 'reviewer', review_chain: 'review-old',
+      review_target: 'diff-1', review_axis: 'spec',
+    }))
+    const bypass = withHeader(dispatchFields({
+      brief_id: 'b-new', role: 'reviewer', review_chain: 'review-new', review_target: 'diff-1',
+      review_axis: 'standards',
+    }))
+    const session = makeSession('dispatcher-1', [
+      nativeCall(1, 'call-a', standards),
+      nativeResult(2, 'call-a', true, 'Error: boom'),
+      nativeCall(3, 'call-b', spec),
+      nativeResult(4, 'call-b', true, 'Error: boom'),
+      nativeCall(5, 'call-c', bypass),
+    ])
+    expect(guard(dispatch(bypass, session, 'call-c'))).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
+  })
+
+  it('每轮都换 review_chain 也不能累计超过两个单向目标', () => {
+    const { guard } = harness()
+    const first = withHeader(dispatchFields({
+      brief_id: 'b-a', role: 'reviewer', review_chain: 'review-a', review_target: 'diff-1',
+    }))
+    const second = withHeader(dispatchFields({
+      brief_id: 'b-b', role: 'reviewer', review_chain: 'review-b', review_target: 'diff-2',
+    }))
+    const third = withHeader(dispatchFields({
+      brief_id: 'b-c', role: 'reviewer', review_chain: 'review-c', review_target: 'diff-3',
+    }))
+    const session = makeSession('dispatcher-1', [
+      nativeCall(1, 'call-a', first),
+      nativeResult(2, 'call-a', true, 'Error: boom'),
+      nativeCall(3, 'call-b', second),
+      nativeResult(4, 'call-b', true, 'Error: boom'),
+      nativeCall(5, 'call-c', third),
+    ])
+    expect(guard(dispatch(third, session, 'call-c'))).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
+  })
+
+  it('同一不可变目标不能重复消耗单向审查额度', () => {
+    const { guard } = harness()
+    const first = withHeader(dispatchFields({
+      role: 'reviewer', review_chain: 'review-same', review_target: 'diff-1',
+    }))
+    const repeated = withHeader(dispatchFields({
+      run_id: 'r-2', idem: 'i-2', role: 'reviewer', review_chain: 'review-same', review_target: 'diff-1',
+      parent_mandate: { brief_id: 'b-7f', run_id: 'r-1', idem: 'i-1' },
+    }))
+    const session = makeSession('dispatcher-1', [
+      nativeCall(1, 'call-a', first),
+      nativeResult(2, 'call-a', true, 'Error: boom'),
+      nativeCall(3, 'call-b', repeated),
+    ])
+    expect(guard(dispatch(repeated, session, 'call-b'))).toContain('MANDATE_REVIEW_LIMIT')
+  })
+
   it('子代理回报不会解除审查锁，真实用户消息才会解除', () => {
     const { guard } = harness()
-    const exhausted = withHeader(dispatchFields({
-      role: 'reviewer', review_chain: 'review-old', review_target: 'diff-3',
+    const first = withHeader(dispatchFields({
+      role: 'reviewer', review_chain: 'review-old', review_target: 'diff-1',
+    }))
+    const second = withHeader(dispatchFields({
+      run_id: 'r-2', idem: 'i-2', role: 'reviewer', review_chain: 'review-old', review_target: 'diff-2',
+      parent_mandate: { brief_id: 'b-7f', run_id: 'r-1', idem: 'i-1' },
     }))
     const bypass = withHeader(dispatchFields({
       brief_id: 'b-new', role: 'reviewer', review_chain: 'review-new', review_target: 'diff-1',
     }))
-    const denial = 'DISPATCH_LEDGER_V2:MANDATE_REVIEW_QUOTA_EXHAUSTED: quota spent'
     const agentMessage: DispatchLedgerEventLike = {
       type: 'user/message',
-      seq: 3,
-      time: 1003,
+      seq: 5,
+      time: 1005,
       data: { content: [{ type: 'text', text: 'reviewer report' }], source: { kind: 'agent-message' } },
     }
+    const checkpoint: DispatchLedgerEventLike = {
+      type: 'user/message',
+      seq: 6,
+      time: 1006,
+      data: { content: [{ type: 'text', text: 'checkpoint' }], source: { kind: 'compact-checkpoint' } },
+    }
     const locked = makeSession('dispatcher-1', [
-      nativeCall(1, 'call-a', exhausted),
-      nativeResult(2, 'call-a', true, denial),
+      nativeCall(1, 'call-a', first),
+      nativeResult(2, 'call-a', true, 'Error: boom'),
+      nativeCall(3, 'call-b', second),
+      nativeResult(4, 'call-b', true, 'Error: boom'),
       agentMessage,
-      nativeCall(4, 'call-b', bypass),
+      checkpoint,
+      nativeCall(7, 'call-c', bypass),
     ])
-    expect(guard(dispatch(bypass, locked, 'call-b'))).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
+    expect(guard(dispatch(bypass, locked, 'call-c'))).toContain('MANDATE_REVIEW_QUOTA_EXHAUSTED')
 
     const userMessage: DispatchLedgerEventLike = {
       type: 'user/message',
-      seq: 3,
-      time: 1003,
+      seq: 5,
+      time: 1005,
       data: { content: [{ type: 'text', text: 'new task' }], source: { kind: 'user' } },
     }
     const unlocked = makeSession('dispatcher-2', [
-      nativeCall(1, 'call-a', exhausted),
-      nativeResult(2, 'call-a', true, denial),
+      nativeCall(1, 'call-a', first),
+      nativeResult(2, 'call-a', true, 'Error: boom'),
+      nativeCall(3, 'call-b', second),
+      nativeResult(4, 'call-b', true, 'Error: boom'),
       userMessage,
-      nativeCall(4, 'call-b', bypass),
+      nativeCall(6, 'call-c', bypass),
     ])
-    expect(guard(dispatch(bypass, unlocked, 'call-b'))).toBeUndefined()
+    expect(guard(dispatch(bypass, unlocked, 'call-c'))).toBeUndefined()
   })
 
   it('派发前被拒的 reviewer 不消耗审查轮次', () => {

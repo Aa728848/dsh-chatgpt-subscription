@@ -16,7 +16,6 @@ import {
 } from './binding.ts'
 import {
   briefIsBusy,
-  detectGuardDenialCode,
   foldDispatchLedger,
   initialDispatchLedgerState,
   runOf,
@@ -110,7 +109,7 @@ function eventsOfSession(session: DispatchLedgerSessionLike): readonly DispatchL
   }
 }
 
-function reviewQuotaLocked(session: DispatchLedgerSessionLike): boolean {
+function latestHumanUserSeq(session: DispatchLedgerSessionLike): number {
   const events = eventsOfSession(session)
   let latestUserSeq = -1
   for (const event of events) {
@@ -126,13 +125,71 @@ function reviewQuotaLocked(session: DispatchLedgerSessionLike): boolean {
     if (kind !== undefined && kind !== 'user' && kind !== 'webhook' && kind !== 'user-question-reply') continue
     latestUserSeq = Math.max(latestUserSeq, event.seq)
   }
-  return events.some((event) => {
-    if (event.type !== 'tool/result' || typeof event.seq !== 'number' || event.seq <= latestUserSeq) return false
-    if (!isRecord(event.data)) return false
-    const message = event.data['message']
-    if (!isRecord(message) || message['isError'] !== true) return false
-    return detectGuardDenialCode(message['content']) === 'MANDATE_REVIEW_QUOTA_EXHAUSTED'
-  })
+  return latestUserSeq
+}
+
+function reviewBudgetDenial(
+  session: DispatchLedgerSessionLike,
+  state: DispatchLedgerState,
+  header: MandateHeader,
+  currentNs: string,
+  callId: string | undefined,
+): string | undefined {
+  if (header.review_chain === undefined || header.review_target === undefined) return undefined
+  const afterSeq = latestHumanUserSeq(session)
+  const previous: LedgerRun[] = []
+  for (const run of Object.values(state.runs)) {
+    if (run.role !== 'reviewer' || run.review_chain === undefined) continue
+    if (typeof run.seq !== 'number' || run.seq <= afterSeq) continue
+    if (run.ns === currentNs && run.createdByCallId === callId) continue
+    const ownPending = callId !== undefined && state.pending[callId] === run.ns
+    if (!runClaimedByDispatch(run, ownPending)) continue
+    previous.push(run)
+  }
+  const bidirectional = previous.filter(run => run.review_axis !== undefined)
+  const unidirectional = previous.filter(run => run.review_axis === undefined)
+  if (header.review_axis === undefined) {
+    if (bidirectional.length > 0) {
+      return dispatchDenial(
+        'MANDATE_REVIEW_LIMIT',
+        'this user task already uses bidirectional review; a unidirectional reviewer cannot start another chain.'
+          + ' Next: finish the allowed bidirectional axes or let Lead verify directly.',
+      )
+    }
+    const targets = new Set(unidirectional.map(run => run.review_target))
+    if (targets.size >= 2) {
+      return dispatchDenial(
+        'MANDATE_REVIEW_QUOTA_EXHAUSTED',
+        'this user task already used 2 unidirectional review targets.'
+          + ' Next: do not open a new review_chain or dispatch another reviewer; Lead verifies the final diff directly.',
+      )
+    }
+    if (targets.has(header.review_target)
+      && unidirectional.some(run => run.review_chain !== header.review_chain)) {
+      return dispatchDenial(
+        'MANDATE_REVIEW_LIMIT',
+        'review target "' + header.review_target + '" was already reviewed under another review_chain.'
+          + ' Next: a new chain never resets target identity; use a new immutable target only for the final round.',
+      )
+    }
+    return undefined
+  }
+  if (unidirectional.length > 0) {
+    return dispatchDenial(
+      'MANDATE_REVIEW_LIMIT',
+      'this user task already uses unidirectional review; a bidirectional axis cannot start another chain.'
+        + ' Next: keep one review mode for the user task and let Lead verify directly.',
+    )
+  }
+  if (bidirectional.some(run => run.review_chain !== header.review_chain
+    || run.review_target !== header.review_target)) {
+    return dispatchDenial(
+      'MANDATE_REVIEW_QUOTA_EXHAUSTED',
+      'this user task already started its one bidirectional review round.'
+        + ' Next: do not open a new review_chain or target; finish the missing axis on the same target, or let Lead verify.',
+    )
+  }
+  return undefined
 }
 
 interface LedgerCacheEntry {
@@ -715,18 +772,15 @@ export function createDispatchLedgerGuard(
         }
       }
       const session = sessionOfAgent(execution?.agent)
-      if (header.role === 'reviewer' && session !== undefined && reviewQuotaLocked(session)) {
-        return dispatchDenial(
-          'MANDATE_REVIEW_QUOTA_EXHAUSTED',
-          'this user task already exhausted its review quota.'
-            + ' Next: do not open a new review_chain or dispatch another reviewer; Lead verifies the final diff directly.',
-        )
-      }
       const state = session === undefined ? initialDispatchLedgerState() : cache.fold(session)
       const policy = options.policyFor?.(session ?? { id: '' })
       const callId = asString(execution?.callId)
       const issuer = session === undefined ? undefined : sessionIdOf(session)
       const ns = mandateNamespaceKey(header)
+      if (header.role === 'reviewer' && session !== undefined) {
+        const budgetDenial = reviewBudgetDenial(session, state, header, ns, callId)
+        if (budgetDenial !== undefined) return budgetDenial
+      }
       const denial = checkDispatchMandate(
         header,
         state,

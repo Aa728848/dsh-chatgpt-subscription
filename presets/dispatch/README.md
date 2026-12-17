@@ -50,7 +50,7 @@
 
 - 「子智能体」设置可分别给执行、UI/UX、优化、审查子代理指定默认模型；主代理仍使用会话当前模型。角色配置是 Dispatch 专属偏好，不会把模型加入公共冷启动池，其他预设和普通派遣仍只使用公共池。
 - 角色路由只作用于显式写出 Mandate `role` 的派遣，旧任务与普通子代理不变。头部角色和正文首行必须一致；换角色要新开子代理。
-- 按需链路是 Executor 或 UIUX → 可选 Optimizer → Reviewer → Lead 验收，不是每个任务都走一遍。角色模型未设置或不可用时回退公共池，公共池不可用时在允许分叉的前提下回退 `subagent_fork`，不会退到其他角色的模型。优化要有绿色基线和前后测量，审查针对最终不可变 diff；Reviewer 派发必须携带稳定的 `review_chain` 与当前不可变 `review_target`，双向审查再带 `review_axis`。
+- 按需链路是 Executor 或 UIUX → 可选 Optimizer → Reviewer → Lead 验收，不是每个任务都走一遍。角色模型未设置或不可用时回退公共池，公共池不可用时在允许分叉的前提下回退 `subagent_fork`，不会退到其他角色的模型。优化要有绿色基线和前后测量，审查针对最终不可变 diff；Reviewer 派发必须携带稳定的 `review_chain` 与当前不可变 `review_target`，双向审查再带 `review_axis`。`review_chain` 只用于归组同一审查循环，不能重置当前用户任务的审查额度。
 - Reviewer 的只读是角色行为约束，不是独立安全沙箱；Lead 始终拥有最终验收权。完整任务模板通过 `dispatch_ledger { action: "guide", topic: "roles" }` 按需读取。
 
 ## 依赖、评审与长周期边界
