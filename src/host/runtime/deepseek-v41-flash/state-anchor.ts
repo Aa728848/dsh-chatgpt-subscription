@@ -600,7 +600,7 @@ export function modelSwitchNoticeText(message: unknown): string | undefined {
 }
 
 export function defaultEstimateContextTokens(agent: unknown, observedChars: number): number {
-  let chars = observedChars
+  let chars = Number.isFinite(observedChars) && observedChars > 0 ? observedChars : 0
   if (isRecord(agent) && isRecord(agent['session'])) {
     const session = agent['session'] as { events?: readonly SessionEventLike[]; snapshotEvents?: () => readonly SessionEventLike[] }
     let events: readonly SessionEventLike[] | undefined
@@ -647,8 +647,12 @@ export function defaultEstimateContextTokens(agent: unknown, observedChars: numb
       if (eventChars > chars) chars = eventChars
     }
   }
-  // 混合代码与中英文按 3.5 字符约 1 token 保守估算。
-  return Math.floor(chars / 3.5)
+  return estimateContextTokensFromChars(chars)
+}
+
+// 混合代码与中英文按 3.5 字符约 1 token 估算；只用于即将进入模型上下文的文本。
+export function estimateContextTokensFromChars(chars: number): number {
+  return Number.isFinite(chars) && chars > 0 ? Math.floor(chars / 3.5) : 0
 }
 
 function formatApproxTokens(tokens: number): string {

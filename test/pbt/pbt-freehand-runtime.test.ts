@@ -7,6 +7,8 @@ import { describe, it } from 'vitest'
 import { arb, assertProperty } from './fast-pbt.ts'
 import { resolveScaffoldingDecision } from '../../src/host/runtime/scaffolding-policy.ts'
 import { formatRuntimeMeterLine } from '../../src/host/runtime/meter/formatter.ts'
+import { RuntimeMeterCollector } from '../../src/host/runtime/meter/collector.ts'
+import { recordCacheWarmupUsage } from '../../src/host/runtime/cache-warmup/usage.ts'
 import { PollingLoopTracker } from '../../src/host/runtime/guards/polling-loop-guard.ts'
 import { actionableProgramErrorHint } from '../../src/host/runtime/codemode/error-hints.ts'
 import { analyzeSessionContextBreakdown } from '../../src/host/runtime/meter/context-breakdown.ts'
@@ -75,6 +77,43 @@ describe('PBT: FreeHand 启发运行时不变量', () => {
         throw new Error(`fabricated cache hit ratio in meter line: ${line}`)
       }
     }, { seed: 20261210, numRuns: 300 })
+  })
+
+  it('runtime-meter: 每轮只累计最新报告后的可见输出，不把历史输出带入下一轮', () => {
+    const runsArb = arb.array(arb.record({
+      prompt: arb.integer({ min: 1, max: 500_000 }),
+      visibleChars: arb.integer({ min: 0, max: 200_000 }),
+    }), { minLength: 1, maxLength: 12 })
+    let instance = 0
+
+    assertProperty(runsArb, (runs) => {
+      const sessionId = 'pbt-meter-' + String(instance++)
+      const provider = 'kimi-code'
+      const model = 'meter-model'
+      let clock = 1000
+      const collector = new RuntimeMeterCollector({
+        now: () => clock,
+        estimateContextTokens: () => 900_000,
+      })
+      const agent = { id: sessionId, options: { provider, model } }
+      collector.sampleForPreStep(agent)
+      for (const run of runs) {
+        clock += 1
+        recordCacheWarmupUsage({
+          sessionId, provider, model, inputTokens: 0, cacheReadTokens: run.prompt,
+          outputTokens: 10, totalTokens: run.prompt, at: clock,
+        })
+        collector.onToolResult(sessionId, run.visibleChars)
+        clock += 1
+        const expected = run.prompt + Math.floor(run.visibleChars / 3.5)
+        if (collector.sampleForPreStep(agent)?.snapshot.contextTokens !== expected) {
+          throw new Error('meter leaked historical output into the current context estimate')
+        }
+        if (collector.sampleForPreStep(agent)?.snapshot.contextTokens !== expected) {
+          throw new Error('meter double-counted output without a new API usage report')
+        }
+      }
+    }, { seed: 20261213, numRuns: 120 })
   })
 
   it('polling-loop-guard: 状态机槽位严格有界、终态与变化输出立即重置', () => {

@@ -131,7 +131,7 @@
 | `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「运行增强 → 缓存与上下文」中切换） |
 | `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
 | `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 运行时脚手架分层模式（亦可在「运行增强 → 脚手架与运行度量」中切换）：底层前缀缓存、安全与溢出护栏始终保留；`adaptive` 按精确模型画像与预设自适应启用认知提醒，`full` 保留全部认知增强，`minimal` 剥离周期状态锚、模型说教段与进展催促，适合前沿旗舰模型 |
-| `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「运行增强 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中与耗时数据，`always` 每步附带，`off` 关闭 |
+| `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「运行增强 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中、会话累计步数与本轮耗时；上下文以最近一次实际请求用量为基准，只补估之后新展示给模型的输出，`always` 每步附带，`off` 关闭 |
 | `pollingLoopGuard` | `boolean` | `true` | **热生效（volatile）** | 高频空轮询提醒（亦可在「运行增强 → 脚手架与运行度量」中切换）：同一后台任务或子代理在短窗口内连续多次无增量读取时，在工具结果尾部提示改用更大单次 `timeoutMs` 或等待完成通知 |
 | `skipSessionTitle` | `boolean` | `true` | **热生效（volatile）** | 跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |

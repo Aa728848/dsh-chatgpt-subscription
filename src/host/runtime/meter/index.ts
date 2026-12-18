@@ -78,15 +78,35 @@ function createMeterMessage(text: string): UserMessage {
   })
 }
 
-function toolResultChars(result: Readonly<ToolExecutionResult> | undefined): number {
-  if (result === undefined) return 0
-  const content = (result as { content?: readonly ContentBlock[] }).content
+function contentChars(content: unknown): number {
   if (!Array.isArray(content)) return 0
   let total = 0
   for (const block of content) {
-    if (block.type === 'text' && typeof block.text === 'string') total += block.text.length
+    if (isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string') {
+      total += block['text'].length
+    }
   }
   return total
+}
+
+/**
+ * Counts only text the host will actually hand to the model for a root tool call.
+ * Inner PTC dispatches are ignored by the caller; projected previews replace raw results here.
+ */
+export function visibleToolResultChars(
+  result: Readonly<ToolExecutionResult> | undefined,
+  decision: unknown,
+): number {
+  if (isRecord(decision)) {
+    if (decision['kind'] === 'block') return contentChars(decision['feedback'])
+    if (decision['kind'] === 'accept') {
+      if (Array.isArray(decision['content'])) return contentChars(decision['content'])
+      // A value replacement is re-rendered inside the host after this middleware returns.
+      // Do not fall back to the raw result when its final projection is unknowable here.
+      if (Object.hasOwn(decision, 'value')) return 0
+    }
+  }
+  return result === undefined ? 0 : contentChars((result as { content?: unknown }).content)
 }
 
 function messageStartsWithAnyPrefix(message: unknown, prefixes: readonly string[]): boolean {
@@ -158,8 +178,10 @@ export function installRuntimeMeter(
     if (disposed || readMode() === 'off') return decision
     const agent = (exec as { agent?: unknown }).agent
     const sessionId = readAgentSessionId(agent)
-    if (sessionId !== undefined) {
-      collector.onToolResult(sessionId, toolResultChars(result))
+    // Nested PTC calls are consumed by the program, not appended as model-visible results.
+    const isNestedProgramCall = (exec as { parent?: unknown }).parent !== undefined
+    if (sessionId !== undefined && !isNestedProgramCall) {
+      collector.onToolResult(sessionId, visibleToolResultChars(result, decision))
     }
     return decision
   })

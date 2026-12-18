@@ -5,11 +5,12 @@
  */
 import type { CompactionStatsDto, RuntimeMeterMode, RuntimeMeterSnapshot } from '../../../shared/runtime-meter.ts'
 import { isRecord } from '../../common/json-utils.ts'
+import type { CacheWarmupUsage } from '../cache-warmup/contracts.ts'
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
 import { resolveDshCompactionCeiling, type DshPressurePolicy } from '../compaction-gate.ts'
 import { defaultResolveContextWindow, defaultResolveReservedOutputTokens, readPressurePolicy } from '../compaction/pressure.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
-import { defaultEstimateContextTokens } from '../deepseek-v41-flash/state-anchor.ts'
+import { defaultEstimateContextTokens, estimateContextTokensFromChars } from '../deepseek-v41-flash/state-anchor.ts'
 
 export { defaultResolveContextWindow, defaultResolveReservedOutputTokens } from '../compaction/pressure.ts'
 
@@ -31,7 +32,13 @@ export interface MeterSessionState {
   sessionId: string
   step: number
   turnStartedAt: number
+  /** Final root tool-result chars observed since the previous pre-step sample. */
   observedToolChars: number
+  /** Estimated output growth after the latest API usage report's request began. */
+  postReportToolChars: number
+  usageBaseline?: CacheWarmupUsage
+  /** Reports started before this instant predate the last compaction and cannot anchor context. */
+  contextResetAt?: number
   pendingLargeOutput: boolean
   lastEmittedStep: number
   lastEmittedBand: number
@@ -156,7 +163,11 @@ export class RuntimeMeterCollector {
     if (key === '') return
     const state = this.sessions.get(key)
     if (state === undefined) return
+    const resetAt = this.now()
     state.observedToolChars = 0
+    state.postReportToolChars = 0
+    state.usageBaseline = undefined
+    state.contextResetAt = resetAt
     state.lastEmittedBand = 0
     state.pendingLargeOutput = false
     if (state.lastSnapshot !== undefined) {
@@ -172,7 +183,7 @@ export class RuntimeMeterCollector {
         ...(state.lastSnapshot.pressurePolicy && { pressurePolicy: state.lastSnapshot.pressurePolicy }),
         step: state.step,
         elapsedMs: 0,
-        at: this.now(),
+        at: resetAt,
       }
     }
   }
@@ -182,11 +193,15 @@ export class RuntimeMeterCollector {
     if (sessionId === undefined) return undefined
     const state = this.ensure(sessionId)
     state.step += 1
+    const pendingToolChars = state.observedToolChars
+    state.observedToolChars = 0
 
     const now = this.now()
     const route = readScopeRoute(agent)
     const reports = cacheWarmupUsageReports(sessionId, route.provider, route.model)
     const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
+    const reportIsCurrent = latestReport !== undefined
+      && (state.contextResetAt === undefined || latestReport.at > state.contextResetAt)
 
     let cacheHitRatio: number | undefined
     let reportPromptTokens: number | undefined
@@ -204,14 +219,28 @@ export class RuntimeMeterCollector {
 
     let estimatedTokens: number | undefined
     try {
-      const est = this.estimateContextTokens(agent, state.observedToolChars)
+      const est = this.estimateContextTokens(agent, 0)
       if (Number.isFinite(est) && est > 0) estimatedTokens = Math.round(est)
     } catch {
       estimatedTokens = undefined
     }
-    const contextTokens = reportPromptTokens !== undefined && (estimatedTokens === undefined || reportPromptTokens > estimatedTokens)
-      ? reportPromptTokens
-      : estimatedTokens
+    if (reportIsCurrent) {
+      if (state.usageBaseline !== latestReport) {
+        state.usageBaseline = latestReport
+        state.postReportToolChars = pendingToolChars
+      } else {
+        state.postReportToolChars += pendingToolChars
+      }
+    } else {
+      state.usageBaseline = undefined
+      state.postReportToolChars = 0
+    }
+    // API prompt usage is the only measured baseline. The text estimate covers only
+    // final root tool output produced after that request began, never historical raw results.
+    const reportedContextTokens = reportIsCurrent && reportPromptTokens !== undefined
+      ? reportPromptTokens + estimateContextTokensFromChars(state.postReportToolChars)
+      : undefined
+    const contextTokens = reportedContextTokens ?? estimatedTokens
 
     const contextWindow = this.resolveContextWindow(agent, route.provider, route.model)
     const reservedOutputTokens = this.resolveReservedOutputTokens(agent, route.provider, route.model)
@@ -238,7 +267,7 @@ export class RuntimeMeterCollector {
       ...(driftCause === undefined ? {} : { driftCause }),
       step: state.step,
       elapsedMs: Math.max(0, now - state.turnStartedAt),
-      at: latestReport?.at ?? now,
+      at: reportIsCurrent && latestReport !== undefined ? latestReport.at : now,
     }
     state.lastSnapshot = snapshot
     return { state, snapshot }
@@ -307,6 +336,7 @@ export class RuntimeMeterCollector {
       step: 0,
       turnStartedAt: this.now(),
       observedToolChars: 0,
+      postReportToolChars: 0,
       pendingLargeOutput: false,
       lastEmittedStep: 0,
       lastEmittedBand: 0,

@@ -285,6 +285,120 @@ describe('WS-2: 前缀缓存友好的尾部量化 Meter', () => {
     const offCheck = evaluateMeterEmission(sampled!.state, sampled!.snapshot, 'off')
     expect(offCheck.emit).toBe(false)
   })
+
+  it('多轮以真实用量为基准，只追加该请求之后的输出并在压缩后作废旧基准', () => {
+    let clock = 10_000
+    const collector = new RuntimeMeterCollector({
+      now: () => clock,
+      estimateContextTokens: () => 999_999,
+    })
+    const sessionId = 'meter-report-growth-s1'
+    const provider = 'kimi-code'
+    const model = 'meter-model'
+    const agent = { id: sessionId, options: { provider, model } }
+    const report = (inputTokens: number, cacheReadTokens: number) => recordCacheWarmupUsage({
+      sessionId, provider, model, inputTokens, cacheReadTokens,
+      outputTokens: 10, totalTokens: inputTokens + cacheReadTokens, at: clock,
+    })
+
+    collector.onTurnStart(sessionId)
+    // No provider usage yet: only the visible-event estimator is available.
+    expect(collector.sampleForPreStep(agent)?.snapshot.contextTokens).toBe(999_999)
+
+    clock += 1000
+    report(1000, 9000)
+    collector.onToolResult(sessionId, 3500)
+    clock += 1000
+    expect(collector.sampleForPreStep(agent)?.snapshot.contextTokens).toBe(11_000)
+
+    clock += 1000
+    report(13_000, 7000)
+    collector.onToolResult(sessionId, 7000)
+    clock += 1000
+    const secondTurn = collector.sampleForPreStep(agent)!.snapshot
+    // 20,000 measured prompt + 2,000 estimated tokens of output after that request.
+    expect(secondTurn.contextTokens).toBe(22_000)
+    expect(secondTurn.elapsedMs).toBe(4000)
+    expect(collector.sampleForPreStep(agent)?.snapshot.contextTokens).toBe(22_000)
+
+    clock += 1000
+    collector.onCompactionEnd(sessionId)
+    expect(collector.sampleForPreStep(agent)?.snapshot.contextTokens).toBe(999_999)
+    clock += 1000
+    report(12_000, 0)
+    expect(collector.sampleForPreStep(agent)?.snapshot.contextTokens).toBe(12_000)
+  })
+
+  it('大原始结果被投影时只计最终可见预览，忽略嵌套 PTC 输出', async () => {
+    let clock = 20_000
+    const listeners = new Map<string, (...args: any[]) => unknown>()
+    const fakeHost = {
+      on(event: string, listener: (...args: any[]) => unknown) {
+        listeners.set(event, listener)
+        return () => { listeners.delete(event) }
+      },
+    }
+    const sessionId = 'meter-visible-tools-s2'
+    const provider = 'kimi-code'
+    const model = 'meter-model'
+    recordCacheWarmupUsage({
+      sessionId, provider, model, inputTokens: 1000, cacheReadTokens: 9000,
+      outputTokens: 10, totalTokens: 10_000, at: clock,
+    })
+    const handle = installRuntimeMeter(fakeHost, {
+      mode: () => 'auto',
+      now: () => clock,
+      estimateContextTokens: () => 999_999,
+      resolveContextWindow: () => 200_000,
+    })
+    const agent = {
+      id: sessionId,
+      options: { provider, model },
+      session: { id: sessionId, header: { id: sessionId } },
+    }
+    const preStep = listeners.get('agent/pre-step')!
+    const postTool = listeners.get('tools/post-execute')!
+    const empty = { kind: 'continue', messages: [] }
+    const raw = { content: [{ type: 'text', text: 'r'.repeat(500_000) }] }
+
+    expect(await preStep({ agent }, async () => empty)).toBe(empty)
+    await postTool({ name: 'code_run', agent }, raw, async () => ({
+      kind: 'accept',
+      content: [{ type: 'text', text: 'p'.repeat(700) }],
+    }))
+    clock += 1000
+    expect(await preStep({ agent }, async () => empty)).toBe(empty)
+    expect(handle.collector.latestSnapshot(sessionId)?.contextTokens).toBe(10_200)
+
+    await postTool(
+      { name: 'browser_snapshot', agent, parent: { token: 'outer-code-run' } },
+      { content: [{ type: 'text', text: 'nested'.repeat(100_000) }] },
+      async () => ({ kind: 'accept' }),
+    )
+    expect(await preStep({ agent }, async () => empty)).toBe(empty)
+    expect(handle.collector.latestSnapshot(sessionId)?.contextTokens).toBe(10_200)
+
+    await postTool({ name: 'code_run', agent }, raw, async () => ({
+      kind: 'accept',
+      content: [{ type: 'text', text: 'v'.repeat(20_000) }],
+    }))
+    clock += 1000
+    const emitted = await preStep({ agent }, async () => empty) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(emitted).not.toBe(empty)
+    const meterLine = emitted.messages[0]!.content[0]!.text
+    expect(meterLine).toContain('ctx=15.9k/')
+    expect(meterLine).toContain('cache=90%')
+    expect(meterLine).toContain('step=4 | turn=2s]')
+
+    await postTool({ name: 'code_run', agent }, raw, async () => ({
+      kind: 'block',
+      feedback: [{ type: 'text', text: 'b'.repeat(700) }],
+    }))
+    clock += 1000
+    expect(await preStep({ agent }, async () => empty)).toBe(empty)
+    expect(handle.collector.latestSnapshot(sessionId)?.contextTokens).toBe(16_114)
+    handle.dispose()
+  })
 })
 
 describe('WS-5: 高频空轮询守卫', () => {
