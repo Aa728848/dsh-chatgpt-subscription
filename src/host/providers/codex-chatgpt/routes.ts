@@ -603,6 +603,10 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
     if (typeof value.imageTools !== 'boolean') throw new PreferenceError('imageTools must be a boolean.')
     patch.imageTools = value.imageTools
   }
+  if ('videoRead' in value) {
+    if (typeof value.videoRead !== 'boolean') throw new PreferenceError('videoRead must be a boolean.')
+    patch.videoRead = value.videoRead
+  }
   if ('maxImageBytes' in value) {
     if (value.maxImageBytes !== null && !isCodexImageByteBudget(value.maxImageBytes)) {
       throw new PreferenceError('maxImageBytes must be a positive integer, or null to restore the default.')

@@ -149,6 +149,7 @@ export async function getCommandCodeWebStatus(
     catalogFetchedAt: getCachedCatalogFetchedAt(),
     catalogStale: isCatalogStale(),
     zeroDataRetention: resolveZeroDataRetention(options.zeroDataRetention, settings.zeroDataRetention),
+    videoRead: settings.videoRead === true,
     ...(isZeroDataRetentionLocked(options.zeroDataRetention) ? { zeroDataRetentionLocked: true } : {}),
     models,
     contextWindowOverrides: settings.contextWindowOverrides,
@@ -196,6 +197,7 @@ export function registerCommandCodeRoutes(
       const patch: Parameters<CommandCodePreferenceStore['update']>[0] =
         parseDeviceSettingsPatch(body, COMMAND_CODE_REASONING_EFFORTS)
       if (typeof body.zeroDataRetention === 'boolean') patch.zeroDataRetention = body.zeroDataRetention
+    if (typeof body.videoRead === 'boolean') patch.videoRead = body.videoRead
       return patch
     },
     onStatus: async (_url, response) => {

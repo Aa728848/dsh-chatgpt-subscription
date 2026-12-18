@@ -100,6 +100,8 @@ export interface Sub2ApiStatusDto {
   protocol: Sub2ApiProtocol
   /** Explicit account modes plus legacy credential protocol values not overridden by an explicit entry. */
   accountProtocols: Readonly<Record<string, AccountProtocolMode<Sub2ApiResolvedProtocol>>>
+  /** Per-account opt-in for local video reading; missing means off. */
+  accountVideoRead: Readonly<Record<string, boolean>>
   models: readonly Sub2ApiModelDto[]
   imageModel: string | null
   imageTools: boolean
@@ -115,6 +117,7 @@ export interface Sub2ApiSettingsUpdateDto {
   enabled?: boolean
   protocol?: Sub2ApiProtocol
   accountProtocols?: Record<string, AccountProtocolMode<Sub2ApiResolvedProtocol>>
+  accountVideoRead?: Record<string, boolean>
   /** An empty array is an explicit all-off selection; null is not accepted by a patch. */
   enabledModelIds?: string[]
   contextWindowOverrides?: Record<string, number | null>

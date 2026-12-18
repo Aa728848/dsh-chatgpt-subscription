@@ -22,7 +22,7 @@ import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo }
 import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
 import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
-import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
+import { gateVideoReadTool, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { hasSub2ApiUserAudio, omitSub2ApiAudio, projectSub2ApiVideoHistory } from './media.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { stableSessionId } from '../../infra/network/wire-auth.ts'
@@ -119,12 +119,16 @@ function withSub2ApiProvider(chunk: StreamChunk): StreamChunk {
   return { ...chunk, replayState: { ...replay, response: { ...response, provider: 'sub2api', protocol: 'responses' } } }
 }
 
-function withSub2ApiModalities<T extends LlmModelInfo>(info: T, entry: Sub2ApiModelEntry, protocol: Sub2ApiResolvedProtocol): T {
+function withSub2ApiModalities<T extends LlmModelInfo>(info: T, entry: Sub2ApiModelEntry, protocol: Sub2ApiResolvedProtocol, videoRead: boolean): T {
   const base = info.inputModalities ?? ['text']
   const modalities = [...base]
   if (protocol === 'responses' && entry.supportsAudio === true && !modalities.includes('audio')) modalities.push('audio')
-  if (videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(entry.id) && !modalities.includes('video')) modalities.push('video')
+  if (videoRead && codexModelSupportsVideoRead(entry.id) && !modalities.includes('video')) modalities.push('video')
   return modalities.length === base.length ? info : { ...info, inputModalities: modalities }
+}
+
+function anySub2ApiVideoRead(settings: { accountVideoRead?: Record<string, boolean> }): boolean {
+  return Object.values(settings.accountVideoRead ?? {}).some(Boolean)
 }
 
 export class Sub2ApiAdapter extends LlmAdapter {
@@ -194,7 +198,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       .filter(entry => settings.enabledModelIds === null || settings.enabledModelIds.includes(entry.id))
       .map(entry => {
         const protocol = sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol
-        return withSub2ApiModalities(toRegionalModelInfo(prov, entry), entry, protocol)
+        return withSub2ApiModalities(toRegionalModelInfo(prov, entry), entry, protocol, videoReadAvailable() && anySub2ApiVideoRead(settings))
       })
   }
 
@@ -218,7 +222,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
       declaredMaxOutputTokens: entry.maxOutputTokens, efforts: entry.reasoningEfforts, configuredEffort: sub2ApiEffectiveReasoningEffort(entry, settings),
     })
-    return withSub2ApiModalities(info, entry, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol)
+    return withSub2ApiModalities(info, entry, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol, videoReadAvailable() && anySub2ApiVideoRead(settings))
   }
 
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
@@ -455,8 +459,8 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const settings = await this.settingsStore.read()
       const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options) as NormalizedGenerateOptions, this.options.promptCache)
       const nativeAudio = hasSub2ApiUserAudio(normalized)
-      const videoRead = videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(entry.id)
-      const projected = projectSub2ApiVideoHistory(normalized, videoRead)
+      const videoRead = videoReadAvailable() && settings.accountVideoRead?.[account.id] === true && codexModelSupportsVideoRead(entry.id)
+      const projected = projectSub2ApiVideoHistory(gateVideoReadTool(normalized, videoRead), videoRead)
       const images = await resolveRequestImages(projected, this.options.attachments, signal)
       let requestOptions = offloadOldestRequestImages(projected, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
       const audio = requestHasAudio(projected)

@@ -44,6 +44,8 @@ export interface Sub2ApiSettings {
   protocol: Sub2ApiProtocol
   /** Explicit account modes; an explicit `inherit` also clears a legacy account value. */
   accountProtocols: Record<string, AccountProtocolMode<Sub2ApiResolvedProtocol>>
+  /** Per-account opt-in for the local video reader; missing means off. */
+  accountVideoRead?: Record<string, boolean>
   /** null = every currently listed model; [] = explicitly none. */
   enabledModelIds: string[] | null
   contextWindowOverrides: Record<string, number>
@@ -57,13 +59,20 @@ export interface Sub2ApiSettingsPatch {
   enabled?: boolean
   protocol?: Sub2ApiProtocol
   accountProtocols?: Record<string, AccountProtocolMode<Sub2ApiResolvedProtocol>>
+  accountVideoRead?: Record<string, boolean>
   /** Route-only cleanup after deleting accounts; never accepted from an HTTP patch. */
   removeAccountProtocols?: readonly string[]
+  removeAccountVideoRead?: readonly string[]
   enabledModelIds?: string[]
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: Sub2ApiReasoningEffort | null
   imageModel?: string | null
   imageTools?: boolean
+}
+
+export function parseAccountVideoRead(value: unknown): Record<string, boolean> {
+  if (!isRecord(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'))
 }
 
 export function parseSub2ApiCredentials(value: unknown): Sub2ApiCredentials {
@@ -128,7 +137,7 @@ export function sub2ApiCredentialFingerprint(credentials: Sub2ApiPoolCredentials
 }
 
 export function defaultSub2ApiSettings(): Sub2ApiSettings {
-  return { enabled: true, protocol: 'auto', accountProtocols: {}, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, imageTools: false }
+  return { enabled: true, protocol: 'auto', accountProtocols: {}, accountVideoRead: {}, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, imageTools: false }
 }
 
 export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
@@ -137,6 +146,7 @@ export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
     enabled: value.enabled !== false,
     protocol: normalizeSub2ApiProtocol(value.protocol),
     accountProtocols: parseAccountProtocolOverrides(value.accountProtocols, SUB2API_PROTOCOLS),
+    accountVideoRead: parseAccountVideoRead(value.accountVideoRead),
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000),
     defaultReasoningEffort: isSub2ApiReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
@@ -148,11 +158,14 @@ export function parseSub2ApiSettings(value: unknown): Sub2ApiSettings {
 export function mergeSub2ApiSettings(current: Sub2ApiSettings, patch: Sub2ApiSettingsPatch): Sub2ApiSettings {
   const accountProtocols = mergeAccountProtocolOverrides(current.accountProtocols, patch.accountProtocols ?? {}, SUB2API_PROTOCOLS)
   for (const accountId of patch.removeAccountProtocols ?? []) delete accountProtocols[accountId]
+  const accountVideoRead = { ...(current.accountVideoRead ?? {}), ...(patch.accountVideoRead ?? {}) }
+  for (const accountId of patch.removeAccountVideoRead ?? []) delete accountVideoRead[accountId]
   return parseSub2ApiSettings({
     ...current,
     ...patch,
     protocol: patch.protocol === undefined ? current.protocol : patch.protocol,
     accountProtocols,
+    accountVideoRead,
     contextWindowOverrides: patch.contextWindowOverrides === undefined
       ? current.contextWindowOverrides
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),

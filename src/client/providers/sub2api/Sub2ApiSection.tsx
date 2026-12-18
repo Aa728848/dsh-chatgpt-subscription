@@ -226,6 +226,18 @@ export function Sub2ApiSection({ onModelChange }: Props): React.JSX.Element {
           disabled={busy !== null}
           onChange={value => void saveSettings({ accountProtocols: { [account.id]: value as AccountProtocolMode<Sub2ApiResolvedProtocol> } })}
         />
+        <div className="dsha-pref-row dshs2-account-video">
+          <div><strong>{t.videoRead}</strong><p className="dsha-muted">{t.videoReadHint}</p></div>
+          <input
+            type="checkbox"
+            role="switch"
+            className="dsha-switch"
+            aria-label={t.videoRead + ': ' + (account.alias || account.id)}
+            checked={status?.accountVideoRead?.[account.id] === true}
+            disabled={busy !== null || status?.enabled === false}
+            onChange={event => void saveSettings({ accountVideoRead: { [account.id]: event.currentTarget.checked } })}
+          />
+        </div>
       </>}
       showQuota={false}
       showStrategy

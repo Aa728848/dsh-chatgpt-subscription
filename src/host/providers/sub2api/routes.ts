@@ -65,6 +65,7 @@ export async function getSub2ApiWebStatus(
     rotationStrategy: data.rotationStrategy,
     protocol: settings.protocol,
     accountProtocols: sub2ApiMergedAccountProtocols(settings, data.accounts),
+    accountVideoRead: settings.accountVideoRead ?? {},
     models,
     imageModel: settings.imageModel,
     imageTools: settings.imageTools === true,
@@ -101,6 +102,18 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: Sub2ApiCatal
       overrides[accountId] = mode
     }
     patch.accountProtocols = overrides
+  }
+  if (body.accountVideoRead !== undefined) {
+    if (typeof body.accountVideoRead !== 'object' || body.accountVideoRead === null || Array.isArray(body.accountVideoRead)) {
+      throw new Error('accountVideoRead must be an object')
+    }
+    const overrides: Record<string, boolean> = {}
+    for (const [accountId, enabled] of Object.entries(body.accountVideoRead as Record<string, unknown>)) {
+      if (!knownAccountIds.has(accountId)) throw new Error('accountVideoRead contains an unknown account id')
+      if (typeof enabled !== 'boolean') throw new Error('accountVideoRead must contain booleans')
+      overrides[accountId] = enabled
+    }
+    patch.accountVideoRead = overrides
   }
   if (body.imageModel !== undefined) {
     if (body.imageModel !== null && typeof body.imageModel !== 'string') throw new Error('invalid image model')
@@ -149,7 +162,7 @@ export function registerSub2ApiRoutes(
           await settingsStore.update(patch)
           for (const accountId of Object.keys(patch.accountProtocols ?? {})) await pool.clearLegacyProtocol(accountId)
           if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.contextWindowOverrides !== undefined || patch.defaultReasoningEffort !== undefined
-            || patch.protocol !== undefined || patch.accountProtocols !== undefined) ctx.emit?.('llm/adapters-updated')
+            || patch.protocol !== undefined || patch.accountProtocols !== undefined || patch.accountVideoRead !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }
         if (path === 'accounts' && method === 'POST') {
@@ -209,7 +222,7 @@ export function registerSub2ApiRoutes(
             if (action === 'set-primary') await pool.setPrimary(accountId)
             else if (action === 'delete') {
               await pool.deleteAccount(accountId)
-              await settingsStore.update({ removeAccountProtocols: [accountId] })
+              await settingsStore.update({ removeAccountProtocols: [accountId], removeAccountVideoRead: [accountId] })
             } else if (action === 'clear-cooldown') await pool.clearCooldown(accountId)
             else if (action === 'clear-auth') await pool.clearAuthFailed(accountId)
             else throw new Error('Unsupported account action.')

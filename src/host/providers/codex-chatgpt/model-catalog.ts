@@ -3,7 +3,7 @@ import { openAiGptContextWindow, openAiGptReservedOutputTokens } from '../../com
 import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmModelInfo, LlmResolvedModelInfo, ModelModality } from '@deepseek-ai/dsh-llm'
-import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
+import { videoReadAvailable } from '../../common/video-read-tool.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from '../../../compat.ts'
 import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, codexModelSupportsUltra, codexModelSupportsVideoRead, withUltraReasoningEffort, ULTRA_REASONING_EFFORT, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT, reasoningEffortLabel, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
@@ -39,7 +39,7 @@ export function listCodexModels(
     provider: PROVIDER_ID,
     id: entry.id,
     name: entry.name,
-    inputModalities: withVideoRead(entry.id, entry.inputModalities),
+    inputModalities: withVideoRead(entry.id, entry.inputModalities, status?.videoRead !== false),
   }))
 }
 
@@ -48,9 +48,9 @@ export function listCodexModels(
  * so the plugin's `video_read` reads it locally. Offer it only where OpenAI
  * documents video understanding and ffmpeg is present.
  */
-export function withVideoRead(model: string, modalities: readonly string[]): ModelModality[] {
+export function withVideoRead(model: string, modalities: readonly string[], enabled = true): ModelModality[] {
   const declared = [...modalities] as ModelModality[]
-  return videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(model) && !declared.includes('video')
+  return enabled && videoReadAvailable() && codexModelSupportsVideoRead(model) && !declared.includes('video')
     ? [...declared, 'video']
     : declared
 }
@@ -91,7 +91,7 @@ export function resolveCodexModel(
     // A live entry carries the backend's own display name, which is authoritative
     // for a model this shipped table has never heard of.
     name: liveEntry?.name ?? (entry.id === model ? entry.name : model),
-    inputModalities: withVideoRead(model, liveEntry?.inputModalities ?? codexShippedInputModalities(model)),
+    inputModalities: withVideoRead(model, liveEntry?.inputModalities ?? codexShippedInputModalities(model), status?.videoRead !== false),
     context: { contextWindow },
     // DSH charges this much of the window to the completion when it plans compaction; the
     // request builder never transmits it.

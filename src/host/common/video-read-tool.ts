@@ -27,9 +27,8 @@ import {
 export const VIDEO_READ_TOOL_NAME = 'video_read'
 
 let available = false
-let configuredProviders: ReadonlySet<string> | undefined
 
-/** Whether ffmpeg was found, so routes may offer video to the model. */
+/** Whether ffmpeg was found, so a route may offer video to the model. */
 export function videoReadAvailable(): boolean {
   return available
 }
@@ -39,16 +38,15 @@ export function setVideoReadAvailable(value: boolean): void {
   available = value
 }
 
-/** Host operator allowlist; an unset list keeps direct adapter tests unchanged. */
-export function setVideoReadProviders(providers: readonly string[] | undefined): void {
-  configuredProviders = providers === undefined
-    ? undefined
-    : new Set(providers.map(provider => provider.trim()).filter(provider => provider !== ''))
-}
-
-/** Video understanding is offered only on routes the host explicitly allows. */
-export function videoReadAvailableFor(provider: string): boolean {
-  return available && (configuredProviders === undefined || configuredProviders.has(provider))
+/**
+ * Remove the local video reader from one model request. The tool remains available
+ * to the Agent for execution, so a UI switch can take effect on the next message
+ * without reloading the plugin.
+ */
+export function gateVideoReadTool<T extends { tools?: { name: string }[] }>(options: T, enabled: boolean): T {
+  if (enabled || options.tools === undefined) return options
+  const filtered = options.tools.filter(tool => tool.name !== VIDEO_READ_TOOL_NAME)
+  return filtered.length === options.tools.length ? options : { ...options, tools: filtered }
 }
 
 type VideoStore = Pick<AttachmentStore, 'saveImage' | 'imageLimits'>

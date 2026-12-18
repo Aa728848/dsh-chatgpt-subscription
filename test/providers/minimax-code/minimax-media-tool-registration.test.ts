@@ -168,7 +168,8 @@ async function mountPlugin(
 
   apply(ctx as unknown as Context, config)
   expect(adapters.size).toBeGreaterThan(0)
-  await new Promise(resolve => setImmediate(resolve))
+  // Model-scoped video tools resolve the host registry asynchronously before offering.
+  await new Promise(resolve => setTimeout(resolve, 30))
   return registeredTools
 }
 

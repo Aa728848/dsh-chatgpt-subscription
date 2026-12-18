@@ -195,6 +195,7 @@ import { resolvedKimiContextWindow } from './host/providers/kimi-code/client.ts'
 import { KimiCodeAccountPool } from './host/providers/kimi-code/account-pool.ts'
 import { registerKimiCodeRoutes } from './host/providers/kimi-code/routes.ts'
 import { createKimiVideoTool } from './host/providers/kimi-code/video-tool.ts'
+import { kimiCodeModelDef } from './host/providers/kimi-code/model-catalog.ts'
 import { createMinimaxGenerateVideoTool, createMinimaxUnderstandVideoTool } from './host/providers/minimax-code/video-tool.ts'
 import { MINIMAX_GENERATE_IMAGE_TOOL_NAME, createMinimaxMediaTools } from './host/providers/minimax-code/media-tool.ts'
 import { MAX_VIDEO_FILE_BYTES, readVideoBytes } from './host/providers/kimi-code/video-store.ts'
@@ -203,7 +204,7 @@ import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
 import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
-import { createVideoReadTool, setVideoReadAvailable, setVideoReadProviders } from './host/common/video-read-tool.ts'
+import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
 import { loadAgentToolRegistry, offerToModels } from './host/common/model-scoped-tool.ts'
 import { registerToolWhenEnabled } from './host/common/tool-gate.ts'
 import { locateFfmpeg } from './host/common/video-read.ts'
@@ -591,12 +592,6 @@ export interface Config {
    */
   mediaTools?: Volatile<boolean>
   /**
-   * 宿主 `video_read` 的线路白名单。只有列出的线路会在模型确实支持视频理解时提供该工具；
-   * 仍需本机 ffmpeg 可用。修改后需重载插件。默认保留现有的 Codex 与 ChatGPT API 两条线路；
-   * `sub2api` 与 `command-code` 需显式加入。
-   */
-  videoReadProviders?: string[]
-  /**
    * Agent Teams 策略段缓存守卫，默认开启。该段开/关会改写 system prompt；守卫摘段并以
    * 尾部用户消息投递，使 system 段逐字节恒定。volatile 保存后下一步生效。
    */
@@ -750,7 +745,6 @@ export interface ConfigInput {
   completionQuestionCheck?: boolean
   completionBlockerMarkers?: boolean
   mediaTools?: boolean
-  videoReadProviders?: string[]
   teamPolicyCacheGuard?: boolean
   timelineCacheGuard?: boolean
   deepseekV41FlashOptimization?: boolean
@@ -847,8 +841,6 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('允许模型用独立行声明阻塞类别，展示时移除标记并阻止完成度提醒（对所有模型生效）。'),
   mediaTools: z.boolean().default(true).volatile()
     .description('注册插件内置的图片与视频工具（修改后需重载插件生效）。'),
-  videoReadProviders: z.array(z.string()).default([CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID])
-    .description('允许宿主 video_read 读取视频的线路；未列出的线路不提供视频理解（修改后需重载插件生效）。'),
   teamPolicyCacheGuard: z.boolean().default(true).volatile()
     .description('保持 Agent Teams 系统提示稳定，切换团队开关时不重建前缀缓存。'),
   timelineCacheGuard: z.boolean().default(true).volatile()
@@ -952,34 +944,29 @@ export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', '
 export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const promptCacheOverrides = parsePromptCacheOverrides(pluginConfig.promptCacheOverrides)
   const localVideoReadProviderIds = [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID, COMMAND_CODE_PROVIDER_ID]
-  const configuredVideoReadProviders = new Set(pluginConfig.videoReadProviders ?? [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID])
-  const videoReadProviders = new Set(localVideoReadProviderIds.filter(provider => configuredVideoReadProviders.has(provider)))
-  setVideoReadProviders([...videoReadProviders])
   // MiniMax 的视频预算按 base64 字节计，原生附件是原始字节。
   const minimaxNativeVideoBytes = Math.floor(MINIMAX_MAX_REQUEST_VIDEO_BYTES * 3 / 4)
   // Host 语言运行时只建一次并发布到模块槽；各适配器在组句时读取，dispose 时摘除。
   const localeRuntime = new HostLocaleRuntime()
   installHostLocale(localeRuntime)
   ctx.effect(() => () => installHostLocale(undefined), 'dsh-chatgpt-subscription: host locale')
-  // 原生视频在 agent/pre-step、文件被投影成文本之前放宽为 video 块，仅限能承载的线路。
-  // GPT-6.3 Astra reads video through the local video_read tool, so the file never
-  // travels; the bound only keeps ffmpeg on sensible inputs. A route gets this
-  // capability only when the host operator lists it.
-  const localVideoReadLimits: Record<string, number> = {}
-  for (const provider of localVideoReadProviderIds) {
-    if (videoReadProviders.has(provider)) localVideoReadLimits[provider] = MAX_LOCAL_VIDEO_READ_BYTES
-  }
+  // The composer video and local video_read tool are only offered by a route whose
+  // current UI setting states that the host can read videos. Each route still owns
+  // its model gate, so listing the provider here never exposes the tool broadly.
+  const localVideoReadLimits = Object.fromEntries(localVideoReadProviderIds.map(provider => [provider, MAX_LOCAL_VIDEO_READ_BYTES]))
   installNativeVideoAdmission(ctx, {
     [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
     [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
     ...localVideoReadLimits,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
-  // video_read is offered only to a configured route whose model is documented for video, and once ffmpeg is found.
+  // The DSH tool is reachable only to agents on a provider and model that can use it;
+  // each request then adds or withholds the definition according to its live UI switch.
   void Promise.all([locateFfmpeg(), loadAgentToolRegistry()]).then(([tools, AgentToolRegistry]) => {
     if (tools === undefined) return
     setVideoReadAvailable(true)
+    const localVideoRead = new Set(localVideoReadProviderIds)
     const servesVideo = (selection: { provider?: string; model?: string }): boolean =>
-      selection.provider !== undefined && videoReadProviders.has(selection.provider)
+      selection.provider !== undefined && localVideoRead.has(selection.provider)
       && codexModelSupportsVideoRead(selection.model ?? '')
     offerToModels(ctx, createVideoReadTool(ctx.attachments), servesVideo, AgentToolRegistry, 'dsh-chatgpt-subscription: video_read tool')
   }).catch(() => undefined)
@@ -3502,12 +3489,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const kimiVideoGate = mediaToolsEnabled
       ? kimiCodePreferences.ready().then(() => kimiCodePreferences.status().enabled !== false)
       : false
-    registerToolWhenEnabled(
-      ctx,
-      createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') }),
-      kimiVideoGate,
-      'dsh-chatgpt-subscription: Kimi video tool',
-    )
+    const kimiVideoTool = createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') })
+    void Promise.resolve(kimiVideoGate).then(async (allowed) => {
+      if (!allowed) return
+      const Registry = await loadAgentToolRegistry()
+      offerToModels(
+        ctx,
+        kimiVideoTool,
+        selection => selection.provider === KIMI_CODE_PROVIDER_ID
+          && kimiCodeModelDef(selection.model ?? '')?.inputModalities.includes('video') === true,
+        Registry,
+        'dsh-chatgpt-subscription: Kimi video tool',
+      )
+    }).catch(() => undefined)
     /**
      * MiniMax media tools ride Matrix and use this line's pooled credential. The
      * image generator additionally follows its own switch; video and audio tools
@@ -3522,12 +3516,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const minimaxImageGate = minimaxMediaState === null
       ? false
       : minimaxMediaState.then(settings => settings.enabled !== false && settings.imageTools === true)
-    registerToolWhenEnabled(
-      ctx,
-      createMinimaxUnderstandVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
-      minimaxLineGate,
-      'dsh-chatgpt-subscription: MiniMax video understanding tool',
-    )
+    const minimaxUnderstandTool = createMinimaxUnderstandVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool })
+    void Promise.resolve(minimaxLineGate).then(async (allowed) => {
+      if (!allowed) return
+      const Registry = await loadAgentToolRegistry()
+      offerToModels(
+        ctx,
+        minimaxUnderstandTool,
+        selection => selection.provider === MINIMAX_CODE_PROVIDER_ID,
+        Registry,
+        'dsh-chatgpt-subscription: MiniMax video understanding tool',
+      )
+    }).catch(() => undefined)
     registerToolWhenEnabled(
       ctx,
       createMinimaxGenerateVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),

@@ -48,28 +48,31 @@ export interface CommandCodeCatalogModel {
 export interface CommandCodeModelSettings extends CliModelSettingsBase<CommandCodeCatalogModel, CommandCodeReasoningEffort> {
   /** Zero Data Retention routing chosen in the settings card (on by default); a set environment variable decides instead. */
   zeroDataRetention?: boolean
+  /** Offer the local video reader to GPT-6.3 Astra while this line is selected. */
+  videoRead?: boolean
 }
 
 export interface CommandCodePreferenceStore {
   status(): CommandCodeModelSettings
-  update(patch: CliModelSettingsPatchBase<CommandCodeReasoningEffort> & { zeroDataRetention?: boolean }): Promise<CommandCodeModelSettings>
+  update(patch: CliModelSettingsPatchBase<CommandCodeReasoningEffort> & { zeroDataRetention?: boolean; videoRead?: boolean }): Promise<CommandCodeModelSettings>
 }
 
 const SETTINGS_SPEC: CliSettingsSpec<
   CommandCodeCatalogModel,
   CommandCodeReasoningEffort,
   CommandCodeModelSettings,
-  CliModelSettingsPatchBase<CommandCodeReasoningEffort> & { zeroDataRetention?: boolean }
+  CliModelSettingsPatchBase<CommandCodeReasoningEffort> & { zeroDataRetention?: boolean; videoRead?: boolean }
 > = {
   defaultEnabledModelIds: FALLBACK_MODELS.map((model) => model.id),
   reasoningEfforts: COMMAND_CODE_REASONING_EFFORTS,
-  extraSchema: { zeroDataRetention: z.boolean().default(true) },
-  defaultExtra: () => ({ zeroDataRetention: true }),
-  readExtra: (record) => ({ zeroDataRetention: record.zeroDataRetention !== false }),
+  extraSchema: { zeroDataRetention: z.boolean().default(true), videoRead: z.boolean().default(false) },
+  defaultExtra: () => ({ zeroDataRetention: true, videoRead: false }),
+  readExtra: (record) => ({ zeroDataRetention: record.zeroDataRetention !== false, videoRead: record.videoRead === true }),
   mergeExtra: (current, patch) => ({
     zeroDataRetention: patch.zeroDataRetention !== undefined
       ? patch.zeroDataRetention
       : current.zeroDataRetention !== false,
+    videoRead: patch.videoRead !== undefined ? patch.videoRead : current.videoRead === true,
   }),
 }
 

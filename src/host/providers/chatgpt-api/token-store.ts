@@ -33,6 +33,7 @@ export interface ChatGptApiSettings {
   fastMode: boolean
   serverCompaction: boolean
   cacheTtl: ChatGptApiCacheTtl
+  videoRead: boolean
 }
 
 export interface ChatGptApiSettingsPatch {
@@ -46,6 +47,7 @@ export interface ChatGptApiSettingsPatch {
   fastMode?: boolean
   serverCompaction?: boolean
   cacheTtl?: ChatGptApiCacheTtl
+  videoRead?: boolean
 }
 
 export function chatGptApiSettingsPath(): string {
@@ -64,6 +66,7 @@ export function defaultChatGptApiSettings(): ChatGptApiSettings {
     fastMode: false,
     serverCompaction: true,
     cacheTtl: 'auto',
+    videoRead: true,
   }
 }
 
@@ -84,6 +87,7 @@ export function parseChatGptApiSettings(value: unknown): ChatGptApiSettings {
     fastMode: value.fastMode === true,
     serverCompaction: value.serverCompaction !== false,
     cacheTtl: isChatGptApiCacheTtl(value.cacheTtl) ? value.cacheTtl : fallback.cacheTtl,
+    videoRead: value.videoRead !== false,
   }
 }
 
@@ -100,6 +104,7 @@ export function mergeChatGptApiSettings(current: ChatGptApiSettings, patch: Chat
     reasoningSummary: patch.reasoningSummary === undefined ? current.reasoningSummary : patch.reasoningSummary,
     verbosity: patch.verbosity === undefined ? current.verbosity : patch.verbosity,
     cacheTtl: patch.cacheTtl === undefined ? current.cacheTtl : patch.cacheTtl,
+    videoRead: patch.videoRead === undefined ? current.videoRead : patch.videoRead,
   })
 }
 

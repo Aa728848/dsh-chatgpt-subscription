@@ -21,6 +21,7 @@ export function installSub2ApiStyles(): void {
 .dshs2-model-option-id{color:var(--dsw-alias-label-tertiary);flex:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dshs2-model-option[aria-selected=true] .dshs2-model-option-id{color:var(--dsw-alias-label-secondary)}
 .dshs2-model-empty{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.5;padding:7px 8px}
+.dshs2-account-video{margin-top:8px;width:100%}
 .dshs2-details{border-top:0.5px solid var(--dsw-alias-border-l2);padding:10px 0 2px}
 .dshs2-details>summary{color:var(--dsw-alias-label-secondary);cursor:pointer;font-size:12px;list-style:none}
 .dshs2-details>p{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.55;margin:9px 0 0}

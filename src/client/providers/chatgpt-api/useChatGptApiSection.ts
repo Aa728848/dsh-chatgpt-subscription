@@ -48,6 +48,7 @@ export function useChatGptApiSection({ onModelChange }: ChatGptApiSectionProps =
     setVerbosity: useCallback((value: ChatGptApiVerbosity | null) => update({ verbosity: value }), [update]),
     setFastMode: useCallback((value: boolean) => update({ fastMode: value }), [update]),
     setServerCompaction: useCallback((value: boolean) => update({ serverCompaction: value }), [update]),
+    setVideoRead: useCallback((value: boolean) => update({ videoRead: value }), [update]),
     setCacheTtl: useCallback((value: ChatGptApiCacheTtl) => update({ cacheTtl: value }, 'cache'), [update]),
     change: update,
     inFlight,

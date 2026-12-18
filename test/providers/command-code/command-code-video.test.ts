@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
-import { setVideoReadAvailable, setVideoReadProviders, VIDEO_READ_SUMMARY_PREFIX, VIDEO_READ_TOOL_NAME } from '../../../src/host/common/video-read-tool.ts'
+import { setVideoReadAvailable, VIDEO_READ_SUMMARY_PREFIX, VIDEO_READ_TOOL_NAME } from '../../../src/host/common/video-read-tool.ts'
 import { projectVideoReadHistory } from '../../../src/host/common/video-read-history.ts'
 import { forgetVideos } from '../../../src/host/common/video-ids.ts'
 import { buildOpenAIRequest, buildResponsesRequest } from '../../../src/host/providers/command-code/mapper.ts'
@@ -14,7 +14,6 @@ const audio = { type: 'audio', attachment: { attachmentId: 'aud-1', mediaType: '
 
 afterEach(() => {
   setVideoReadAvailable(false)
-  setVideoReadProviders(undefined)
   forgetVideos()
 })
 
@@ -25,18 +24,15 @@ describe('Command Code GPT-6.3 Astra video', () => {
     expect(codexModelSupportsVideoRead('gpt-6.3-astra:free')).toBe(false)
   })
 
-  it('declares video only when Command Code is in the host allowlist', () => {
+  it('declares video only when the line switch is on and the model is GPT-6.3 Astra', () => {
     setVideoReadAvailable(true)
-    setVideoReadProviders(['command-code'])
-    expect(inputModalitiesFor('gpt-6.3-astra')).toEqual(['text', 'image', 'video'])
-    expect(inputModalitiesFor('deepseek/deepseek-v4.1-flash')).toEqual(['text', 'image'])
-    setVideoReadProviders([])
-    expect(inputModalitiesFor('gpt-6.3-astra')).toEqual(['text', 'image'])
+    expect(inputModalitiesFor('gpt-6.3-astra', true)).toEqual(['text', 'image', 'video'])
+    expect(inputModalitiesFor('deepseek/deepseek-v4.1-flash', true)).toEqual(['text', 'image'])
+    expect(inputModalitiesFor('gpt-6.3-astra', false)).toEqual(['text', 'image'])
   })
 
   it('moves video_read frames out of the tool result for both Command Code wires', () => {
     setVideoReadAvailable(true)
-    setVideoReadProviders(['command-code'])
     const options = {
       provider: 'command-code', model: 'gpt-6.3-astra', tools: [{ name: VIDEO_READ_TOOL_NAME }],
       messages: [
@@ -65,9 +61,8 @@ describe('Command Code GPT-6.3 Astra video', () => {
 })
 
 describe('Command Code video_read request path', () => {
-  it('projects a configured GPT-6.3 Astra video before the Command Code mapper runs', async () => {
+  it('projects an enabled GPT-6.3 Astra video before the Command Code mapper runs', async () => {
     setVideoReadAvailable(true)
-    setVideoReadProviders(['command-code'])
     const bodies: Array<Record<string, unknown>> = []
     const fetchFn = (async (_url: unknown, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
@@ -75,7 +70,7 @@ describe('Command Code video_read request path', () => {
     }) as typeof fetch
     const adapter = new CommandCodeAdapter(
       { read: async () => ({ apiKey: 'cmd_key' }) } as never,
-      { read: async () => ({ enabled: true, enabledModelIds: ['gpt-6.3-astra'], catalogModels: [], contextWindowOverrides: {}, defaultReasoningEffort: null, zeroDataRetention: false }) } as never,
+      { read: async () => ({ enabled: true, enabledModelIds: ['gpt-6.3-astra'], catalogModels: [], contextWindowOverrides: {}, defaultReasoningEffort: null, zeroDataRetention: false, videoRead: true }) } as never,
       undefined,
       { loadCatalog: async () => [{ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', contextWindow: 1_050_000 }], fetchFn, zeroDataRetention: false },
     )

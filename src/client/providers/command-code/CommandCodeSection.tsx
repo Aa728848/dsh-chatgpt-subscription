@@ -257,6 +257,21 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
         </div>
         <div className="dsha-pref-row">
           <div>
+            <strong>{t.videoRead}</strong>
+            <p className="dsha-muted">{t.videoReadHint}</p>
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            className="dsha-switch"
+            aria-label={t.videoRead}
+            checked={status?.videoRead === true}
+            disabled={busy !== null || status === null || status.enabled === false}
+            onChange={(event) => { void line.patchSetting({ videoRead: event.currentTarget.checked }) }}
+          />
+        </div>
+        <div className="dsha-pref-row">
+          <div>
             <strong>{t.zdrToggle}</strong>
             <p className="dsha-muted">{status?.zeroDataRetentionLocked === true ? t.zdrLocked : t.zdrToggleHint}</p>
           </div>

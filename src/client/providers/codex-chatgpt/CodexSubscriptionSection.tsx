@@ -916,6 +916,13 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
           </span>
           <input type="checkbox" role="switch" className="dsha-switch" aria-label={t('imageTools')} checked={preferences?.imageTools === true} disabled={busy !== null || preferences?.enabled === false} onChange={(event) => updatePreferences({ imageTools: event.currentTarget.checked })} />
         </label>
+        <label className="dsh-codex-check">
+          <span>
+            <strong>{t('videoRead')}</strong>
+            <small>{t('videoReadHint')}</small>
+          </span>
+          <input type="checkbox" role="switch" className="dsha-switch" aria-label={t('videoRead')} checked={preferences?.videoRead !== false} disabled={busy !== null || preferences?.enabled === false} onChange={(event) => updatePreferences({ videoRead: event.currentTarget.checked })} />
+        </label>
       </Section>
 
       <Section title={t('quota')} aside={<Button disabled={!status?.authenticated || busy !== null} onClick={refreshQuota}>{busy === 'quota' ? t('refreshing') : t('refreshQuota')}</Button>}>

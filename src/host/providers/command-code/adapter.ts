@@ -60,7 +60,7 @@ import {
   type InBandStreamError,
 } from './mapper.ts'
 import { offloadOldestRequestImages as offloadResolvedRequestImages } from '../../common/request-images.ts'
-import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
+import { gateVideoReadTool, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { projectVideoReadHistory } from '../../common/video-read-history.ts'
 import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
@@ -307,7 +307,7 @@ export class CommandCodeAdapter extends LlmAdapter {
       provider: prov,
       id: model.id,
       name: model.name ?? model.id,
-      inputModalities: inputModalitiesFor(model.id),
+      inputModalities: inputModalitiesFor(model.id, settings.videoRead === true),
     }))
   }
 
@@ -330,7 +330,7 @@ export class CommandCodeAdapter extends LlmAdapter {
       provider,
       id: modelId,
       name: entry?.name ?? modelId,
-      inputModalities: inputModalitiesFor(modelId),
+      inputModalities: inputModalitiesFor(modelId, settings.videoRead === true),
       context: { contextWindow },
       ...(declaredMaxTokens === undefined ? {} : outputReservation(contextWindow, declaredMaxTokens)),
       ...(efforts.length === 0
@@ -396,7 +396,8 @@ export class CommandCodeAdapter extends LlmAdapter {
 
     // ZDR is resolved once at request start and preserved across retries.
     // Explicit adapter option takes precedence over env; false overrides env.
-    const isZdr = resolveZeroDataRetention(this.options.zeroDataRetention, (await this.settings()).zeroDataRetention)
+    const settings = await this.settings()
+    const isZdr = resolveZeroDataRetention(this.options.zeroDataRetention, settings.zeroDataRetention)
     if (isZdr) {
       requireCapability({
         provider: PROVIDER_ID,
@@ -409,8 +410,8 @@ export class CommandCodeAdapter extends LlmAdapter {
     // DSH delivers pasted images as durable references because this route
     // declares image input; both wires need bytes, so resolve them once up
     // front and reuse the result for every attempt below.
-    const normalizedOptions = normalizeGenerateOptions(options)
-    const videoRead = videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(options.model)
+    const normalizedOptions = gateVideoReadTool(normalizeGenerateOptions(options), settings.videoRead === true)
+    const videoRead = settings.videoRead === true && videoReadAvailable() && codexModelSupportsVideoRead(options.model)
     const projectedOptions = projectVideoReadHistory(normalizedOptions, videoRead)
     const images = await resolveRequestImages(projectedOptions, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)
     const requestOptions = offloadResolvedRequestImages(projectedOptions, MAX_REQUEST_IMAGE_BYTES, images)
