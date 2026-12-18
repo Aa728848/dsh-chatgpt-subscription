@@ -60,6 +60,9 @@ import {
   type InBandStreamError,
 } from './mapper.ts'
 import { offloadOldestRequestImages as offloadResolvedRequestImages } from '../../common/request-images.ts'
+import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
+import { projectVideoReadHistory } from '../../common/video-read-history.ts'
+import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { reclassifyInBandError, reclassifyInBandResponsesError } from '../../common/stream-error.ts'
@@ -407,8 +410,10 @@ export class CommandCodeAdapter extends LlmAdapter {
     // declares image input; both wires need bytes, so resolve them once up
     // front and reuse the result for every attempt below.
     const normalizedOptions = normalizeGenerateOptions(options)
-    const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)
-    const requestOptions = offloadResolvedRequestImages(normalizedOptions, MAX_REQUEST_IMAGE_BYTES, images)
+    const videoRead = videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(options.model)
+    const projectedOptions = projectVideoReadHistory(normalizedOptions, videoRead)
+    const images = await resolveRequestImages(projectedOptions, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)
+    const requestOptions = offloadResolvedRequestImages(projectedOptions, MAX_REQUEST_IMAGE_BYTES, images)
     const payload = buildRequest(requestOptions, wire, images)
 
     // Account rotation. The payload is key-independent, so it is built once and

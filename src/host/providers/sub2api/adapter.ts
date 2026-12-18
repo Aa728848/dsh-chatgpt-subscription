@@ -8,7 +8,7 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
 import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
@@ -20,6 +20,10 @@ import { isAuxiliaryRequest } from '../../common/prefix-request-coordinator.ts'
 import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
 import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
+import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
+import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
+import { hasSub2ApiUserAudio, omitSub2ApiAudio, projectSub2ApiVideoHistory } from './media.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { stableSessionId } from '../../infra/network/wire-auth.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
@@ -29,7 +33,7 @@ import { sub2ApiUrl, type Sub2ApiResolvedProtocol } from '../../../shared/sub2ap
 import { lockedProtocolMessage } from '../../../shared/protocol-preference.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
 import { sub2ApiCredentialFingerprint, sub2ApiEffectiveProtocol, Sub2ApiSettingsStore } from './token-store.ts'
-import { Sub2ApiCatalogManager, isSub2ApiPromptCacheKeyModel, resolveSub2ApiModel, sub2ApiEffectiveReasoningEffort, sub2ApiModelOptions, type Sub2ApiModelEntry } from './model-catalog.ts'
+import { Sub2ApiCatalogManager, isSub2ApiPromptCacheKeyModel, resolveSub2ApiModel, sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
 import { insertReasoningSeed, shouldSeedLocalRequest, type ReasoningSeedSelection, type SeedMessage } from '../../runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { assertSub2ApiStreamComplete, buildSub2ApiChatRequest, closeSub2ApiChatStream, createSub2ApiChatStreamState, processSub2ApiStreamLine } from './mapper.ts'
 import { buildSub2ApiResponsesRequest } from './mapper-responses.ts'
@@ -77,7 +81,7 @@ export interface Sub2ApiReasoningSeedOptions {
 
 export interface Sub2ApiAdapterOptions {
   fetchFn?: typeof fetch
-  attachments?: AttachmentImageReader
+  attachments?: AttachmentImageReader & Partial<Pick<AttachmentStore, 'readFileStream'>>
   promptCache?: PromptCacheOverride
   cacheAffinity?: () => boolean
   accountPool: Sub2ApiAccountPool
@@ -113,6 +117,14 @@ function withSub2ApiProvider(chunk: StreamChunk): StreamChunk {
   const response = typeof replay.response === 'object' && replay.response !== null && !Array.isArray(replay.response)
     ? replay.response as Record<string, unknown> : {}
   return { ...chunk, replayState: { ...replay, response: { ...response, provider: 'sub2api', protocol: 'responses' } } }
+}
+
+function withSub2ApiModalities<T extends LlmModelInfo>(info: T, entry: Sub2ApiModelEntry, protocol: Sub2ApiResolvedProtocol): T {
+  const base = info.inputModalities ?? ['text']
+  const modalities = [...base]
+  if (protocol === 'responses' && entry.supportsAudio === true && !modalities.includes('audio')) modalities.push('audio')
+  if (videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(entry.id) && !modalities.includes('video')) modalities.push('video')
+  return modalities.length === base.length ? info : { ...info, inputModalities: modalities }
 }
 
 export class Sub2ApiAdapter extends LlmAdapter {
@@ -178,9 +190,12 @@ export class Sub2ApiAdapter extends LlmAdapter {
     const entries = this.catalog.snapshot().entries
     for (const entry of entries) noteSub2ApiModelProtocol(entry.id, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol)
     const prov = provider || PROVIDER_ID
-    return sub2ApiModelOptions(entries, settings)
-      .filter(model => model.enabled)
-      .map(model => toRegionalModelInfo(prov, model))
+    return entries
+      .filter(entry => settings.enabledModelIds === null || settings.enabledModelIds.includes(entry.id))
+      .map(entry => {
+        const protocol = sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol
+        return withSub2ApiModalities(toRegionalModelInfo(prov, entry), entry, protocol)
+      })
   }
 
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
@@ -198,11 +213,12 @@ export class Sub2ApiAdapter extends LlmAdapter {
       throw new LlmError('Sub2API model "' + model + '" is not in the current key catalog. Refresh the line settings.', 'NOT_FOUND')
     }
     for (const item of this.catalog.snapshot().entries) noteSub2ApiModelProtocol(item.id, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, item.protocol).protocol)
-    return buildResolvedRegionalModelInfo({
+    const info = buildResolvedRegionalModelInfo({
       provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
       contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
       declaredMaxOutputTokens: entry.maxOutputTokens, efforts: entry.reasoningEfforts, configuredEffort: sub2ApiEffectiveReasoningEffort(entry, settings),
     })
+    return withSub2ApiModalities(info, entry, sub2ApiEffectiveProtocol(settings, stable.credentials, stable.id, entry.protocol).protocol)
   }
 
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
@@ -252,15 +268,17 @@ export class Sub2ApiAdapter extends LlmAdapter {
     settings: Awaited<ReturnType<Sub2ApiSettingsStore['read']>>,
     scope: string | undefined,
     sessionKey: string | undefined,
+    audio: ResolvedRequestAudios = NO_RESOLVED_AUDIO,
   ): Record<string, unknown> {
-    if (protocol === 'responses') return buildSub2ApiResponsesRequest(requestOptions, images, entry, settings, scope, sessionKey)
+    if (protocol === 'responses') return buildSub2ApiResponsesRequest(requestOptions, images, entry, settings, scope, sessionKey, audio)
+    const mediaOptions = omitSub2ApiAudio(requestOptions)
     if (protocol === 'messages') {
-      const body = buildSub2ApiMessagesRequest(requestOptions, images, entry, settings)
+      const body = buildSub2ApiMessagesRequest(mediaOptions, images, entry, settings)
       if (sessionKey !== undefined) body.metadata = { user_id: sessionKey }
       return body
     }
-    if (protocol === 'gemini') return buildSub2ApiGeminiRequest(requestOptions, images, entry, settings)
-    const body = buildSub2ApiChatRequest(requestOptions, images, entry, settings)
+    if (protocol === 'gemini') return buildSub2ApiGeminiRequest(mediaOptions, images, entry, settings)
+    const body = buildSub2ApiChatRequest(mediaOptions, images, entry, settings)
     if (sessionKey !== undefined && isSub2ApiPromptCacheKeyModel(entry.id)) body.prompt_cache_key = sessionKey
     return body
   }
@@ -436,8 +454,14 @@ export class Sub2ApiAdapter extends LlmAdapter {
       }
       const settings = await this.settingsStore.read()
       const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options) as NormalizedGenerateOptions, this.options.promptCache)
-      const images = await resolveRequestImages(normalized, this.options.attachments, signal)
-      let requestOptions = offloadOldestRequestImages(normalized, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
+      const nativeAudio = hasSub2ApiUserAudio(normalized)
+      const videoRead = videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(entry.id)
+      const projected = projectSub2ApiVideoHistory(normalized, videoRead)
+      const images = await resolveRequestImages(projected, this.options.attachments, signal)
+      let requestOptions = offloadOldestRequestImages(projected, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
+      const audio = requestHasAudio(projected)
+        ? await resolveRequestAudio(projected, this.options.attachments, signal)
+        : NO_RESOLVED_AUDIO
       const scope = sub2ApiCredentialFingerprint(credentials)
       const sessionId = requestOptions.sessionId?.trim()
       const sessionKey = sessionId !== undefined && sessionId !== '' && !isAuxiliaryRequest(requestOptions)
@@ -450,6 +474,9 @@ export class Sub2ApiAdapter extends LlmAdapter {
       let protocol = resolved.strict ? selected : this.fallbacks.get(fallbackKey) ?? selected
       noteSub2ApiModelProtocol(entry.id, protocol)
       noteSub2ApiSessionProtocol(sessionId, entry.id, protocol)
+      if (protocol !== 'responses' && nativeAudio) {
+        throw new LlmError('Sub2API native audio input requires the Responses protocol for this model. Choose automatic routing or Responses, or remove the audio.', 'PROVIDER_ERROR')
+      }
       if (protocol === 'chat') requestOptions = this.seedChatRequest(requestOptions, entry)
       const remotePair = account.id + ':' + entry.id
       const storedCompaction = protocol === 'responses' ? latestSub2ApiCompaction(requestOptions.messages, entry.id, scope) : null
@@ -461,7 +488,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
         // A protocol switch makes Responses eligible again unless this pair actually refused compaction.
         noteSub2ApiRemoteCompactionResult(sessionId, entry.id, true)
       }
-      let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey)
+      let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey, audio)
       const payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
         ? estimateSub2ApiPayloadTokens(body) : undefined
       if (protocol === 'responses' && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
@@ -504,7 +531,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           checkpoint = null
           freshCompaction = null
-          body = this.buildBody(protocol, requestOptions, images, entry, settings, undefined, sessionKey)
+          body = this.buildBody(protocol, requestOptions, images, entry, settings, undefined, sessionKey, audio)
           continue
         }
         if (protocol !== 'chat' && isProtocolUnsupported(classified.sub2ApiStatus ?? 0, classified.sub2ApiDetail ?? '')) {
@@ -516,6 +543,9 @@ export class Sub2ApiAdapter extends LlmAdapter {
             locked.sub2ApiDetail = upstreamDetail
             throw locked
           }
+          if (nativeAudio) {
+            throw new LlmError('The Sub2API deployment refused the Responses protocol, so the attached audio cannot be sent over Chat Completions.', 'PROVIDER_ERROR')
+          }
           this.fallbacks.set(fallbackKey, 'chat')
           protocol = 'chat'
           checkpoint = null
@@ -524,7 +554,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
           noteSub2ApiModelProtocol(entry.id, 'chat')
           noteSub2ApiSessionProtocol(sessionId, entry.id, 'chat')
           requestOptions = this.seedChatRequest(requestOptions, entry)
-          body = this.buildBody('chat', requestOptions, images, entry, settings, undefined, sessionKey)
+          body = this.buildBody('chat', requestOptions, images, entry, settings, undefined, sessionKey, audio)
           continue
         }
         if (classified.sub2ApiStatus === 401 || classified.sub2ApiStatus === 403) {

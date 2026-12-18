@@ -14,6 +14,8 @@ export interface Sub2ApiModelEntry {
   contextWindow: number
   maxOutputTokens: number
   supportsImages: boolean
+  /** Native audio input; settled per model and protocol, not inferred from a name. */
+  supportsAudio?: boolean
   /** Reasoning ladder the serving model accepts; empty when the route exposes none. */
   reasoningEfforts: string[]
   /** Level selected when the caller names none; null when the route has no default. */
@@ -41,6 +43,7 @@ interface Sub2ApiKnownModelFacts {
   contextWindow: number
   maxOutputTokens: number
   supportsImages: boolean
+  supportsAudio?: boolean
   reasoningEfforts: readonly string[]
   defaultReasoningEffort: string | null
 }
@@ -50,7 +53,7 @@ interface Sub2ApiKnownModelFacts {
  * grants: a listed id still has to come from the deployment before it appears.
  */
 const KNOWN_MODEL_FACTS: Readonly<Record<string, Sub2ApiKnownModelFacts>> = {
-  'gpt-6.3-astra': { name: 'GPT-6.3 Astra', vendor: 'openai', contextWindow: 1_050_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: OPENAI_GPT6_EFFORTS, defaultReasoningEffort: 'medium' },
+  'gpt-6.3-astra': { name: 'GPT-6.3 Astra', vendor: 'openai', contextWindow: 1_050_000, maxOutputTokens: 128_000, supportsImages: true, supportsAudio: true, reasoningEfforts: OPENAI_GPT6_EFFORTS, defaultReasoningEffort: 'medium' },
   'gpt-6.2-astra': { name: 'GPT-6.2 Astra', vendor: 'openai', contextWindow: 1_050_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: OPENAI_GPT6_EFFORTS, defaultReasoningEffort: 'medium' },
   'gpt-6.2-sol': { name: 'GPT-6.2 Sol', vendor: 'openai', contextWindow: 1_050_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: OPENAI_GPT6_EFFORTS, defaultReasoningEffort: 'medium' },
   'gpt-6.1-sol': { name: 'GPT-6.1 Sol', vendor: 'openai', contextWindow: 1_050_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: OPENAI_GPT6_EFFORTS, defaultReasoningEffort: 'medium' },
@@ -136,6 +139,20 @@ function text(value: unknown): string | null {
 function positiveInt(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
 }
+function audioFlag(raw: Record<string, unknown>): boolean | null {
+  if (raw.supports_audio === true || raw.supportsAudio === true) return true
+  if (raw.supports_audio === false || raw.supportsAudio === false) return false
+  const caps = isRecord(raw.capabilities) ? raw.capabilities : undefined
+  if (caps?.audio_input === true || caps?.audioInput === true) return true
+  if (caps?.audio_input === false || caps?.audioInput === false) return false
+  const architecture = isRecord(raw.architecture) ? raw.architecture : undefined
+  const inputs = Array.isArray(architecture?.input_modalities) ? architecture.input_modalities
+    : Array.isArray(raw.input_modalities) ? raw.input_modalities
+      : isRecord(raw.modalities) && Array.isArray(raw.modalities.input) ? raw.modalities.input : []
+  if (inputs.length === 0) return null
+  return inputs.some(item => typeof item === 'string' && (item === 'audio' || item.startsWith('audio/')))
+}
+
 function imageFlag(raw: Record<string, unknown>): boolean | null {
   if (raw.supports_images === true || raw.supportsImages === true) return true
   if (raw.supports_images === false || raw.supportsImages === false) return false
@@ -201,6 +218,7 @@ export function parseSub2ApiModelListing(payload: unknown): Sub2ApiModelEntry[] 
     const maxOutputTokens = positiveInt(raw.max_output_tokens) ?? positiveInt(raw.max_tokens)
       ?? positiveInt(raw.outputTokenLimit) ?? known?.maxOutputTokens ?? Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow)
     const image = imageFlag(raw)
+    const audio = audioFlag(raw)
     entries.push({
       id,
       name: display !== null && display !== id ? display : known?.name ?? id,
@@ -209,6 +227,7 @@ export function parseSub2ApiModelListing(payload: unknown): Sub2ApiModelEntry[] 
       contextWindow,
       maxOutputTokens,
       supportsImages: image ?? known?.supportsImages ?? false,
+      ...(audio === true || (audio === null && known?.supportsAudio === true) ? { supportsAudio: true } : {}),
       ...reasoningFor(raw, known),
     })
   }
@@ -246,6 +265,7 @@ export function parsePersistedSub2ApiModelEntries(value: unknown): Sub2ApiModelE
       contextWindow,
       maxOutputTokens: positiveInt(raw.maxOutputTokens) ?? known?.maxOutputTokens ?? Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow),
       supportsImages: typeof raw.supportsImages === 'boolean' ? raw.supportsImages : known?.supportsImages ?? false,
+      ...(raw.supportsAudio === true || (raw.supportsAudio === undefined && known?.supportsAudio === true) ? { supportsAudio: true } : {}),
       reasoningEfforts,
       defaultReasoningEffort,
     })
@@ -269,7 +289,8 @@ export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], setti
     const protocol = entry.protocol
     // The checklist already groups by vendor; repeating it in every row is the
     // duplicate fact the UI discipline forbids.
-    const hint = [capacityLabel(contextWindow), entry.supportsImages ? 'text+image' : 'text', entry.reasoningEfforts.length > 0 ? 'reasoning' : '', sub2ApiProtocolLabel(protocol)].filter(Boolean).join(' · ')
+    const modalities = ['text', ...(entry.supportsImages ? ['image'] : []), ...(entry.supportsAudio && protocol === 'responses' ? ['audio'] : [])].join('+')
+    const hint = [capacityLabel(contextWindow), modalities, entry.reasoningEfforts.length > 0 ? 'reasoning' : '', sub2ApiProtocolLabel(protocol)].filter(Boolean).join(' · ')
     return {
       id: entry.id,
       name: entry.name,

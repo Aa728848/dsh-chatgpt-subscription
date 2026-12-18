@@ -270,6 +270,7 @@
 - **鉴权与双协议分发**：
   - 支持浏览器 loopback OAuth（`127.0.0.1:5959` 起顺延）或手动粘贴 Studio API Key，保存前均经 `/alpha/whoami` 校验；
   - 按模型 ID 自动分流：`claude-*` 走 Anthropic Messages（`/provider/v1/messages`，`system` 使用带 `ephemeral` 缓存断点的块数组，缺省 `max_tokens: 64000`），其余模型走 OpenAI Chat Completions（`/provider/v1/chat/completions`）。
+- **视频理解（GPT-6.3 Astra）**：宿主配置 `videoReadProviders` 包含 `command-code` 且本机 ffmpeg 可用时，`gpt-6.3-astra` 在 OpenAI Chat 与 Responses 两种 wire 上都能使用本地 `video_read`：输入视频以带 id 的文本标签出现，工具结果中的关键帧转入后续用户消息，原视频不直接上传；该线路不声明原生音频，视频音轨以省略说明呈现。
 - **模型目录与隐私控制**：
   - 实时目录取自公开 `/provider/v1/models`，多模态与思考档位查随包完整转录的官方 `command-code@1.88.4` 注册表（109 条模型记录，不做模型名前缀猜测），单次请求图片预算 **12 MiB**；公开目录新增的 `deepseek/deepseek-v4.1-flash-ultrafast` 由覆盖表补入，其图文输入与 `off` / `low` / `high` / `max` 思考档位取自官方 CLI 对同一精确 ID 的声明，并自动扩展未编辑的默认选择；Command Code 和 Sub2API（Chat、Responses）均不提供「持续」模式，也不通过提示词模拟；
   - 单张图片自身超过预算时也先派生缩小版本，再按实际发送字节执行最旧优先省略；

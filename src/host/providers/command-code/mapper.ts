@@ -24,6 +24,7 @@ import { anthropicThinkingBudget, declaredMaxOutputTokens, wireReasoningEffort }
 import type { CommandCodeWire } from '../../../shared/command-code-contracts.ts'
 import { NO_RESOLVED_IMAGES } from '../../common/request-images.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
+import { audioInputParts, createAudioWireState } from '../../common/audio-request.ts'
 
 export { resolveRequestImages } from '../../common/request-images.ts'
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages } from '../../common/request-images.ts'
@@ -353,6 +354,11 @@ function openAIUserContent(message: Message, images: ResolvedRequestImages): str
       } else {
         parts.push({ type: 'text', text: unavailableImageText(block) })
       }
+    } else if (block.type === 'audio') {
+      hasImage = true
+      for (const part of audioInputParts(block as unknown as Record<string, unknown>, createAudioWireState(false))) {
+        if (typeof part.text === 'string') parts.push({ type: 'text', text: part.text })
+      }
     }
   }
   if (!hasImage) return parts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('')
@@ -673,6 +679,8 @@ function responsesUserContent(
       } else {
         parts.push({ type: 'input_text', text: unavailableImageText(block) })
       }
+    } else if (block.type === 'audio') {
+      parts.push(...audioInputParts(block as unknown as Record<string, unknown>, createAudioWireState(false)))
     }
   }
   return parts

@@ -382,7 +382,10 @@ export function codexModelSupportsAudioInput(model: string): boolean {
 
 /** Video understanding is documented per model; an unknown id never inherits it. */
 export function codexModelSupportsVideoRead(model: string): boolean {
-  const entry: CodexModelCatalogEntry | undefined = CODEX_MODEL_CATALOG.find((candidate) => candidate.id === model)
+  const normalized = model.trim().toLowerCase()
+  const slash = normalized.lastIndexOf('/')
+  const id = slash >= 0 ? normalized.slice(slash + 1) : normalized
+  const entry: CodexModelCatalogEntry | undefined = CODEX_MODEL_CATALOG.find((candidate) => candidate.id === id)
   return entry?.supportsVideoRead === true
 }
 

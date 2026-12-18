@@ -27,6 +27,7 @@ import {
 export const VIDEO_READ_TOOL_NAME = 'video_read'
 
 let available = false
+let configuredProviders: ReadonlySet<string> | undefined
 
 /** Whether ffmpeg was found, so routes may offer video to the model. */
 export function videoReadAvailable(): boolean {
@@ -36,6 +37,18 @@ export function videoReadAvailable(): boolean {
 /** Test and startup seam. */
 export function setVideoReadAvailable(value: boolean): void {
   available = value
+}
+
+/** Host operator allowlist; an unset list keeps direct adapter tests unchanged. */
+export function setVideoReadProviders(providers: readonly string[] | undefined): void {
+  configuredProviders = providers === undefined
+    ? undefined
+    : new Set(providers.map(provider => provider.trim()).filter(provider => provider !== ''))
+}
+
+/** Video understanding is offered only on routes the host explicitly allows. */
+export function videoReadAvailableFor(provider: string): boolean {
+  return available && (configuredProviders === undefined || configuredProviders.has(provider))
 }
 
 type VideoStore = Pick<AttachmentStore, 'saveImage' | 'imageLimits'>
