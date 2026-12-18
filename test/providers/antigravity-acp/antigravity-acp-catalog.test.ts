@@ -77,7 +77,7 @@ describe('toResolvedModelInfo', () => {
     // the line throw MODEL_SWITCH_COMPACTION_FAILED before the first token. Every
     // model therefore carries a window even when the ACP handshake published none.
     const info = toResolvedModelInfo('antigravity-acp', { id: 'gemini-4-argon', name: 'Gemini 4 Argon', efforts: [] })
-    expect(info.context).toEqual({ contextWindow: 1_048_576 })
+    expect(info.context).toEqual({ contextWindow: 524_288 })
     expect(info.reasoning).toBeUndefined()
   })
 
@@ -89,7 +89,23 @@ describe('toResolvedModelInfo', () => {
   it('uses the shipped table per family', () => {
     const windows = ['gemini-3.1-flash-image', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gpt-oss-120b-medium', 'claude-sonnet-4-6']
       .map((id) => toResolvedModelInfo('antigravity-acp', { id, name: id, efforts: [] }).context?.contextWindow)
-    expect(windows).toEqual([65_536, 1_048_576, 1_048_576, 131_072, 250_000])
+    expect(windows).toEqual([65_536, 524_288, 524_288, 131_072, 250_000])
+  })
+
+  it('caps the ACP route budget, not the model catalogue or a smaller measured window', () => {
+    const model = { id: 'gemini-4-neon', name: 'Neon', efforts: [], contextWindow: 1_048_576 }
+    expect(toResolvedModelInfo('antigravity-acp', model).context?.contextWindow).toBe(524_288)
+    expect(toResolvedModelInfo('antigravity-acp', model, 1_048_576).context?.contextWindow).toBe(524_288)
+    expect(toResolvedModelInfo('antigravity-acp', model, 200_000).context?.contextWindow).toBe(200_000)
+    expect(model.contextWindow).toBe(1_048_576)
+  })
+
+  it('ignores invalid capacities instead of masking a smaller valid window', () => {
+    const model = { id: 'acme-1', name: 'Acme 1', efforts: [], contextWindow: 262_144 }
+    for (const value of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(toResolvedModelInfo('antigravity-acp', model, value).context?.contextWindow).toBe(262_144)
+      expect(toResolvedModelInfo('antigravity-acp', { ...model, contextWindow: value }).context?.contextWindow).toBe(131_072)
+    }
   })
 
   it('prefers a window the catalogue row carries', () => {

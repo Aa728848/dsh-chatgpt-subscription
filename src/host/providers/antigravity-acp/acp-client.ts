@@ -417,6 +417,40 @@ export class AcpClient {
   }
 }
 
+/** All session users must consult capabilities from this connection, including one-shot probes. */
+export async function initializeAcpClient(client: AcpClient, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  const init = asRecord(await client.request('initialize', {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
+  }, signal))
+  client.noteAgentCapabilities?.(init)
+  return init
+}
+
+/** A metadata probe needs only the session/new reply, never a live conversation. */
+export async function probeAcpSession(client: AcpClient, signal?: AbortSignal) {
+  const init = await initializeAcpClient(client, signal)
+  const session = asRecord(await client.request('session/new', { cwd: process.cwd(), mcpServers: [] }, signal))
+  if (typeof session?.sessionId === 'string') await closeAcpSession(client, session.sessionId)
+  return { init, session }
+}
+
+/** Close only when advertised. A wedged optional RPC must not prevent cleanup or fail the turn. */
+export async function closeAcpSession(client: AcpClient, acpSessionId: string): Promise<void> {
+  if (!client.alive || !client.supportsSessionClose) return
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), 2_000)
+  timer.unref?.()
+  try {
+    await client.request('session/close', { sessionId: acpSessionId }, abort.signal)
+  } catch {
+    // Disposal still owns the process; failure to close is not worth failing a turn.
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function abortError(): Error {
   const error = new Error('Antigravity ACP request was cancelled')
   error.name = 'AbortError'

@@ -60,7 +60,11 @@ process.stdin.on('data', (chunk) => {
         })
         const answered = await response.json()
         const content = (((answered.result || {}).content) || []).map((block) => String(block.text || '')).join('\n')
-        notify(sessionId, 'ok:' + content)
+        if (text.trimEnd().endsWith('TEXT_400')) {
+          notify(sessionId, '⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.')
+        } else {
+          notify(sessionId, 'ok:' + content)
+        }
         reply(request.id, { stopReason: 'end_turn' })
       })().catch((error) => {
         notify(sessionId, String(error))
@@ -144,6 +148,26 @@ function events(space: { dir: string }): Array<{ kind: string; meta?: { antigrav
 }
 
 describe('ACP dsh_call gateway', () => {
+  it('rejects a textual 400 after a bridge call without parking or replaying the tool', async () => {
+    const space = workspace()
+    const { adapter, state } = adapterFor(space, true)
+    const session = 'gateway-session'
+    try {
+      const initial = await callTool(adapter, session, [user('CALL_SUBAGENT')], SUBAGENT)
+      const history = [...initial.messages, assistant(initial.text), user('TEXT_400')]
+      await expect(callTool(adapter, session, history, SUBAGENT)).rejects.toMatchObject({
+        code: 'ACP_INVALID_PARAMS',
+      })
+      expect(await state.read(session)).toBeUndefined()
+      expect(await state.readPending(session)).toBeUndefined()
+      await callTool(adapter, session, [...history, user('continue')], SUBAGENT)
+      expect(events(space).map(event => event.kind)).toEqual(['session/new', 'session/new'])
+    } finally {
+      await adapter.dispose()
+      space.dispose()
+    }
+  })
+
   it('keeps subagent available and preserves gateway routing after a process resume', async () => {
     const space = workspace()
     try {

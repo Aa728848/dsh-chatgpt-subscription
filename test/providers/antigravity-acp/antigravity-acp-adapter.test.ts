@@ -91,7 +91,8 @@ process.stdin.on('data', (chunk) => {
       // The occupancy frame the schema defines but the live server omits: the
       // adapter must be able to learn a model's window from it when it arrives.
       if (text.includes('OCCUPANCY')) {
-        notify({ sessionId: request.params.sessionId, update: { sessionUpdate: 'usage_update', used: 1024, size: 262144 } })
+        const size = text.includes('LARGE') ? 1048576 : 262144
+        notify({ sessionId: request.params.sessionId, update: { sessionUpdate: 'usage_update', used: 1024, size } })
       }
       notify({ sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking...' } } })
       notify({ sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer for: ' + text.slice(0, 40) } } })
@@ -264,7 +265,7 @@ describe('AntigravityAcpAdapter', () => {
     })
     try {
       const resolved = await harness.adapter.resolveModel('antigravity-acp', 'gemini-4-argon')
-      expect(resolved.context).toEqual({ contextWindow: 1_048_576 })
+      expect(resolved.context).toEqual({ contextWindow: 524_288 })
       // An id nothing has ever listed still gets the conservative fallback rather
       // than no capacity at all.
       const unlisted = await harness.adapter.resolveModel('antigravity-acp', 'acme-1')
@@ -297,6 +298,22 @@ describe('AntigravityAcpAdapter', () => {
       expect((await harness.adapter.resolveModel('antigravity-acp', 'gpt-oss-120b-medium')).context).toEqual({
         contextWindow: 262_144,
       })
+    } finally {
+      await harness.adapter.dispose()
+      harness.dispose()
+    }
+  })
+
+  it('retains raw occupancy while keeping DSH below the native checkpoint', async () => {
+    const harness = adapterHarness()
+    try {
+      await collect(harness.adapter.stream(optionsOf({
+        model: 'gemini-4-neon',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'LARGE OCCUPANCY' }] }],
+      }) as never))
+      expect(harness.adapter.occupancy()).toMatchObject({ used: 1024, size: 1_048_576 })
+      const call = await harness.adapter.prepareCall('antigravity-acp', 'gemini-4-neon')
+      expect(call.model.context?.contextWindow).toBe(524_288)
     } finally {
       await harness.adapter.dispose()
       harness.dispose()

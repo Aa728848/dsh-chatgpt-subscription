@@ -92,8 +92,8 @@ export interface AcpSessionStateStore {
   begin(dshSessionId: string, ref: Omit<AcpPendingTurnRef, 'startedAt'>): Promise<void>
   /** Read the uncertain prompt for one DSH session, when one exists. */
   readPending(dshSessionId: string): Promise<AcpPendingTurnRef | undefined>
-  /** Clear one uncertain prompt only when its turn id still owns the entry. */
-  settle(dshSessionId: string, turnId: string): Promise<void>
+  /** Settle only the owning prompt; discard an unusable pointer in the same write. */
+  settle(dshSessionId: string, turnId: string, disposition?: 'keep' | 'discard'): Promise<void>
   /** Forget every pointer, e.g. after signing out of the account. */
   clear(): Promise<void>
 }
@@ -163,10 +163,11 @@ export class AntigravityAcpSessionStateStore implements AcpSessionStateStore {
     return document.pending[dshSessionId]
   }
 
-  async settle(dshSessionId: string, turnId: string): Promise<void> {
+  async settle(dshSessionId: string, turnId: string, disposition: 'keep' | 'discard' = 'keep'): Promise<void> {
     await this.enqueue(async () => {
       const document = await this.all()
       if (document.pending[dshSessionId]?.turnId !== turnId) return
+      if (disposition === 'discard') delete document.sessions[dshSessionId]
       delete document.pending[dshSessionId]
       await this.persist(document)
     })

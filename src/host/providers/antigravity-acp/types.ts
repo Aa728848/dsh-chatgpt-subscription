@@ -144,11 +144,18 @@ export function toModelInfo(provider: string, model: AntigravityAcpModelDto): Ll
 }
 
 /**
- * Project one collapsed model into exact-route metadata, including its ladder. A window is ALWAYS declared, because
- * DSH treats an absent one as a broken route rather than as "unknown": `dsh-compaction-basic` throws
- * `TargetPressureConfigError` on every model switch into the line, which the harness surfaces as
- * `MODEL_SWITCH_COMPACTION_FAILED` before the first token. The order is: the window a live `usage_update` reported
- * for this model, then one the catalogue row carries, then the shipped family table.
+ * Local pressure budget, not a model limit. agy can checkpoint around 512 Ki tokens
+ * even when it reports a 1 Mi window. Let DSH apply its own headroom to this ceiling.
+ */
+const ACP_DSH_CONTEXT_LIMIT = 512 * 1024
+
+function validWindow(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+/**
+ * Resolve live → catalogue → fallback, then cap only the DSH route. A missing window
+ * would prevent DSH from computing pressure on a model switch.
  */
 export function toResolvedModelInfo(
   provider: string,
@@ -156,7 +163,8 @@ export function toResolvedModelInfo(
   observedContextWindow?: number,
 ): LlmResolvedModelInfo {
   const base = toModelInfo(provider, model)
-  const contextWindow = observedContextWindow ?? model.contextWindow ?? defaultContextWindow(model.id)
+  const capacity = validWindow(observedContextWindow) ?? validWindow(model.contextWindow) ?? defaultContextWindow(model.id)
+  const contextWindow = Math.min(capacity, ACP_DSH_CONTEXT_LIMIT)
   return {
     ...base,
     context: { contextWindow },

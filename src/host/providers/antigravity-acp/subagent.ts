@@ -9,7 +9,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { LlmError } from '../../common/llm-compat.ts'
 import type { ContentBlock } from '../../common/llm-compat.ts'
-import { AcpClient, type AcpClientHandlers } from './acp-client.ts'
+import { AcpClient, closeAcpSession, initializeAcpClient, type AcpClientHandlers } from './acp-client.ts'
+import { AcpPromptText, readChunkText } from './prompt-text.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { acpError } from './errors.ts'
 import type { AntigravityAcpSettingsStore } from './settings.ts'
@@ -205,16 +206,13 @@ function startRun(
   const result = new Promise<AntigravitySubagentResult>((resolve) => {
     settle = resolve
   })
+  const messages = new AcpPromptText()
   let text = ''
   const output = (): readonly ContentBlock[] => (text === '' ? [] : [{ type: 'text', text }])
   const handlers: AcpClientHandlers = {
     onSessionUpdate: (_sessionId, update) => {
       if (update.sessionUpdate !== 'agent_message_chunk') return
-      const content = update.content
-      if (typeof content === 'object' && content !== null) {
-        const value = (content as Record<string, unknown>).text
-        if (typeof value === 'string') text += value
-      }
+      text += messages.push(readChunkText(update))
     },
     onPermissionRequest: async (_sessionId, params) => {
       // The child is a whole agent with its own tools. Its permission policy is
@@ -244,14 +242,12 @@ function startRun(
       void client.dispose().catch(() => undefined)
     }
     signal?.addEventListener('abort', onAbort, { once: true })
+    let sessionId: string | undefined
+    let outcome: AntigravitySubagentResult
     try {
-      await client.request('initialize', {
-        protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
-      })
+      await initializeAcpClient(client)
       const session = asRecord(await client.request('session/new', { cwd, mcpServers: [] }))
-      const sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
+      sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
       if (sessionId === undefined) throw new Error('Antigravity ACP did not return a session id.')
       // The model the caller asked for is applied to this conversation before the
       // prompt: a rejected model fails the run here, because answering on a
@@ -269,20 +265,17 @@ function startRun(
         prompt: [{ type: 'text', text: task }],
       }), SUBAGENT_PROMPT_TIMEOUT_MS))
       const stopReason = typeof answer?.stopReason === 'string' ? answer.stopReason : 'end_turn'
-      if (!finished) {
-        finished = true
-        settle({ output: output(), stopReason: mapStopReason(stopReason) })
-      }
+      text += messages.finish(stopReason)
+      outcome = { output: output(), stopReason: mapStopReason(stopReason) }
     } catch (error) {
-      if (!finished) {
-        finished = true
-        const detail = error instanceof Error ? error.message : String(error)
-        settle({ output: output(), stopReason: 'error', diagnostic: 'Antigravity ACP subagent failed: ' + detail })
-      }
+      const detail = error instanceof Error ? error.message : String(error)
+      outcome = { output: output(), stopReason: 'error', diagnostic: 'Antigravity ACP subagent failed: ' + detail }
     } finally {
       signal?.removeEventListener('abort', onAbort)
+      if (sessionId !== undefined) await closeAcpSession(client, sessionId)
       await client.dispose().catch(() => undefined)
     }
+    if (!finished) settle(outcome)
   })()
   return { client, result, settle, output }
 }
@@ -332,4 +325,3 @@ function withTimeout<T>(promise: Promise<T>, budgetMs: number): Promise<T> {
     })
   })
 }
-

@@ -77,6 +77,7 @@ import { resolveOutputBudget as resolveClineOutputBudget } from '../../src/host/
 import { classifyQoderEnvelopeFailure } from '../../src/host/providers/qoder/mapper.ts'
 import { QoderBusinessLifecycle } from '../../src/host/providers/qoder/business-lifecycle.ts'
 import { acpError, isAcpErrorCode } from '../../src/host/providers/antigravity-acp/errors.ts'
+import { AcpPromptText } from '../../src/host/providers/antigravity-acp/prompt-text.ts'
 import { selectSub2ApiModelProtocol } from '../../src/host/providers/sub2api/model-catalog.ts'
 import { GROK_MODEL_CATALOG, resolveGrokModel } from '../../src/host/providers/grok/model-catalog.ts'
 import { classifyGrokFailure, parseGrokUsage } from '../../src/host/providers/grok/mapper.ts'
@@ -630,6 +631,31 @@ describe('Adapters, Retry Classification, Compaction & Local Brokers (PBT)', () 
     } finally {
       await broker.close()
     }
+  })
+
+  it('recognizes an agy terminal 400 independently of chunk boundaries without swallowing ordinary text', () => {
+    assertProperty(
+      arb.tuple(arb.constantFrom('⚠', '⚠️'), arb.array(arb.integer({ min: 1, max: 14 }), { minLength: 1, maxLength: 10 })),
+      ([symbol, widths]) => {
+        const warning = `${symbol} INVALID_ARGUMENT (code 400): Request contains an invalid argument.`
+        function stream(input: string, reason = 'end_turn'): string {
+          const filter = new AcpPromptText()
+          let output = ''
+          for (let pos = 0, i = 0; pos < input.length; i++) {
+            const width = widths[i % widths.length]!
+            output += filter.push(input.slice(pos, pos + width))
+            pos += width
+          }
+          return output + filter.finish(reason)
+        }
+        expect(() => stream(`work done\n${warning}\r\n`)).toThrow(/INVALID_ARGUMENT/)
+        for (const message of [`An example: ${warning}`, `${warning}\nExplanation`, '⚠ Check your settings', 'INVALID_ARGUMENT (code 400)']) {
+          expect(stream(message)).toBe(message)
+        }
+        expect(stream(warning, 'cancelled')).toBe(warning)
+      },
+      { numRuns: 60, seed: 8124 },
+    )
   })
 
   it('PROVES Antigravity ACP capPromptTextBytes terminates for tiny maxBytes (0..60), keeps compaction checkpoints in cold replay, declares image input & safe defaults, and McpBridge bounds hold', async () => {

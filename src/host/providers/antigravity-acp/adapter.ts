@@ -44,7 +44,9 @@ import type {
   AntigravityAcpRecoverySource,
   AntigravityAcpUsageDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
-import { AcpClient, AcpError, supportsAcpSystemPromptAppend, type AcpClientHandlers } from './acp-client.ts'
+import {
+  AcpClient, AcpError, closeAcpSession, initializeAcpClient, supportsAcpSystemPromptAppend, type AcpClientHandlers,
+} from './acp-client.ts'
 import {
   BRIDGE_SERVER_NAME,
   McpBridge,
@@ -53,6 +55,7 @@ import {
   type ToolCallOutcome,
 } from './mcp-bridge.ts'
 import { acpError } from './errors.ts'
+import { AcpPromptText, readChunkText } from './prompt-text.ts'
 import {
   normalizeAcpUsage,
   readAcpUsage,
@@ -126,10 +129,8 @@ export const DEFAULT_IDLE_PROCESS_TIMEOUT_MS = 300_000
 export const DEFAULT_MAX_ACTIVE_TURNS = 4
 
 /**
- * How many ACP sessions one agent process may open before it is recycled. Every turn that cannot be
- * continued on an existing conversation creates a fresh ACP session, so a warm process that is reused
- * indefinitely accumulates sessions and whatever the agent keeps beside each of them - including
- * conversations whose process outlived their parked session.
+ * Recycle a warm process even when an older agent cannot close individual sessions
+ * or keeps resources for conversations that must remain resumable.
  */
 export const DEFAULT_MAX_SESSIONS_PER_PROCESS = 100
 
@@ -225,7 +226,7 @@ interface LiveTurn {
   effort: string | undefined
   queue: UpdateQueue
   /** Settlement of the `session/prompt` request. */
-  settled: { stopReason?: string; usage?: TokenUsage; error?: Error } | undefined
+  settled: { stopReason?: string; usage?: TokenUsage; error?: LlmError } | undefined
   /** Original prompt request, whose terminal response confirms cancellation. */
   promptDone: Promise<void> | undefined
   /** Set while only the DSH consumer detached; the native prompt is still running. */
@@ -336,9 +337,23 @@ const RECOVERY_REPLAY_MAX_CHARS = 2 * 1024 * 1024
 
 /** A tiny async queue of ACP updates with wake-on-push semantics. */
 class UpdateQueue {
+  private readonly text = new AcpPromptText()
   private readonly items: Record<string, unknown>[] = []
   private waiter: (() => void) | undefined
   private closed = false
+
+  update(update: Record<string, unknown>): void {
+    if (update.sessionUpdate !== 'agent_message_chunk') return this.push(update)
+    const chunk = readChunkText(update)
+    const text = this.text.push(chunk)
+    if (text !== '') this.push(text === chunk ? update : { ...update, content: text })
+  }
+
+  finishText(stopReason?: string): boolean {
+    const text = this.text.finish(stopReason)
+    if (text !== '') this.push({ sessionUpdate: 'agent_message_chunk', content: text })
+    return text !== ''
+  }
 
   push(update: Record<string, unknown>): void {
     if (this.closed) return
@@ -722,6 +737,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       return this.pump(turn, signal, activity)
     } catch (error) {
       this.activeTurns = Math.max(0, this.activeTurns - 1)
+      if (client !== undefined && binding.acpSessionId !== undefined) await closeAcpSession(client, binding.acpSessionId)
       await bridge.close().catch(() => undefined)
       await client?.dispose().catch(() => undefined)
       throw asLlmError(error)
@@ -733,6 +749,14 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     if (entry.unverified === true) return false
     if (entry.cwd !== this.cwd()) return false
     if (entry.tools !== fingerprintTools(options.tools)) return false
+    // The pointer covers the request, not its answer. A saved warning in that answer
+    // identifies a bad session even before the first resume after an upgrade.
+    const answer = options.messages[entry.covered]
+    if (answer?.role === 'assistant') {
+      const text = new AcpPromptText()
+      for (const block of answer.content) if (block.type === 'text') text.push(block.text)
+      if (text.invalidArgument) return false
+    }
     return canContinue(options.messages, entry.covered, entry.fingerprint)
   }
 
@@ -810,12 +834,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         onActivity: () => activity.pulse(),
       })
       const descriptor = await bridge.start()
-      const init = asRecord(await client.request('initialize', {
-        protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
-      }, signal))
-      client.noteAgentCapabilities?.(init)
+      const init = await initializeAcpClient(client, signal)
       bridge.configureSystemPrompt(supportsAcpSystemPromptAppend(init), entry.gateway === true)
       const supported = method === 'resume' ? client.supportsSessionResume : client.supportsSessionLoad
       if (supported !== true) {
@@ -1071,6 +1090,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           continue
         }
 
+        // A rejected prompt must not dispatch outstanding bridge work.
+        if (turn.settled?.error !== undefined) throw turn.settled.error
+        if (turn.bridge.pendingCount > 0 && turn.queue.finishText()) continue
         const parked = turn.bridge.takeParked()
         if (parked.length > 0) {
           for (const call of parked) {
@@ -1091,7 +1113,6 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
         const settled = turn.settled
         if (settled !== undefined) {
-          if (settled.error !== undefined) throw asLlmError(settled.error)
           if (settled.usage !== undefined && !yieldedUsage) {
             yieldedUsage = true
             yield* emit({ type: 'usage', usage: settled.usage })
@@ -1116,7 +1137,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         ])
       }
     } finally {
-      if (!finished && timeoutOf(signal, STREAM_IDLE_TIMEOUT_CODE) !== undefined && turn.client.alive
+      if (!finished && turn.parkable && timeoutOf(signal, STREAM_IDLE_TIMEOUT_CODE) !== undefined && turn.client.alive
         && turn.settled?.error === undefined) {
         // A silent long generation is not a dead local process. Keep the native prompt
         // alive briefly so DSH's retry can consume the same output instead of restarting.
@@ -1126,14 +1147,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           void this.closeTurn(turn)
         }, this.options.detachedTurnTimeoutMs ?? DEFAULT_DETACHED_TURN_TIMEOUT_MS)
         turn.detachTimer.unref?.()
-      } else if (!finished) {
+      } else if (!finished || (turn.awaitingHarness && !turn.parkable)) {
+        // Auxiliary prompts never own a live entry that could resume a bridge round.
         await this.closeTurn(turn)
       } else if (!turn.awaitingHarness) {
-        // A turn that ended without a tool round is complete. Its ACP session is
-        // parked instead of dropped, so the next user message is an increment on
-        // the conversation the agent already has - or released when it may not be
-        // parked (an auxiliary request owns no conversation of the user's). A tool
-        // round keeps it live.
         await this.finishTurn(turn, true)
       }
     }
@@ -1177,7 +1194,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const handlers: AcpClientHandlers = {
       onSessionUpdate: (sessionId, update) => {
         if (!ownsSession(binding, sessionId)) return
-        queue.push(update)
+        queue.update(update)
         activity.pulse()
       },
       onPermissionRequest: async (_sessionId, params) => this.answerPermission(params),
@@ -1205,12 +1222,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     descriptor: BridgeDescriptor,
     settings: AntigravityAcpSettings,
   ): Promise<string> {
-    const init = asRecord(await client.request('initialize', {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
-    }, options.signal))
-    client.noteAgentCapabilities?.(init)
+    const init = await initializeAcpClient(client, options.signal)
     const sessionMeta = bridge.configureSystemPrompt(supportsAcpSystemPromptAppend(init))
     const sessionRequest = { cwd: this.cwd(), mcpServers: [descriptor], ...(sessionMeta ?? {}) }
     const authMethods = Array.isArray(init?.authMethods)
@@ -1298,9 +1310,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /** Clear one turn's uncertain marker without ever touching a newer turn's marker. */
-  private async settleTurn(turn: LiveTurn): Promise<void> {
+  private async settleTurn(turn: LiveTurn, disposition: 'keep' | 'discard' = 'keep'): Promise<void> {
     if (!turn.journaled) return
-    await this.options.sessionState?.settle(turn.dshSessionId, turn.turnId).catch(() => undefined)
+    await this.options.sessionState?.settle(turn.dshSessionId, turn.turnId, disposition).catch(() => undefined)
   }
 
   /** Remember only the user-actionable part of one recovery decision. */
@@ -1352,13 +1364,16 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         sessionId: turn.acpSessionId,
         prompt: blocks,
       }))
+      const stopReason = typeof result?.stopReason === 'string' ? result.stopReason : 'end_turn'
+      // Classify at RPC settlement, even when a timeout has detached the stream consumer.
+      turn.queue.finishText(stopReason)
       const rawUsage = asRecord(result?.usage)
       const sample = rawUsage === undefined ? undefined : readAcpUsage(rawUsage)
       const normalized = sample === undefined ? undefined : normalizeAcpUsage(sample, turn.usageCursor)
       if (normalized !== undefined) turn.usageCursor = normalized.cursor
       const usage = normalized?.usage
       turn.settled = {
-        stopReason: typeof result?.stopReason === 'string' ? result.stopReason : 'end_turn',
+        stopReason,
         ...(usage === undefined ? {} : { usage }),
       }
       if (sample !== undefined) {
@@ -1406,7 +1421,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     turn.detached = false
     turn.replay = undefined
     turn.queue.close()
-    this.cancelTurn(turn)
+    if (turn.settled === undefined) this.cancelTurn(turn)
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       if (turn.promptDone !== undefined && turn.settled === undefined && turn.client.alive) {
@@ -1436,8 +1451,14 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     if (owned) this.live.delete(turn.dshSessionId)
     this.activeTurns = Math.max(0, this.activeTurns - 1)
     turn.queue.close()
-    if (parkAllowed && turn.parkable && owned) await this.park(turn)
-    else await this.release(turn)
+    if (parkAllowed && turn.parkable && owned) return this.park(turn)
+    if (owned && turn.settled?.error?.code === 'ACP_INVALID_PARAMS') {
+      this.lastRecovery = undefined
+      await this.settleTurn(turn, 'discard')
+    }
+    // One-shot and discarded sessions must be retired before another turn can check out this process.
+    await closeAcpSession(turn.client, turn.acpSessionId)
+    await this.release(turn)
   }
 
   /**
@@ -1621,37 +1642,16 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /**
    * Drop a parked session and hand its process back to the pool. The conversation is closed with
    * `session/close` when the agent advertises that capability, then its process is pooled or disposed.
-   * `preserve` is used only by adapter shutdown, where the durable pointer must outlive this process.
+   * Preserve the durable pointer on idle eviction, replacement and host shutdown.
    */
   private async closeDormant(entry: DormantTurn, preserve = false): Promise<void> {
     if (this.dormant.get(entry.dshSessionId) === entry) this.dormant.delete(entry.dshSessionId)
     if (entry.timer !== undefined) clearTimeout(entry.timer)
     if (!preserve) {
-      await this.closeAcpSession(entry.client, entry.acpSessionId)
+      await closeAcpSession(entry.client, entry.acpSessionId)
       await this.options.sessionState?.delete(entry.dshSessionId).catch(() => undefined)
     }
     await this.release({ client: entry.client, bridge: entry.bridge, sessionsUsed: entry.sessionsUsed })
-  }
-
-  /**
-   * Release one ACP session before its process is pooled or disposed.
-   *
-   * Official servers advertise `sessionCapabilities.close`; older ones do not,
-   * and the ACP specification forbids calling the method without that bit. The
-   * short abort keeps a wedged optional request from occupying a protocol slot.
-   */
-  private async closeAcpSession(client: AcpClient, acpSessionId: string): Promise<void> {
-    if (!client.alive || !client.supportsSessionClose) return
-    const abort = new AbortController()
-    const timer = setTimeout(() => abort.abort(), 2_000)
-    timer.unref?.()
-    try {
-      await client.request('session/close', { sessionId: acpSessionId }, abort.signal)
-    } catch {
-      // Disposal still owns the process; failure to close is not worth failing a turn.
-    } finally {
-      clearTimeout(timer)
-    }
   }
 
   /**
@@ -1684,7 +1684,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     client.rebind({
       onSessionUpdate: (sessionId, update) => {
         if (!ownsSession(binding, sessionId)) return
-        queue.push(update)
+        queue.update(update)
         activity.pulse()
       },
       onPermissionRequest: async (_sessionId, params) => this.answerPermission(params),
@@ -1926,18 +1926,8 @@ function readNativeToolArguments(update: Record<string, unknown>): string {
 function readOccupancy(update: Record<string, unknown>): { used: number; size: number } | undefined {
   const used = numberField(update.used)
   const size = numberField(update.size)
-  if (used === undefined || size === undefined || size <= 0) return undefined
+  if (used === undefined || used < 0 || size === undefined || size <= 0) return undefined
   return { used, size }
-}
-
-function readChunkText(update: Record<string, unknown>): string {
-  const content = update.content
-  if (typeof content === 'string') return content
-  if (typeof content === 'object' && content !== null) {
-    const text = (content as Record<string, unknown>).text
-    if (typeof text === 'string') return text
-  }
-  return ''
 }
 
 /** Ordered user and agent messages reconstructed from one bounded load replay. */
@@ -2021,7 +2011,7 @@ function needsAuth(error: unknown, authMethods: readonly string[]): boolean {
 const UPSTREAM_DECLINED = /\b(?:429|403)\b|rate.?limit|too many requests|quota|resource[_ ]exhausted|terms of service|\btos\b|violat|valid(?:ation)?[_ ]required|permission[_ ]denied|account[_ ](?:disabled|suspended)|policy[_ ]violation|verification|verify your|unusual activity|risk|suspended|forbidden/i
 
 function numberField(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined
 }
 
 type SettleReason =

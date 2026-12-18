@@ -8,6 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AntigravityAcpAdapter } from '../../../src/host/providers/antigravity-acp/adapter.ts'
 import { AcpClient } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
+import { readCatalogFrom } from '../../../src/host/providers/antigravity-acp/catalog.ts'
+import { probeAuth } from '../../../src/host/providers/antigravity-acp/login.ts'
+import { createProvider } from '../../../src/host/providers/antigravity-acp/subagent.ts'
 import { AntigravityAcpSettingsStore } from '../../../src/host/providers/antigravity-acp/settings.ts'
 import {
   AntigravityAcpSessionStateStore,
@@ -98,6 +101,45 @@ function promptTexts(space: Workspace): string[][] {
     .filter((request) => request.method === 'session/prompt')
     .map((request) => (request.params.prompt as Array<{ text?: string }>).map((block) => block.text ?? ''))
 }
+
+describe('one-shot ACP sessions', () => {
+  it.each([
+    { name: 'catalogue', readSession: readCatalogFrom },
+    { name: 'auth', readSession: probeAuth },
+  ])('closes the session used by $name', async ({ readSession }) => {
+    const space = workspace()
+    const client = new AcpClient({ command: process.execPath, args: [SERVER, space.state, space.log], cwd: space.dir })
+    try {
+      await readSession(client)
+      expect(methods(space)).toEqual(['initialize', 'session/new', 'session/close'])
+      expect(requests(space).at(-1)?.params).toEqual({ sessionId: 's1' })
+    } finally {
+      await client.dispose()
+      space.dispose()
+    }
+  })
+
+  it('reports a delegated text 400 as a failure and retires the session', async () => {
+    const space = workspace()
+    const provider = createProvider({
+      settings: new AntigravityAcpSettingsStore(join(space.dir, 'settings.json')),
+      resolveLaunch: async () => ({ command: process.execPath, args: [SERVER, space.state, space.log] }),
+      spawnClient: (launch, cwd, handlers) => new AcpClient({
+        ...launch, cwd, env: { ACP_TEXT_ERROR_AT: '1' },
+      }, handlers),
+    })
+    const run = await provider.start({ cwd: space.dir, prompt: [{ type: 'text', text: 'run task' }] })
+    try {
+      await expect(run.result).resolves.toMatchObject({
+        stopReason: 'error', output: [], diagnostic: expect.stringContaining('INVALID_ARGUMENT (code 400)'),
+      })
+      expect(methods(space)).toEqual(['initialize', 'session/new', 'session/prompt', 'session/close'])
+    } finally {
+      await run.dispose()
+      space.dispose()
+    }
+  })
+})
 
 describe('durable ACP session resume', () => {
   it('reuses the official session from a previous adapter process', async () => {
@@ -289,6 +331,57 @@ describe('durable ACP session resume', () => {
     }
   })
 
+  it('skips a saved pointer whose corresponding assistant message is an agy error', async () => {
+    const space = workspace()
+    const id = 'dsh-old-error'
+    try {
+      const first = adapterFor(space)
+      await turn(first.adapter, id, [user('first')])
+      await first.adapter.dispose()
+      const second = adapterFor(space)
+      const error = assistant('⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.')
+      expect(await turn(second.adapter, id, [user('first'), error, user('continue')])).toBe('ok')
+      await second.adapter.dispose()
+      expect(methods(space)).not.toContain('session/resume')
+      expect(methods(space)).not.toContain('session/load')
+      expect((await second.state.read(id))?.acpSessionId).toBe('s2')
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('discards a resumed session after agy reports a split text 400 with end_turn', async () => {
+    const space = workspace()
+    const id = 'dsh-text-error'
+    const history = [user('first'), assistant('ok'), user('second')]
+    try {
+      const first = adapterFor(space)
+      await turn(first.adapter, id, [user('first')])
+      await first.adapter.dispose()
+      const { adapter, state } = adapterFor(space, { ACP_TEXT_ERROR_AT: '2' })
+      try {
+        await expect(turn(adapter, id, history)).rejects.toMatchObject({
+          code: 'ACP_INVALID_PARAMS', message: expect.stringContaining('INVALID_ARGUMENT (code 400)'),
+        })
+        const policy = adapter.providerRetryPolicy()
+        expect(policy.mode === 'normal' && !policy.retryableCodes.includes('ACP_INVALID_PARAMS')).toBe(true)
+        expect(adapter.recovery()).toBeUndefined()
+        expect(await state.read(id)).toBeUndefined()
+        expect(await state.readPending(id)).toBeUndefined()
+        expect(requests(space).filter(r => r.method === 'session/close').map(r => r.params.sessionId)).toEqual(['s1'])
+        expect(await turn(adapter, id, [...history, user('continue')])).toBe('ok')
+      } finally {
+        await adapter.dispose()
+      }
+      expect(requests(space).filter(r => r.method === 'session/prompt').map(r => r.params.sessionId)).toEqual(['s1', 's1', 's2'])
+      expect(methods(space).filter(method => method === 'session/resume')).toHaveLength(1)
+      expect(methods(space)).not.toContain('session/load')
+      expect(promptTexts(space).at(-1)?.join(' ')).toContain('first')
+    } finally {
+      space.dispose()
+    }
+  })
+
   it('never resumes a session whose previous prompt outcome is unknown', async () => {
     const space = workspace()
     try {
@@ -339,7 +432,7 @@ describe('durable ACP session resume', () => {
   it('keeps auxiliary requests out of the user conversation recovery status', async () => {
     const space = workspace()
     try {
-      const { adapter } = adapterFor(space)
+      const { adapter, state } = adapterFor(space)
       expect(await turn(adapter, 'dsh-auxiliary', [user('first')])).toBe('ok')
       const before = adapter.recovery()
       let text = ''
@@ -355,7 +448,38 @@ describe('durable ACP session resume', () => {
       expect(text).toBe('ok')
       expect(adapter.recovery()).toEqual(before)
       await adapter.dispose()
+      expect(requests(space).filter(r => r.method === 'session/close').map(r => r.params.sessionId)).toEqual(['s2'])
+      expect((await state.read('dsh-auxiliary'))?.acpSessionId).toBe('s1')
     } finally {
+      space.dispose()
+    }
+  })
+
+  it.each([
+    { close: '1', fail: '0' },
+    { close: '1', fail: '1' },
+    { close: '0', fail: '0' },
+  ])('retires auxiliary sessions before pool reuse (close=$close, fail=$fail)', async ({ close, fail }) => {
+    const space = workspace()
+    const { adapter } = adapterFor(space, { ACP_CLOSE: close, ACP_CLOSE_FAIL: fail, ACP_TEXT_ERROR_AT: '1' })
+    const auxiliary = async () => {
+      let text = ''
+      for await (const chunk of adapter.stream({
+        provider: 'antigravity-acp', model: 'gemini-4-neon', purpose: 'timeline-report', messages: [user('report')],
+      } as never)) {
+        if (chunk.type === 'text-delta') text += chunk.text
+      }
+      return text
+    }
+    try {
+      await expect(auxiliary()).rejects.toMatchObject({ code: 'ACP_INVALID_PARAMS' })
+      expect(await auxiliary()).toBe('ok')
+      const lifecycle = methods(space).filter(method => ['session/new', 'session/prompt', 'session/close'].includes(method))
+      const sequence = ['session/new', 'session/prompt']
+      if (close === '1') sequence.push('session/close')
+      expect(lifecycle).toEqual([...sequence, ...sequence])
+    } finally {
+      await adapter.dispose()
       space.dispose()
     }
   })

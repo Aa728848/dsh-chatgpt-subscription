@@ -93,6 +93,19 @@ process.stdin.on('data', (chunk) => {
       if (process.env.ACP_PROMPT_CRASH_AT === String(state.prompts)) {
         process.exit(7)
       }
+      if (process.env.ACP_TEXT_ERROR_AT === String(state.prompts)) {
+        for (const text of ['⚠️ INVALID_AR', 'GUMENT (code 400): Request contains an invalid argument.']) {
+          console.log(JSON.stringify({
+            jsonrpc: '2.0', method: 'session/update',
+            params: {
+              sessionId: request.params.sessionId,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+            },
+          }))
+        }
+        reply(request.id, { stopReason: 'end_turn' })
+        continue
+      }
       console.log(JSON.stringify({
         jsonrpc: '2.0',
         method: 'session/update',
@@ -105,6 +118,10 @@ process.stdin.on('data', (chunk) => {
       continue
     }
 
+    if (request.method === 'session/close' && process.env.ACP_CLOSE_FAIL === '1') {
+      fail(request.id, 'close failed')
+      continue
+    }
     reply(request.id, {})
   }
 })

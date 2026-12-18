@@ -5,7 +5,7 @@
  */
 
 import type { AcpClient } from './acp-client.ts'
-import { AcpClient as Client } from './acp-client.ts'
+import { AcpClient as Client, probeAcpSession } from './acp-client.ts'
 import { collapseModels, type AcpAvailableModel, type AcpModelOption } from './types.ts'
 import {
   catalogSnapshotName,
@@ -124,14 +124,8 @@ export async function readCatalogFrom(
   client: AcpClient,
   signal?: AbortSignal,
 ): Promise<{ models: AntigravityAcpModelDto[]; tier?: { id: string; name: string } }> {
-  await client.request('initialize', {
-    protocolVersion: 1,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
-  }, signal)
-  // This is a passive read. An authentication wall is a failed read, never a
-  // reason to start OAuth or open the user's browser; explicit login owns that.
-  const session = asRecord(await client.request('session/new', { cwd: process.cwd(), mcpServers: [] }, signal))
+  // This is a passive read. Never start OAuth or open the browser on an authentication wall.
+  const { session } = await probeAcpSession(client, signal)
   if (session === undefined) throw new Error('Antigravity ACP did not return a session.')
   // Accept both nested and top-level tier lists; reading only one can silently
   // empty every model's thinking ladder.

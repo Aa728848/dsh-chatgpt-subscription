@@ -5,7 +5,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { AcpClient } from './acp-client.ts'
+import { AcpClient, probeAcpSession } from './acp-client.ts'
 import { createAcpProcessTemp } from './process-temp.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { preferAuthMethod } from './types.ts'
@@ -766,24 +766,15 @@ function watchTerminalLauncher(
   })
 }
 
-/**
- * Ask the agent whether it currently holds usable credentials. A session is created and immediately
- * abandoned: that is the smallest request that exercises the whole credential path (the server needs
- * the account to build a session, including its model list and tier).
- */
+/** Creating a short-lived session exercises the credential path without initiating sign-in. */
 export async function probeAuth(client: AcpClient, signal?: AbortSignal): Promise<AntigravityAcpAuthDto> {
   try {
-    const init = asRecord(await client.request('initialize', {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
-    }, signal))
+    const { init, session } = await probeAcpSession(client, signal)
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
         .filter((id) => id !== '')
       : []
-    const session = asRecord(await client.request('session/new', { cwd: process.cwd(), mcpServers: [] }, signal))
     if (session === undefined) return { authenticated: false }
     const tier = readTier(session._meta)
     return {
@@ -879,4 +870,3 @@ function readTier(meta: unknown): { id: string; name: string } | undefined {
   if (id === undefined || name === undefined) return undefined
   return { id, name }
 }
-

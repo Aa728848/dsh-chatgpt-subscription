@@ -76,8 +76,10 @@ describe('Antigravity ACP durable session state', () => {
     const space = workspace()
     try {
       const store = new AntigravityAcpSessionStateStore(space.file, () => 20)
+      await store.write('session', pointer)
       await store.begin('session', pending)
-      await store.settle('session', 'late-turn')
+      await store.settle('session', 'late-turn', 'discard')
+      await expect(store.read('session')).resolves.toMatchObject(pointer)
       await expect(store.readPending('session')).resolves.toMatchObject({ turnId: 'turn-1' })
       await store.settle('session', 'turn-1')
       await expect(store.readPending('session')).resolves.toBeUndefined()
