@@ -592,7 +592,8 @@ export interface Config {
   mediaTools?: Volatile<boolean>
   /**
    * 宿主 `video_read` 的线路白名单。只有列出的线路会在模型确实支持视频理解时提供该工具；
-   * 仍需本机 ffmpeg 可用。修改后需重载插件。默认保留现有的 Codex 与 ChatGPT API 两条线路。
+   * 仍需本机 ffmpeg 可用。修改后需重载插件。默认保留现有的 Codex 与 ChatGPT API 两条线路；
+   * `sub2api` 与 `command-code` 需显式加入。
    */
   videoReadProviders?: string[]
   /**
@@ -950,7 +951,7 @@ export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', '
 
 export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const promptCacheOverrides = parsePromptCacheOverrides(pluginConfig.promptCacheOverrides)
-  const localVideoReadProviderIds = [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID]
+  const localVideoReadProviderIds = [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID, COMMAND_CODE_PROVIDER_ID]
   const configuredVideoReadProviders = new Set(pluginConfig.videoReadProviders ?? [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID])
   const videoReadProviders = new Set(localVideoReadProviderIds.filter(provider => configuredVideoReadProviders.has(provider)))
   setVideoReadProviders([...videoReadProviders])

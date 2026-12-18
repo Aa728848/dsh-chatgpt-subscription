@@ -67,10 +67,11 @@
     completionQuestionCheck: false        # 询问式结尾检查，按风险分流，全模型生效（热生效）
     completionBlockerMarkers: false       # 机器可读阻塞类别标记，全模型生效（热生效，建议新会话启用）
     mediaTools: true                      # 注册 17 个图像/音频/视频工具（重载插件或重启后生效）
-    videoReadProviders:                   # 允许宿主 video_read 的线路；加入 sub2api 后其 GPT-6.3 Astra 可读视频
+    videoReadProviders:                   # 允许宿主 video_read 的线路；加入 sub2api 或 command-code 后其 GPT-6.3 Astra 可读视频
       - codex-chatgpt
       - chatgpt-api
       - sub2api
+      - command-code
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
     openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
     openModelsStateAnchor: auto           # 开源模型尾部状态锚模式：auto | recovery | full | off（热生效）
@@ -131,7 +132,7 @@
 | `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 检测末尾段落的文字反问并按全篇风险分流（对所有模型生效）：低风险短问句提醒直接执行或改用正式提问工具，含高风险词或超过 500 字的长汇报绝不催促直接执行，仅提醒改用正式提问工具并可先完成无须授权的独立步骤；开启时请关闭 auto-continue 自治循环 |
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Sub2API 生图/编辑、Grok Imagine 生图与视频共 17 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
-| `videoReadProviders` | `string[]` | `codex-chatgpt`、`chatgpt-api` | **重载插件 / 重启** | 允许宿主 `video_read` 理解视频的线路；仅当线路在列表中、本机 ffmpeg 可用且模型为已确认支持的 GPT-6.3 Astra 时才提供。默认不包含 `sub2api`，需显式加入后才能读取视频；工具结果中的帧和音轨会随下一条消息发送给模型，原视频文件不会直接上传 |
+| `videoReadProviders` | `string[]` | `codex-chatgpt`、`chatgpt-api` | **重载插件 / 重启** | 允许宿主 `video_read` 理解视频的线路；仅当线路在列表中、本机 ffmpeg 可用且模型为已确认支持的 GPT-6.3 Astra 时才提供。默认不包含 `sub2api`、`command-code`，需显式加入后才能读取视频；工具结果中的帧和可支持的音轨会随下一条消息发送给模型，原视频文件不会直接上传 |
 | `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「运行增强 → 缓存与上下文」中切换） |
 | `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「运行增强 → 缓存与上下文」中切换） |
 | `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
