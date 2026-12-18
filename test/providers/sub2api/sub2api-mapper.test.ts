@@ -67,6 +67,14 @@ describe('Sub2API Chat mapper', () => {
     expect(body.reasoning).toEqual({ effort: 'high' })
   })
 
+  it('sends prompt_cache_key only for OpenAI models on the Responses wire', () => {
+    const options = { provider: 'sub2api', model: 'deepseek-v4.1-flash', messages: [] }
+    const deepseek = buildSub2ApiResponsesRequest(options as never, new Map(), modelEntry({ id: 'deepseek-v4.1-flash', vendor: 'deepseek', protocol: 'responses' }), settings(), undefined, 'cache-key')
+    expect(deepseek).not.toHaveProperty('prompt_cache_key')
+    const gpt = buildSub2ApiResponsesRequest({ ...options, model: 'gpt-6.3-astra' } as never, new Map(), modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' }), settings(), undefined, 'cache-key')
+    expect(gpt.prompt_cache_key).toBe('cache-key')
+  })
+
   it('does not ask for a summary on auxiliary or non-reasoning requests', () => {
     const entry = modelEntry({ id: 'gpt-5.4', reasoningEfforts: ['medium'], defaultReasoningEffort: 'medium' })
     const build = (extra: object) => buildSub2ApiResponsesRequest({ model: entry.id, messages: [], ...extra } as never, new Map(), entry, settings())

@@ -250,6 +250,22 @@ describe('Sub2ApiAdapter native protocols', () => {
     ])
   })
 
+  it('does not send the session affinity header for DeepSeek Chat requests', async () => {
+    const entry = modelEntry({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', vendor: 'deepseek', protocol: 'chat' })
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('auto'), 'DeepSeek 分组')
+    const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = []
+    const fetchFn: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), headers: new Headers(init?.headers), body: JSON.parse(requestBodyText(init?.body)) as Record<string, unknown> })
+      return sse([JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })])
+    }
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([entry]), { accountPool: pool, fetchFn })
+    await collect(adapter.stream({ provider: 'sub2api', model: entry.id, sessionId: 'deepseek-session', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] } as never))
+    expect(calls[0]?.url).toBe(BASE_URL + '/v1/chat/completions')
+    expect(calls[0]?.body).not.toHaveProperty('prompt_cache_key')
+    expect(calls[0]?.headers.get('x-session-affinity')).toBeNull()
+  })
+
   it.each([
     { event: { type: 'error' }, partial: false },
     { event: { type: 'response.failed', response: {} }, partial: true },

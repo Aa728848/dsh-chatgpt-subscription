@@ -13,7 +13,7 @@ import {
   relayOneTextOf,
   relayOneToolResult,
 } from '../relayone/mapper-shared.ts'
-import { sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
+import { isSub2ApiPromptCacheKeyModel, sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
 import { latestSub2ApiCompaction } from './remote-compaction.ts'
@@ -152,7 +152,7 @@ export function buildSub2ApiResponsesRequest(
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
     ...gatewayReasoning(options, effort),
-    ...(sessionKey === undefined ? {} : { prompt_cache_key: sessionKey }),
+    ...(sessionKey === undefined || !isSub2ApiPromptCacheKeyModel(entry.id) ? {} : { prompt_cache_key: sessionKey }),
     store: false,
   }
 }

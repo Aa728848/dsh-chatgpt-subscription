@@ -100,6 +100,11 @@ function bareModelId(id: string): string {
   return (slash >= 0 ? id.slice(slash + 1) : id).trim().toLowerCase()
 }
 
+/** Only OpenAI-family models are known to accept a prompt cache key through Sub2API. */
+export function isSub2ApiPromptCacheKeyModel(id: string): boolean {
+  return /^(?:gpt(?:-|\d)|o[1-9](?:-|$)|codex|chatgpt)/i.test(bareModelId(id))
+}
+
 function knownModelFacts(id: string): Sub2ApiKnownModelFacts | undefined {
   return KNOWN_MODEL_FACTS[bareModelId(id)]
 }
