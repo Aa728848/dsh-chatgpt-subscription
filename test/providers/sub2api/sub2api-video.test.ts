@@ -6,9 +6,9 @@ import type { Sub2ApiCatalogManager, Sub2ApiModelEntry } from '../../../src/host
 import type { Sub2ApiSettingsStore } from '../../../src/host/providers/sub2api/token-store.ts'
 import { buildSub2ApiResponsesRequest } from '../../../src/host/providers/sub2api/mapper-responses.ts'
 import { projectSub2ApiVideoHistory } from '../../../src/host/providers/sub2api/media.ts'
-import { setVideoReadAvailable, setVideoReadProviders, VIDEO_READ_SUMMARY_PREFIX, VIDEO_READ_TOOL_NAME, videoReadAvailableFor } from '../../../src/host/common/video-read-tool.ts'
+import { setVideoReadAvailable, VIDEO_READ_SUMMARY_PREFIX, VIDEO_READ_TOOL_NAME } from '../../../src/host/common/video-read-tool.ts'
 import { forgetVideos } from '../../../src/host/common/video-ids.ts'
-import { credentials, memoryBackend, modelEntry, settings } from './helpers.ts'
+import { credentials, jsonResponse, memoryBackend, modelEntry, settings } from './helpers.ts'
 
 const videoBlock = { type: 'video', attachment: { attachmentId: 'sha256:video', mediaType: 'video/mp4', bytes: 1234, name: 'clip.mp4', origin: 'dsh-file' } }
 const frame = { type: 'image', attachment: { attachmentId: 'img-1', mediaType: 'image/jpeg', bytes: 3, width: 2, height: 2 } }
@@ -23,7 +23,7 @@ function catalog(entries: Sub2ApiModelEntry[]): Sub2ApiCatalogManager {
   } as unknown as Sub2ApiCatalogManager
 }
 
-function store(value = settings()): Sub2ApiSettingsStore {
+function store(value: ReturnType<typeof settings>): Sub2ApiSettingsStore {
   return { read: async () => value } as unknown as Sub2ApiSettingsStore
 }
 
@@ -35,40 +35,46 @@ async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
 
 afterEach(() => {
   setVideoReadAvailable(false)
-  setVideoReadProviders(undefined)
   forgetVideos()
 })
 
 describe('Sub2API video understanding', () => {
-  it('offers the host video reader only to configured routes', () => {
-    setVideoReadAvailable(true)
-    setVideoReadProviders(['sub2api'])
-    expect(videoReadAvailableFor('sub2api')).toBe(true)
-    expect(videoReadAvailableFor('codex-chatgpt')).toBe(false)
-    setVideoReadProviders([])
-    expect(videoReadAvailableFor('sub2api')).toBe(false)
-  })
-
   const entries = [
     modelEntry({ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', vendor: 'openai', protocol: 'responses', supportsAudio: true, supportsImages: true }),
     modelEntry({ id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', vendor: 'openai', protocol: 'responses', supportsImages: true }),
   ]
 
-  async function adapter(protocol: 'auto' | 'responses' | 'chat' = 'responses', fetchFn?: typeof fetch) {
+  async function adapter(protocol: 'auto' | 'responses' | 'chat' = 'responses', videoRead = false, fetchFn?: typeof fetch) {
     const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
-    await pool.addAccount({ ...credentials(), protocol }, 'Gateway')
-    return new Sub2ApiAdapter(pool, store(settings()), catalog(entries), { accountPool: pool, ...(fetchFn === undefined ? {} : { fetchFn }) })
+    const account = await pool.addAccount({ ...credentials(), protocol }, 'Gateway')
+    const config = settings({ accountVideoRead: videoRead ? { [account.id]: true } : {} })
+    return new Sub2ApiAdapter(pool, store(config), catalog(entries), { accountPool: pool, ...(fetchFn === undefined ? {} : { fetchFn }) })
   }
 
-  it('declares video only for configured sub2api and exact GPT-6.3 Astra', async () => {
+  it('declares video only for an opted-in account and exact GPT-6.3 Astra', async () => {
     setVideoReadAvailable(true)
-    setVideoReadProviders(['sub2api'])
-    const service = await adapter()
-    expect((await service.resolveModel('sub2api', 'gpt-6.3-astra')).inputModalities).toEqual(['text', 'image', 'audio', 'video'])
-    expect((await service.resolveModel('sub2api', 'gpt-6.2-astra')).inputModalities).toEqual(['text', 'image'])
-    expect((await service.listModels('sub2api')).find(model => model.id === 'gpt-6.3-astra')?.inputModalities).toContain('video')
-    setVideoReadProviders([])
-    expect((await service.resolveModel('sub2api', 'gpt-6.3-astra')).inputModalities).toEqual(['text', 'image', 'audio'])
+    const enabled = await adapter('responses', true)
+    expect((await enabled.resolveModel('sub2api', 'gpt-6.3-astra')).inputModalities).toEqual(['text', 'image', 'audio', 'video'])
+    expect((await enabled.resolveModel('sub2api', 'gpt-6.2-astra')).inputModalities).toEqual(['text', 'image'])
+    expect((await enabled.listModels('sub2api')).find(model => model.id === 'gpt-6.3-astra')?.inputModalities).toContain('video')
+    const disabled = await adapter('responses', false)
+    expect((await disabled.resolveModel('sub2api', 'gpt-6.3-astra')).inputModalities).not.toContain('video')
+  })
+
+  it('injects video_read only for an account that enabled it', async () => {
+    setVideoReadAvailable(true)
+    async function toolsFor(videoRead: boolean): Promise<string> {
+      let body = ''
+      const service = await adapter('responses', videoRead, async (_url, init) => {
+        body = String(init?.body ?? '')
+        return jsonResponse({ error: { message: 'stop after capture' } }, 400)
+      })
+      const options = { provider: 'sub2api', model: 'gpt-6.3-astra', tools: [{ name: VIDEO_READ_TOOL_NAME }], messages: [{ role: 'user', content: [{ type: 'text', text: 'Look.' }] }] } as unknown as GenerateOptions
+      await expect(collect(service.stream(options as never))).rejects.toThrow()
+      return body
+    }
+    expect(await toolsFor(false)).not.toContain('video_read')
+    expect(await toolsFor(true)).toContain('video_read')
   })
 
   it('declares native audio only on the Responses wire', async () => {
@@ -114,7 +120,7 @@ describe('Sub2API video understanding', () => {
   it('rejects attached audio when the protocol is pinned to Chat before sending', async () => {
     let requests = 0
     const fetchFn: typeof fetch = async () => { requests += 1; throw new Error('unexpected request') }
-    const service = await adapter('chat', fetchFn)
+    const service = await adapter('chat', false, fetchFn)
     const options = { provider: 'sub2api', model: 'gpt-6.3-astra', messages: [{ role: 'user', content: [audio] }] } as unknown as GenerateOptions
     await expect(collect(service.stream(options as never))).rejects.toThrow(/Responses protocol/)
     expect(requests).toBe(0)

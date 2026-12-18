@@ -55,6 +55,7 @@ export function webStatus(overrides: Partial<Sub2ApiStatusDto> = {}): Sub2ApiSta
     rotationStrategy: 'sticky',
     protocol: 'auto',
     accountProtocols: {},
+    accountVideoRead: {},
     models: [{
       id: 'claude-sonnet-5', name: 'Claude Sonnet 5', protocol: 'messages', hint: '200K · text+image · anthropic', enabled: true,
       contextWindow: 200_000, defaultContextWindow: 200_000, maxOutputTokens: 32_000, supportsImages: true, vendor: 'anthropic',

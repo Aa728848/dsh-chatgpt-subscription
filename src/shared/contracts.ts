@@ -223,6 +223,8 @@ export interface SubscriptionPreferencesDto {
   dotsEnabled: boolean
   /** Opt-in gate for this line's image generation tool. Default off. */
   imageTools: boolean
+  /** Offer the local video reader to GPT-6.3 Astra while this line is selected. */
+  videoRead?: boolean
   /** Codex request image budget in bytes; null uses the shipped default. */
   maxImageBytes?: number | null
   /** Codex main-turn requests over WebSocket, sending only what the connection does not hold. Absent means on. */
@@ -260,6 +262,7 @@ export interface SubscriptionPreferencesUpdateDto {
   fastMode?: boolean
   dotsEnabled?: boolean
   imageTools?: boolean
+  videoRead?: boolean
   /** Set the Codex request image budget; null restores the shipped default. */
   maxImageBytes?: number | null
   responsesWebSocket?: boolean

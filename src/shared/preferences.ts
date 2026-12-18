@@ -27,6 +27,7 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   fastMode: false,
   dotsEnabled: false,
   imageTools: false,
+  videoRead: true,
   maxImageBytes: null,
   // The official client's transport for a ChatGPT sign-in; any failure falls back to HTTP.
   responsesWebSocket: true,

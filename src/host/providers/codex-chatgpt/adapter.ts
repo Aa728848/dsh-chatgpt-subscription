@@ -10,6 +10,7 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { localizedProviderName } from '../../common/i18n/index.ts'
+import { gateVideoReadTool } from '../../common/video-read-tool.ts'
 import { listCodexModels, PROVIDER_ID, PROVIDER_NAME, resolveCodexModel, resolveCodexWireCapabilities } from './model-catalog.ts'
 import { getCachedCatalog, type CodexCatalogEntry, type CodexCatalogLoadOptions } from './codex-catalog.ts'
 import { ResponsesClient } from './responses-client.ts'
@@ -84,7 +85,7 @@ export class CodexChatGptAdapter extends LlmAdapter {
       // to another one that may speak another protocol.
       // Follow the session's effort here, before the mapper builds the body.
       stream: (options) => this.client.stream(
-        this.effortMemory.follow(options),
+        gateVideoReadTool(this.effortMemory.follow(options), this.preferences?.status().videoRead !== false),
         (id) => resolveCodexWireCapabilities(id, catalog, overrides),
       ),
     }
@@ -95,7 +96,7 @@ export class CodexChatGptAdapter extends LlmAdapter {
     // already held: no network call on the hot path, and the live listing
     // still outranks the shipped table.
     return this.client.stream(
-      this.effortMemory.follow(options),
+      gateVideoReadTool(this.effortMemory.follow(options), this.preferences?.status().videoRead !== false),
       (id) => resolveCodexWireCapabilities(id, getCachedCatalog(), this.contextWindowOverrides()),
     )
   }

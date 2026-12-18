@@ -67,6 +67,7 @@ export async function getChatGptApiWebStatus(
     fastMode: settings.fastMode,
     serverCompaction: settings.serverCompaction,
     cacheTtl: settings.cacheTtl,
+    videoRead: settings.videoRead,
     cacheStats: deps.cacheStats?.snapshot() ?? emptyCacheStats(),
     catalog: primary === undefined ? { state: 'idle', fetchedAt: null, error: null } : catalog.dto(),
     serving: readRouteOption(deps.serving, true),
@@ -89,6 +90,8 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: ChatGptApiCa
   if (fastMode !== undefined) patch.fastMode = fastMode
   const serverCompaction = requireBooleanField(body, 'serverCompaction')
   if (serverCompaction !== undefined) patch.serverCompaction = serverCompaction
+  const videoRead = requireBooleanField(body, 'videoRead')
+  if (videoRead !== undefined) patch.videoRead = videoRead
   if (body.cacheTtl !== undefined) {
     if (!isChatGptApiCacheTtl(body.cacheTtl)) throw new Error('invalid cacheTtl')
     patch.cacheTtl = body.cacheTtl

@@ -28,7 +28,7 @@ function status(): ChatGptApiStatusDto {
     activeAccountId: 'acc_1', rotationStrategy: 'sequential',
     models: [model('gpt-6.2-sol'), model('gpt-6.2-astra', false)],
     contextWindowOverrides: {}, defaultReasoningEffort: 'medium', reasoningSummary: 'auto', verbosity: 'low',
-    fastMode: false, serverCompaction: true, cacheTtl: 'auto',
+    fastMode: false, serverCompaction: true, cacheTtl: 'auto', videoRead: true,
     cacheStats: { requests: 4, measuredRequests: 3, inputTokens: 160, measuredInputTokens: 100, cachedTokens: 75, cacheWriteTokens: 25, lastAt: 1 },
     catalog: { state: 'ready', fetchedAt: 1, error: null }, serving: true, conflict: null,
   }

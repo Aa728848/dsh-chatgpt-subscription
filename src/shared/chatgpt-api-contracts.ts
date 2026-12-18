@@ -94,6 +94,7 @@ export interface ChatGptApiStatusDto {
   fastMode: boolean
   serverCompaction: boolean
   cacheTtl: ChatGptApiCacheTtl
+  videoRead: boolean
   cacheStats: ChatGptApiCacheStatsDto
   catalog: ChatGptApiCatalogDto
   serving: boolean
@@ -112,6 +113,7 @@ export interface ChatGptApiSettingsUpdateDto {
   fastMode?: boolean
   serverCompaction?: boolean
   cacheTtl?: ChatGptApiCacheTtl
+  videoRead?: boolean
 }
 
 export interface ChatGptApiConnectionDto {

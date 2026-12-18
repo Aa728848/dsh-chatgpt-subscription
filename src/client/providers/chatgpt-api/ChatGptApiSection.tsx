@@ -89,6 +89,7 @@ export function ChatGptApiSection(props: ChatGptApiSectionProps = {}): React.JSX
           />
           <ApiKeySwitchRow label={t.fastMode} hint={t.fastModeHint} checked={status?.fastMode === true} disabled={optionDisabled} onChange={(v) => void view.setFastMode(v).catch(() => undefined)} />
           <ApiKeySwitchRow label={t.serverCompaction} hint={t.serverCompactionHint} checked={status?.serverCompaction === true} disabled={optionDisabled} onChange={(v) => void view.setServerCompaction(v).catch(() => undefined)} />
+          <ApiKeySwitchRow label={t.videoRead} hint={t.videoReadHint} checked={status?.videoRead !== false} disabled={optionDisabled} onChange={(v) => void view.setVideoRead(v).catch(() => undefined)} />
         </>
       }
       optionNotes={[t.fastModeNote, t.serverCompactionNote]}

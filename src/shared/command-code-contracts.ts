@@ -117,6 +117,7 @@ export interface CommandCodeWebStatus {
   catalogStale?: boolean
   /** Whether Zero Data Retention (ZDR) routing is active for Command Code requests. */
   zeroDataRetention?: boolean
+  videoRead?: boolean
   /** True when the environment or host options fix ZDR, so the settings switch cannot change it. */
   zeroDataRetentionLocked?: boolean
   models: CommandCodeModelOption[]

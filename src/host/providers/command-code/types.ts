@@ -3,7 +3,7 @@ import type { CommandCodeApiEnv, CommandCodeWire } from '../../../shared/command
 import { COMMAND_CODE_CATALOG_ONLY_MODELS, commandCodeModelDef, COMMAND_CODE_MODELS } from './model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
 import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
-import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
+import { videoReadAvailable } from '../../common/video-read-tool.ts'
 
 export const PROVIDER_ID = 'command-code'
 export const PROVIDER_NAME = 'Command Code'
@@ -167,14 +167,14 @@ export function wireReasoningEffort(effort: string | undefined | null): string |
  * turns a false "no images" into a visible placeholder the user can correct by switching
  * models, while a false "images accepted" sends bytes to an endpoint that rejects the whole
  * request. */
-export function inputModalitiesFor(modelId: string): Array<'text' | 'image' | 'video'> {
+export function inputModalitiesFor(modelId: string, videoRead = false): Array<'text' | 'image' | 'video'> {
   const declared = commandCodeModelDef(modelId)?.inputModalities ?? ['text']
   // The registry declares a `file` modality for one model, and DSH's own
   // modality vocabulary has no counterpart for it. This route sends no file
   // parts, so advertising it would promise something the request builder does
   // not do; the declared list keeps it and the harness boundary narrows it away.
   const modalities: Array<'text' | 'image' | 'video'> = declared.filter((modality): modality is 'text' | 'image' => modality !== 'file')
-  if (videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(modelId)) modalities.push('video')
+  if (videoRead && videoReadAvailable() && codexModelSupportsVideoRead(modelId)) modalities.push('video')
   return modalities
 }
 

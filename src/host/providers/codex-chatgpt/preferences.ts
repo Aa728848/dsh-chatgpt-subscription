@@ -72,6 +72,7 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     fastMode: z.boolean().default(DEFAULT_PREFERENCES.fastMode),
     dotsEnabled: z.boolean().default(DEFAULT_PREFERENCES.dotsEnabled),
     imageTools: z.boolean().default(DEFAULT_PREFERENCES.imageTools),
+    videoRead: z.boolean().default(DEFAULT_PREFERENCES.videoRead ?? true),
     maxImageBytes: z.union([z.number().step(1).min(1), z.const(null)]).default(DEFAULT_PREFERENCES.maxImageBytes ?? null),
     responsesWebSocket: z.boolean().default(DEFAULT_PREFERENCES.responsesWebSocket ?? true),
     outputVerbosity: z.union([z.const('low'), z.const('medium'), z.const('high'), z.const(null)]).default(DEFAULT_PREFERENCES.outputVerbosity),
@@ -197,6 +198,7 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
     const normalized: Partial<PreferenceSettings> = {}
     if (patch.enabled !== undefined) normalized.enabled = patch.enabled
     if (patch.imageTools !== undefined) normalized.imageTools = patch.imageTools
+    if (patch.videoRead !== undefined) normalized.videoRead = patch.videoRead
     if (patch.quickQuotaVisible !== undefined) normalized.quickQuotaVisible = patch.quickQuotaVisible
     if (patch.fastMode !== undefined) normalized.fastMode = patch.fastMode
     if (patch.dotsEnabled !== undefined) normalized.dotsEnabled = patch.dotsEnabled
