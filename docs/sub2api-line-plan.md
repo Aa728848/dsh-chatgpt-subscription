@@ -28,7 +28,7 @@
 
 ## 缓存与优化保护
 
-- `PROMPT_CACHE_POLICIES.sub2api` 声明 `mode: automatic`、`scope: account`、`staticPrefix: true`、`affinity: true`。所有主请求发送稳定、匿名的 `X-Session-Affinity`；Responses 与 OpenAI Chat 发送 `prompt_cache_key`，Messages 发送 `metadata.user_id`。这些标识来自 DSH 会话、Key+部署与模型，不包含原始会话名。
+- `PROMPT_CACHE_POLICIES.sub2api` 声明 `mode: automatic`、`scope: account`、`staticPrefix: true`、`affinity: true`。所有主请求发送稳定、匿名的 `X-Session-Affinity`，但非 OpenAI 模型的 Chat 请求除外：Sub2API 的 OpenAI 网关会把该头当作 `prompt_cache_key` 注入 Responses 转换结果，而 DeepSeek 拒绝该字段。仅 OpenAI 模型在 Responses 与 OpenAI Chat 发送 `prompt_cache_key`，Messages 发送 `metadata.user_id`。这些标识来自 DSH 会话、Key+部署与模型，不包含原始会话名。
 - GPT-6.2+ 主请求把稳定指令放在首条 `developer` 输入，`openai/` 命名空间和裸型号采用同一布局，不改实际模型 ID。模型和账号不变时可跨轮保留相同的输入前缀。
 - 支持推理摘要的已知 GPT 型号在启用推理的主请求中带 `reasoning.summary: auto`。辅助与压缩请求省略摘要。400/422 明确指出摘要参数时只移除该字段重试一次，按部署、凭据和模型记忆拒绝结果。
 - Sub2API 明确读取 `session_id` / `conversation_id` / `X-Session-Affinity` 作为会话信号；Sub2API 的账号粘性 TTL 由部署侧的 `sticky_session_ttl_seconds` 管理，插件不伪造 TTL。
