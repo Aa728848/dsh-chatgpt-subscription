@@ -203,7 +203,7 @@ import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
 import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
-import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
+import { createVideoReadTool, setVideoReadAvailable, setVideoReadProviders } from './host/common/video-read-tool.ts'
 import { loadAgentToolRegistry, offerToModels } from './host/common/model-scoped-tool.ts'
 import { registerToolWhenEnabled } from './host/common/tool-gate.ts'
 import { locateFfmpeg } from './host/common/video-read.ts'
@@ -591,6 +591,11 @@ export interface Config {
    */
   mediaTools?: Volatile<boolean>
   /**
+   * 宿主 `video_read` 的线路白名单。只有列出的线路会在模型确实支持视频理解时提供该工具；
+   * 仍需本机 ffmpeg 可用。修改后需重载插件。默认保留现有的 Codex 与 ChatGPT API 两条线路。
+   */
+  videoReadProviders?: string[]
+  /**
    * Agent Teams 策略段缓存守卫，默认开启。该段开/关会改写 system prompt；守卫摘段并以
    * 尾部用户消息投递，使 system 段逐字节恒定。volatile 保存后下一步生效。
    */
@@ -744,6 +749,7 @@ export interface ConfigInput {
   completionQuestionCheck?: boolean
   completionBlockerMarkers?: boolean
   mediaTools?: boolean
+  videoReadProviders?: string[]
   teamPolicyCacheGuard?: boolean
   timelineCacheGuard?: boolean
   deepseekV41FlashOptimization?: boolean
@@ -840,6 +846,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('允许模型用独立行声明阻塞类别，展示时移除标记并阻止完成度提醒（对所有模型生效）。'),
   mediaTools: z.boolean().default(true).volatile()
     .description('注册插件内置的图片与视频工具（修改后需重载插件生效）。'),
+  videoReadProviders: z.array(z.string()).default([CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID])
+    .description('允许宿主 video_read 读取视频的线路；未列出的线路不提供视频理解（修改后需重载插件生效）。'),
   teamPolicyCacheGuard: z.boolean().default(true).volatile()
     .description('保持 Agent Teams 系统提示稳定，切换团队开关时不重建前缀缓存。'),
   timelineCacheGuard: z.boolean().default(true).volatile()
@@ -942,6 +950,10 @@ export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', '
 
 export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const promptCacheOverrides = parsePromptCacheOverrides(pluginConfig.promptCacheOverrides)
+  const localVideoReadProviderIds = [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID]
+  const configuredVideoReadProviders = new Set(pluginConfig.videoReadProviders ?? [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID])
+  const videoReadProviders = new Set(localVideoReadProviderIds.filter(provider => configuredVideoReadProviders.has(provider)))
+  setVideoReadProviders([...videoReadProviders])
   // MiniMax 的视频预算按 base64 字节计，原生附件是原始字节。
   const minimaxNativeVideoBytes = Math.floor(MINIMAX_MAX_REQUEST_VIDEO_BYTES * 3 / 4)
   // Host 语言运行时只建一次并发布到模块槽；各适配器在组句时读取，dispose 时摘除。
@@ -949,25 +961,29 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   installHostLocale(localeRuntime)
   ctx.effect(() => () => installHostLocale(undefined), 'dsh-chatgpt-subscription: host locale')
   // 原生视频在 agent/pre-step、文件被投影成文本之前放宽为 video 块，仅限能承载的线路。
+  // GPT-6.3 Astra reads video through the local video_read tool, so the file never
+  // travels; the bound only keeps ffmpeg on sensible inputs. A route gets this
+  // capability only when the host operator lists it.
+  const localVideoReadLimits: Record<string, number> = {}
+  for (const provider of localVideoReadProviderIds) {
+    if (videoReadProviders.has(provider)) localVideoReadLimits[provider] = MAX_LOCAL_VIDEO_READ_BYTES
+  }
   installNativeVideoAdmission(ctx, {
     [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
     [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
-    // GPT-6.3 Astra reads video through the local video_read tool, so the file
-    // never travels; the bound only keeps ffmpeg on sensible inputs.
-    [CODEX_CHATGPT_PROVIDER_ID]: MAX_LOCAL_VIDEO_READ_BYTES,
-    [CHATGPT_API_PROVIDER_ID]: MAX_LOCAL_VIDEO_READ_BYTES,
+    ...localVideoReadLimits,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
-  // video_read is offered only to models OpenAI documents for video, and only once ffmpeg is found.
+  // video_read is offered only to a configured route whose model is documented for video, and once ffmpeg is found.
   void Promise.all([locateFfmpeg(), loadAgentToolRegistry()]).then(([tools, AgentToolRegistry]) => {
     if (tools === undefined) return
     setVideoReadAvailable(true)
     const servesVideo = (selection: { provider?: string; model?: string }): boolean =>
-      (selection.provider === CODEX_CHATGPT_PROVIDER_ID || selection.provider === CHATGPT_API_PROVIDER_ID)
+      selection.provider !== undefined && videoReadProviders.has(selection.provider)
       && codexModelSupportsVideoRead(selection.model ?? '')
     offerToModels(ctx, createVideoReadTool(ctx.attachments), servesVideo, AgentToolRegistry, 'dsh-chatgpt-subscription: video_read tool')
   }).catch(() => undefined)
-  // 原生音频同样在 agent/pre-step 放宽为 audio 块，只给声明了音频输入的 Responses 线路。
-  installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID],
+  // 原生音频同样在 agent/pre-step 放宽为 audio 块，只给声明了音频输入的线路。
+  installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID],
     (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
   // 号池存储位置：设置卡文档优先，其次 profile poolStorage；getter 让运行中的设置变更生效。

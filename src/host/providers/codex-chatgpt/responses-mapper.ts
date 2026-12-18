@@ -33,7 +33,7 @@ import {
   DEFAULT_CODEX_MAX_IMAGE_BYTES,
   isCodexImageByteBudget,
 } from '../../../shared/codex-image-budget.ts'
-import { VIDEO_READ_TOOL_NAME, videoReadAvailable } from '../../common/video-read-tool.ts'
+import { VIDEO_READ_TOOL_NAME, videoReadAvailableFor } from '../../common/video-read-tool.ts'
 import { createHash } from 'node:crypto'
 import { codexDefaultOutputVerbosity, codexModelSupportsAudioInput, codexModelSupportsVideoRead, codexUltraWireEffort, reasoningEffortsForModel, ULTRA_REASONING_EFFORT, codexModelSupportsImageInput, codexModelSupportsReasoningSummary, codexModelUsesResponsesLite, codexWireReasoningEffort } from '../../../shared/model-catalog.ts'
 import { isPersistentReasoningRequest, PERSISTENT_MODE_INSTRUCTIONS, PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
@@ -815,7 +815,7 @@ function supportsAudioInput(options: GenerateOptions): boolean {
 function supportsVideoRead(options: GenerateOptions): boolean {
   return options.provider === 'codex-chatgpt'
     && codexModelSupportsVideoRead(options.model)
-    && videoReadAvailable()
+    && videoReadAvailableFor('codex-chatgpt')
     && (options.tools ?? []).some((tool) => tool.name === VIDEO_READ_TOOL_NAME)
 }
 

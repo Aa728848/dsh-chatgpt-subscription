@@ -41,7 +41,7 @@ import { buildChatGptApiHeaders, classifyChatGptApiResponse } from './client.ts'
 import { buildChatGptApiRequest } from './mapper.ts'
 import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { codexModelSupportsAudioInput, codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
-import { videoReadAvailable } from '../../common/video-read-tool.ts'
+import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
 import { ChatGptApiCacheStats } from './cache-stats.ts'
 import { ChatGptApiAffinityStore } from './affinity-store.ts'
 import {
@@ -187,7 +187,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
     const modalities = [
       ...(info.inputModalities ?? ['text']),
       ...(codexModelSupportsAudioInput(entry.id) ? ['audio' as const] : []),
-      ...(videoReadAvailable() && codexModelSupportsVideoRead(entry.id) ? ['video' as const] : []),
+      ...(videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(entry.id) ? ['video' as const] : []),
     ]
     return modalities.length === (info.inputModalities ?? ['text']).length ? info : { ...info, inputModalities: modalities }
   }
@@ -278,7 +278,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
     const send = async (serverCompaction: boolean): Promise<StreamFailure> => {
       const body = buildChatGptApiRequest(options, images, {
         entry, settings: { ...settings, serverCompaction }, ...(cacheKey === undefined ? {} : { promptCacheKey: cacheKey }), audio,
-        videoRead: videoReadAvailable() && codexModelSupportsVideoRead(entry.id),
+        videoRead: videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(entry.id),
       })
       const response = await this.fetchFn(credentials.baseUrl.replace(/\/+$/, '') + CHATGPT_API_RESPONSES_PATH, {
         method: 'POST',

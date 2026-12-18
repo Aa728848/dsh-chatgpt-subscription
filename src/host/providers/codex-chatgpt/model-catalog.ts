@@ -3,7 +3,7 @@ import { openAiGptContextWindow, openAiGptReservedOutputTokens } from '../../com
 import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmModelInfo, LlmResolvedModelInfo, ModelModality } from '@deepseek-ai/dsh-llm'
-import { videoReadAvailable } from '../../common/video-read-tool.ts'
+import { videoReadAvailableFor } from '../../common/video-read-tool.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from '../../../compat.ts'
 import { CODEX_MODEL_CATALOG, GPT_56_REASONING_EFFORTS, codexModelMaxTokens, codexModelUsesResponsesLite, isCodexReasoningEffort, reasoningEffortsForModel, resolveCodexCatalogEntry, codexShippedInputModalities, codexModelSupportsUltra, codexModelSupportsVideoRead, withUltraReasoningEffort, ULTRA_REASONING_EFFORT, type CodexModelModality, type CodexWireCapabilities } from '../../../shared/model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT, reasoningEffortLabel, withPersistentReasoningEffort } from '../../../shared/persistent-mode.ts'
@@ -50,7 +50,7 @@ export function listCodexModels(
  */
 export function withVideoRead(model: string, modalities: readonly string[]): ModelModality[] {
   const declared = [...modalities] as ModelModality[]
-  return videoReadAvailable() && codexModelSupportsVideoRead(model) && !declared.includes('video')
+  return videoReadAvailableFor(PROVIDER_ID) && codexModelSupportsVideoRead(model) && !declared.includes('video')
     ? [...declared, 'video']
     : declared
 }

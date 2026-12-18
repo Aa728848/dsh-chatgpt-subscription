@@ -2,6 +2,7 @@ import type { GenerateOptions, Message } from '../../common/llm-compat.ts'
 import { gatewayGptId, gatewayReasoning } from '../_shared/gateway-responses.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
+import { audioInputParts, createAudioWireState, NO_RESOLVED_AUDIO, type AudioWireState, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
 import {
   relayOneArgsText,
@@ -60,7 +61,7 @@ function responsesInstructions(options: GenerateOptions, entry: Sub2ApiModelEntr
   }
 }
 
-function responseContent(message: Message, images: ResolvedRequestImages, accepted: boolean): Record<string, unknown>[] {
+function responseContent(message: Message, images: ResolvedRequestImages, accepted: boolean, audio: AudioWireState): Record<string, unknown>[] {
   const parts: Record<string, unknown>[] = []
   const textType = message.role === 'assistant' ? 'output_text' : 'input_text'
   const text = message.content.filter(block => block.type === 'text' || (block.type === 'reasoning' && message.role !== 'assistant'))
@@ -69,6 +70,11 @@ function responseContent(message: Message, images: ResolvedRequestImages, accept
   for (const image of relayOneImageParts(message.content, images, accepted)) {
     if ('unavailable' in image) parts.push({ type: 'input_text', text: image.unavailable })
     else parts.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
+  }
+  if (message.role === 'user') {
+    for (const block of message.content) {
+      if (block.type === 'audio') parts.push(...audioInputParts(block as unknown as Record<string, unknown>, audio))
+    }
   }
   return parts
 }
@@ -81,8 +87,10 @@ export function buildSub2ApiResponsesRequest(
   settings: Sub2ApiSettings,
   compactionScope?: string,
   sessionKey?: string,
+  audio: ResolvedRequestAudios = NO_RESOLVED_AUDIO,
 ): Record<string, unknown> {
   const input: Record<string, unknown>[] = []
+  const audioState = createAudioWireState(entry.supportsAudio === true, audio)
   const knownCalls = new Set<string>()
   const nativeCompaction = compactionScope === undefined
     ? null : latestSub2ApiCompaction(options.messages, entry.id, compactionScope)
@@ -109,7 +117,7 @@ export function buildSub2ApiResponsesRequest(
       ? relayOneReplayOutputItems(message, { provider: 'sub2api', model: options.model })?.filter(item => item.type !== 'compaction'
         || (nativeCompaction !== null && index === nativeCompaction.index)) ?? null
       : null
-    const content = responseContent(message, images, entry.supportsImages)
+    const content = responseContent(message, images, entry.supportsImages, audioState)
     const hasReplayText = replay?.some(item => item.type === 'message' && Array.isArray(item.content) && item.content.some(part => {
       if (typeof part !== 'object' || part === null || Array.isArray(part)) return false
       const value = part as Record<string, unknown>
