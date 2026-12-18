@@ -73,6 +73,11 @@ const MINIMAX_MEDIA_TOOLS = MEDIA_TOOLS.filter(name => name.startsWith('minimax_
 
 const disposers: Array<() => void> = []
 
+/** Wait for asynchronous line gates and the host registry lookup without a fixed delay. */
+async function expectRegistered(tools: readonly string[], names: readonly string[]): Promise<void> {
+  for (const name of names) await vi.waitFor(() => expect(tools).toContain(name), { timeout: 5000 })
+}
+
 afterEach(() => {
   for (const dispose of disposers.splice(0).reverse()) dispose()
   vi.restoreAllMocks()
@@ -168,15 +173,15 @@ async function mountPlugin(
 
   apply(ctx as unknown as Context, config)
   expect(adapters.size).toBeGreaterThan(0)
-  // Model-scoped video tools resolve the host registry asynchronously before offering.
-  await new Promise(resolve => setTimeout(resolve, 30))
+  // Let already-settled line gates finish; positive async registrations are awaited by the test.
+  await new Promise(resolve => setImmediate(resolve))
   return registeredTools
 }
 
 describe('media tools follow the line switches', () => {
   it('registers every media tool when each line and image switch is on', async () => {
     const tools = await mountPlugin({ enabled: true, imageTools: true })
-    for (const name of MEDIA_TOOLS) expect(tools).toContain(name)
+    await expectRegistered(tools, MEDIA_TOOLS)
     expect(tools).not.toContain('progress_update')
     expect(tools).toContain('dispatch_ledger')
   })
@@ -191,9 +196,7 @@ describe('media tools follow the line switches', () => {
     })
     for (const name of IMAGE_TOOLS) expect(tools).not.toContain(name)
     // Non-image media from those same enabled lines remains available.
-    for (const name of ['kimi_attach_video', 'minimax_generate_video', 'relayone_generate_video', 'grok_imagine_video', 'qwen_generate_video']) {
-      expect(tools).toContain(name)
-    }
+    await expectRegistered(tools, ['kimi_attach_video', 'minimax_understand_video', 'minimax_generate_video', 'relayone_generate_video', 'grok_imagine_video', 'qwen_generate_video'])
   })
 
   it('registers no media tool from a disabled line, even when its image switch is on', async () => {
@@ -211,8 +214,8 @@ describe('media tools follow the line switches', () => {
 
   it('treats MiniMax documents without an explicit image switch as off but keeps its other media', async () => {
     const tools = await mountPlugin({})
+    await expectRegistered(tools, MINIMAX_MEDIA_TOOLS.filter(name => name !== 'minimax_generate_image'))
     expect(tools).not.toContain('minimax_generate_image')
-    for (const name of MINIMAX_MEDIA_TOOLS.filter(name => name !== 'minimax_generate_image')) expect(tools).toContain(name)
   })
 
   it('registers none of the media tools when the global switch is off', async () => {

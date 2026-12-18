@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { loadAgentToolRegistry, offerToModels } from '../../src/host/common/model-scoped-tool.ts'
+import { loadAgentToolRegistry, offerToModels, offerToModelsWhenEnabled } from '../../src/host/common/model-scoped-tool.ts'
 import { withoutForeignModelTools } from '../../src/host/common/model-scoped-tools.ts'
 
 const TOOL = { name: 'video_read' }
@@ -97,6 +97,66 @@ describe('offerToModels on DSH 0.2.2 (step condition)', () => {
     const h = host({ include: false })
     expect(offerToModels(h.ctx, TOOL, serves, FakeRegistry, 'test')).toBe('step-condition')
     for (const dispose of h.disposers) dispose()
+  })
+})
+
+describe('offerToModelsWhenEnabled', () => {
+  const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
+
+  it('offers only after both the line gate and registry lookup succeed', async () => {
+    const h = host()
+    FakeRegistry.last = undefined
+    let allow!: (value: boolean) => void
+    const gate = new Promise<boolean>(resolve => { allow = resolve })
+    let provide!: (value: typeof FakeRegistry | undefined) => void
+    const loading = new Promise<typeof FakeRegistry | undefined>(resolve => { provide = resolve })
+    offerToModelsWhenEnabled(h.ctx, TOOL, gate, serves, () => loading, 'test')
+    await tick()
+    expect(FakeRegistry.last).toBeUndefined()
+    allow(true)
+    await tick()
+    expect(FakeRegistry.last).toBeUndefined()
+    provide(FakeRegistry)
+    await tick()
+    const registry = FakeRegistry.last!
+    expect(registry.registered).toEqual(['video_read'])
+    expect(registry.sets.get(h.astra)).toEqual(['video_read'])
+    expect(registry.sets.get(h.claude)).toEqual([])
+    for (const dispose of h.disposers) dispose()
+  })
+
+  it('cancels a pending offer when the plugin is disposed', async () => {
+    const h = host()
+    FakeRegistry.last = undefined
+    let allow!: (value: boolean) => void
+    const gate = new Promise<boolean>(resolve => { allow = resolve })
+    let provide!: (value: typeof FakeRegistry | undefined) => void
+    const loading = new Promise<typeof FakeRegistry | undefined>(resolve => { provide = resolve })
+    offerToModelsWhenEnabled(h.ctx, TOOL, gate, serves, () => loading, 'test')
+    allow(true)
+    await tick()
+    for (const dispose of h.disposers) dispose()
+    provide(FakeRegistry)
+    await tick()
+    expect(FakeRegistry.last).toBeUndefined()
+  })
+
+  it('never loads the registry for a disabled line and reports a rejected gate', async () => {
+    const disabled = host()
+    const load = vi.fn(async () => FakeRegistry)
+    offerToModelsWhenEnabled(disabled.ctx, TOOL, false, serves, load, 'test')
+    await tick()
+    expect(load).not.toHaveBeenCalled()
+    expect(disabled.disposers).toHaveLength(1)
+
+    const failing = host()
+    const logger = { warn: vi.fn() }
+    Object.assign(failing.ctx, { logger })
+    offerToModelsWhenEnabled(failing.ctx, TOOL, Promise.reject(new Error('gate unavailable')), serves, load, 'test')
+    await tick()
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('gate unavailable'))
+    expect(load).not.toHaveBeenCalled()
+    for (const dispose of failing.disposers) dispose()
   })
 })
 

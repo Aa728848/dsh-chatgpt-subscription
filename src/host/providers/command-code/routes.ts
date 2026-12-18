@@ -197,7 +197,7 @@ export function registerCommandCodeRoutes(
       const patch: Parameters<CommandCodePreferenceStore['update']>[0] =
         parseDeviceSettingsPatch(body, COMMAND_CODE_REASONING_EFFORTS)
       if (typeof body.zeroDataRetention === 'boolean') patch.zeroDataRetention = body.zeroDataRetention
-    if (typeof body.videoRead === 'boolean') patch.videoRead = body.videoRead
+      if (typeof body.videoRead === 'boolean') patch.videoRead = body.videoRead
       return patch
     },
     onStatus: async (_url, response) => {

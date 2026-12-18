@@ -15,6 +15,8 @@ import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { assertPublicFetchTarget, lookupHostAddresses } from '../../infra/network/fetch-address-policy.ts'
 import { MAX_VIDEO_FILE_BYTES, mediaTypeForPath, saveVideo, VideoIngestError } from './video-store.ts'
+import { getCachedCatalog, inputModalitiesForEntry } from './client.ts'
+import type { KimiCodeCatalogModel } from './token-store.ts'
 
 export const KIMI_VIDEO_TOOL_NAME = 'kimi_attach_video'
 
@@ -32,6 +34,15 @@ export interface KimiVideoToolOptions {
  * declare.
  */
 const KIMI_CODE_PROVIDER = 'kimi-code'
+
+/** Only a Kimi model that currently accepts video may see the attach tool. */
+export function servesKimiVideoTool(
+  selection: { provider?: string; model?: string },
+  catalog: readonly KimiCodeCatalogModel[] = getCachedCatalog(),
+): boolean {
+  return selection.provider === KIMI_CODE_PROVIDER
+    && inputModalitiesForEntry(selection.model ?? '', catalog).includes('video')
+}
 
 /**
  * Refuse when the session's routed model cannot accept video.

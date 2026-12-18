@@ -106,3 +106,36 @@ export function offerToModels(
   }, label)
   return 'step-condition'
 }
+
+/**
+ * Offer a tool after a line gate and the host registry lookup settle. The
+ * enclosing effect cancels a late result, so unloading the plugin never leaves
+ * a tool registered after its line was disposed.
+ */
+export function offerToModelsWhenEnabled(
+  ctx: unknown,
+  tool: ToolLike,
+  enabled: boolean | Promise<boolean>,
+  serves: (selection: ScopeSelection) => boolean,
+  loadRegistry: () => Promise<AgentToolRegistryClass | undefined>,
+  label: string,
+): void {
+  const host = ctx as HostLike & { readonly logger?: { warn(message: string): void } }
+  host.effect(() => {
+    let closed = false
+    const report = (error: unknown): void => {
+      if (closed) return
+      const detail = error instanceof Error ? error.message : String(error)
+      host.logger?.warn('[' + label + '] tool could not be mounted: ' + detail)
+    }
+    const start = (allowed: boolean): void => {
+      if (closed || !allowed) return
+      void Promise.resolve().then(() => closed ? undefined : loadRegistry()).then((Registry) => {
+        if (!closed) offerToModels(ctx, tool, serves, Registry, label)
+      }).catch(report)
+    }
+    if (typeof enabled === 'boolean') start(enabled)
+    else void Promise.resolve(enabled).then(start).catch(report)
+    return () => { closed = true }
+  }, label)
+}

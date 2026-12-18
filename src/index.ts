@@ -194,8 +194,7 @@ import { KimiSpeedAffinity } from './host/providers/kimi-code/speed-affinity.ts'
 import { resolvedKimiContextWindow } from './host/providers/kimi-code/client.ts'
 import { KimiCodeAccountPool } from './host/providers/kimi-code/account-pool.ts'
 import { registerKimiCodeRoutes } from './host/providers/kimi-code/routes.ts'
-import { createKimiVideoTool } from './host/providers/kimi-code/video-tool.ts'
-import { kimiCodeModelDef } from './host/providers/kimi-code/model-catalog.ts'
+import { createKimiVideoTool, servesKimiVideoTool } from './host/providers/kimi-code/video-tool.ts'
 import { createMinimaxGenerateVideoTool, createMinimaxUnderstandVideoTool } from './host/providers/minimax-code/video-tool.ts'
 import { MINIMAX_GENERATE_IMAGE_TOOL_NAME, createMinimaxMediaTools } from './host/providers/minimax-code/media-tool.ts'
 import { MAX_VIDEO_FILE_BYTES, readVideoBytes } from './host/providers/kimi-code/video-store.ts'
@@ -205,7 +204,7 @@ import { installNativeVideoAdmission } from './host/common/native-video-admissio
 import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
 import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
-import { loadAgentToolRegistry, offerToModels } from './host/common/model-scoped-tool.ts'
+import { loadAgentToolRegistry, offerToModels, offerToModelsWhenEnabled } from './host/common/model-scoped-tool.ts'
 import { registerToolWhenEnabled } from './host/common/tool-gate.ts'
 import { locateFfmpeg } from './host/common/video-read.ts'
 import { codexModelSupportsVideoRead } from './shared/model-catalog.ts'
@@ -3490,18 +3489,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ? kimiCodePreferences.ready().then(() => kimiCodePreferences.status().enabled !== false)
       : false
     const kimiVideoTool = createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') })
-    void Promise.resolve(kimiVideoGate).then(async (allowed) => {
-      if (!allowed) return
-      const Registry = await loadAgentToolRegistry()
-      offerToModels(
-        ctx,
-        kimiVideoTool,
-        selection => selection.provider === KIMI_CODE_PROVIDER_ID
-          && kimiCodeModelDef(selection.model ?? '')?.inputModalities.includes('video') === true,
-        Registry,
-        'dsh-chatgpt-subscription: Kimi video tool',
-      )
-    }).catch(() => undefined)
+    offerToModelsWhenEnabled(
+      ctx, kimiVideoTool, kimiVideoGate, servesKimiVideoTool, loadAgentToolRegistry,
+      'dsh-chatgpt-subscription: Kimi video tool',
+    )
     /**
      * MiniMax media tools ride Matrix and use this line's pooled credential. The
      * image generator additionally follows its own switch; video and audio tools
@@ -3517,17 +3508,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ? false
       : minimaxMediaState.then(settings => settings.enabled !== false && settings.imageTools === true)
     const minimaxUnderstandTool = createMinimaxUnderstandVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool })
-    void Promise.resolve(minimaxLineGate).then(async (allowed) => {
-      if (!allowed) return
-      const Registry = await loadAgentToolRegistry()
-      offerToModels(
-        ctx,
-        minimaxUnderstandTool,
-        selection => selection.provider === MINIMAX_CODE_PROVIDER_ID,
-        Registry,
-        'dsh-chatgpt-subscription: MiniMax video understanding tool',
-      )
-    }).catch(() => undefined)
+    offerToModelsWhenEnabled(
+      ctx, minimaxUnderstandTool, minimaxLineGate,
+      selection => selection.provider === MINIMAX_CODE_PROVIDER_ID,
+      loadAgentToolRegistry, 'dsh-chatgpt-subscription: MiniMax video understanding tool',
+    )
     registerToolWhenEnabled(
       ctx,
       createMinimaxGenerateVideoTool(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool }),
