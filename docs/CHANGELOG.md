@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[Sub2API] 多段音频与大请求不再被网关误拒**：原文超过 64 MiB 时不再先压缩后触发网关的解压大小限制；一次请求内的音频合计限制为 256 MiB，超出时优先省略较早的录音并保留最新内容。
+
 ## 1.54.0 - 2026-12-19
 
 - **[Gemini Helium] 新模型支持**：Antigravity、Command Code、MOSBRIDGE 与 Sub2API 已同步 Google 新模型 Gemini Helium，可识别其百万 token 上下文、图片输入和 minimal 至 xhigh 五档思考；实际可选范围仍以各线路的实时目录为准。

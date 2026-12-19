@@ -20,7 +20,7 @@ import { isAuxiliaryRequest } from '../../common/prefix-request-coordinator.ts'
 import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
 import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
-import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { NO_RESOLVED_AUDIO, offloadOldestRequestAudio, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
 import { gateVideoReadTool, videoReadAvailable } from '../../common/video-read-tool.ts'
 import { hasSub2ApiUserAudio, omitSub2ApiAudio, projectSub2ApiVideoHistory } from './media.ts'
@@ -28,7 +28,7 @@ import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/conte
 import { stableSessionId } from '../../infra/network/wire-auth.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import { latestCodexContextAnchor } from '../codex-chatgpt/codex-remote-compaction.ts'
-import { SUB2API_CHAT_PATH, SUB2API_COOLDOWN_MS, SUB2API_MAX_REQUEST_IMAGE_BYTES, PROVIDER_ID, PROVIDER_NAME, sub2ApiHeaders, sub2ApiSafeDetail } from './types.ts'
+import { SUB2API_CHAT_PATH, SUB2API_COOLDOWN_MS, SUB2API_MAX_REQUEST_AUDIO_BYTES, SUB2API_MAX_REQUEST_IMAGE_BYTES, PROVIDER_ID, PROVIDER_NAME, sub2ApiHeaders, sub2ApiSafeDetail } from './types.ts'
 import { sub2ApiUrl, type Sub2ApiResolvedProtocol } from '../../../shared/sub2api-contracts.ts'
 import { lockedProtocolMessage } from '../../../shared/protocol-preference.ts'
 import type { Sub2ApiAccountPool } from './account-pool.ts'
@@ -461,10 +461,11 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const nativeAudio = hasSub2ApiUserAudio(normalized)
       const videoRead = videoReadAvailable() && settings.accountVideoRead?.[account.id] === true && codexModelSupportsVideoRead(entry.id)
       const projected = projectSub2ApiVideoHistory(gateVideoReadTool(normalized, videoRead), videoRead)
-      const images = await resolveRequestImages(projected, this.options.attachments, signal)
-      let requestOptions = offloadOldestRequestImages(projected, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
-      const audio = requestHasAudio(projected)
-        ? await resolveRequestAudio(projected, this.options.attachments, signal)
+      const withinAudioBudget = offloadOldestRequestAudio(projected, SUB2API_MAX_REQUEST_AUDIO_BYTES)
+      const images = await resolveRequestImages(withinAudioBudget, this.options.attachments, signal)
+      let requestOptions = offloadOldestRequestImages(withinAudioBudget, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
+      const audio = requestHasAudio(withinAudioBudget)
+        ? await resolveRequestAudio(withinAudioBudget, this.options.attachments, signal)
         : NO_RESOLVED_AUDIO
       const scope = sub2ApiCredentialFingerprint(credentials)
       const sessionId = requestOptions.sessionId?.trim()

@@ -10,6 +10,7 @@ import {
   fetchWithSub2ApiRequestCompression,
   isSub2ApiLlmEndpoint,
   Sub2ApiRequestCompressor,
+  SUB2API_REQUEST_COMPRESSION_MAX_ORIGINAL_BYTES,
   sub2ApiCompressionEndpointKey,
 } from '../../../src/host/providers/sub2api/request-compression.ts'
 import { BASE_URL, credentials, jsonResponse, memoryBackend, modelEntry, requestBodyText, settings, sse } from './helpers.ts'
@@ -142,6 +143,18 @@ describe('Sub2API 请求体 zstd 压缩', () => {
     }))
     await failed(CHAT_URL, payload)
     expect(failedFetch.mock.calls[0]![1]).toBe(payload)
+  })
+
+  it('原文超过 Sub2API 解压上限时保持 identity', async () => {
+    expect(SUB2API_REQUEST_COMPRESSION_MAX_ORIGINAL_BYTES).toBe(64 * 1024 * 1024)
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok'))
+    const wrapped = fetchWithSub2ApiRequestCompression(fetchFn, new Sub2ApiRequestCompressor({
+      env: {},
+      maxBytes: BIG_BODY.length - 1,
+    }))
+    const payload = { method: 'POST', body: BIG_BODY } satisfies RequestInit
+    await wrapped(RESPONSES_URL, payload)
+    expect(fetchFn.mock.calls[0]![1]).toBe(payload)
   })
 
   it('同一协议入口拒绝后共享冷却，其它协议入口仍可压缩', async () => {

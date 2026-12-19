@@ -427,7 +427,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **MOSBRIDGE** | `DSH_RELAYONE_REMOTE_COMPACTION` | 默认开启 GPT/OpenAI Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩 |
 | **Grok** | `GROK_AUTH_PATH` | 显式指定本机 Grok Build `auth.json` 路径（默认 `~/.grok/auth.json`；只读） |
 | **Sub2API** | `DSH_SUB2API_REMOTE_COMPACTION` | 默认开启 GPT/Codex Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩。原生端点不可用时自动回退 Chat |
-| | `DSH_SUB2API_REQUEST_COMPRESSION` | 默认开启 Responses / Messages / Chat / Gemini 大请求体的 zstd 上传压缩；设为 `0` 强制 identity 上传。模型列表、生图与 multipart 不压缩 |
+| | `DSH_SUB2API_REQUEST_COMPRESSION` | 默认开启 Responses / Messages / Chat / Gemini 大请求体的 zstd 上传压缩；原文超过 64 MiB 时保持 identity，设为 `0` 强制 identity 上传。模型列表、生图与 multipart 不压缩 |
 | **Claude API** | `DSH_CLAUDE_API_CLI_VERSION` | 两条 Claude 线路共享版本的兼容别名；与订阅变量冲突会报错。仅自动采用已有 cch 种子的 npm 版本，双方均超过各自缓存 TTL 后切换 |
 | | `DSH_CLAUDE_CCH_SEED` | 与未知版本的显式 pin 成对提供 cch 种子（64 位 hex）；没有种子的 pin 不会发出可能错误的签名 |
 | | `DSH_CLAUDE_API_REQUEST_COMPRESSION` | 默认对官方 Anthropic 端点的大 Messages 请求体使用 gzip、对自定义网关使用 zstd；设为 `0` 强制 identity 上传 |
