@@ -357,6 +357,37 @@ describe('session quota panel', () => {
     expect(container.querySelector('.dsh-sq-reading-mini')).toBeNull()
   })
 
+  it('adds the Antigravity line-wide tool summary as a labelled fact, and stays compatible without it', () => {
+    const base = {
+      auth: { authenticated: true, tier: { id: 'ultra', name: 'Google AI Ultra' } },
+      usage: { inputTokens: 12_400, outputTokens: 3_200 },
+    }
+    const withActivity = antigravityToSnapshot({
+      ...base,
+      toolActivity: { bridge: 4, native: 2, unknown: 0, reads: 1, denied: 1, autoMode: 'unavailable' },
+    } as any, undefined, zh)
+    expect(withActivity?.facts.at(-1)).toEqual({
+      key: 'tool-activity',
+      label: zh.acpToolsLabel,
+      value: [
+        zh.toolSummaryBridge.replace('{count}', '4'),
+        zh.toolSummaryNative.replace('{count}', '2'),
+        zh.toolSummaryDenied.replace('{count}', '1'),
+        zh.toolSummaryAutoUnavailable,
+      ].join(' · '),
+    })
+    expect(withActivity?.bars).toHaveLength(0)
+    expect(antigravityToSnapshot(base as any, undefined, zh)?.facts.map((f) => f.key)).toEqual(['tier', 'input', 'output'])
+    const onlyActivity = antigravityToSnapshot({
+      auth: { authenticated: true },
+      toolActivity: { bridge: 0, native: 0, unknown: 0, reads: 0, denied: 0 },
+    } as any, undefined, zh)
+    expect(onlyActivity?.facts).toEqual([{ key: 'tool-activity', label: zh.acpToolsLabel, value: zh.toolSummaryNone }])
+    // The badge keeps a short marker; the summary line stays in its labelled fact.
+    expect(onlyActivity?.summaryText).toBe('ACP')
+    expect(antigravityToSnapshot({ auth: { authenticated: false }, toolActivity: { bridge: 1, native: 0, unknown: 0, reads: 0, denied: 0 } } as any, undefined, zh)).toBeNull()
+  })
+
   it('returns null for non-subscription providers so host hides the section', async () => {
     await act(async () => {
       root.render(

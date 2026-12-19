@@ -1,9 +1,7 @@
-/**
- * The settings document: a tri-state model selection, a permission policy that
- * must never default to "allow", and an atomic write.
- */
-import { describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+/** Tool defaults, saved overrides, tri-state model selection and atomic writes. */
+import { describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -16,7 +14,10 @@ import {
 function storeInTemp(): { store: AntigravityAcpSettingsStore; file: string; dispose(): void } {
   const dir = mkdtempSync(join(tmpdir(), 'acp-settings-test-'))
   const file = join(dir, 'settings.json')
-  return { store: new AntigravityAcpSettingsStore(file), file, dispose: () => rmSync(dir, { recursive: true, force: true }) }
+  return { store: new AntigravityAcpSettingsStore(file), file, dispose: () => {
+    if (existsSync(file)) unlinkSync(file)
+    rmdirSync(dir)
+  } }
 }
 
 describe('parseAntigravityAcpSettings', () => {
@@ -26,35 +27,25 @@ describe('parseAntigravityAcpSettings', () => {
     expect(parseAntigravityAcpSettings({ enabledModelIds: ['a'] }).enabledModelIds).toEqual(['a'])
   })
 
-  it('keeps an explicit choice and falls back to the default for a corrupt one', () => {
-    // The default is "allow", so the interesting case is the opposite: a stored
-    // "reject" is a decision and must survive a reread.
-    expect(parseAntigravityAcpSettings({ permissionPolicy: 'reject' }).permissionPolicy).toBe('reject')
-    expect(parseAntigravityAcpSettings({ permissionPolicy: 'yes please' }).permissionPolicy).toBe('allow')
-    expect(parseAntigravityAcpSettings({ permissionPolicy: 42 }).permissionPolicy).toBe('allow')
-    expect(parseAntigravityAcpSettings({ permissionPolicy: 'allow' }).permissionPolicy).toBe('allow')
-    expect(defaultAntigravityAcpSettings().permissionPolicy).toBe('allow')
+  it('allows cooperation and requests Auto on a fresh install and for missing preferences', () => {
+    const defaults = defaultAntigravityAcpSettings()
+    expect(defaults).toMatchObject({ permissionPolicy: 'allow', nativeToolPolicy: 'allow', autoMode: true, streamIdleTimeoutMs: 120_000 })
+    expect(parseAntigravityAcpSettings({})).toEqual(defaults)
+    expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'allow' }).autoMode).toBe(true)
   })
 
-  it('defaults the native-tool policy to strict and treats a corrupt value as strict', () => {
-    // Native tools run outside DSH's permission presets, so the permissive mode
-    // is opt-in and a corrupt document must never switch a line into it.
-    expect(defaultAntigravityAcpSettings().nativeToolPolicy).toBe('cancel')
-    expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'allow' }).nativeToolPolicy).toBe('allow')
-    expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'cancel' }).nativeToolPolicy).toBe('cancel')
-    expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'sometimes' }).nativeToolPolicy).toBe('cancel')
-    expect(parseAntigravityAcpSettings({}).nativeToolPolicy).toBe('cancel')
+  it('preserves explicit refusals and does not turn malformed settings into grants', () => {
+    const strict = { permissionPolicy: 'reject', nativeToolPolicy: 'cancel', autoMode: false }
+    expect(parseAntigravityAcpSettings(strict)).toMatchObject(strict)
+    expect(parseAntigravityAcpSettings({ permissionPolicy: 42, nativeToolPolicy: 'sometimes', autoMode: 'true' })).toMatchObject(strict)
+    expect(parseAntigravityAcpSettings(null)).toMatchObject(strict)
+    expect(parseAntigravityAcpSettings([])).toMatchObject(strict)
   })
 
   it('uses the default for a missing enabled field but keeps a corrupt document off', () => {
     expect(parseAntigravityAcpSettings({}).enabled).toBe(defaultAntigravityAcpSettings().enabled)
     expect(parseAntigravityAcpSettings({ enabled: false }).enabled).toBe(false)
     expect(parseAntigravityAcpSettings({ enabled: 'yes' }).enabled).toBe(false)
-  })
-
-  it('falls back to the defaults for a payload that is not an object', () => {
-    expect(parseAntigravityAcpSettings(null)).toEqual(defaultAntigravityAcpSettings())
-    expect(parseAntigravityAcpSettings([])).toEqual(defaultAntigravityAcpSettings())
   })
 
   it('accepts only positive safe integers for the idle timeout', () => {
@@ -67,6 +58,91 @@ describe('parseAntigravityAcpSettings', () => {
 })
 
 describe('AntigravityAcpSettingsStore', () => {
+  it.each([1, undefined])('upgrades an old file (%s) once, retaining unrelated choices and later opt-outs', async version => {
+    const { file, store, dispose } = storeInTemp()
+    try {
+      const prior = {
+        version, enabled: false, enabledModelIds: ['legacy-model'], defaultReasoningEffort: 'low',
+        binaryPath: 'C:/custom/agy.exe', streamIdleTimeoutMs: 300_000, lastTurnAt: 12345,
+        permissionPolicy: 'reject', nativeToolPolicy: 'cancel', autoMode: false, extra: 'keep',
+      }
+      writeFileSync(file, JSON.stringify(prior), 'utf8')
+      const recommended = { permissionPolicy: 'allow', nativeToolPolicy: 'allow', autoMode: true }
+      const loaded = await store.read()
+      expect(loaded).toMatchObject({ ...recommended, enabled: false, streamIdleTimeoutMs: 300_000 })
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...prior, ...recommended, version: SETTINGS_VERSION })
+      const optOut = { permissionPolicy: 'reject', nativeToolPolicy: 'cancel', autoMode: false } as const
+      await store.update(optOut)
+      const reopened = new AntigravityAcpSettingsStore(file)
+      expect(await reopened.read()).toMatchObject(optOut)
+      expect(await reopened.update({ enabled: true })).toMatchObject(optOut)
+    } finally { dispose() }
+  })
+
+  it('upgrades a pre-Auto file before the first patch and serializes a concurrent read', async () => {
+    const { file, store, dispose } = storeInTemp()
+    try {
+      writeFileSync(file, JSON.stringify({ version: 1, nativeToolPolicy: 'cancel', permissionPolicy: 'reject', enabledModelIds: [] }))
+      const peer = new AntigravityAcpSettingsStore(file)
+      const [patched, read] = await Promise.all([store.update({ autoMode: false }), peer.read()])
+      expect(read).toMatchObject({ permissionPolicy: 'allow', nativeToolPolicy: 'allow', autoMode: false, enabledModelIds: [] })
+      expect(patched).toEqual(read)
+      expect(JSON.parse(readFileSync(file, 'utf8')).version).toBe(SETTINGS_VERSION)
+    } finally { dispose() }
+  })
+
+  it('does not activate migrated grants until the atomic write succeeds', async () => {
+    const { file, store, dispose } = storeInTemp()
+    const stored = { version: 1, nativeToolPolicy: 'cancel', permissionPolicy: 'reject', autoMode: false }
+    writeFileSync(file, JSON.stringify(stored))
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('write denied'))
+    try {
+      expect(await store.read()).toMatchObject({ nativeToolPolicy: 'cancel', permissionPolicy: 'reject', autoMode: false })
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(stored)
+      expect(await new AntigravityAcpSettingsStore(file).read()).toMatchObject({ nativeToolPolicy: 'allow', permissionPolicy: 'allow', autoMode: true })
+    } finally {
+      rename.mockRestore()
+      dispose()
+    }
+  })
+
+  it('does not rewrite malformed, current or unknown-version preferences on read', async () => {
+    const { file, dispose } = storeInTemp()
+    try {
+      for (const stored of [
+        { version: 1, nativeToolPolicy: 'bad', autoMode: false },
+        { version: 1, nativeToolPolicy: 'cancel', permissionPolicy: 42 },
+        { version: SETTINGS_VERSION, nativeToolPolicy: 'cancel' },
+        { version: SETTINGS_VERSION + 1, nativeToolPolicy: 'cancel' },
+      ]) {
+        const original = JSON.stringify(stored)
+        writeFileSync(file, original)
+        expect((await new AntigravityAcpSettingsStore(file).read()).nativeToolPolicy).toBe('cancel')
+        expect(readFileSync(file, 'utf8')).toBe(original)
+      }
+    } finally { dispose() }
+  })
+
+  it('distinguishes a fresh install from a saved opt-out across unrelated updates', async () => {
+    const { store, file, dispose } = storeInTemp()
+    try {
+      expect(await store.read()).toEqual(defaultAntigravityAcpSettings())
+      const saved = { nativeToolPolicy: 'cancel' as const, autoMode: false, streamIdleTimeoutMs: 300_000 }
+      await store.update(saved)
+      await store.update({ defaultReasoningEffort: 'high' })
+      expect(await new AntigravityAcpSettingsStore(file).read()).toMatchObject(saved)
+    } finally { dispose() }
+  })
+
+  it('preserves permission and Auto preferences across concurrent patches', async () => {
+    const { store, file, dispose } = storeInTemp()
+    try {
+      expect(parseAntigravityAcpSettings({ autoMode: 'true' }).autoMode).toBe(false)
+      await Promise.all([store.update({ autoMode: false }), store.update({ permissionPolicy: 'reject' })])
+      expect(await new AntigravityAcpSettingsStore(file).read()).toMatchObject({ autoMode: false, permissionPolicy: 'reject' })
+    } finally { dispose() }
+  })
+
   it('round-trips through its own writer', async () => {
     const { store, dispose } = storeInTemp()
     try {
@@ -92,12 +168,12 @@ describe('AntigravityAcpSettingsStore', () => {
     }
   })
 
-  it('treats an unreadable file as "no settings yet" rather than failing the host', async () => {
+  it('does not auto-approve when the stored document cannot be parsed', async () => {
     const { file, dispose } = storeInTemp()
     try {
       writeFileSync(file, 'not json', 'utf8')
       const store = new AntigravityAcpSettingsStore(file)
-      await expect(store.read()).resolves.toEqual(defaultAntigravityAcpSettings())
+      await expect(store.read()).resolves.toMatchObject({ permissionPolicy: 'reject', nativeToolPolicy: 'cancel', autoMode: false })
     } finally {
       dispose()
     }

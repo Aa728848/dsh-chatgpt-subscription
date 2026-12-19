@@ -2266,6 +2266,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       usage: () => antigravityAcpAdapter.usage(),
       occupancy: () => antigravityAcpAdapter.occupancy(),
       recovery: () => antigravityAcpAdapter.recovery(),
+      toolActivity: () => antigravityAcpAdapter.toolActivity(),
       runDoctor: () => runDoctor({
         resolveBinary: async () => {
           const resolved = await antigravityAcpBinary.read({ download: true })

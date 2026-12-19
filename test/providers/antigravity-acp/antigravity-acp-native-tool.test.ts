@@ -1,12 +1,6 @@
-/**
- * The native-tool guard: the one place where ACP's own tools could bypass DSH. The live probe recorded
- * during development is the reason this file exists: with no bridge attached, the official agent
- * called its own `write_file` and the file really appeared on disk. Attaching a bridge does not remove
- * those tools, and ACP has no way to unload them - so the client can only decide what to do once one
- * is reported. Two behaviours are covered here, because both are shipped.
- */
+/** Native actions are reported outside the answer. ACP permission replies remain independent. */
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AntigravityAcpAdapter, BRIDGE_ONLY_INSTRUCTION } from '../../../src/host/providers/antigravity-acp/adapter.ts'
@@ -31,9 +25,6 @@ process.stdin.on('data', (chunk) => {
     if (request.method === 'session/new') { reply(request.id, { sessionId: 's1', models: { availableModels: [] }, configOptions: [] }); continue }
     if (request.method === 'session/set_config_option') { reply(request.id, {}); continue }
     if (request.method === 'session/prompt') {
-      const kinds = request.params.prompt
-      // Prove the instruction really reaches the agent.
-      process.stderr.write('PROMPT_HAS_INSTRUCTION=' + String(kinds.some((b) => String(b.text || '').startsWith('This turn runs inside an external coding harness'))))
       notify({ sessionId: 's1', update: { sessionUpdate: 'tool_call', toolCallId: 'n1', name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'echo hi' }, title: 'echo hi' } })
       notify({ sessionId: 's1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'n1', status: 'completed' } })
       reply(request.id, { stopReason: 'end_turn' })
@@ -107,13 +98,18 @@ function harness(serverSource = NATIVE_SERVER): Harness {
   const dir = mkdtempSync(join(tmpdir(), 'acp-native-tool-test-'))
   const server = join(dir, 'server.mjs')
   writeFileSync(server, serverSource, 'utf8')
-  const settings = new AntigravityAcpSettingsStore(join(dir, 'settings.json'))
+  const file = join(dir, 'settings.json')
+  const settings = new AntigravityAcpSettingsStore(file)
   const adapter = new AntigravityAcpAdapter({
     settings,
     resolveLaunch: async () => ({ command: process.execPath, args: [server] }),
     loadCatalog: async () => ({ models: [{ id: 'gemini-4-carbon', name: 'G', efforts: [] }], synced: true }),
   })
-  return { adapter, settings, dispose: () => rmSync(dir, { recursive: true, force: true }) }
+  return { adapter, settings, dispose: () => {
+    unlinkSync(server)
+    if (existsSync(file)) unlinkSync(file)
+    rmdirSync(dir)
+  } }
 }
 
 async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
@@ -130,42 +126,21 @@ const REQUEST = {
 }
 
 describe('native tool policy', () => {
-  it('records a native call in the answer when permissive mode is selected', async () => {
+  it.each(['allow', 'cancel'] as const)('reports a native action once outside the answer (%s)', async nativeToolPolicy => {
     const h = harness()
     try {
-      await h.settings.update({ nativeToolPolicy: 'allow' })
+      await h.settings.update({ nativeToolPolicy })
       const chunks = await collect(h.adapter.stream(REQUEST as never))
-      const note = chunks
-        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
-        .map((chunk) => chunk.text)
-        .join('')
-      // The name and its arguments both appear: a note that only said "something
-      // happened" would leave the user unable to judge what it did.
-      expect(note).toContain('run_command')
-      expect(note).toContain('echo hi')
+      expect(chunks.filter(chunk => chunk.type === 'text-delta' || chunk.type === 'tool-call-delta')).toEqual([])
       expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      expect(h.adapter.toolActivity()).toEqual({ bridge: 0, native: 1, reads: 0, unknown: 0, denied: 0, ...(nativeToolPolicy === 'allow' ? { autoMode: 'unavailable' } : {}) })
     } finally {
       await h.adapter.dispose()
       h.dispose()
     }
   })
 
-  it('mentions the call once, not once per status update', async () => {
-    const h = harness()
-    try {
-      await h.settings.update({ nativeToolPolicy: 'allow' })
-      const chunks = await collect(h.adapter.stream(REQUEST as never))
-      const notes = chunks
-        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
-        .filter((chunk) => chunk.text.includes('run_command'))
-      expect(notes).toHaveLength(1)
-    } finally {
-      await h.adapter.dispose()
-      h.dispose()
-    }
-  })
-
-  it('denies the native permission and lets the turn continue by default', async () => {
+  it('allows a native request once and continues by default', async () => {
     const h = harness(permissionServer('run_command'))
     try {
       const chunks = await collect(h.adapter.stream(REQUEST as never))
@@ -173,7 +148,7 @@ describe('native tool policy', () => {
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
         .join('')
-      expect(text).toContain('PERMISSION=selected:deny-1')
+      expect(text).toContain('PERMISSION=selected:allow-1')
       expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
     } finally {
       await h.adapter.dispose()
@@ -196,6 +171,7 @@ describe('permission requests', () => {
     // default install therefore never completed a single tool round.
     const h = harness(permissionServer('mcp_dsh-bridge_read_file'))
     try {
+      await h.settings.update({ nativeToolPolicy: 'cancel' })
       const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
@@ -210,6 +186,7 @@ describe('permission requests', () => {
   it('agy 1.5.20 缺 name：从 title 认出桥工具并放行', async () => {
     const h = harness(permissionServer('', ", title: 'dsh-bridge: read_file'", false))
     try {
+      await h.settings.update({ nativeToolPolicy: 'cancel' })
       const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
@@ -224,6 +201,7 @@ describe('permission requests', () => {
   it('agy 1.5.20 缺 name：从 rawInput.ServerName 认出桥工具并放行', async () => {
     const h = harness(permissionServer('', ", rawInput: { ServerName: 'dsh-bridge', ToolName: 'read_file' }", false))
     try {
+      await h.settings.update({ nativeToolPolicy: 'cancel' })
       const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
@@ -238,6 +216,7 @@ describe('permission requests', () => {
   it('native 工具的 rawInput 里出现 dsh-bridge 字样仍按原生工具处理', async () => {
     const h = harness(permissionServer('run_command', ", rawInput: { CommandLine: 'echo dsh-bridge' }"))
     try {
+      await h.settings.update({ nativeToolPolicy: 'cancel' })
       const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
@@ -249,31 +228,18 @@ describe('permission requests', () => {
     }
   })
 
-  it('routes a built-in tool through the explicit policy: allow or reject', async () => {
-    // Native tools are strict by default; permissive mode is an explicit choice.
-    const allowed = harness(permissionServer('run_command'))
-    try {
-      await allowed.settings.update({ nativeToolPolicy: 'allow' })
-      const text = await collect(allowed.adapter.stream(REQUEST as never)).then((chunks) => chunks
-        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
-        .map((chunk) => chunk.text)
-        .join(''))
-      expect(text).toContain('PERMISSION=selected:allow-1')
-    } finally {
-      await allowed.adapter.dispose()
-      allowed.dispose()
-    }
-    const refused = harness(permissionServer('run_command'))
-    try {
-      await refused.settings.update({ permissionPolicy: 'reject' })
-      const text = await collect(refused.adapter.stream(REQUEST as never)).then((chunks) => chunks
-        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
-        .map((chunk) => chunk.text)
-        .join(''))
-      expect(text).toContain('PERMISSION=selected:deny-1')
-    } finally {
-      await refused.adapter.dispose()
-      refused.dispose()
-    }
-  })
+  it.each([{ nativeToolPolicy: 'cancel' }, { permissionPolicy: 'reject' }] as const)(
+    'respects explicit refusal %o even when other defaults allow', async policy => {
+      const h = harness(permissionServer('run_command'))
+      try {
+        await h.settings.update(policy)
+        const chunks = await collect(h.adapter.stream(REQUEST as never))
+        expect(chunks.some(chunk => chunk.type === 'text-delta' && chunk.text.includes('PERMISSION=selected:deny-1'))).toBe(true)
+        expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      } finally {
+        await h.adapter.dispose()
+        h.dispose()
+      }
+    },
+  )
 })

@@ -4,6 +4,7 @@ import { asRecord } from '../../common/json-utils.ts'
 import { AcpClient, AcpError } from './acp-client.ts'
 import { acpError } from './errors.ts'
 import { ACP_AUTH_REQUIRED_CODE } from './types.ts'
+import type { AntigravityAcpToolActivityDto } from '../../../shared/antigravity-acp-contracts.ts'
 
 export type Completion = 'end_turn' | 'max_tokens' | 'cancelled'
 export type TurnOutcome =
@@ -17,13 +18,16 @@ export function checkActive(signal?: AbortSignal): void {
 /** Setup RPCs follow the consumer deadline. A dispatched prompt is cancelled only by session/cancel. */
 export async function configureModel(
   client: AcpClient, sessionId: string, model: string | undefined, effort: string | undefined, signal?: AbortSignal,
-): Promise<void> {
+): Promise<Record<string, unknown> | undefined> {
+  let latest: Record<string, unknown> | undefined
   const configure = async (configId: string, value: string, required: boolean) => {
     checkActive(signal)
     try {
       const result = await client.request('session/set_config_option', { sessionId, configId, value }, signal)
       checkActive(signal)
-      return asRecord(result)
+      const reply = asRecord(result)
+      if (Array.isArray(reply?.configOptions)) latest = reply
+      return reply
     } catch (error) {
       checkActive(signal)
       if (error instanceof AcpError && error.code === undefined) throw asLlmError(error)
@@ -32,13 +36,75 @@ export async function configureModel(
     }
   }
   const afterModel = model === undefined ? undefined : await configure('model', model, true)
-  if (effort === undefined) return
+  if (effort === undefined) return latest
   const levels = configOptionValues(afterModel, 'thought_level')
   if (levels === undefined || levels.includes(effort)) await configure('thought_level', effort, false)
   else if (model !== undefined) {
     const variants = configOptionValues(afterModel, 'model')
     const variant = `${model}-${effort}`
     if (variants?.includes(variant)) await configure('model', variant, false)
+  }
+  return latest
+}
+
+/** Prefer the current config list; older ACP servers advertise a separate modes selector. */
+function modeOption(source: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  const options = source?.configOptions
+  return Array.isArray(options) ? asRecord(options.find(item => asRecord(item)?.id === 'mode')) : undefined
+}
+
+function offersAuto(option: Record<string, unknown>): boolean {
+  if (option.type !== undefined && option.type !== 'select') return false
+  return Array.isArray(option.options) && option.options.some(item => {
+    const row = asRecord(item)
+    return row?.value === 'auto' || (typeof row?.group === 'string' && Array.isArray(row.options)
+      && row.options.some((child: unknown) => asRecord(child)?.value === 'auto'))
+  })
+}
+
+export interface AutoModeSelection {
+  status: NonNullable<AntigravityAcpToolActivityDto['autoMode']>
+  /** A legacy standalone selector is independent of model and effort config lists. */
+  standalone?: boolean
+}
+
+// https://antigravity.google/docs/ide/extensions/acp.md — Auto depends on the account and terminal sandbox.
+export async function configureAutoMode(
+  client: AcpClient, sessionId: string, session: Record<string, unknown> | undefined,
+  configured: Record<string, unknown> | undefined, signal: AbortSignal, previous?: AutoModeSelection,
+): Promise<AutoModeSelection> {
+  checkActive(signal)
+  const mode = modeOption(configured ?? session)
+  if (mode) {
+    if (mode.currentValue === 'auto') return { status: 'active' }
+    if (!offersAuto(mode)) return { status: 'unavailable' }
+  } else {
+    if (previous?.standalone) return previous
+    // A later complete config response can withdraw an earlier mode selector.
+    if (configured && modeOption(session)) return { status: 'unavailable' }
+    const modes = asRecord(session?.modes)
+    if (modes?.currentModeId === 'auto') return { status: 'active', standalone: true }
+    if (!Array.isArray(modes?.availableModes) || !modes.availableModes.some(item => asRecord(item)?.id === 'auto')) {
+      return { status: 'unavailable' }
+    }
+  }
+
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+  try {
+    if (mode) {
+      const reply = asRecord(await client.request('session/set_config_option', { sessionId, configId: 'mode', value: 'auto' }, deadline))
+      return { status: modeOption(reply)?.currentValue === 'auto' ? 'active' : 'rejected' }
+    }
+    await client.request('session/set_mode', { sessionId, modeId: 'auto' }, deadline)
+    return { status: 'active', standalone: true }
+  } catch (error) {
+    checkActive(signal)
+    // A mode refusal should not discard a healthy session or start a second prompt.
+    const { code } = asLlmError(error)
+    if (deadline.aborted || code === 'ACP_METHOD_UNSUPPORTED' || code === 'ACP_INVALID_PARAMS' || code === 'ACP_RPC_ERROR') {
+      return { status: 'rejected', standalone: !mode }
+    }
+    throw error
   }
 }
 

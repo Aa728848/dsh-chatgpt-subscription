@@ -65,6 +65,137 @@ function harness(handle?: Handle) {
 }
 
 describe('ACP lifecycle invariants', () => {
+  it('keeps nameless reports off the stream, refines identities by id and never waits for a status', async () => {
+    const h = harness(({ method }, handlers) => {
+      if (method !== 'session/prompt') return
+      return (async () => {
+        const emit = (id: string, fields: object, sessionUpdate = 'tool_call') =>
+          handlers.onSessionUpdate?.('s1', { sessionUpdate, toolCallId: id, ...fields })
+        const options = [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'deny' }]
+        for (let i = 0; i < 5; i++) {
+          emit(`i${i}`, { kind: 'read', rawInput: { file_path: `private/${i}.png`, start_line: 0, end_line: 799 } })
+        }
+        emit('b', { rawInput: { arguments: { code: 'secret' } } })
+        const answer = await handlers.onPermissionRequest?.('s1', { toolCall: { toolCallId: 'b', title: 'dsh-bridge: read_file' }, options })
+        expect(answer).toBe('allow')
+        emit('i0', { name: 'view_file' }, 'tool_call_update')
+        emit('i0', { status: 'completed' }, 'tool_call_update')
+        expect(await handlers.onPermissionRequest?.('s1', { toolCall: { toolCallId: 'i1' }, options })).toBe('deny')
+        handlers.onSessionUpdate?.('foreign', { sessionUpdate: 'tool_call', toolCallId: 'a', name: 'run_command' })
+        handlers.onSessionUpdate?.('s1', { sessionUpdate: 'agent_message_chunk', content: 'ok' })
+        return { stopReason: 'end_turn' }
+      })()
+    })
+    try {
+      h.settings.nativeToolPolicy = 'cancel'
+      const result = await h.run({ ...start, tools: [tool] })
+      expect(result.filter(c => c.type === 'text-delta').map(c => c.text)).toEqual(['ok'])
+      expect(JSON.stringify(result)).not.toMatch(/private|secret/)
+      expect(h.adapter.toolActivity()).toEqual({ bridge: 0, native: 1, unknown: 4, denied: 1, reads: 5 })
+      await h.adapter.forgetConversations()
+      expect(h.adapter.toolActivity()).toBeUndefined()
+    } finally { await h.adapter.dispose() }
+  })
+
+  it('chooses cooperative guidance only with both grants and never leaks it into strict sessions', async () => {
+    const h = harness()
+    try {
+      await h.run({ ...start, tools: [tool] })
+      expect(JSON.stringify(h.calls('session/prompt')[0])).not.toContain('NOT available')
+      h.settings.permissionPolicy = 'reject'
+      await h.run({ ...next, tools: [tool] })
+      expect(h.calls('session/new')).toHaveLength(2)
+      expect(JSON.stringify(h.calls('session/prompt')[1])).toContain('NOT available')
+    } finally { await h.adapter.dispose() }
+  })
+
+  it.each(['config', 'legacy', 'current', 'missing', 'rejected', 'unconfirmed', 'stale'] as const)('negotiates Auto once per session (%s)', async variant => {
+    const mode = { id: 'mode', type: 'select', currentValue: variant === 'current' ? 'auto' : 'default', options: [{ value: 'auto' }] }
+    const h = harness(({ method, params }) => {
+      if (method === 'session/new') {
+        if (variant === 'legacy') return { sessionId: 's1', modes: { currentModeId: 'default', availableModes: [{ id: 'auto' }] } }
+        if (variant === 'missing') return { sessionId: 's1', configOptions: [{ ...mode, options: [{ value: 'auto-edit' }] }] }
+        return { sessionId: 's1', configOptions: [mode] }
+      }
+      if (method !== 'session/set_config_option') return
+      if (variant === 'stale' && params.configId === 'model') return { configOptions: [{ ...mode, options: [] }] }
+      if (params.configId !== 'mode') return
+      if (variant === 'rejected') throw new AcpError('mode not permitted', -32602)
+      return { configOptions: [{ ...mode, currentValue: variant === 'unconfirmed' ? 'default' : 'auto' }] }
+    })
+    try {
+      await h.run()
+      await h.run(next)
+      expect(h.calls('session/new')).toHaveLength(1)
+      expect(h.calls('session/prompt')).toHaveLength(2)
+      expect(h.calls('session/set_mode')).toEqual(variant === 'legacy' ? [{ sessionId: 's1', modeId: 'auto' }] : [])
+      const requested = ['config', 'rejected', 'unconfirmed'].includes(variant)
+      expect(h.calls('session/set_config_option').filter(p => p.configId === 'mode')).toEqual(requested
+        ? [{ sessionId: 's1', configId: 'mode', value: 'auto' }] : [])
+      const expected = ['missing', 'stale'].includes(variant) ? 'unavailable'
+        : ['rejected', 'unconfirmed'].includes(variant) ? 'rejected' : 'active'
+      expect(h.adapter.toolActivity()?.autoMode).toBe(expected)
+    } finally { await h.adapter.dispose() }
+  })
+
+  it.each(['legacy', 'config'] as const)('distinguishes independent modes from withdrawn config when changing effort (%s)', async source => {
+    const mode = { id: 'mode', currentValue: 'auto', options: [{ value: 'auto' }] }
+    const level = { id: 'thought_level', options: [{ value: 'high' }] }
+    const h = harness(({ method, params }) => {
+      if (method === 'session/new') return source === 'legacy'
+        ? { sessionId: 's1', modes: { availableModes: [{ id: 'auto' }] } }
+        : { sessionId: 's1', configOptions: [mode] }
+      if (method === 'session/set_config_option' && params.configId === 'thought_level') return { configOptions: [level] }
+    })
+    try {
+      await h.run()
+      expect(h.adapter.toolActivity()?.autoMode).toBe('active')
+      await h.run({ ...next, reasoningEffort: 'high' })
+      expect(h.calls('session/new')).toHaveLength(1)
+      expect(h.calls('session/set_mode')).toHaveLength(source === 'legacy' ? 1 : 0)
+      expect(h.calls('session/set_config_option')).toContainEqual({ sessionId: 's1', configId: 'thought_level', value: 'high' })
+      expect(h.adapter.toolActivity()?.autoMode).toBe(source === 'legacy' ? 'active' : 'unavailable')
+    } finally { await h.adapter.dispose() }
+  })
+
+  it('never switches auxiliary or strict calls, and cannot park Auto into a default session', async () => {
+    const h = harness(({ method }) => method === 'session/new'
+      ? { sessionId: 's1', modes: { availableModes: [{ id: 'auto' }] } } : undefined)
+    try {
+      h.settings.nativeToolPolicy = 'cancel'
+      await h.run()
+      h.settings.nativeToolPolicy = 'allow'
+      await h.run({ ...start, purpose: 'session-title' })
+      expect(h.calls('session/set_mode')).toHaveLength(0)
+      await h.run(next)
+      expect(h.calls('session/set_mode')).toHaveLength(1)
+      h.settings.autoMode = false
+      await h.run({ ...next, messages: [...next.messages, { ...user('ok'), role: 'assistant' }, user('final')] })
+      expect(h.calls('session/new')).toHaveLength(4)
+      expect(h.calls('session/set_mode')).toHaveLength(1)
+      expect(h.adapter.toolActivity()?.autoMode).toBeUndefined()
+    } finally { await h.adapter.dispose() }
+  })
+
+  it('does not turn an abort or a broken transport into an Auto fallback prompt', async () => {
+    for (const abort of [true, false]) {
+      const owner = new AbortController()
+      const h = harness(({ method }) => {
+        if (method === 'session/new') return { sessionId: 's1', modes: { availableModes: [{ id: 'auto' }] } }
+        if (method === 'session/set_mode') {
+          if (abort) owner.abort()
+          throw new AcpError('connection closed')
+        }
+      })
+      try {
+        await expect(h.run({ ...start, signal: owner.signal })).rejects.toMatchObject({
+          code: abort ? 'ABORTED' : 'ACP_DISCONNECTED',
+        })
+        expect(h.calls('session/prompt')).toHaveLength(0)
+      } finally { await h.adapter.dispose() }
+    }
+  })
+
   it('does not dispatch after caller cancellation during config', async () => {
     const cancel = new AbortController()
     const h = harness(({ method }) => { if (method === 'session/set_config_option') cancel.abort() })
@@ -281,7 +412,7 @@ describe('ACP lifecycle invariants', () => {
     } finally { await h.adapter.dispose() }
   })
 
-  it('denies unqualified MCP and nameless permission requests and cancels foreign requests', async () => {
+  it('denies unqualified or nameless calls in strict mode and cancels foreign requests', async () => {
     const outcomes: unknown[] = []
     const h = harness(({ method }, handlers) => {
       if (method !== 'session/prompt') return
@@ -295,6 +426,7 @@ describe('ACP lifecycle invariants', () => {
       })()
     })
     try {
+      h.settings.nativeToolPolicy = 'cancel'
       await h.run({ ...start, tools: [tool] })
       expect(outcomes).toEqual(['no', 'no', 'no', 'yes', undefined])
     } finally { await h.adapter.dispose() }

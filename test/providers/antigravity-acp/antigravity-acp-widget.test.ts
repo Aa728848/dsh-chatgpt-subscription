@@ -39,6 +39,17 @@ describe('Antigravity (ACP) widget-board line', () => {
     expect(facts.error).toBeNull()
   })
 
+  it('ignores collaboration fields so the board card keeps its existing facts', () => {
+    const definition = LINE_DEFINITIONS.find((entry) => entry.id === 'antigravity-acp')!
+    const facts = definition.normalize({
+      ...ANTIGRAVITY_ACP_STATUS.value,
+      nativeToolPolicy: 'allow',
+      autoMode: true,
+      toolActivity: { bridge: 2, native: 5, unknown: 1, reads: 3, denied: 1, truncated: true, autoMode: 'rejected' },
+    })
+    expect(facts).toEqual(definition.normalize(ANTIGRAVITY_ACP_STATUS.value))
+  })
+
   it('reports a signed-out line without inventing a plan', () => {
     const definition = LINE_DEFINITIONS.find((entry) => entry.id === 'antigravity-acp')!
     const facts = definition.normalize({

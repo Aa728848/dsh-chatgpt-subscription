@@ -1,6 +1,19 @@
 /** Russian dictionary for Antigravity (ACP); it owns no account pool. */
 import { pickLocale, BASE_LINE_RU } from './base-line.ts'
-import type { AntigravityAcpLocaleKey } from '../providers/antigravity-acp/locales.ts'
+import type { AntigravityAcpLocaleKey, ToolSummaryLabels } from '../providers/antigravity-acp/locales.ts'
+
+/** Shared with the Russian session-quota dictionary so the compact summary has one copy. */
+export const TOOL_SUMMARY_RU: ToolSummaryLabels = {
+  toolSummaryBridge: 'DSH {count}',
+  toolSummaryNative: 'встроенные {count}',
+  toolSummaryUnknown: 'нераспознанные {count}',
+  toolSummaryDenied: 'отклонено {count}',
+  toolSummaryTruncated: 'учтено не всё',
+  toolSummaryAutoActive: 'Auto включён',
+  toolSummaryAutoUnavailable: 'Auto недоступен',
+  toolSummaryAutoUnconfirmed: 'Auto не подтверждён',
+  toolSummaryNone: 'записей нет',
+}
 
 export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   ...pickLocale(BASE_LINE_RU, ['routeOwned', 'routeConflict', 'signedOut', 'modelsSection', 'modelCount', 'selectAll', 'unselectAll']),
@@ -75,11 +88,42 @@ export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   permissionPolicy: 'Разрешения инструментов',
   permissionPolicyReject: 'Отклонять',
   permissionPolicyAllow: 'Автоматически разрешать (рекомендуется)',
-  permissionPolicyHint: 'Управляет запросами разрешений для встроенных инструментов Antigravity и автоодобрением субагентов.',
+  permissionPolicyHint: 'Отвечает на запросы разрешений вне инструментов DSH (включая запросы, которые остаются в режиме Auto) и управляет автоодобрением субагентов.',
   nativeTools: 'Встроенные инструменты',
-  nativeToolsAllow: 'Разрешить и записать (нужно включить)',
-  nativeToolsCancel: 'Отклонить вызов и продолжить (рекомендуется)',
-  nativeToolsHint: 'По умолчанию отклоняется только встроенный вызов, поэтому агент может перейти на инструмент DSH и продолжить. Разрешение открывает обход разрешений DSH.',
+  nativeToolsAllow: 'Разрешить вместе с DSH (по умолчанию)',
+  nativeToolsCancel: 'Отклонять запросы разрешений и продолжать',
+  nativeToolsHint: 'По умолчанию встроенные инструменты работают вместе с инструментами DSH. Они выполняются вне DSH без его одобрения. Отклонение запросов не блокирует действия, не требующие разрешения.',
+  collaborationLabel: 'Совместная работа инструментов',
+  collaborationOn: 'Включена: инструменты DSH и встроенные работают параллельно',
+  collaborationOff: 'Выключена: запросы разрешений встроенных инструментов отклоняются',
+  collaborationLineDisabled: 'Линия отключена, настройки сохранены',
+  autoMode: 'Режим Auto',
+  autoModeOff: 'Выключен',
+  autoModeOn: 'Включён (по умолчанию)',
+  autoModeUnavailable: 'Недоступен',
+  autoModeHint: 'Запрашивает официальный режим Auto в поддерживаемых основных сессиях начиная со следующего хода, после подтверждения Antigravity; идущий ход не переключается, и его запросы разрешений обрабатываются по последней настройке разрешений. Запросы разрешений в Auto одобряются автоматически, могут включать рискованные действия и не проходят одобрение DSH.',
+  autoModeUnavailableHint: 'Чтобы включить, установите автоодобрение в разрешениях инструментов и разрешите встроенные инструменты.',
+  autoModeInactiveHint: 'Сохранён как включённый, но новые ходы не будут запрашивать Auto: и разрешения инструментов, и встроенные инструменты должны быть разрешены. Здесь его можно выключить.',
+  autoModeDisabledHint: 'Линия отключена; включите её, чтобы включить Auto.',
+  autoModeDisabledOnHint: 'Линия отключена, поэтому Auto не действует; он сохранён как включённый, здесь его можно выключить.',
+
+  activitySection: 'Последняя активность инструментов',
+  activityScope: 'Учитывается последний основной ход этой линии (он может ещё идти) — не обязательно текущая сессия.',
+  activityBridgeLabel: 'Передано в DSH',
+  activityNativeLabel: 'Встроенные инструменты (по отчётам)',
+  activityUnknownLabel: 'Нераспознанные инструменты (по отчётам)',
+  activityReadsLabel: 'Из них чтение',
+  activityDeniedLabel: 'Из них запросы отклонены',
+  activityAutoLabel: 'Auto в этом ходу',
+  activityAutoActive: 'Включён',
+  activityAutoUnavailable: 'Недоступен',
+  activityAutoUnconfirmed: 'Включение не подтверждено',
+  activityTruncated: 'Часть отчётов не удалось учесть.',
+  activityNone: 'За последний ход записей об инструментах нет.',
+  activityHintSummary: 'Что означают эти числа?',
+  activityHint: '«Передано в DSH» — вызовы, переданные в DSH; встроенные и нераспознанные — то, о чём сообщил Antigravity. Ни то, ни другое не подтверждает успешное выполнение, а отсутствие записей не значит, что ничего не выполнялось. Чтение и отклонённые запросы входят в эти отчёты и не добавляют вызовов. Результат Auto относится только к этому ходу и не совпадает с переключателем выше.',
+  activitySummary: 'Последний ход линии, инструменты: {summary}',
+  ...TOOL_SUMMARY_RU,
 
   recoverySection: 'Последнее восстановление диалога',
   recoveryOutcomeLabel: 'Результат',
@@ -116,7 +160,7 @@ export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   scopeHint: 'Поведение, определяемое официальным протоколом ACP и CLI:',
   scopePrompt: 'В стандартном ACP нет отдельного слота системного промпта: эта линия передаёт системный промпт DSH в начале запроса и не изменяет собственный системный промпт официального агента.',
   scopeHistory: 'После нормального завершения сессия паркуется вместе с процессом. После перезапуска хоста линия сначала восстанавливает исходную сессию, затем загружает и проверяет её историю и отправляет только новое содержимое. При изменении префикса истории, набора инструментов или рабочего каталога выполняется перестройка с якорем; при неизвестном результате предыдущего хода старая сессия автоматически не используется.',
-  scopeTools: 'Как основная модель линия выполняет вызовы инструментов через DSH и под его контролем; как субагент дочерний процесс использует собственные инструменты официального агента.',
+  scopeTools: 'Как основная модель линия выполняет инструменты DSH через DSH и под его контролем; если встроенные инструменты разрешены, Antigravity выполняет их вне DSH, а DSH лишь учитывает их отчёты. Как субагент дочерний процесс использует собственные инструменты официального агента.',
   scopeNetwork: 'Сетевые запросы этой линии выполняет сам официальный CLI (agy); плагин не может назначить ей отдельный прокси, и настройки прокси в других местах на неё не действуют.',
   scopeQuota: 'Официальный сервер не публикует остаток квоты, поэтому карточка не показывает ни процентов, ни баланса.',
 

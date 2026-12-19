@@ -17,7 +17,7 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { localizedProviderName, t } from '../../common/i18n/index.ts'
+import { localizedProviderName } from '../../common/i18n/index.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import {
   normalizeGenerateOptions,
@@ -37,7 +37,7 @@ import {
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import type {
   AntigravityAcpModelDto,
-  AntigravityAcpNativeToolPolicy,
+  AntigravityAcpToolActivityDto,
   AntigravityAcpRecoveryDto,
   AntigravityAcpRecoveryOutcome,
   AntigravityAcpRecoverySource,
@@ -64,7 +64,7 @@ import {
   restoredPromptStart,
   type AcpPromptBlock,
 } from './history.ts'
-import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
+import { allowsNativeTools, type AntigravityAcpSettings, type AntigravityAcpSettingsStore } from './settings.ts'
 import type { AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
 import type { AcpUpstreamCooldownStore } from './cooldown.ts'
 import {
@@ -82,8 +82,12 @@ import { sessionSetup, checkImages } from './session-setup.ts'
 import { AcpProcessPool } from './session-pool.ts'
 import { TurnEvents } from './turn-events.ts'
 import { AuxiliaryRequests } from './auxiliary.ts'
-import { asLlmError, checkActive, configureModel, promptFailure, terminalReason, type TurnOutcome } from './turn-engine.ts'
+import {
+  asLlmError, checkActive, configureAutoMode, configureModel, promptFailure, terminalReason,
+  type AutoModeSelection, type TurnOutcome,
+} from './turn-engine.ts'
 import { isBridgeToolCall, permissionOption } from './tool-policy.ts'
+import { ToolActivity } from './tool-activity.ts'
 
 /** Retry policy: transport faults are worth another attempt; a refusal or an auth wall is not. */
 const RETRY_POLICY = resolveRetryPolicy({
@@ -207,7 +211,6 @@ interface Restore { entry: AcpSessionRef; method: 'resume' | 'load' }
 interface Call {
   scope: SessionScope
   options: GenerateOptions
-  settings: AntigravityAcpSettings
   images: ResolvedRequestImages
   effort: string | undefined
   signal: AbortSignal
@@ -223,6 +226,7 @@ interface BoundSession {
   sessionsUsed: number
   model: string
   effort: string | undefined
+  autoMode: AutoModeSelection | undefined
   usageCursor: AcpUsageCursor | null
   covered: number
   fingerprint: string
@@ -246,10 +250,7 @@ interface LiveTurn extends BoundSession {
   closing: Promise<void> | undefined
   /** Bridge calls already surfaced to the harness, by call id. */
   surfaced: Set<string>
-  /** Native tool calls already reported to the user, by call id. */
-  notedNative: Set<string>
-  /** Decided at turn start: report native tool use, or fail the turn at the first one. */
-  nativeToolPolicy: AntigravityAcpNativeToolPolicy
+  toolActivity: ToolActivity
   /** Set once the turn has emitted a tool call and is waiting for the harness. */
   awaitingHarness: boolean
   parkable: boolean
@@ -282,6 +283,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private readonly imagesByModel = new Map<string, boolean>()
   private activeTurns = 0
   private lastUsage: AntigravityAcpUsageDto | undefined
+  private lastToolActivity: ToolActivity | undefined
   /** Latest user-actionable recovery decision, without session or prompt data. */
   private lastRecovery: AntigravityAcpRecoveryDto | undefined
   /**
@@ -330,6 +332,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /** Token counts of the last completed turn, for the status card. */
   usage(): AntigravityAcpUsageDto | undefined {
     return this.lastUsage
+  }
+
+  toolActivity(): AntigravityAcpToolActivityDto | undefined {
+    return this.lastToolActivity?.snapshot()
   }
 
   /** Latest durable-session recovery decision, for the settings card. */
@@ -390,6 +396,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     this.epoch = new AbortController()
     this.lastRecovery = undefined
     this.lastUsage = undefined
+    this.lastToolActivity = undefined
     this.lastOccupancy = undefined
     this.imagesByModel.clear()
     this.observedContextWindows.clear()
@@ -450,13 +457,14 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     checkActive(signal)
     const launch = await this.options.resolveLaunch().catch(error => { throw asLlmError(error) })
     const directory = this.options.cwd?.(owner || undefined) ?? process.cwd()
-    const scope = sessionScope(projected, id, directory, launch, generation, reusable)
+    const toolMode = !auxiliary && allowsNativeTools(settings) ? (settings.autoMode ? 'auto' : 'cooperative') : 'bridge'
+    const scope = sessionScope(projected, id, directory, launch, generation, reusable, toolMode)
     const images = await resolveRequestImages(options, this.options.attachments, signal)
       .catch((): ResolvedRequestImages => NO_RESOLVED_IMAGES)
     const effort = options.reasoningEffort === undefined
       ? settings.defaultReasoningEffort ?? undefined
       : String(options.reasoningEffort)
-    const call = { scope, options: projected, settings, images, effort, signal, activity }
+    const call = { scope, options: projected, images, effort, signal, activity }
     this.checkScope(scope, signal)
     if (auxiliary && owner && options.purpose !== 'compaction') {
       return this.auxiliary.run(projected, scope.connection, effort, signal, () => this.acquire(call))
@@ -486,7 +494,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         const live = this.live.get(id)
         if (live?.closing) await live.closing
         else if (live) {
-          if (scope.identity === live.scope.identity && generation === live.scope.generation
+          // Finish the prompt that owns an outstanding result. New routing takes effect at
+          // the next prompt; each permission request still reads the current policy.
+          if (scope.turnIdentity === live.scope.turnIdentity && generation === live.scope.generation
             && live.model === options.model && live.effort === effort) {
             if (live.detached && live.covered === options.messages.length
               && fingerprintMessages(options.messages, 0, live.covered) === live.fingerprint) {
@@ -581,7 +591,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private async open(call: Call, parked?: DormantTurn): Promise<AsyncGenerator<StreamChunk>>
   private async open(call: Call, parked: undefined, restore: Restore): Promise<AsyncGenerator<StreamChunk> | undefined>
   private async open(call: Call, parked?: DormantTurn, restore?: Restore): Promise<AsyncGenerator<StreamChunk> | undefined> {
-    const { scope, signal, options, images, settings, effort, activity } = call
+    const { scope, signal, options, images, effort, activity } = call
     this.checkScope(scope, signal)
     const queue = new TurnEvents()
     const bridge = parked?.bridge ?? new McpBridge(options.tools ?? [])
@@ -595,6 +605,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     try {
       let features: AcpFeatures
       let systemInSession = parked !== undefined
+      let session: Record<string, unknown> | undefined
+      let autoMode = parked?.autoMode
       let sessionId: string
       if (parked) {
         sessionId = parked.acpSessionId
@@ -608,16 +620,19 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         this.checkScope(scope, signal)
         features = setup.features
         systemInSession = setup.systemInSession
-        if (restore) {
-          sessionId = await this.restoreSession(client, restore, setup.params, call)
-        } else {
-          sessionId = await this.createSession(client, setup.params, init, signal)
-        }
+        const opened = restore
+          ? await this.restoreSession(client, restore, setup.params, call)
+          : await this.createSession(client, setup.params, init, signal)
+        sessionId = opened.sessionId
+        session = opened.result
       }
       binding.acpSessionId = sessionId
       client.rebind(handlers)
       if (!parked || parked.model !== options.model || parked.effort !== effort) {
-        await configureModel(client, sessionId, options.model, effort, signal)
+        const configured = await configureModel(client, sessionId, options.model, effort, signal)
+        if (scope.toolMode === 'auto' && (!parked || configured)) {
+          autoMode = await configureAutoMode(client, sessionId, session, configured, signal, parked?.autoMode)
+        }
       }
       recovering = false
       this.checkScope(scope, signal)
@@ -625,7 +640,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       const previous = parked ?? restore?.entry
       const start = previous ? restoredPromptStart(options.messages, previous.covered) : 0
       const preamble: AcpPromptBlock[] = []
-      if (!parked && bridge.hasTools && !bridge.usesGateway) preamble.push({ type: 'text', text: BRIDGE_ONLY_INSTRUCTION })
+      if (!parked && bridge.hasTools) {
+        if (scope.toolMode !== 'bridge') preamble.push({ type: 'text', text: COOPERATIVE_INSTRUCTION })
+        else if (!bridge.usesGateway) preamble.push({ type: 'text', text: BRIDGE_ONLY_INSTRUCTION })
+      }
       if (parked?.interrupted) preamble.push({ type: 'text', text: INTERRUPTED_TURN_INSTRUCTION })
       const prompt = buildPrompt(options, images, start, { preamble, systemInSession })
       checkImages(prompt, features)
@@ -633,9 +651,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         scope, client, bridge, features, acpSessionId: sessionId, queue,
         turnId: randomUUID(), journaled: false, consumer: 0,
         covered: prompt.coveredMessages, fingerprint: prompt.fingerprint, lossy: prompt.lossy,
-        model: options.model, effort, nativeToolPolicy: settings.nativeToolPolicy,
+        model: options.model, effort, autoMode, toolActivity: new ToolActivity(autoMode?.status),
         settled: undefined, promptDone: undefined, detached: false, detachTimer: undefined,
-        replay: undefined, closing: undefined, surfaced: new Set(), notedNative: new Set(),
+        replay: undefined, closing: undefined, surfaced: new Set(),
         awaitingHarness: false, closed: false, parkable: scope.reusable,
         usageCursor: parked ? parked.usageCursor : restore ? null : { outputTokens: 0, thoughtTokens: 0 },
         sessionsUsed: parked ? parked.sessionsUsed : (warm?.sessions ?? 0) + 1,
@@ -661,18 +679,18 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
   private async createSession(
     client: AcpClient, params: Record<string, unknown>, init: Record<string, unknown> | undefined, signal: AbortSignal,
-  ): Promise<string> {
+  ) {
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
         .filter((id) => id !== '')
       : []
-    const create = async (): Promise<string> => {
+    const create = async () => {
       checkActive(signal)
       const result = asRecord(await client.request('session/new', params, signal))
       const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : undefined
       if (!sessionId?.trim()) throw new LlmError('Antigravity ACP did not return a session id.', 'INVALID_RESPONSE')
-      return sessionId
+      return { sessionId, result }
     }
     try {
       return await create()
@@ -687,7 +705,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
   }
 
-  private async restoreSession(client: AcpClient, restore: Restore, params: Record<string, unknown>, call: Call): Promise<string> {
+  private async restoreSession(client: AcpClient, restore: Restore, params: Record<string, unknown>, call: Call) {
     const { method, entry } = restore
     const replay = new ReplayTranscript()
     client.rebind({
@@ -709,7 +727,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         throw new Error('ACP load did not prove the saved conversation.')
       }
     }
-    return entry.acpSessionId
+    return { sessionId: entry.acpSessionId, result }
   }
 
   private spawn(scope: SessionScope, handlers: AcpClientHandlers): AcpClient {
@@ -722,18 +740,27 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     return {
       onSessionUpdate: (sessionId, update) => {
         if (!binding.turn || binding.turn.settled || !ownsSession(binding, sessionId)) return
-        queue.update(update)
+        if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+          binding.turn.toolActivity.observe(update, isBridgeToolCall(update, binding.turn.bridge))
+        } else queue.update(update)
         activity.pulse()
       },
       onPermissionRequest: async (id, params) => {
         const current = () => binding.turn && binding.turn.scope.generation === this.generation
           && !binding.turn.settled && !binding.turn.closing && !queue.cancelled && ownsSession(binding, id)
         if (!binding.turn || !current()) return undefined
-        if (isBridgeToolCall(asRecord(params.toolCall), binding.turn.bridge)) return permissionOption(params, true)
-        if (binding.turn.scope.auxiliary) return permissionOption(params, false)
-        const settings = await this.options.settings.read()
-        if (!current()) return undefined
-        return permissionOption(params, settings.enabled && settings.nativeToolPolicy === 'allow' && settings.permissionPolicy === 'allow')
+        const turn = binding.turn
+        const call = asRecord(params.toolCall)
+        const bridged = isBridgeToolCall(call, turn.bridge)
+        let allow = bridged
+        if (!bridged && !turn.scope.auxiliary) {
+          const settings = await this.options.settings.read()
+          if (!current()) return undefined
+          allow = allowsNativeTools(settings)
+        }
+        const decision = permissionOption(params, allow)
+        turn.toolActivity.observe(call, bridged, !bridged && (!allow || decision === undefined))
+        return decision
       },
       onExit: (detail) => {
         queue.push({
@@ -913,30 +940,6 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             }
             continue
           }
-          // Native tool calls bypass DSH permissions. ACP cannot unload them, so policy either rejects
-          // at the permission boundary without killing the turn, or records and permits the call.
-          if (type === 'tool_call' || type === 'tool_call_update') {
-            const native = readNativeToolCall(update, turn.bridge)
-            if (native !== undefined) {
-              // Strict mode denies the call at the ACP permission boundary; it deliberately does not throw here,
-              // because killing the turn leaves the user with an interrupted answer and no tool result. A server
-              // that runs a native tool without asking for permission can only be interrupted by cancelling the
-              // turn, so the note makes that residual boundary visible instead of pretending it was blocked.
-              if (type === 'tool_call' && !turn.notedNative.has(native.callId)) {
-                turn.notedNative.add(native.callId)
-                const note = turn.nativeToolPolicy === 'cancel'
-                  ? nativeToolDeniedNote(native, readNativeToolArguments(update))
-                  : nativeToolNote(native, readNativeToolArguments(update))
-                if (textIndex === undefined) {
-                  textIndex = nextIndex
-                  nextIndex += 1
-                  yield* emit({ type: 'block-start', index: textIndex, blockType: 'text' })
-                }
-                text += note
-                yield* emit({ type: 'text-delta', index: textIndex, text: note })
-              }
-            }
-          }
           continue
         }
 
@@ -947,6 +950,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         if (parked.length > 0) {
           for (const call of parked) {
             turn.surfaced.add(call.callId)
+            turn.toolActivity.bridge++
             const id = toToolCallId(call.callId)
             const index = nextIndex
             nextIndex += 1
@@ -1032,6 +1036,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       throw error
     }
     binding.turn = turn
+    if (!turn.scope.auxiliary) this.lastToolActivity = turn.toolActivity
     turn.bridge.activate(turn.queue.bridgeReady)
     turn.promptDone = this.sendPrompt(turn, blocks)
   }
@@ -1228,6 +1233,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       scope, client, bridge, acpSessionId, features: turn.features, sessionsUsed: turn.sessionsUsed,
       covered: turn.covered, fingerprint: turn.fingerprint, lossy: turn.lossy,
       model: turn.model, effort: turn.effort, usageCursor: turn.usageCursor,
+      autoMode: turn.autoMode,
       interrupted: turn.settled?.status === 'cancelled', timer: undefined,
     }
     entry.timer = setTimeout(() => {
@@ -1274,6 +1280,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     return this.options.now?.() ?? Date.now()
   }
 }
+
+const COOPERATIVE_INSTRUCTION = [
+  'Use the provided DSH tools for harness actions. Where permitted, use native tools for local work.',
+  'Choose one route per action. Do not repeat a completed action or bypass a denial via another tool.',
+].join(' ')
 
 /** Routing guidance only. Native tools remain subject to the CLI's own policy. */
 export const BRIDGE_ONLY_INSTRUCTION = [
@@ -1377,50 +1388,6 @@ function assertNoSamplingControls(options: GenerateOptions): void {
     'ACP_UNSUPPORTED_OPTION',
     `Unsupported: ${unsupported.join(', ')}. Antigravity through ACP has no sampling controls; choose a model variant instead of a stop sequence.`,
   )
-}
-
-function readNativeToolCall(update: Record<string, unknown>, bridge: McpBridge): { callId: string; name: string } | undefined {
-  if (isBridgeToolCall(update, bridge)) return undefined
-  const name = typeof update.name === 'string' ? update.name : ''
-  const callId = typeof update.toolCallId === 'string' ? update.toolCallId : ''
-  return { callId, name }
-}
-
-/**
- * The transcript line that records one native tool call. Written into the answer rather than logged,
- * because the user is the one who has to know the action did not pass through DSH. It names the tool
- * and its arguments and nothing else: a note that paraphrased the arguments would be a second,
- * unverified account of what the agent did.
- */
-function nativeToolNote(native: { name: string }, args: string): string {
-  const call = args === '' ? native.name : `${native.name} ${args}`
-  return t('antigravityAcp.nativeTool', { call })
-}
-
-/** One visible note for a native call this client will reject, without ending the turn. */
-function nativeToolDeniedNote(native: { name: string }, args: string): string {
-  const call = args === '' ? native.name : `${native.name} ${args}`
-  return t('antigravityAcp.nativeToolDenied', { call })
-}
-
-/**
- * The raw argument text one native call was reported with. ACP spells the arguments `rawInput` on
- * `tool_call`, and the live server also sends `title` (a one-line description of the action) rather
- * than a JSON body. Both are read, in that order, and neither is invented: a call reported without
- * either is shown by name alone.
- */
-function readNativeToolArguments(update: Record<string, unknown>): string {
-  const raw = update.rawInput
-  if (typeof raw === 'string' && raw !== '') return raw
-  if (typeof raw === 'object' && raw !== null) {
-    try {
-      return JSON.stringify(raw)
-    } catch {
-      return ''
-    }
-  }
-  const title = update.title
-  return typeof title === 'string' ? title : ''
 }
 
 /**

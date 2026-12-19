@@ -48,6 +48,7 @@ import { formatPercent } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
 import { AntigravityAcpApi } from '../../providers/antigravity-acp/api.ts'
 import { PROVIDER_ROUTE_ID as ANTIGRAVITY_PROVIDER_ID } from '../../providers/antigravity-acp/route.ts'
+import { summarizeToolActivity } from '../../providers/antigravity-acp/tool-activity.ts'
 import { ClinePassApi } from '../../providers/cline-pass/api.ts'
 import { SubscriptionApi } from '../../providers/codex-chatgpt/api.ts'
 import { quotaWindows } from '../../providers/codex-chatgpt/quota.ts'
@@ -569,7 +570,10 @@ export function workBuddyToSnapshot(
   }
 }
 
-/** Antigravity reports only plan tier and token usage; no remaining quota, so no bars. */
+/**
+ * Antigravity reports plan tier, token usage and the line's latest tool activity; no remaining
+ * quota, so no bars. Tool activity is line-wide, so its label says so rather than implying this session.
+ */
 export function antigravityToSnapshot(
   status: AntigravityAcpStatusDto,
   _modelId: string | undefined,
@@ -578,7 +582,8 @@ export function antigravityToSnapshot(
   if (status.auth.authenticated !== true) return null
   const tier = status.auth.tier
   const usage = status.usage
-  if (tier === undefined && usage === undefined) return null
+  const activity = summarizeToolActivity(status.toolActivity, dict)
+  if (tier === undefined && usage === undefined && activity === null) return null
   const facts: QuotaFactItem[] = []
   if (tier !== undefined) {
     facts.push({ key: 'tier', label: dict.planTier, value: tier.name })
@@ -587,11 +592,15 @@ export function antigravityToSnapshot(
     facts.push({ key: 'input', label: dict.lastInput, value: compactTokens(usage.inputTokens) })
     facts.push({ key: 'output', label: dict.lastOutput, value: compactTokens(usage.outputTokens) })
   }
+  if (activity !== null) {
+    facts.push({ key: 'tool-activity', label: dict.acpToolsLabel, value: activity })
+  }
   return {
     providerId: ANTIGRAVITY_PROVIDER_ID,
     providerName: 'Antigravity',
     planBadge: tier?.name,
-    summaryText: tier?.name ?? compactTokens(usage?.inputTokens ?? 0),
+    // The activity line lives in its fact; the badge only needs a short marker when nothing else exists.
+    summaryText: tier?.name ?? (usage !== undefined ? compactTokens(usage.inputTokens) : 'ACP'),
     summaryLevel: 'normal',
     summaryPercent: null,
     bars: [],

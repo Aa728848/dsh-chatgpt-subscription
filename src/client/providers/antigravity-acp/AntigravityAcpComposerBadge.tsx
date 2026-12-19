@@ -7,6 +7,7 @@ import { AntigravityAcpApi } from './api.ts'
 import { zh, NS_ANTIGRAVITY_ACP } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { PROVIDER_ROUTE_ID } from './route.ts'
+import { summarizeToolActivity } from './tool-activity.ts'
 
 const API = new AntigravityAcpApi()
 
@@ -47,7 +48,9 @@ export function factsFor(status: BadgeStatus, t: typeof zh): ComposerQuotaFacts 
   const tier = status.auth.tier
   const usage = status.usage
   if (status.auth.authenticated !== true) return null
-  if (tier === undefined && usage === undefined) return null
+  // Line-wide last turn, not this conversation: it only ever lands in the tooltip, labelled as such.
+  const activity = summarizeToolActivity(status.toolActivity, t)
+  if (tier === undefined && usage === undefined && activity === null) return null
   const parts: string[] = []
   if (tier !== undefined) parts.push(tier.name)
   if (usage !== undefined) {
@@ -60,8 +63,9 @@ export function factsFor(status: BadgeStatus, t: typeof zh): ComposerQuotaFacts 
       parts.push(t.usageCacheWrite.replace('{tokens}', compact(usage.cacheWriteTokens)))
     }
   }
+  if (activity !== null) parts.push(t.activitySummary.replace('{summary}', activity))
   return {
-    text: tier?.name ?? compact(usage?.inputTokens ?? 0),
+    text: tier?.name ?? (usage !== undefined ? compact(usage.inputTokens) : 'ACP'),
     tooltip: parts.join(' · ') || t.usageNone,
     level: 'normal',
   }

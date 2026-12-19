@@ -6,7 +6,10 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { dshHomeDir } from '../../common/home.ts'
+import { asRecord } from '../../common/json-utils.ts'
+import { serializePathOperation, writeAtomicPrivateFile } from '../../infra/storage/platform-token-store.ts'
 import type {
   AntigravityAcpNativeToolPolicy,
   AntigravityAcpPermissionPolicy,
@@ -15,7 +18,9 @@ import { STREAM_IDLE_TIMEOUT_MS } from '../../common/idle-watchdog.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 
 /** Schema version of the settings document this module writes. */
-export const SETTINGS_VERSION = 1
+export const SETTINGS_VERSION = 2
+
+const TOOL_DEFAULTS = { permissionPolicy: 'allow', nativeToolPolicy: 'allow', autoMode: true } as const
 
 /** Everything this line stores about itself. */
 export interface AntigravityAcpSettings {
@@ -30,11 +35,11 @@ export interface AntigravityAcpSettings {
   /**
    * What happens when the agent uses one of its own tools instead of the bridge.
    *
-   * `allow` records the call and keeps the turn alive, but the call bypasses DSH
-   * permissions. `cancel` rejects that one call at the ACP permission boundary
-   * and keeps the turn alive, so the agent can switch to a DSH bridge tool.
+   * `allow` lets the permission policy decide. `cancel` rejects that request,
+   * not the whole turn. Native execution is outside DSH permissions.
    */
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
+  autoMode: boolean
   /** Idle deadline for one DSH consumer; a timeout leaves the native prompt running for retry. */
   streamIdleTimeoutMs: number
   /** Absolute executable path, or `null` for automatic resolution. */
@@ -48,37 +53,27 @@ export function antigravityAcpSettingsPath(): string {
   return path.join(dshHomeDir(), 'storages', 'antigravity-acp-settings.json')
 }
 
+export function allowsNativeTools(settings: AntigravityAcpSettings): boolean {
+  return settings.enabled && settings.nativeToolPolicy === 'allow' && settings.permissionPolicy === 'allow'
+}
+
 /** The defaults a fresh install starts from. */
 export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
   return {
     enabled: true,
     enabledModelIds: null,
     defaultReasoningEffort: null,
-    // Allow by default. ACP cannot unload the agent's built-in tools, and a line
-    // whose default answers "cancelled" to every request is a line where a
-    // multi-step task never finishes - the user sees the model describe what it
-    // would do and stop. The setting still exists for anyone who wants the strict
-    // answer; the default now matches what the line is actually useful for.
-    permissionPolicy: 'allow',
-    // Strict by default: a native tool would run inside the official agent,
-    // outside DSH's permission presets. A user who accepts that trade-off can
-    // opt in explicitly; permission is never granted by default.
-    nativeToolPolicy: 'cancel',
+    ...TOOL_DEFAULTS,
     streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
     binaryPath: null,
   }
 }
 
-/**
- * Parse one stored document. A field that is present but of the wrong type is treated as absent rather
- * than as its zero value: a corrupt `enabledModelIds` must not become "every model off", and a corrupt
- * policy field falls back to that policy's own default instead of to whichever value a `=== 'x' ? … :
- * …` happens to have in the negative branch.
- */
+/** Missing preferences inherit defaults. Invalid persisted values must not grant permissions. */
 export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSettings {
   const defaults = defaultAntigravityAcpSettings()
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return defaults
-  const record = value as Record<string, unknown>
+  const record = asRecord(value)
+  if (!record) return { ...defaults, permissionPolicy: 'reject', nativeToolPolicy: 'cancel', autoMode: false }
   const enabledModelIds = record.enabledModelIds === null
     ? null
     : Array.isArray(record.enabledModelIds)
@@ -94,13 +89,11 @@ export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSetti
     defaultReasoningEffort: typeof record.defaultReasoningEffort === 'string'
       ? record.defaultReasoningEffort
       : null,
-    // An explicit "reject" is kept; anything unreadable falls back to the default,
-    // which is "allow". Written this way round on purpose: the negative branch of
-    // a truthiness test is what a future rename silently inherits.
-    permissionPolicy: record.permissionPolicy === 'reject' ? 'reject' : 'allow',
-    // A corrupt or absent value falls back to the strict mode: native tools run
-    // outside DSH's permission model, so permission must be explicit, not assumed.
-    nativeToolPolicy: record.nativeToolPolicy === 'allow' ? 'allow' : 'cancel',
+    permissionPolicy: record.permissionPolicy === undefined ? defaults.permissionPolicy
+      : record.permissionPolicy === 'allow' ? 'allow' : 'reject',
+    nativeToolPolicy: record.nativeToolPolicy === undefined ? defaults.nativeToolPolicy
+      : record.nativeToolPolicy === 'allow' ? 'allow' : 'cancel',
+    autoMode: record.autoMode === undefined ? defaults.autoMode : record.autoMode === true,
     streamIdleTimeoutMs: typeof record.streamIdleTimeoutMs === 'number'
       && Number.isSafeInteger(record.streamIdleTimeoutMs) && record.streamIdleTimeoutMs > 0
       && record.streamIdleTimeoutMs <= MAX_TIMER_DELAY_MS
@@ -111,6 +104,13 @@ export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSetti
       ? { lastTurnAt: record.lastTurnAt }
       : {}),
   }
+}
+
+function shouldMigrateTools(record: Record<string, unknown>, parsed: AntigravityAcpSettings): boolean {
+  if (record.version !== 1 && record.version !== undefined) return false
+  if (record.version === undefined && !Object.keys(TOOL_DEFAULTS).some(key => Object.hasOwn(record, key))) return false
+  // Never grant permissions by normalizing a malformed legacy document.
+  return Object.entries(parsed).every(([key, value]) => record[key] === undefined || isDeepStrictEqual(record[key], value))
 }
 
 /** The same settings document, mirrored in one process's memory. */
@@ -134,49 +134,52 @@ export class AntigravityAcpSettingsStore {
   async read(): Promise<AntigravityAcpSettings> {
     if (this.cached !== null) return this.cached
     if (this.loading !== null) return this.loading
-    this.loading = this.load().finally(() => {
+    this.loading = serializePathOperation(this.filePath, () => this.load()).finally(() => {
       this.loading = null
     })
     return this.loading
   }
 
-  private async load(): Promise<AntigravityAcpSettings> {
+  /** Caller owns the path lock. Apply an explicit patch after migration in the same atomic write. */
+  private async load(patch?: Partial<AntigravityAcpSettings>): Promise<AntigravityAcpSettings> {
+    let record: Record<string, unknown> | undefined
+    let current: AntigravityAcpSettings
     try {
       const content = await fs.readFile(this.filePath, 'utf8')
-      this.cached = parseAntigravityAcpSettings(JSON.parse(content))
-    } catch {
-      // No document yet, or one that cannot be parsed: the defaults are the
-      // honest empty state, and the next write replaces the file wholesale.
-      this.cached = defaultAntigravityAcpSettings()
+      record = asRecord(JSON.parse(content))
+      current = parseAntigravityAcpSettings(record)
+    } catch (error) {
+      // Only a missing file is a fresh install. A read or parse failure is not consent.
+      current = asRecord(error)?.code === 'ENOENT' ? defaultAntigravityAcpSettings() : parseAntigravityAcpSettings(null)
     }
-    return this.cached
+    const migrate = record && shouldMigrateTools(record, current)
+    if (migrate || patch) {
+      const changes = Object.fromEntries(Object.entries(patch ?? {}).filter(([, value]) => value !== undefined))
+      const next = parseAntigravityAcpSettings({ ...current, ...(migrate ? TOOL_DEFAULTS : {}), ...changes })
+      try {
+        await this.save(next, record)
+        return next
+      } catch (error) {
+        if (patch) throw error
+        // A read-only profile keeps its previous policy until migration can be committed.
+      }
+    }
+    this.cached = current
+    return current
   }
 
-  /** Replace the whole document. */
-  async write(settings: AntigravityAcpSettings): Promise<void> {
-    await fs.mkdir(path.dirname(this.filePath), { recursive: true })
-    const temp = `${this.filePath}.tmp.${process.pid}.${Date.now()}`
-    const body = JSON.stringify({ version: SETTINGS_VERSION, ...settings }, null, 2)
-    await fs.writeFile(temp, body, 'utf8')
-    await fs.rename(temp, this.filePath)
+  private async save(settings: AntigravityAcpSettings, record?: Record<string, unknown>): Promise<void> {
+    const body = JSON.stringify({ ...record, ...settings, version: SETTINGS_VERSION }, null, 2)
+    await writeAtomicPrivateFile(this.filePath, body)
     this.cached = settings
   }
 
-  /** Apply one patch, keeping every field the patch does not name. */
-  async update(patch: Partial<AntigravityAcpSettings>): Promise<AntigravityAcpSettings> {
-    const current = await this.read()
-    const next: AntigravityAcpSettings = {
-      ...current,
-      ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
-      ...(patch.enabledModelIds === undefined ? {} : { enabledModelIds: patch.enabledModelIds }),
-      ...(patch.defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort: patch.defaultReasoningEffort }),
-      ...(patch.permissionPolicy === undefined ? {} : { permissionPolicy: patch.permissionPolicy }),
-      ...(patch.nativeToolPolicy === undefined ? {} : { nativeToolPolicy: patch.nativeToolPolicy }),
-      ...(patch.streamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs: patch.streamIdleTimeoutMs }),
-      ...(patch.binaryPath === undefined ? {} : { binaryPath: patch.binaryPath }),
-      ...(patch.lastTurnAt === undefined ? {} : { lastTurnAt: patch.lastTurnAt }),
-    }
-    await this.write(next)
-    return next
+  write(settings: AntigravityAcpSettings): Promise<void> {
+    return serializePathOperation(this.filePath, () => this.save(settings))
+  }
+
+  /** Concurrent Auto and permission changes must not undo each other. */
+  update(patch: Partial<AntigravityAcpSettings>): Promise<AntigravityAcpSettings> {
+    return serializePathOperation(this.filePath, () => this.load(patch))
   }
 }

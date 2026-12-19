@@ -73,6 +73,7 @@ export interface AntigravityAcpRouteOptions {
   occupancy?(): { used: number; size: number; at: number } | undefined
   /** Latest durable-session recovery decision, when this process made one. */
   recovery?(): AntigravityAcpStatusDto['recovery']
+  toolActivity?(): AntigravityAcpStatusDto['toolActivity']
   /** Current route conflict, when another adapter owns the id. */
   conflict(): string | null
   /** Run the line's self-check; absent in builds that do not wire it. */
@@ -104,6 +105,7 @@ export async function readStatus(
     : await options.auth({ force: fresh }).catch(() => ({ authenticated: false }))
   const models = catalog?.models ?? []
   const conflict = options.conflict()
+  const toolActivity = options.toolActivity?.()
   return {
     enabled: settings.enabled,
     binary: resolved.binary === undefined
@@ -130,6 +132,8 @@ export async function readStatus(
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
+    autoMode: settings.autoMode,
+    ...(toolActivity === undefined ? {} : { toolActivity }),
     streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     // A snapshot written moments ago is current data, not a stale placeholder.
     // "synced" describes whether the numbers may be trusted, and a fresh file is
@@ -159,6 +163,7 @@ function disabledStatus(settings: AntigravityAcpSettings): AntigravityAcpStatusD
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
+    autoMode: settings.autoMode,
     streamIdleTimeoutMs: settings.streamIdleTimeoutMs,
     catalogSynced: false,
   }
@@ -415,6 +420,10 @@ export function readSettingsUpdate(body: Record<string, unknown>): AntigravityAc
     if (policy !== 'allow' && policy !== 'cancel') return undefined
     update.nativeToolPolicy = policy
   }
+  if (body.autoMode !== undefined) {
+    if (typeof body.autoMode !== 'boolean') return undefined
+    update.autoMode = body.autoMode
+  }
   if (body.streamIdleTimeoutMs !== undefined) {
     if (typeof body.streamIdleTimeoutMs !== 'number' || !Number.isSafeInteger(body.streamIdleTimeoutMs)
       || body.streamIdleTimeoutMs <= 0 || body.streamIdleTimeoutMs > MAX_TIMER_DELAY_MS) return undefined
@@ -450,6 +459,7 @@ function sameSettings(left: AntigravityAcpSettings, right: AntigravityAcpSetting
     && left.defaultReasoningEffort === right.defaultReasoningEffort
     && left.permissionPolicy === right.permissionPolicy
     && left.nativeToolPolicy === right.nativeToolPolicy
+    && left.autoMode === right.autoMode
     && left.streamIdleTimeoutMs === right.streamIdleTimeoutMs
     && left.binaryPath === right.binaryPath
     && JSON.stringify(left.enabledModelIds) === JSON.stringify(right.enabledModelIds)

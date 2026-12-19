@@ -42,14 +42,22 @@ process.stdin.on('data', (chunk) => {
     if (request.method === 'session/new' || request.method === 'session/resume') {
       bridge = (request.params.mcpServers || [])[0]
       record({ kind: request.method, sessionId: request.params.sessionId || 's1', meta: request.params._meta })
-      reply(request.id, { sessionId: request.params.sessionId || 's1', configOptions: [] })
+      reply(request.id, { sessionId: request.params.sessionId || 's1', modes: { availableModes: [{ id: 'auto' }] } })
       continue
     }
+    if (request.method === 'session/set_mode') record({ kind: request.method })
     if (request.method === 'session/prompt') {
       const sessionId = request.params.sessionId
       const text = request.params.prompt.map((block) => String(block.text || '')).join('\n')
       const tool = text.includes('CALL_READ') ? 'read_file' : 'subagent'
       const args = tool === 'subagent' ? { provider: 'kimi-code', model: 'k3.1-pro', prompt: 'verify' } : { path: 'README.md' }
+      const mixed = text.includes('MIXED')
+      const report = (update) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } }) + '\n')
+      if (mixed) {
+        for (let i = 0; i < 5; i++) report({ sessionUpdate: 'tool_call', toolCallId: 'i' + i, kind: 'read',
+          name: i ? undefined : 'view_file', rawInput: { file_path: 'private.png' } })
+        report({ sessionUpdate: 'tool_call', toolCallId: 'bridge', rawInput: { arguments: args, tool } })
+      }
       void (async () => {
         const response = await fetch(bridge.url, {
           method: 'POST',
@@ -60,6 +68,7 @@ process.stdin.on('data', (chunk) => {
           } }),
         })
         const answered = await response.json()
+        if (mixed) report({ sessionUpdate: 'tool_call_update', toolCallId: 'bridge', title: 'dsh-bridge: dsh_call' })
         const content = (((answered.result || {}).content) || []).map((block) => String(block.text || '')).join('\n')
         if (text.trimEnd().endsWith('TEXT_400')) {
           notify(sessionId, '⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.')
@@ -108,8 +117,9 @@ function workspace() {
 
 function adapterFor(space: { dir: string; server: string }, gateway: boolean) {
   const state = new AntigravityAcpSessionStateStore(join(space.dir, 'pointers.json'))
+  const settings = new AntigravityAcpSettingsStore(join(space.dir, 'settings.json'))
   const adapter = new AntigravityAcpAdapter({
-    settings: new AntigravityAcpSettingsStore(join(space.dir, 'settings.json')),
+    settings,
     sessionState: state,
     resolveLaunch: async () => ({ command: process.execPath, args: [space.server, join(space.dir, 'events.jsonl')] }),
     spawnClient: (launch, cwd, handlers) => new AcpClient({
@@ -117,7 +127,7 @@ function adapterFor(space: { dir: string; server: string }, gateway: boolean) {
     }, handlers),
     loadCatalog: async () => ({ models: [], synced: true }),
   })
-  return { adapter, state }
+  return { adapter, state, settings }
 }
 
 async function collect(stream: AsyncIterable<StreamChunk>) {
@@ -126,9 +136,15 @@ async function collect(stream: AsyncIterable<StreamChunk>) {
   return chunks
 }
 
-async function callTool(adapter: AntigravityAcpAdapter, sessionId: string | undefined, messages: Message[], tool: typeof SUBAGENT | typeof READ_FILE) {
+async function callTool(
+  adapter: AntigravityAcpAdapter, sessionId: string | undefined, messages: Message[],
+  tool: typeof SUBAGENT | typeof READ_FILE, beforeReply?: () => Promise<void>,
+) {
   const base = { provider: 'antigravity-acp', model: 'gemini-4-neon', sessionId, tools: [tool] }
   const first = await collect(adapter.stream({ ...base, messages } as never))
+  expect(first.filter(chunk => chunk.type === 'text-delta')).toEqual([])
+  expect(first.filter(chunk => chunk.type === 'tool-call-delta')).toHaveLength(1)
+  await beforeReply?.()
   const delta = first.find((chunk) => chunk.type === 'tool-call-delta')
   expect(delta?.type).toBe('tool-call-delta')
   if (delta?.type !== 'tool-call-delta') throw new Error('missing tool call')
@@ -149,6 +165,36 @@ function events(space: { dir: string }): Array<{ kind: string; meta?: { antigrav
 }
 
 describe('ACP dsh_call gateway', () => {
+  it('keeps the live MCP handoff across an Auto toggle without replay, then negotiates on open and resume', async () => {
+    const space = workspace()
+    const h = adapterFor(space, true)
+    const session = 'cooperative'
+    try {
+      await h.settings.update({ autoMode: false })
+      const first = await callTool(h.adapter, session, [user('MIXED CALL_READ')], READ_FILE, async () => {
+        await h.settings.update({ autoMode: true })
+      })
+      expect(first.text).toBe('ok:done:read_file')
+      expect(h.adapter.toolActivity()).toEqual({ bridge: 1, native: 1, unknown: 4, reads: 5, denied: 0 })
+      expect(events(space).map(e => e.kind)).toEqual(['session/new'])
+      const second = await callTool(h.adapter, session, [...first.messages, assistant(first.text), user('CALL_READ')], READ_FILE)
+      expect(h.adapter.toolActivity()?.autoMode).toBe('active')
+      await h.adapter.dispose()
+      const restored = adapterFor(space, true)
+      try {
+        const last = await callTool(restored.adapter, session, [...second.messages, assistant(second.text), user('CALL_READ')], READ_FILE)
+        expect(last.text).toBe('ok:done:read_file')
+        expect(restored.adapter.toolActivity()?.autoMode).toBe('active')
+        expect(events(space).map(e => e.kind)).toEqual([
+          'session/new', 'session/new', 'session/set_mode', 'session/resume', 'session/set_mode',
+        ])
+      } finally { await restored.adapter.dispose() }
+    } finally {
+      await h.adapter.dispose()
+      space.dispose()
+    }
+  })
+
   it('rejects a textual 400 after a bridge call without parking or replaying the tool', async () => {
     const space = workspace()
     const { adapter, state } = adapterFor(space, true)
@@ -162,7 +208,7 @@ describe('ACP dsh_call gateway', () => {
       expect(await state.read(session)).toBeUndefined()
       expect(await state.readPending(session)).toBeUndefined()
       await callTool(adapter, session, [...history, user('continue')], SUBAGENT)
-      expect(events(space).map(event => event.kind)).toEqual(['session/new', 'session/new'])
+      expect(events(space).map(event => event.kind)).toEqual(['session/new', 'session/set_mode', 'session/new', 'session/set_mode'])
     } finally {
       await adapter.dispose()
       space.dispose()

@@ -11,11 +11,13 @@ export interface SessionScope {
   launch: AcpLaunch
   generation: number
   connection: string
+  turnIdentity: string
   identity: string
   tools: string
   system: string
   reusable: boolean
   auxiliary: boolean
+  toolMode: 'bridge' | 'cooperative' | 'auto'
 }
 
 /** Older hosts have only the original session header, before the directory service. */
@@ -40,17 +42,20 @@ function digest(parts: unknown[]): string {
 
 export function sessionScope(
   options: GenerateOptions, id: string, directory: string, launch: AcpLaunch, generation: number, reusable: boolean,
+  toolMode: SessionScope['toolMode'],
 ): SessionScope {
   const cwd = resolve(directory)
   const tools = fingerprintTools(options.tools)
   const leading = options.messages.slice(0, leadingSystemEndIndex(options.messages))
   const system = [options.system, ...leading.map(m => extractSystemText(m.content))]
     .filter(Boolean).join('\n\n')
-  const identity = digest([id, cwd, launch.command, launch.args, launch.version, tools, system])
+  // Preserve existing strict-session keys; never restore a different tool policy or Auto session.
+  const turnIdentity = digest([id, cwd, launch.command, launch.args, launch.version, tools, system])
+  const identity = toolMode === 'bridge' ? turnIdentity : digest([turnIdentity, toolMode])
   // An anonymous generation owns a unique session. Metadata-only calls on the same DSH
   // session can share an initialized process, but never a conversation or a tool bridge.
   const owner = reusable ? id : options.sessionId || id
-  const connection = digest([owner, cwd, launch.command, launch.args, launch.version, generation, tools, system])
+  const connection = digest([owner, cwd, launch.command, launch.args, launch.version, generation, tools, system, toolMode])
   const auxiliary = options.purpose !== undefined && options.purpose !== 'assistant'
-  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, identity }
+  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, turnIdentity, identity, toolMode }
 }

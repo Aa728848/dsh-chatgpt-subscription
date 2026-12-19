@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AntigravityAcpSection } from '../../../src/client/providers/antigravity-acp/AntigravityAcpSection.tsx'
+import { zh } from '../../../src/client/providers/antigravity-acp/locales.ts'
 
 const STATUS = {
   enabled: true,
@@ -84,14 +85,13 @@ describe('AntigravityAcpSection', () => {
     // Both switches exist and are distinct: "tool permissions" answers the agent's own
     // permission requests, this one decides what happens when the agent runs a tool of its own.
     // They stay separate so neither setting can silently govern the other.
-    expect(labels).toContain('自带工具')
-    expect(labels).toContain('工具权限')
+    expect(labels).toContain(zh.nativeTools)
+    expect(labels).toContain(zh.permissionPolicy)
     const native = [...container.querySelectorAll('select')]
-      .find((select) => select.getAttribute('aria-label') === '自带工具')
+      .find((select) => select.getAttribute('aria-label') === zh.nativeTools)
     expect(native?.value).toBe('cancel')
-    const text = container.textContent ?? ''
-    expect(text).toContain('允许并记录')
-    expect(text).toContain('拒绝该次调用并继续')
+    expect([...native!.options].map((option) => [option.value, option.textContent]))
+      .toEqual([['cancel', zh.nativeToolsCancel], ['allow', zh.nativeToolsAllow]])
   })
 
   it('does not claim a sign-in state it never checked while the line is off', async () => {

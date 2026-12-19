@@ -127,6 +127,20 @@ export interface AntigravityAcpRecoveryDto {
   at: number
 }
 
+/** Line-wide last main turn. No session ids, filenames, commands or raw arguments. */
+export interface AntigravityAcpToolActivityDto {
+  /** Calls actually handed to DSH, not ACP notifications. */
+  bridge: number
+  /** Reported calls, not proof of successful execution. */
+  native: number
+  unknown: number
+  /** Subsets of non-bridge reports; not additional calls. */
+  reads: number
+  denied: number
+  truncated?: boolean
+  autoMode?: 'active' | 'unavailable' | 'rejected'
+}
+
 /** Everything the settings card renders for this line. */
 export interface AntigravityAcpStatusDto {
   /** Whether the line serves its route at all; false only because the user switched it off. */
@@ -142,13 +156,13 @@ export interface AntigravityAcpStatusDto {
   enabledModelIds: string[] | null
   /** Which effort new turns use when the caller states none; `null` keeps the server's own default. */
   defaultReasoningEffort: string | null
-  /**
-   * How a permission request from the agent is answered. `reject` refuses every
-   * request (the safe default); `allow` accepts the first `allow_once` option.
-   */
+  /** Applies to non-bridge permission requests, including requests still raised in Auto. */
   permissionPolicy: AntigravityAcpPermissionPolicy
   /** What happens when the agent bypasses the bridge and uses its own tool. */
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
+  /** Request official Auto by default on compatible, native-enabled main sessions. */
+  autoMode?: boolean
+  toolActivity?: AntigravityAcpToolActivityDto
   /** Milliseconds a DSH stream may stay idle before its retry reattaches to the native turn. */
   streamIdleTimeoutMs: number
   /** False until at least one live catalog read has succeeded. */
@@ -176,10 +190,8 @@ export type AntigravityAcpPermissionPolicy = 'reject' | 'allow'
 /**
  * What happens when the agent uses one of its *own* tools instead of the bridge.
  *
- * ACP has no way to unload the agent's built-in tools, so a model that decides to
- * run `run_command` will do so whatever this client says. `cancel` (the default)
- * rejects that call at the permission boundary and lets the turn continue;
- * `allow` records the call in the transcript and lets it bypass DSH permissions.
+ * `allow` (default) defers to the permission policy. Native execution is outside DSH.
+ * `cancel` declines native permission requests, not the whole turn.
  */
 export type AntigravityAcpNativeToolPolicy = 'allow' | 'cancel'
 
@@ -190,6 +202,7 @@ export interface AntigravityAcpSettingsUpdateDto {
   defaultReasoningEffort?: string | null
   permissionPolicy?: AntigravityAcpPermissionPolicy
   nativeToolPolicy?: AntigravityAcpNativeToolPolicy
+  autoMode?: boolean
   streamIdleTimeoutMs?: number
   /** Absolute path to an `agy` executable; `null` returns to auto-resolution. */
   binaryPath?: string | null

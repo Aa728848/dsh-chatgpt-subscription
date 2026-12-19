@@ -1,3 +1,5 @@
+import { TOOL_SUMMARY_EN, TOOL_SUMMARY_ZH } from '../../providers/antigravity-acp/locales.ts'
+
 export const NS_SESSION_QUOTA = 'dsh-session-quota'
 
 export const zh = {
@@ -31,6 +33,8 @@ export const zh = {
   quotaStale: '缓存',
   creditBucket: '额度池 #{index}',
   resetCredits: '重置券',
+  acpToolsLabel: '线路最近一轮工具',
+  ...TOOL_SUMMARY_ZH,
 } as const
 
 export type SessionQuotaLocaleKey = keyof typeof zh
@@ -66,6 +70,8 @@ export const en: Record<SessionQuotaLocaleKey, string> = {
   quotaStale: 'Stale',
   creditBucket: 'Credit pool #{index}',
   resetCredits: 'Reset credits',
+  acpToolsLabel: 'Line latest turn tools',
+  ...TOOL_SUMMARY_EN,
 }
 
 export const dictionaries = { zh, en }

@@ -45,6 +45,25 @@ function options(overrides: Record<string, unknown> = {}) {
 }
 
 describe('readStatus', () => {
+  it('returns the cooperative defaults and preserves a saved Auto opt-out while disabled', async () => {
+    const data = { bridge: 2, native: 1, unknown: 0, reads: 1, denied: 0, autoMode: 'active' }
+    const h = options({ toolActivity: () => data })
+    try {
+      expect(await readStatus(h.options as never)).toMatchObject({ permissionPolicy: 'allow', nativeToolPolicy: 'allow', autoMode: true })
+      expect(readSettingsUpdate({ autoMode: 'true' })).toBeUndefined()
+      expect(readSettingsUpdate({ autoMode: true })).toEqual({ autoMode: true })
+      expect(readSettingsUpdate({ autoMode: false })).toEqual({ autoMode: false })
+      await h.options.settings.update({ autoMode: false })
+      const reloaded = new AntigravityAcpSettingsStore(h.options.settings.path())
+      expect((await reloaded.read()).autoMode).toBe(false)
+      expect(await readStatus(h.options as never)).toMatchObject({ autoMode: false, toolActivity: data })
+      await h.options.settings.update({ enabled: false })
+      const disabled = await readStatus(h.options as never)
+      expect(disabled.autoMode).toBe(false)
+      expect(disabled.toolActivity).toBeUndefined()
+    } finally { h.dispose() }
+  })
+
   it('does not claim a passive read failed to download', async () => {
     // The passive sentence already says the install happens on the first turn.
     // Wrapping it in "and the official ACP server could not be downloaded" would

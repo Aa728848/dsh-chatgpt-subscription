@@ -7,6 +7,7 @@ import type {
   AntigravityAcpStatusDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
 import { AntigravityAcpApi } from './api.ts'
+import { activityCount } from './tool-activity.ts'
 import { zh, NS_ANTIGRAVITY_ACP } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 
@@ -82,6 +83,11 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
   const auth = status?.auth
   const usage = status?.usage
   const tier = auth?.tier
+  const activity = status?.toolActivity
+  // Native tools only work alongside DSH when both policies allow them on an enabled line; Auto is offered on the same condition.
+  const policiesAllow = status?.permissionPolicy === 'allow' && status?.nativeToolPolicy === 'allow'
+  const collaborating = status?.enabled === true && policiesAllow
+  const autoModeOn = status?.autoMode === true
 
   const clearLoginFlow = useCallback(() => {
     setLoginPending(false)
@@ -610,7 +616,65 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
           ]}
           onChange={(value) => { void run('nativeTools', () => API.update({ nativeToolPolicy: value === 'cancel' ? 'cancel' : 'allow' })) }}
         />
+        {status !== null && (
+          <InfoRow
+            label={t.collaborationLabel}
+            value={!status.enabled ? t.collaborationLineDisabled : policiesAllow ? t.collaborationOn : t.collaborationOff}
+          />
+        )}
+        {/* An unmet condition locks Auto off, but a stored "on" stays switchable so it can always be turned off.
+            Before the first status arrives nothing is known, so only the neutral description is shown. */}
+        <PrefSelectRow
+          label={t.autoMode}
+          hint={status === null || collaborating
+            ? t.autoModeHint
+            : !status.enabled
+              ? (autoModeOn ? t.autoModeDisabledOnHint : t.autoModeDisabledHint)
+              : autoModeOn ? t.autoModeInactiveHint : t.autoModeUnavailableHint}
+          value={autoModeOn ? 'on' : 'off'}
+          disabled={busy !== null || (!collaborating && !autoModeOn)}
+          options={collaborating || autoModeOn
+            ? [{ value: 'off', label: t.autoModeOff }, { value: 'on', label: t.autoModeOn }]
+            : [{ value: 'off', label: status === null ? t.autoModeOff : t.autoModeUnavailable }]}
+          onChange={(value) => {
+            const next = value === 'on'
+            if (next === autoModeOn || (next && !collaborating)) return
+            void run('autoMode', () => API.update({ autoMode: next }))
+          }}
+        />
       </div>
+
+      {activity !== undefined && activity !== null && (
+        <div className="dsha-group" data-dsh-part="antigravity-tool-activity">
+          <div className="dsha-grouphead">
+            <h3>{t.activitySection}</h3>
+          </div>
+          <p className="dsha-muted" style={{ fontSize: 12 }}>{t.activityScope}</p>
+          {activityCount(activity.bridge) + activityCount(activity.native) + activityCount(activity.unknown) === 0
+            ? <div className="dsha-empty">{t.activityNone}</div>
+            : (
+              <>
+                <InfoRow label={t.activityBridgeLabel} value={String(activityCount(activity.bridge))} />
+                <InfoRow label={t.activityNativeLabel} value={String(activityCount(activity.native))} />
+                {activityCount(activity.unknown) > 0 && (
+                  <InfoRow label={t.activityUnknownLabel} value={String(activityCount(activity.unknown))} />
+                )}
+                <InfoRow label={t.activityReadsLabel} value={String(activityCount(activity.reads))} />
+                <InfoRow label={t.activityDeniedLabel} value={String(activityCount(activity.denied))} />
+              </>
+            )}
+          {activity.autoMode !== undefined && (
+            <InfoRow
+              label={t.activityAutoLabel}
+              value={activity.autoMode === 'active'
+                ? t.activityAutoActive
+                : activity.autoMode === 'rejected' ? t.activityAutoUnconfirmed : t.activityAutoUnavailable}
+            />
+          )}
+          {activity.truncated === true && <p className="dsha-notice">{t.activityTruncated}</p>}
+          <OAuthMoreNotes prefix="dshagy" summary={t.activityHintSummary} paragraphs={[t.activityHint]} />
+        </div>
+      )}
 
       <div className="dsha-group">
         <div className="dsha-grouphead">

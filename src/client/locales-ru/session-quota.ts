@@ -1,4 +1,5 @@
 import type { SessionQuotaLocaleKey } from '../features/session-quota/locales.ts'
+import { TOOL_SUMMARY_RU } from './antigravity-acp.ts'
 
 export const dictionary: Record<SessionQuotaLocaleKey, string> = {
   sectionTitle: 'Лимиты плана',
@@ -31,4 +32,6 @@ export const dictionary: Record<SessionQuotaLocaleKey, string> = {
   quotaStale: 'Кэш',
   creditBucket: 'Пул кредитов #{index}',
   resetCredits: 'Купоны сброса',
+  acpToolsLabel: 'Последний ход линии, инструменты',
+  ...TOOL_SUMMARY_RU,
 }
