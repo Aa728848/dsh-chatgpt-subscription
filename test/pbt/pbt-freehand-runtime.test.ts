@@ -14,6 +14,7 @@ import { actionableProgramErrorHint } from '../../src/host/runtime/codemode/erro
 import { analyzeSessionContextBreakdown } from '../../src/host/runtime/meter/context-breakdown.ts'
 import { resolveModelCapabilityTier } from '../../src/host/common/model-capability-tier.ts'
 import { evaluateSessionCacheLiveness } from '../../src/host/common/cache-liveness.ts'
+import { cacheActivityAt } from '../../src/host/providers/kimi-code/session-cache-state.ts'
 import {
   cacheExpiryLeadWindowMs,
   effectiveSoftWatermarkRatio,
@@ -319,6 +320,24 @@ describe('PBT: FreeHand 启发运行时不变量', () => {
         throw new Error('warm cache session was pruned without route switch')
       }
     }, { seed: 20261216, numRuns: 250 })
+  })
+
+  it('Kimi: 续热后的冷热边界只由最近一次成功时间决定，不受旧主请求时钟或重启影响', () => {
+    const ttlMs = 25 * 60_000
+    const main = 1_700_000_000_000
+    assertProperty(arb.record({
+      count: arb.integer({ min: 0, max: 6 }),
+      age: arb.integer({ min: 0, max: 2 * ttlMs }),
+      restarted: arb.boolean(),
+    }), ({ count, age, restarted }) => {
+      const at = main + count * 20 * 60_000
+      const record = { lastActiveAt: main, ...(count > 0 ? { idleWarmupSuccess: { at, count } } : {}) }
+      const state = evaluateSessionCacheLiveness({
+        ttl: { ttlMs, source: 'policy' }, now: at + age,
+        lastActiveAt: cacheActivityAt(record, restarted ? undefined : main),
+      })
+      return state.remainingMs === Math.max(0, ttlMs - age) && (state.state === 'cold') === (age >= ttlMs)
+    }, { seed: 20261219, numRuns: 200 })
   })
 
   it('cache-liveness: 固定 TTL 下随空闲时间增加严格按 warm -> expiring -> cold 单调演进，切路由恒为 cold', () => {

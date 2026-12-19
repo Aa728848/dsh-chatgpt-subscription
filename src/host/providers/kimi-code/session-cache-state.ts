@@ -1,12 +1,4 @@
-/**
- * Durable per-session cache state for the Kimi route. Kimi's prefix cache lives on the service, but everything a status card needs to
- * describe it - when this A restart therefore erased the one fact the expiry hint depends on, exactly when the user resumes a task
- * and pays for the whole prompt again: the card showed an empty state instead of "this conversation sat idle past the cache
- * lifetime". This module keeps that state on disk, in the same storages directory the preferences store uses, so the hint and the
- * attribution survive a restart. It is a diagnostic: nothing here changes a request.
- */
-
-import { IDLE_WARMUP_REASONS, type IdleWarmupReason } from '../../../shared/kimi-code-idle.ts'
+import { IDLE_WARMUP_REASONS, type IdleWarmupReason, type IdleWarmupSuccess } from '../../../shared/kimi-code-idle.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
@@ -32,7 +24,7 @@ export const MAX_REQUEST_DIAGNOSTICS = 20
 
 /** One conversation's cache state, as it survives the process. */
 export interface KimiCodeSessionCacheRecord {
-  /** When this conversation last sent a request, epoch ms. */
+  /** Last main request, excluding background cache touches. */
   lastActiveAt: number
   /**
    * Prompt tokens of the most recent request (cache read + fresh input + cache write).
@@ -78,6 +70,9 @@ export interface KimiCodeSessionCacheRecord {
   /** Most recent requests, oldest first, capped at MAX_REQUEST_DIAGNOSTICS. */
   recentRequests?: KimiCodeRequestDiagnostic[]
   idleWarmup?: IdleWarmupReason
+  idleWarmupSuccess?: IdleWarmupSuccess
+  /** A timer belongs to the running process; never restore it from disk. */
+  idleWarmupNextAt?: number | undefined
   auxiliaryRequests?: Array<KimiCodeRequestDiagnostic & { purpose: string }>
   /**
    * Consecutive warmup-qualified hits recorded for this session, when non-zero.
@@ -97,7 +92,7 @@ export interface KimiCodeSessionCacheRecord {
   lastRequestImageBytes?: number
   /** Image occurrences the most recent request replaced with a placeholder. */
   lastDroppedImages?: number
-  /** When any field above last changed, epoch ms. Used for pruning and ordering. */
+  /** Main conversation recency for pruning and ordering, unaffected by idle replays. */
   updatedAt: number
 }
 
@@ -163,6 +158,18 @@ export class SessionCacheStateStore extends CommonSessionCacheStateStore<KimiCod
       lastActiveAt: Math.max(base.lastActiveAt, request.endedAt),
       recentRequests: [...base.recentRequests ?? [], request].slice(-MAX_REQUEST_DIAGNOSTICS),
       updatedAt: request.endedAt,
+    })
+  }
+
+  noteIdleWarmupStatus(sessionId: string, reason: IdleWarmupReason, nextAt?: number): void {
+    this.update(sessionId, state => ({ ...state, idleWarmup: reason, idleWarmupNextAt: nextAt }))
+  }
+
+  noteIdleWarmupSuccess(sessionId: string, accountId: string, success: IdleWarmupSuccess): void {
+    this.update(sessionId, record => {
+      if (record.lastAccountId !== accountId || success.at < record.lastActiveAt
+        || success.at < (record.lastAccountAt ?? 0)) return record
+      return { ...record, idleWarmupSuccess: success, lastAccountAt: success.at }
     })
   }
 
@@ -324,7 +331,13 @@ function normalizeRecord(value: unknown): KimiCodeSessionCacheRecord | undefined
   const lastDroppedImages = nonNegative(value.lastDroppedImages)
   const recentRequests = normalizeRecentRequests(value.recentRequests)
   const auxiliaryRequests = normalizeAuxiliaryRequests(value.auxiliaryRequests)
-  const idleWarmup = IDLE_WARMUP_REASONS.find(reason => reason === value.idleWarmup)
+  // Pending checks cannot survive a restart; completed touches can.
+  const idleWarmup = IDLE_WARMUP_REASONS.find(reason => reason !== 'scheduled' && reason === value.idleWarmup)
+  const success = value.idleWarmupSuccess
+  const idleWarmupSuccess = isRecord(success) && lastAccountId !== undefined && lastAccountAt !== undefined
+    && success.at === lastAccountAt && Number.isSafeInteger(lastAccountAt) && lastAccountAt >= lastActiveAt
+    && typeof success.count === 'number' && Number.isSafeInteger(success.count) && success.count > 0 && success.count <= 6
+    ? { at: lastAccountAt, count: success.count } : undefined
   const cacheWriteReported = value.cacheWriteReported === true ? true : undefined
   return {
     lastActiveAt,
@@ -349,6 +362,7 @@ function normalizeRecord(value: unknown): KimiCodeSessionCacheRecord | undefined
     ...(recentRequests.length > 0 ? { recentRequests } : {}),
     ...(auxiliaryRequests.length > 0 ? { auxiliaryRequests } : {}),
     ...(idleWarmup === undefined ? {} : { idleWarmup }),
+    ...(idleWarmupSuccess === undefined ? {} : { idleWarmupSuccess }),
     ...(warmupStreak > 0 ? { warmupConsecutiveHits: warmupStreak } : {}),
     ...(budgetDropped.length > 0 ? { budgetDropped } : {}),
     ...(lastRequestImageBytes === undefined ? {} : { lastRequestImageBytes }),
@@ -392,7 +406,22 @@ function nonNegative(value: unknown): number | undefined {
   return Math.floor(value)
 }
 
-/** What the running process knows about one conversation, before any disk read. */
+/** A replay can renew a prefix after the last in-memory main request. */
+export function cacheActivityAt(record: Pick<KimiCodeSessionCacheRecord, 'lastActiveAt' | 'idleWarmupSuccess'>, memoryLastActiveAt?: number): number {
+  const main = memoryLastActiveAt ?? record.lastActiveAt
+  return Math.max(main, record.idleWarmupSuccess?.at ?? main)
+}
+
+export function kimiWarmupHint(record: KimiCodeSessionCacheRecord) {
+  const total = record.cachedTokens + record.freshTokens
+  return {
+    lastActiveAt: cacheActivityAt(record),
+    lastWarmedAt: record.idleWarmupSuccess?.at,
+    consecutiveHits: record.warmupConsecutiveHits ?? 0,
+    hitRatio: total > 0 ? record.cachedTokens / total : 0,
+  }
+}
+
 export interface SessionCacheViewInput {
   /** Last activity the process remembers, if the conversation ran in it. */
   memoryLastActiveAt?: number
@@ -400,13 +429,7 @@ export interface SessionCacheViewInput {
   memoryTotalTokens: number
 }
 
-/**
- * Combine process memory with the durable record into the hint's two inputs. The process supplies the idle baseline whenever it has served the
- * conversation, because only it knows about the turn that just ended. The prompt size comes from the file when it has one: the record is rewritten at
- * every turn close, so it holds the LAST request's size, while the process only offers a sum across every turn of the conversation - which can
- * overstate the next turn's cost by an order of magnitude. With no conversation named the file is the only source, because a process aggregate spans
- * several conversations and would make "this conversation's prompt" a number no single conversation has.
- */
+// The durable size is one prompt; process totals may span multiple turns or sessions.
 export function resolveSessionCacheView(
   sessionId: string | undefined,
   memory: SessionCacheViewInput,
@@ -415,12 +438,12 @@ export function resolveSessionCacheView(
   const unnamed = sessionId === undefined || sessionId.trim() === ''
   if (unnamed) {
     return {
-      ...(durable === undefined ? {} : { lastActiveAt: durable.lastActiveAt }),
+      ...(durable === undefined ? {} : { lastActiveAt: cacheActivityAt(durable) }),
       totalTokens: durable?.totalTokens ?? 0,
     }
   }
   return {
-    lastActiveAt: memory.memoryLastActiveAt ?? durable?.lastActiveAt,
+    lastActiveAt: durable ? cacheActivityAt(durable, memory.memoryLastActiveAt) : memory.memoryLastActiveAt,
     totalTokens: durable?.totalTokens ?? memory.memoryTotalTokens,
   }
 }

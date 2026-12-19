@@ -91,6 +91,8 @@ export const dictionary: Record<KimiCodeLocaleKey, string> = {
   cacheContinuation: 'Непрерывность последнего префикса',
   cacheContinuationValue: '{cached} / {expected} ток. ({ratio}) · новых: {fresh} ток.',
   idleWarmup: 'Кеш при простое',
+  idleSuccess: 'Успешных обновлений: {count}, последнее: {time}',
+  idleNext: 'Следующая проверка: {time}',
   cacheCompactionRequest: 'Последнее сжатие',
   idle_scheduled: 'Запланировано',
   idle_warmed: 'Кеш обновлён',

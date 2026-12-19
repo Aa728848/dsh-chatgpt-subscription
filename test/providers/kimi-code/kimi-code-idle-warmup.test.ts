@@ -11,10 +11,11 @@ function fixture() {
   const config = { provider: 'kimi-code', model: 'k3' }
   const session = { id: 'idle', requestHeader: () => ({ config }) }
   const agent = { id: session.id, status: 'idle' }
-  const send = vi.fn(async (_prefix: typeof prefix) => 'warmed' as const)
+  const send = vi.fn(async (_prefix: typeof prefix): Promise<'warmed' | 'account' | 'failed'> => 'warmed')
   const work = vi.fn(async () => empty)
   const report = vi.fn()
-  const idle = new KimiIdleWarmup({ policy: () => policy, timer: defaultTimer(), agents: { get: () => agent }, work, send, report })
+  const onWarmed = vi.fn()
+  const idle = new KimiIdleWarmup({ policy: () => policy, timer: defaultTimer(), agents: { get: () => agent }, work, send, report, onWarmed })
   const wait = new KimiCacheWaitController({ idle })
   const emit = (type: string) => wait.observe(session, { type })
   const start = () => {
@@ -22,7 +23,7 @@ function fixture() {
     idle.begin(session.id)?.(prefix)
     emit('turn/end')
   }
-  return { policy, config, agent, work, send, report, wait, idle, start, emit }
+  return { policy, config, agent, work, send, report, onWarmed, wait, idle, start, emit }
 }
 
 describe('idle keepalive', () => {
@@ -73,6 +74,38 @@ describe('idle keepalive', () => {
       expect(send).not.toHaveBeenCalled()
     },
   )
+
+  it('reports each confirmed touch once, including the last one before the time limit', async () => {
+    const { policy, start, report, onWarmed } = fixture()
+    policy.maxCount = 3
+    policy.maxMinutes = 55
+    const now = Date.now()
+    start()
+    expect(report).toHaveBeenLastCalledWith('idle', 'scheduled', now + 20 * minute)
+    expect(onWarmed).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(20 * minute)
+    expect(report).toHaveBeenLastCalledWith('idle', 'warmed', now + 40 * minute)
+    await vi.advanceTimersByTimeAsync(40 * minute)
+    expect(onWarmed.mock.calls).toEqual([
+      ['idle', 'a', { at: now + 20 * minute, count: 1 }],
+      ['idle', 'a', { at: now + 40 * minute, count: 2 }],
+    ])
+    expect(report).toHaveBeenLastCalledWith('idle', 'limit')
+  })
+
+  it.each(['failed', 'account', 'superseded', 'model'] as const)('does not renew on %s during replay', async why => {
+    const { start, config, send, onWarmed } = fixture()
+    const pending = Promise.withResolvers<'warmed' | 'failed' | 'account'>()
+    send.mockReturnValueOnce(pending.promise)
+    start()
+    await vi.advanceTimersByTimeAsync(20 * minute)
+    expect(send).toHaveBeenCalledOnce()
+    if (why === 'superseded') start()
+    if (why === 'model') config.model = 'other'
+    pending.resolve(why === 'failed' || why === 'account' ? why : 'warmed')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(onWarmed).not.toHaveBeenCalled()
+  })
 
   it('invalidates an in-flight work check and only rearms on a fresh request', async () => {
     const { start, emit, work, send } = fixture()
