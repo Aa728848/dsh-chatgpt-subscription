@@ -58,6 +58,7 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'gemini-4-carbon': 'frontier',
   'gemini-4-argon': 'frontier',
   'gemini-4-hydrogen': 'standard',
+  'gemini-helium': 'standard',
 
   // Standard tier: balanced workhorses, earlier-gen flagships, and top open-weight models
   // (including strong open-weights like Kimi K3.1 Pro, DeepSeek V4.1 Flash, MiniMax M4, GLM-5.4

@@ -3,7 +3,7 @@
  * different id vocabularies, and this is the one place the two are reconciled.
  */
 import { describe, expect, it } from 'vitest'
-import { collapseModels, findModel, toModelInfo, toResolvedModelInfo } from '../../../src/host/providers/antigravity-acp/types.ts'
+import { collapseModels, defaultContextWindow, findModel, toModelInfo, toResolvedModelInfo } from '../../../src/host/providers/antigravity-acp/types.ts'
 
 describe('collapseModels', () => {
   it('collapses tier ids into one model each and keeps the published ladder', () => {
@@ -41,6 +41,25 @@ describe('collapseModels', () => {
       ],
     )
     expect(models[0]?.efforts).toEqual(['low', 'medium', 'high', 'xhigh'])
+  })
+
+  it('keeps Helium minimal through xhigh while defaulting to high', () => {
+    const models = collapseModels(
+      [{ value: 'gemini-helium', name: 'Gemini Helium' }],
+      [
+        { modelId: 'gemini-helium-xhigh' },
+        { modelId: 'gemini-helium-low' },
+        { modelId: 'gemini-helium-high' },
+        { modelId: 'gemini-helium-minimal' },
+        { modelId: 'gemini-helium-medium' },
+      ],
+    )
+    expect(models[0]?.efforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
+    const info = toResolvedModelInfo('antigravity-acp', models[0]!)
+    expect(info.context).toEqual({ contextWindow: 524_288 })
+    expect(info.reasoning).toMatchObject({ defaultEffort: 'high' })
+    expect(defaultContextWindow('gemini-helium')).toBe(1_048_576)
+    expect(defaultContextWindow('gemini-helium-latest')).toBe(131_072)
   })
 
   it('orders the ladder least to greatest regardless of the server order', () => {

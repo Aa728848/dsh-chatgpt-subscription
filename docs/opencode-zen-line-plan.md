@@ -22,7 +22,7 @@
 
 | 能力 | 落点 |
 | --- | --- |
-| 思考档位 | 仅在目录声明了 `capabilities.reasoning.effort` 时发送；设置页给默认档位，逐模型求交集；上游声明的 `max` 也属于支持的档位 |
+| 思考档位 | 仅在目录声明了 `capabilities.reasoning.effort` 时发送；设置页给默认档位，逐模型求交集；上游声明的 `xhigh` 与 `max` 也属于支持的档位 |
 | 缓存保护 | `withStaticPrefixOrdering` + `sharedPrefixGroupKey`（分组键含协议与 tier）+ `PrefixRequestCoordinator` + 活动记录与提示 |
 | 缓存统计 | `cache-stats.ts` 累计命中/未命中/写出/推理 token；分母为 0 时卡片渲染占位 |
 | 模型调优 | `resolveModel` 暴露上下文窗口、`outputReservation` 预留，上下文覆盖走 `ContextWindowEditor` |

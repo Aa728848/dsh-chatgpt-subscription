@@ -4,7 +4,7 @@
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
-> [跨线路运行增强](configuration.md#跨线路的长任务与工具结果)按实际模型识别能力。OpenDesign 的 `claude-fable-5.1`、RelayOne 的 Gemini 4 按次型号和价格标记、Ollama 已登记的尺寸标签仅在对应线路生效。Gemini 3.8、3.7、3.6、3.5 Flash 和 3.5、3.1 Flash Lite 使用轻量档。请求仍使用原始模型名。
+> [跨线路运行增强](configuration.md#跨线路的长任务与工具结果)按实际模型识别能力。OpenDesign 的 `claude-fable-5.1`、RelayOne 的 Gemini 4 按次型号和价格标记、Ollama 已登记的尺寸标签仅在对应线路生效。Gemini 3.8、3.7、3.6、3.5 Flash 和 3.5、3.1 Flash Lite 使用轻量档，Gemini Helium 使用标准档。请求仍使用原始模型名。
 
 > `poolStorage` 同时决定多账号池与单 Key 线路的凭据后端。`keyring` 使用 Windows DPAPI、macOS Keychain 或 Linux Secret Service；显式选择 `credentials` 后，千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub 与阿里云百炼的 API Key 写入 DSH 凭据库。两种后端之间不会自动迁移、复制或回退，切换后只读取新选择；Linux 无 Secret Service 时应显式选择 `credentials`。
 
@@ -272,7 +272,7 @@
   - 按模型 ID 自动分流：`claude-*` 走 Anthropic Messages（`/provider/v1/messages`，`system` 使用带 `ephemeral` 缓存断点的块数组，缺省 `max_tokens: 64000`），其余模型走 OpenAI Chat Completions（`/provider/v1/chat/completions`）。
 - **视频理解（GPT-6.3 Astra）**：在 Command Code 设置页开启“启用视频理解”且本机 ffmpeg 可用时，`gpt-6.3-astra` 在 OpenAI Chat 与 Responses 两种 wire 上都能使用本地 `video_read`：输入视频以带 id 的文本标签出现，工具结果中的关键帧转入后续用户消息，原视频不直接上传；该线路不声明原生音频，视频音轨以省略说明呈现。
 - **模型目录与隐私控制**：
-  - 实时目录取自公开 `/provider/v1/models`，多模态与思考档位查随包完整转录的官方 `command-code@1.88.4` 注册表（109 条模型记录，不做模型名前缀猜测），单次请求图片预算 **12 MiB**；公开目录新增的 `deepseek/deepseek-v4.1-flash-ultrafast` 由覆盖表补入，其图文输入与 `off` / `low` / `high` / `max` 思考档位取自官方 CLI 对同一精确 ID 的声明，并自动扩展未编辑的默认选择；Command Code 和 Sub2API（Chat、Responses）均不提供「持续」模式，也不通过提示词模拟；
+  - 实时目录取自公开 `/provider/v1/models`，多模态与思考档位查随包完整转录的官方 `command-code@1.88.4` 注册表（109 条模型记录，不做模型名前缀猜测），单次请求图片预算 **12 MiB**；公开目录新增的 `deepseek/deepseek-v4.1-flash-ultrafast` 由覆盖表补入，其图文输入与 `off` / `low` / `high` / `max` 思考档位取自官方 CLI 对同一精确 ID 的声明，并自动扩展未编辑的默认选择；公开目录新增的 `google/gemini-helium` 也由覆盖表补入，1M 上下文取自实时目录，图文输入与 `minimal` / `low` / `medium` / `high` / `xhigh` 五档思考取自 Google 官方模型指南，同样自动扩展未编辑的默认选择；Command Code 和 Sub2API（Chat、Responses）均不提供「持续」模式，也不通过提示词模拟；
   - 单张图片自身超过预算时也先派生缩小版本，再按实际发送字节执行最旧优先省略；
   - 支持零数据保留（Zero Data Retention）：默认开启，可在 Command Code 设置页用「零数据保留（ZDR）」开关关闭；设置了 `DSH_COMMAND_CODE_ZDR`（或 `CMD_ZDR`）时以环境变量为准（`1` 开启、其他值关闭），开关锁定。开启时强制附加 `x-cmd-zdr: 1`，若上游无满足 ZDR 的渠道（422 `cmd_zdr_no_providers`）则严格闭锁报错，绝不静默剥离隐私头重试；
   - 若 `command-code` 路由被内置 `llm-pi-ai` 同名配置占用，设置卡会清晰提示冲突并在移除占用后自动接管。
@@ -443,7 +443,7 @@
 - **自带工具策略（`nativeToolPolicy`）**：ACP 无法在协议层卸载 agent 的内置 shell/文件工具。默认 `cancel`：在 `session/request_permission` 上拒绝该次原生调用并让本轮继续，Agent 可以改走 DSH bridge；不再为了一个工具调用中断整轮。显式切到 `allow` 后，模型一旦使用自带工具，对话里出现一条可见记录（工具名 + 参数），该调用绕过 DSH 权限。若服务端不先请求权限就直接执行原生工具，客户端无法在不中断本轮的前提下拦截，会保留一条可见提示。
 - **工具名兼容**：暴露给 agy 的工具名最长 40 字符，给它追加会话前缀后仍满足 64 字符限制；合法短名优先原样保留，长 MCP 名使用可读别名和冲突摘要，描述保留 DSH 原名，调用仍路由到原工具。
 - **系统指令与完整目录**：优先使用 [标准会话系统提示](https://agentclientprotocol.com/protocol/v1/session-setup.md) 的追加模式，创建或恢复时投递独立系统指令及开头的系统消息；中途指令保留在原位置。仅支持 Google 追加扩展时仍使用兼容网关，其他指令走首段文本。追加预算允许时只公布 `dsh_call(tool, arguments)`，把原工具名、描述与参数 schema 交给会话；不支持或目录过大则逐工具声明。恢复时不静默切换网关模式。
-- **目录、登录与图片**：支持时用 [auth/status](https://agentclientprotocol.com/protocol/v1/authentication.md) 和 [session/options](https://agentclientprotocol.com/protocol/v1/session-config-options.md) 被动读取，无需新建对话。旧版在缺少能力时才用临时会话探测，明确未登录时不继续探测。只按实际公布的型号和档位生成目录，优先设置 `thought_level`；不支持的思考档位使用官方默认。图片输入需要对端明确声明，旧快照不作为支持证据。
+- **目录、登录与图片**：支持时用 [auth/status](https://agentclientprotocol.com/protocol/v1/authentication.md) 和 [session/options](https://agentclientprotocol.com/protocol/v1/session-config-options.md) 被动读取，无需新建对话。旧版在缺少能力时才用临时会话探测，明确未登录时不继续探测。只按实际公布的型号和档位生成目录，优先设置 `thought_level`；识别 `minimal` 至 `max` 的公开档位，Gemini Helium 未指定时默认 `high`。图片输入需要对端明确声明，旧快照不作为支持证据。
 - **官方登录管理**：登录由官方进程完成；官方 ACP server 声明 `agentCapabilities.auth.logout` 时，设置卡提供「退出登录」并通过 ACP `logout` 让官方进程清理凭据，否则回退为终端 `/logout` 提示。退出成功会同时丢弃内存中的停放会话并清空持久化指针，避免换号后误恢复旧账号的会话。
 - **会话恢复**：按 DSH 会话、有效工作目录、程序路径/版本/启动参数、工具目录和系统指令隔离。只有源历史前缀仍匹配、没有未决标记且上轮没有丢失上下文时，才尝试停放会话 → `session/resume` → `session/load`；加载回放须逐条匹配会话、角色和正文，否则按 DSH 历史重建。模型和思考档位可以在同一会话内调整。没有会话标识时只允许用尚未完成的随机工具调用号续接，不跨请求复用对话。换号、切换程序路径或停用线路会清理旧连接与指针。
   - 默认停放 2 个会话，闲置 5 分钟回收。恢复指针保存在 `<DSH_HOME>/storages/antigravity-acp-sessions.json`（7 天、最多 64 条），不保存正文。发出请求前记入回合标记，确认后由原回合一次性更新指针并清除标记。拒答、会话失效、未知或缺失结束原因不当成功保存；投递后发生不确定的 RPC 错误不会自动重发，避免重复执行操作。
@@ -481,7 +481,7 @@
 ## 17. MOSBRIDGE：`relayone`
 
 - **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只标记该 Key 失效、429 只记 60 秒冷却，两者都不会偷偷换号——请求照常失败并提示切换，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
-- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限、图片输入和思考档位（该线路的 DeepSeek 系列不接受图片输入，统一按纯文本显示）；目录外的未知 id 保持保守默认值。
+- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限、图片输入和思考档位（该线路的 DeepSeek 系列不接受图片输入，统一按纯文本显示；Gemini Helium 按官方规格显示 1,048,576 上下文、65,536 输出与五档思考）；目录外的未知 id 保持保守默认值。
 - **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。默认「自动」按上述规则路由，仅明确协议不支持且在流输出前回退。设置页的线路默认协议与账号覆盖可改为 `openai-responses`、`openai-chat` 或 `anthropic`；手动锁定后只影响聊天请求，不支持时直接报错不回退，也不使用自动模式的降级缓存。Responses 远端压缩只在最终实际使用 Responses 时启用，图片与视频工具不受影响。
 - **原生 remote-v2 上下文压缩**：GPT/Codex/o 系列模型的原生 Responses 主回合在窗口 90% 处先发送带 `x-codex-beta-features: remote_compaction_v2` 的 `compaction_trigger`，窗口与告知 DSH 的值一致（含用户覆盖）；触发用量以上一次服务端 `input_tokens` 加本地估算增量计算，刚压缩的回答不写计数锚点。加密 checkpoint 按 Key 指纹与模型隔离回放。上游忽略/拒绝 trigger 或 checkpoint 时恢复完整历史并交还 DSH 压力/溢出压缩；设 `DSH_RELAYONE_REMOTE_COMPACTION=0` 可关闭。
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。
@@ -584,7 +584,7 @@
 ## 28. OpenCode Zen：`opencode-zen`
 
 - **可无凭据使用**：免费模型不需要 Key，付费模型才用 Key——这是全仓库唯一一条「未配置也能用」的线路。
-- **模型勾选立即生效**：即使还没有拉取过实时目录，关闭的模型也不再出现在选择器；只有未设置过勾选时才显示内置目录。内置冷启动目录包含已指向 1214 的 DeepSeek V4.1 Flash Fast，公开目录仍指向 1017 的别名保持原版本标识；思考档位接受实时目录声明的 `max`，并同步 DeepSeek 条目的现行冷启动快照。
+- **模型勾选立即生效**：即使还没有拉取过实时目录，关闭的模型也不再出现在选择器；只有未设置过勾选时才显示内置目录。内置冷启动目录包含已指向 1214 的 DeepSeek V4.1 Flash Fast，公开目录仍指向 1017 的别名保持原版本标识；思考档位接受实时目录声明的 `xhigh` 与 `max`，并同步 DeepSeek 条目的现行冷启动快照。
 - **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜。默认「自动」下形状被拒时回退 chat，上下文超限一类 400 一律上抛；可在设置页把线路默认协议改为三种形状之一，手动锁定后严格按所选协议发送，上游拒绝直接报错且不自动回退。
 - **请求压缩**：发往官方 `/zen/` 的 Chat、Responses、Messages 模型入口大 JSON POST 使用 gzip（`Content-Encoding: gzip`）并移除手工 `Content-Length`，解压后逐字节一致；目录 GET、小请求、其它主机保持原文。压缩失败直接原文，415 或明确编码拒绝时同账号原文重发一次并按端点暂停压缩 30 分钟。`DSH_OPENCODE_ZEN_REQUEST_COMPRESSION=0` 可关闭。
 - **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。
@@ -610,7 +610,7 @@
 - **精简思考示范**：设置页可对 Sub2API 模型手动开启；仅 Chat Completions 通道回放 `reasoning_content`，账号固定到 Responses、Anthropic Messages 或 Gemini 时不注入。默认仍只对 CodeArts 的 DeepSeek V4.1 Flash 开启；显式关闭思考时不注入，不限制思考档位。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；压缩窗口遵循用户覆盖，触发用量以上一次服务端计数加本地估算增量计算，刚压缩的回答不写计数锚点。上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
 - **持续模式**：`gpt-6.3-astra` 的思考档位末尾提供「持续」；Chat 与 Responses 两条映射都会附加持续工作说明，并省略上游不支持的伪档位，用于第三方弱覆盖场景。
-- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT 与 DeepSeek 等已登记模型同时给出默认思考档；设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。
+- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT、DeepSeek 与 Gemini Helium 等已登记模型同时给出默认思考档；其中 Helium 登记为 1,048,576 上下文、65,536 输出、图片输入与 `minimal` 至 `xhigh` 五档，默认 `high`。设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。
 - **生图**：`sub2api_generate_image` 使用当前账号的部署 URL 与 Key，支持 `/v1/images/generations`、`/v1/images/edits`、最多 5 张参考图、base64/公网 URL 结果与原生附件展示，受全局 `mediaTools`、线路启用与设置页“启用生图工具”三重条件控制，默认关闭。设置页可填写默认模型 ID，普通目录只作为候选，不按模型名猜测生图能力；异步与批量任务不在本次范围。
 - **缓存**：稳定前缀、账号粘性与会话亲和；仅 OpenAI 模型在 Responses 与 OpenAI Chat 请求发送稳定的 `prompt_cache_key`，其他模型的 Chat 请求不发送会被 Sub2API 网关误当作缓存键的 `X-Session-Affinity`；Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。 卡片是当前进程内整条线路的累计数据，不是单次请求的命中率。
 - **生成中断**：Responses 支持读取顶层与嵌套错误。网关断流或缺少错误详情的失败事件交由宿主按既有策略重试，默认最多 3 次；普通请求错误不会统一重试。

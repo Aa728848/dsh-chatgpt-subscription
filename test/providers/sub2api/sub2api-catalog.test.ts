@@ -39,6 +39,19 @@ describe('Sub2API catalog', () => {
     expect(unknown).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [] })
   })
 
+  it('fills exact Gemini Helium metadata without extending it to suffixed ids', () => {
+    const [helium, unknown] = parseSub2ApiModelListing({ data: [
+      { id: 'gemini-helium', owned_by: 'google' },
+      { id: 'gemini-helium-preview', owned_by: 'google' },
+    ] })
+    expect(helium).toMatchObject({
+      id: 'gemini-helium', name: 'Gemini Helium', vendor: 'google', protocol: 'chat',
+      contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true,
+      reasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'high',
+    })
+    expect(unknown).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [], defaultReasoningEffort: null })
+  })
+
   it('parses OpenAI, Anthropic and Gemini listing shapes without inventing capabilities', () => {
     const openai = parseSub2ApiModelListing({
       object: 'list',

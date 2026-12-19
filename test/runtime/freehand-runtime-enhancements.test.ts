@@ -644,6 +644,8 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveModelCapabilityTier('gemini-4-neon', 'antigravity-acp')).toBe('frontier')
     expect(resolveModelCapabilityTier('gemini-4-carbon', 'antigravity-acp')).toBe('frontier')
     expect(resolveModelCapabilityTier('gemini-4-hydrogen', 'opendesign')).toBe('standard')
+    expect(resolveModelCapabilityTier('gemini-helium', 'antigravity-acp')).toBe('standard')
+    expect(resolveModelCapabilityTier('gemini-helium', 'command-code')).toBe('standard')
 
     // Standard (AA Index v5 35-51): Terra, prior-gen 4.x/5.x, Grok 4.7, MiniMax M4, Qwen4-Max, GLM-5.4, Kimi K3.1, DeepSeek V4.1 Flash
     expect(resolveModelCapabilityTier('gpt-6.1-terra', 'codex-chatgpt')).toBe('standard')
@@ -680,6 +682,8 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     // 禁止靠前缀或剥离未知后缀做推断
     expect(resolveModelCapabilityTier('claude-opus-99-unknown', 'claude')).toBeUndefined()
     expect(resolveModelCapabilityTier('gpt-6-astra:free', 'openai')).toBeUndefined()
+    expect(resolveModelCapabilityTier('gemini-helium-latest', 'antigravity-acp')).toBeUndefined()
+    expect(resolveModelCapabilityTier('gemini-4-helium', 'antigravity-acp')).toBeUndefined()
     expect(resolveModelCapabilityTier('custom-flash-model', 'custom')).toBeUndefined()
     expect(effectiveModelCapabilityTier('custom-flash-model', 'custom')).toBe('standard')
   })

@@ -65,13 +65,13 @@ describe('opencode-zen catalog codec', () => {
       type: 'chat',
       cost: { text: { input: { price: 0 } } },
       modalities: { input: ['text', 'image/png'] },
-      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'max', 'bogus'] } },
+      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'xhigh', 'max', 'bogus'] } },
       limit: { context: 200_000, output: 32_000 },
       api: { 'chat-completions': { base_url: 'https://opencode.ai/zen/v1' } },
     }]) ?? []
     expect(live).toHaveLength(1)
     expect(live[0]).toMatchObject({ id: 'free-model', free: true, supportsImages: true, supportsTools: true, protocol: 'chat-completions' })
-    expect(live[0]?.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    expect(live[0]?.reasoningEfforts).toEqual(['low', 'high', 'xhigh', 'max'])
   })
 
   it('keeps a model whose listing names only the Messages shape', () => {

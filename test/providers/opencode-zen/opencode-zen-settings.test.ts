@@ -22,8 +22,9 @@ describe('opencode-zen settings', () => {
   })
 
   it('drops an effort the line never sends', () => {
-    expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'xhigh' }).defaultReasoningEffort).toBeNull()
+    expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'turbo' }).defaultReasoningEffort).toBeNull()
     expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'high' }).defaultReasoningEffort).toBe('high')
+    expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'xhigh' }).defaultReasoningEffort).toBe('xhigh')
     expect(parseOpenCodeZenSettings({ defaultReasoningEffort: 'max' }).defaultReasoningEffort).toBe('max')
   })
 

@@ -1042,6 +1042,16 @@ export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = 
     maxTokens: null,
     hidden: false,
   },
+  {
+    id: 'google/gemini-helium',
+    name: 'Gemini Helium',
+    // Live-only id: the listing declares its 1M window; modalities and the five-level ladder follow Google's model guide.
+    inputModalities: ['text', 'image'],
+    reasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+    contextWindow: 1000000,
+    maxTokens: null,
+    hidden: false,
+  },
 ]
 
 /** Registry entry for one model id, or undefined when it describes no such model. */
@@ -1063,6 +1073,13 @@ export interface ShippedDefaultMigration {
 
 /** Default-selection deltas recognized by `resolveEnabledModelIds` in `./routes.ts`. */
 export const SHIPPED_DEFAULT_MIGRATIONS: readonly ShippedDefaultMigration[] = [
+  {
+    version: '1.88.7',
+    added: [
+      'google/gemini-helium',
+    ],
+    retired: [],
+  },
   {
     version: '1.88.6',
     added: [

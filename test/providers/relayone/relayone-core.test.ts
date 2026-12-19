@@ -106,6 +106,7 @@ describe('RelayOne live catalog and protocol policy', () => {
   it.each([
     { id: 'claude-fable-5-2', endpoint: 'anthropic', contextWindow: 1000000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'claude-haiku-4-5-20251001', endpoint: 'anthropic', contextWindow: 200000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-helium', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
     { id: 'gemini-4-carbon', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'gemini-4-neon', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'gemini-4-hydrogen-按次', contextWindow: 1048576, maxOutputTokens: 65536, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },

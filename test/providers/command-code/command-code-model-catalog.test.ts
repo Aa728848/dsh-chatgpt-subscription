@@ -146,7 +146,23 @@ describe('Command Code model catalog against the official registry', () => {
 
   it('offers every visible model in the offline fallback', () => {
     const visible = fixture.models.filter((model) => !model.hidden).map((model) => model.id)
-    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast'])
+    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast', 'google/gemini-helium'])
+  })
+
+  it('describes the live-only Gemini Helium row without inventing an output cap', () => {
+    expect(fixture.models.some((model) => model.id === 'google/gemini-helium')).toBe(false)
+    expect(commandCodeModelDef('google/gemini-helium')).toMatchObject({
+      name: 'Gemini Helium',
+      inputModalities: ['text', 'image'],
+      reasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+      contextWindow: 1000000,
+      maxTokens: null,
+      hidden: false,
+    })
+    expect(inputModalitiesFor('google/gemini-helium')).toEqual(['text', 'image'])
+    expect(reasoningEffortsFor('google/gemini-helium')).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
+    expect(declaredMaxOutputTokens('google/gemini-helium')).toBeUndefined()
+    expect(FALLBACK_MODELS.find((model) => model.id === 'google/gemini-helium')?.contextWindow).toBe(1000000)
   })
 
   it('uses the official CLI registry capabilities for the live-only DeepSeek Ultrafast row', () => {

@@ -28,7 +28,7 @@ export const BINARY_ENV_VAR = 'DSH_ANTIGRAVITY_ACP_BIN'
  * `availableModels` suffixes. This order only decides presentation order and the "is this level string
  * one we understand" test; it never invents a level a model does not publish.
  */
-export const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
 /** One thinking level this line understands. */
 export type AntigravityAcpEffort = (typeof EFFORT_ORDER)[number]
@@ -126,10 +126,17 @@ const SHIPPED_CONTEXT_WINDOWS: ReadonlyArray<readonly [string, number]> = [
  */
 export const FALLBACK_CONTEXT_WINDOW = 131_072
 
+/** Exact ids without a numeric generation prefix, matched without inheriting into suffixes. */
+const EXACT_CONTEXT_WINDOWS: ReadonlyMap<string, number> = new Map([
+  ['gemini-helium', 1_048_576],
+])
+
 /**
  * Context window this line declares for one model id.
  */
 export function defaultContextWindow(modelId: string): number {
+  const exact = EXACT_CONTEXT_WINDOWS.get(modelId)
+  if (exact !== undefined) return exact
   for (const [prefix, contextWindow] of SHIPPED_CONTEXT_WINDOWS) {
     if (modelId.startsWith(prefix)) return contextWindow
   }
@@ -163,6 +170,10 @@ export function toResolvedModelInfo(
   const base = toModelInfo(provider, model, imageSupported)
   const capacity = validWindow(observedContextWindow) ?? validWindow(model.contextWindow) ?? defaultContextWindow(model.id)
   const contextWindow = Math.min(capacity, ACP_DSH_CONTEXT_LIMIT)
+  // Google defaults Helium to HIGH; older rows had no lower-than-low tier and kept their first level.
+  const defaultEffort = model.id === 'gemini-helium' && model.efforts.includes('high')
+    ? 'high'
+    : model.efforts[0]
   return {
     ...base,
     context: { contextWindow },
@@ -171,7 +182,7 @@ export function toResolvedModelInfo(
       : {
           reasoning: {
             efforts: model.efforts.map((id) => ({ id: id as never, name: id })),
-            defaultEffort: model.efforts[0] as never,
+            defaultEffort: defaultEffort as never,
           },
         }),
   }

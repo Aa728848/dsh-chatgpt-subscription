@@ -105,6 +105,7 @@ const QWEN_REASONING: readonly RelayOneReasoningEffort[] = ['low', 'high', 'xhig
 const SWE_REASONING: readonly RelayOneReasoningEffort[] = ['medium', 'high', 'max']
 const KIMI_K27_REASONING: readonly RelayOneReasoningEffort[] = ['none', 'low', 'medium', 'high']
 const GROK_47_REASONING: readonly RelayOneReasoningEffort[] = ['low', 'medium', 'high', 'xhigh']
+const GEMINI_HELIUM_REASONING: readonly RelayOneReasoningEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh']
 
 interface AdaptiveThinkingPolicy {
   efforts: readonly RelayOneReasoningEffort[]
@@ -187,6 +188,9 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
       return { contextWindow: 200_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts }
     }
     return { contextWindow: 200_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts }
+  }
+  if (model === 'gemini-helium') {
+    return { contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: GEMINI_HELIUM_REASONING }
   }
   if (/^gemini-4-(?:argon|carbon|hydrogen)$/.test(model)) {
     return { contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }

@@ -28,6 +28,7 @@ export const zh = {
   effortLow: 'low',
   effortMedium: 'medium',
   effortHigh: 'high',
+  effortXhigh: 'xhigh',
   effortMax: 'max',
   modelsSection: '模型清单',
   modelsHint: '目录来自上游实时清单；冷启动先读本地快照，再在后台刷新。',
@@ -82,6 +83,7 @@ export const en: Record<ZenLocaleKey, string> = {
   effortLow: 'low',
   effortMedium: 'medium',
   effortHigh: 'high',
+  effortXhigh: 'xhigh',
   effortMax: 'max',
   modelsHint: 'The catalog comes from the live listing; a cold start reads the local snapshot first.',
   selectionHint: 'Clearing a box removes that model from the picker; clearing every box means all off.',
@@ -119,5 +121,6 @@ export const EFFORT_KEYS: Record<OpenCodeZenReasoningEffort, ZenLocaleKey> = {
   low: 'effortLow',
   medium: 'effortMedium',
   high: 'effortHigh',
+  xhigh: 'effortXhigh',
   max: 'effortMax',
 }
