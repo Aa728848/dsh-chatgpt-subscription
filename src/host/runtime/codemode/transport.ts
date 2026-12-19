@@ -160,6 +160,7 @@ export interface CodemodeHost {
   runAuthority?(agent: unknown, signal: AbortSignal): Promise<RunAuthority | undefined> | RunAuthority | undefined
   escalateSandbox?(input: SandboxEscalationInput): Promise<unknown>
   createImageContext?(content: readonly unknown[]): unknown
+  createAudioContext?(content: readonly unknown[]): unknown
   programImage?(attachment: unknown, fallbackPath?: string): unknown
   inspectableValue?(value: object, text: string): unknown
   shapeDispatchLog?(dispatch: DispatchLogShape): Promise<readonly unknown[]>
@@ -240,6 +241,9 @@ export interface TransportOutput {
 }
 
 const OUTPUT_TRUNCATED_NOTICE = 'Program completed. Output was truncated; read current state for missing information without repeating completed actions.'
+
+/** Keep one program from flooding the next model step while provider-side audio budgets still apply. */
+const MAX_DEFERRED_AUDIO_PER_RUN = 4
 
 export const PTC_IMAGE_TAG = Symbol.for('dsh.ptc.image')
 
@@ -653,6 +657,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       let maxSubCalls: number = rules.options.maxSubCalls
       let attempts = 0
       const deferredProgramImages: { readonly attachmentIds: readonly string[]; readonly content: readonly unknown[] }[] = []
+      const deferredAudio = { forwarded: 0, omitted: 0 }
       const lane = createCommitLane(rules.options.maxParallelSubCalls, () => runController.signal.aborted)
       const definitions = new Map<string, CatalogEntry>()
       for (const entry of catalog) definitions.set(entry.name, entry)
@@ -767,10 +772,27 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                   }
                 }
               }
+              const audioBlocks = !isError && Array.isArray(outcome.content) ? outcome.content.filter(isAudioBlock) : []
+              const audioAllowance = Math.max(0, MAX_DEFERRED_AUDIO_PER_RUN - deferredAudio.forwarded)
+              const allowedAudio = new Set(audioBlocks.slice(0, audioAllowance))
+              deferredAudio.forwarded += allowedAudio.size
+              deferredAudio.omitted += audioBlocks.length - allowedAudio.size
               const unboundImages = !isError && programImageValue === undefined && Array.isArray(outcome.content) && hasImageBlock(outcome.content)
-              if ((workspaceSwitch === subController && Array.isArray(outcome.content) && outcome.content.length > 0) || unboundImages) {
-                const deferredMsg = host.createImageContext?.(outcome.content!)
+              const needsImageContext = (workspaceSwitch === subController && Array.isArray(outcome.content) && outcome.content.length > 0) || unboundImages
+              if (needsImageContext) {
+                const content = Array.isArray(outcome.content)
+                  ? outcome.content.filter(block => !isAudioBlock(block) || allowedAudio.has(block))
+                  : outcome.content
+                const deferredMsg = host.createImageContext?.(content!)
                 if (deferredMsg !== undefined) exec.deferContext?.(deferredMsg)
+              }
+              if (!needsImageContext && allowedAudio.size > 0 && Array.isArray(outcome.content)) {
+                const content = outcome.content.filter(block => !isImageBlock(block) && (!isAudioBlock(block) || allowedAudio.has(block)))
+                if (content.length > 0) {
+                  const createAudioContext = host.createAudioContext ?? host.createImageContext
+                  const audioMsg = createAudioContext?.(content)
+                  if (audioMsg !== undefined) exec.deferContext?.(audioMsg)
+                }
               }
               if (Array.isArray(outcome.additionalContexts)) {
                 for (const contextMsg of outcome.additionalContexts) {
@@ -953,9 +975,15 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           }
           for (const pending of deferredProgramImages) {
             if (pending.attachmentIds.length > 0 && pending.attachmentIds.every((id) => inspectedIds.has(id))) continue
-            const imageMsg = host.createImageContext?.(pending.content)
+            const imageMsg = host.createImageContext?.(withoutAudioBlocks(pending.content))
             if (imageMsg !== undefined) exec.deferContext?.(imageMsg)
           }
+        }
+
+        if (deferredAudio.omitted > 0 && !exec.signal.aborted) {
+          const createAudioContext = host.createAudioContext ?? host.createImageContext
+          const notice = createAudioContext?.(audioDeferralNotice(deferredAudio.forwarded, deferredAudio.omitted))
+          if (notice !== undefined) exec.deferContext?.(notice)
         }
 
         if (result.error !== undefined) {
@@ -1112,6 +1140,25 @@ function workspaceRootOfPolicy(policy: unknown): string | undefined {
 
 function hasImageBlock(content: readonly unknown[]): boolean {
   return content.some((block) => typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'image')
+}
+
+function isAudioBlock(block: unknown): boolean {
+  return typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'audio'
+}
+
+function isImageBlock(block: unknown): boolean {
+  return typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'image'
+}
+
+function withoutAudioBlocks(content: readonly unknown[]): readonly unknown[] {
+  return content.filter((block) => !isAudioBlock(block))
+}
+
+function audioDeferralNotice(forwarded: number, omitted: number): readonly unknown[] {
+  return [{
+    type: 'text',
+    text: `Audio forwarding limit: this code run returned ${forwarded + omitted} audio clips. ${forwarded} were attached to model context and ${omitted} were omitted to avoid a large prompt and slow first output. Request the omitted audio in a later step with shorter clips.`,
+  }]
 }
 
 function imageAttachmentsOf(content: readonly unknown[]): PtcImageAttachmentRefLike[] {

@@ -1004,6 +1004,123 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     ])
     expect(concluded).toBe(true)
   })
+
+  it('子调用返回的音频块会转发为延迟上下文，但每个 code_run 最多转发 4 段', async () => {
+    const deferred: { kind: string; content: readonly unknown[] }[] = []
+    const audioCatalog = [{ name: 'song', description: 'read audio', parameters: {}, isConcurrencySafe: () => true }]
+    const host = {
+      catalog: () => audioCatalog,
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      createImageContext: (content: readonly unknown[]) => ({ kind: 'image-msg', content }),
+      createAudioContext: (content: readonly unknown[]) => ({ kind: 'audio-msg', content }),
+      async callTool(req: { args: { index: number } }) {
+        return {
+          value: req.args,
+          content: [
+            { type: 'text', text: 'clip ' + req.args.index },
+            { type: 'audio', attachment: { attachmentId: 'a' + req.args.index, mediaType: 'audio/wav' } },
+          ],
+        }
+      },
+      runtime: () => ({
+        async run(request: { bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
+          const song = request.bindings[0]!.functions['song']!
+          for (let index = 0; index < 6; index += 1) await song({ index })
+          return { output: [] }
+        },
+      }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    await (definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      code: 'for (let index = 0; index < 6; index += 1) await tools.song({ index })',
+      description: 'forward several audio clips',
+    }, {
+      callId: 'c-audio-cap',
+      signal: new AbortController().signal,
+      deferContext: (msg: unknown) => { deferred.push(msg as { kind: string; content: readonly unknown[] }) },
+    })
+    const audioMessages = deferred.filter((msg) => msg.kind === 'audio-msg')
+    expect(audioMessages).toHaveLength(5)
+    expect(audioMessages.flatMap((msg) => msg.content).filter((block) => (block as { type?: string }).type === 'audio')).toHaveLength(4)
+    const notice = audioMessages.at(-1)!
+    expect((notice.content[0] as { text: string }).text).toContain('6 audio clips')
+    expect((notice.content[0] as { text: string }).text).toContain('4 were attached')
+    expect((notice.content[0] as { text: string }).text).toContain('2 were omitted')
+  })
+
+  it('同一子调用同时返回图片和音频时只发送一次组合上下文，不重复图片', async () => {
+    const deferred: { kind: string; content: readonly unknown[] }[] = []
+    const mediaCatalog = [{ name: 'clip', description: 'read media', parameters: {}, isConcurrencySafe: () => true }]
+    const image = { kind: 'image-attachment', attachmentId: 'img', mediaType: 'image/png', width: 64, height: 64 }
+    const audio = { attachmentId: 'aud', mediaType: 'audio/wav' }
+    const host = {
+      catalog: () => mediaCatalog,
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      createImageContext: (content: readonly unknown[]) => ({ kind: 'image-msg', content }),
+      createAudioContext: (content: readonly unknown[]) => ({ kind: 'audio-msg', content }),
+      async callTool() {
+        return { value: 'ok', content: [{ type: 'text', text: 'media' }, { type: 'image', attachment: image }, { type: 'audio', attachment: audio }] }
+      },
+      runtime: () => ({
+        async run(request: { bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
+          await request.bindings[0]!.functions['clip']!({})
+          return { output: [] }
+        },
+      }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    await (definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      code: 'await tools.clip({})',
+      description: 'forward image and audio',
+    }, {
+      callId: 'c-audio-image',
+      signal: new AbortController().signal,
+      deferContext: (msg: unknown) => { deferred.push(msg as { kind: string; content: readonly unknown[] }) },
+    })
+    expect(deferred).toHaveLength(1)
+    expect(deferred[0]!.kind).toBe('image-msg')
+    expect(deferred[0]!.content.filter((block) => (block as { type?: string }).type === 'audio')).toHaveLength(1)
+    expect(deferred[0]!.content.filter((block) => (block as { type?: string }).type === 'image')).toHaveLength(1)
+  })
+
+  it('程序绑定图片的补发消息不会重复携带已经延迟转发的音频', async () => {
+    const deferred: { kind: string; content: readonly unknown[] }[] = []
+    const image = { kind: 'image-attachment', attachmentId: 'img', mediaType: 'image/png', width: 64, height: 64, byteLength: 256 }
+    const audio = { attachmentId: 'aud', mediaType: 'audio/wav' }
+    const host = {
+      catalog: () => [{ name: 'read_image', description: 'read image', parameters: {}, isConcurrencySafe: () => true }],
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      programImage: (attachment: unknown) => new PtcImageLike('/tmp/a.png', attachment as never),
+      createImageContext: (content: readonly unknown[]) => ({ kind: 'image-msg', content }),
+      createAudioContext: (content: readonly unknown[]) => ({ kind: 'audio-msg', content }),
+      async callTool() {
+        return { value: { path: 'a.png', attachmentId: 'img' }, content: [{ type: 'text', text: 'image and audio' }, { type: 'image', attachment: image }, { type: 'audio', attachment: audio }] }
+      },
+      runtime: () => ({
+        language: 'typescript',
+        programFormat: 'scoped-repl',
+        async run(request: { bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
+          await request.bindings[0]!.functions['read_image']!({ file_path: 'a.png' })
+          return { output: [] }
+        },
+      }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    await (definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      code: 'await tools.read_image({ file_path: "a.png" })',
+      description: 'forward image fallback without duplicate audio',
+    }, {
+      callId: 'c-audio-image-fallback',
+      signal: new AbortController().signal,
+      deferContext: (msg: unknown) => { deferred.push(msg as { kind: string; content: readonly unknown[] }) },
+    })
+    expect(deferred.map((msg) => msg.kind)).toEqual(['audio-msg', 'image-msg'])
+    expect(deferred.flatMap((msg) => msg.content).filter((block) => (block as { type?: string }).type === 'audio')).toHaveLength(1)
+    expect(deferred.flatMap((msg) => msg.content).filter((block) => (block as { type?: string }).type === 'image')).toHaveLength(1)
+  })
 })
 
 describe('子调用回放', () => {

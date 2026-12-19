@@ -746,6 +746,12 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         source: { kind: PLUGIN_MESSAGE_SOURCE_KIND },
       })
     },
+    createAudioContext(content: readonly unknown[]): unknown {
+      return createUserMessage({
+        content: content as ContentBlock[],
+        source: { kind: PLUGIN_MESSAGE_SOURCE_KIND },
+      })
+    },
     programImage(attachment: unknown, fallbackPath?: string): unknown {
       const runtime = runtimeOf()
       if (runtime === undefined || runtime.language === 'python') return undefined
