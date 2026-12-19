@@ -56,8 +56,12 @@ export const compactAfterTurnApi: CompactAfterTurnApi = {
   }),
 }
 
-export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, api = compactAfterTurnApi }: CompactAfterTurnToggleProps): React.JSX.Element | null {
-  const [state, setState] = useState<CompactAfterTurnStateDto | null>(null)
+export function CompactAfterTurnToggle(props: CompactAfterTurnToggleProps): React.JSX.Element {
+  return <SessionToggle key={props.sessionId} {...props} />
+}
+
+function SessionToggle({ sessionId, locked, reportFailure, t, api = compactAfterTurnApi }: CompactAfterTurnToggleProps): React.JSX.Element | null {
+  const [state, setState] = useState<CompactAfterTurnStateDto | 'hidden' | null>(null)
   const [pending, setPending] = useState(false)
   const mounted = useRef(true)
   const activeRead = useRef<AbortController | null>(null)
@@ -72,7 +76,8 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
       const next = await apiRef.current.read(sessionId, request.signal)
       if (!request.signal.aborted) setState(next)
     } catch {
-      // A Host without the route, or a transient failure, leaves the row hidden or at its last state for the next poll.
+      // Hide an unsupported route, but keep the last confirmed state if a later poll fails.
+      if (!request.signal.aborted) setState((current) => current ?? 'hidden')
     } finally {
       if (activeRead.current === request) activeRead.current = null
     }
@@ -80,7 +85,6 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
 
   useEffect(() => {
     mounted.current = true
-    setState(null)
     void refresh()
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refresh()
@@ -93,11 +97,12 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
     }
   }, [refresh])
 
-  if (state === null || state.sessionId !== sessionId) return null
+  if (state === 'hidden' || (state !== null && state.sessionId !== sessionId)) return null
 
-  const compacting = state.phase === 'compacting'
-  const checked = state.phase !== 'off'
-  const disabled = locked || pending || compacting || (!state.available && !checked)
+  const phase = state?.phase ?? 'loading'
+  const compacting = phase === 'compacting'
+  const checked = phase === 'armed' || compacting
+  const disabled = state === null || locked || pending || compacting || (!state.available && !checked)
   const toggle = (): void => {
     if (disabled) return
     setPending(true)
@@ -110,15 +115,15 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
         : code === 'unavailable'
           ? t('unavailable')
           : t('errorFailed', { message: error instanceof Error ? error.message : String(error) }))
-      void refresh()
+      if (mounted.current) void refresh()
     }).finally(() => {
       if (mounted.current) setPending(false)
     })
   }
 
   const notes = [t('hint')]
-  if (!state.available) notes.push(t('unavailable'))
-  if (state.last !== null) {
+  if (state?.available === false) notes.push(t('unavailable'))
+  if (state?.last) {
     notes.push(state.last.kind === 'compacted'
       ? t('lastCompacted')
       : state.last.kind === 'nothing'
@@ -126,9 +131,9 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
         : t('lastFailed', { detail: state.last.detail ?? '' }))
   }
   const explanation = notes.join('\n')
-  const stateText = compacting ? t('stateCompacting') : state.phase === 'armed' ? t('stateArmed') : ''
+  const stateText = compacting ? t('stateCompacting') : phase === 'armed' ? t('stateArmed') : ''
 
-  return <div className="dshcat-row" data-phase={state.phase}>
+  return <div className="dshcat-row" data-phase={phase}>
     <span className="dshcat-label">
       <span className="dshcat-name">{t('label')}</span>
       <InfoTip label={t('infoLabel')} text={explanation} />
@@ -141,7 +146,7 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
       aria-checked={checked}
       aria-label={t('label')}
       aria-description={explanation}
-      aria-busy={compacting || undefined}
+      aria-busy={state === null || compacting || undefined}
       disabled={disabled}
       onClick={toggle}
     />

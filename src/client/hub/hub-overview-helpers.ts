@@ -146,18 +146,14 @@ export function moveProviderToIndex(
   return next
 }
 
-/** Whether a provider belongs in the main hub list (enabled, configured, or explicitly added). */
 export function isProviderInMainList(
   descriptor: HubProviderDescriptor,
   summary: HubProviderSummaryDto | undefined,
   addedIds: ReadonlySet<string>,
   hiddenIds: ReadonlySet<string>,
 ): boolean {
-  if (summary === undefined) return false
-  if (summary.enabled) return true
-  if (summary.accountCount > 0 || summary.authenticated) return true
-  if (hiddenIds.has(descriptor.id)) return false
-  return addedIds.has(descriptor.id)
+  if (summary === undefined || hiddenIds.has(descriptor.id)) return false
+  return summary.enabled || summary.accountCount > 0 || summary.authenticated || addedIds.has(descriptor.id)
 }
 
 function squash(text: string): string {
