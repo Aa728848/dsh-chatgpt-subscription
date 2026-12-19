@@ -7,6 +7,9 @@ import {
 export const SUB2API_REQUEST_COMPRESSION_ENV = 'DSH_SUB2API_REQUEST_COMPRESSION'
 export type Sub2ApiRequestCompressorOptions = ZstdRequestCompressorOptions
 
+/** Sub2API rejects compressed bodies that decompress beyond 64 MiB; larger originals stay identity. */
+export const SUB2API_REQUEST_COMPRESSION_MAX_ORIGINAL_BYTES = 64 * 1024 * 1024
+
 export function sub2ApiCompressionEndpointKey(url: string): string {
   try {
     const parsed = new URL(url)
@@ -20,7 +23,11 @@ export function sub2ApiCompressionEndpointKey(url: string): string {
 
 export class Sub2ApiRequestCompressor extends ZstdRequestCompressor {
   constructor(options: Sub2ApiRequestCompressorOptions = {}) {
-    super(SUB2API_REQUEST_COMPRESSION_ENV, { ...options, endpointKey: options.endpointKey ?? sub2ApiCompressionEndpointKey })
+    super(SUB2API_REQUEST_COMPRESSION_ENV, {
+      ...options,
+      maxBytes: options.maxBytes ?? SUB2API_REQUEST_COMPRESSION_MAX_ORIGINAL_BYTES,
+      endpointKey: options.endpointKey ?? sub2ApiCompressionEndpointKey,
+    })
   }
 }
 

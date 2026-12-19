@@ -17,6 +17,91 @@ export type ResolvedRequestAudios = ReadonlyMap<string, ResolvedRequestAudio>
 
 export const NO_RESOLVED_AUDIO: ResolvedRequestAudios = new Map()
 
+const OMITTED_AUDIO_TEXT = '[audio omitted to keep the request within its size budget; older recordings are omitted first. '
+  + 'If this recording is still needed, attach a shorter excerpt or ask the user to describe it.]'
+
+/** The serialized data-URL size one audio block contributes to a request. */
+function requestAudioBytes(block: Record<string, unknown>): number | undefined {
+  const ref = audioRefOf(block)
+  if (ref !== undefined) {
+    if (!Number.isFinite(ref.bytes) || ref.bytes <= 0) return undefined
+    return audioDataUrlPrefix(ref.mediaType).length + Math.ceil(ref.bytes / 3) * 4
+  }
+  const inline = block.data
+  return typeof inline === 'string' && inline !== '' ? inline.length : undefined
+}
+
+function collectRequestAudioBytes(content: unknown, lengths: number[]): void {
+  if (!Array.isArray(content)) return
+  for (const block of content) {
+    if (!isRecord(block)) continue
+    if (block.type === 'audio') {
+      const bytes = requestAudioBytes(block)
+      if (bytes !== undefined) lengths.push(bytes)
+      continue
+    }
+    if (block.type === 'tool-result') collectRequestAudioBytes(block.content, lengths)
+  }
+}
+
+/** Serialized audio payload lengths per occurrence, in request order. */
+export function requestAudioPayloadLengths(options: GenerateOptions): number[] {
+  const lengths: number[] = []
+  for (const message of options.messages) collectRequestAudioBytes(message.content, lengths)
+  return lengths
+}
+
+/**
+ * Drop the oldest audio occurrences above the whole-request budget, replacing
+ * them with stated omissions; durable history stays unchanged.
+ */
+export function offloadOldestRequestAudio(options: GenerateOptions, maxBytes: number): GenerateOptions {
+  const lengths = requestAudioPayloadLengths(options)
+  const excess = lengths.reduce((sum, bytes) => sum + bytes, 0) - maxBytes
+  if (excess <= 0) return options
+
+  let omitted = 0
+  let freed = 0
+  for (const bytes of lengths) {
+    if (freed >= excess) break
+    freed += bytes
+    omitted += 1
+  }
+
+  const remaining = { count: omitted }
+  const replaceIn = (content: unknown): { content: unknown; replaced: boolean } => {
+    if (!Array.isArray(content) || remaining.count === 0) return { content, replaced: false }
+    let replaced = false
+    const next = content.map((block) => {
+      if (remaining.count === 0 || !isRecord(block)) return block
+      if (block.type === 'audio' && requestAudioBytes(block) !== undefined) {
+        remaining.count -= 1
+        replaced = true
+        return { type: 'text', text: OMITTED_AUDIO_TEXT }
+      }
+      if (block.type === 'tool-result' && Array.isArray(block.content)) {
+        const inner = replaceIn(block.content)
+        if (inner.replaced) {
+          replaced = true
+          return { ...block, content: inner.content }
+        }
+      }
+      return block
+    })
+    return { content: next, replaced }
+  }
+
+  let changed = false
+  const messages = options.messages.map((message) => {
+    if (remaining.count === 0 || !Array.isArray(message.content)) return message
+    const mapped = replaceIn(message.content)
+    if (!mapped.replaced) return message
+    changed = true
+    return { ...message, content: mapped.content } as typeof message
+  })
+  return changed ? { ...options, messages } : options
+}
+
 function audioRefOf(block: Record<string, unknown>): AudioAttachmentRef | undefined {
   const attachment = block.attachment
   if (!isRecord(attachment) || typeof attachment.attachmentId !== 'string') return undefined
