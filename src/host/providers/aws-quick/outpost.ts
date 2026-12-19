@@ -23,8 +23,9 @@ export interface QuickSession {
   usableUntil?: number
   appVersion?: string
 }
+export interface AwsQuickOutpostOptions { outpostUrl: string; outpostToken: string }
 interface QuickAgentProcess {
-  child: ChildProcess
+  child?: ChildProcess
   token: string
   port: number
   version?: string
@@ -61,13 +62,18 @@ export class AwsQuickOutpost {
   private loginState: AwsQuickLoginDto = { state: 'idle' }
   private disposed = false
   private account: Partial<AwsQuickAuthDto> = {}
-  constructor(private readonly settings: AwsQuickSettingsStore) {}
+  private readonly remote: AwsQuickOutpostOptions | undefined
+  constructor(private readonly settings: AwsQuickSettingsStore, options?: AwsQuickOutpostOptions) {
+    this.remote = options
+  }
   loginStatus(): AwsQuickLoginDto { return this.loginState }
   cachedAuth(): AwsQuickAuthDto { return { ...this.account, authenticated: this.account.authenticated === true } }
   private async request<T>(agent: QuickAgentProcess, route: string, init: RequestInit = {}): Promise<T> {
-    const response = await fetch(`http://127.0.0.1:${agent.port}${route}`, {
+    const base = this.remote ? this.remote.outpostUrl : `http://127.0.0.1:${agent.port}`
+    const token = this.remote ? this.remote.outpostToken : agent.token
+    const response = await fetch(base + route, {
       ...init,
-      headers: { ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${agent.token}`, ...(init.headers ?? {}) },
+      headers: { ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
     })
     const body = await response.json().catch(() => ({})) as Record<string, unknown>
     if (!response.ok) {
@@ -139,7 +145,8 @@ export class AwsQuickOutpost {
   }
   async ensureStarted(): Promise<QuickAgentProcess> {
     if (this.disposed) throw new Error('AWS Quick outpost is disposed.')
-    if (this.agent && this.agent.child.exitCode === null && !this.agent.child.killed) return this.agent
+    if (this.remote) return { token: this.remote.outpostToken, port: 0 }
+    if (this.agent?.child && this.agent.child.exitCode === null && !this.agent.child.killed) return this.agent
     if (this.starting) return this.starting
     this.starting = this.launch().then((agent) => { this.agent = agent; return agent }).finally(() => { this.starting = null })
     return this.starting
@@ -214,6 +221,7 @@ export class AwsQuickOutpost {
     }
   }
   async login(): Promise<AwsQuickLoginDto> {
+    if (this.remote) return { state: 'error', error: 'Sign-in is managed by the external Quick outpost.' }
     if (this.loginState.state === 'pending') return this.loginState
     this.loginState = { state: 'pending' }
     try {
@@ -241,11 +249,13 @@ export class AwsQuickOutpost {
     return this.loginState
   }
   async cancelLogin(): Promise<void> {
+    if (this.remote) return
     const agent = await this.ensureStarted()
     await this.request(agent, '/auth/profile-login-cancel', { method: 'POST', body: '{}' }).catch(() => undefined)
     if (this.loginState.state === 'pending') this.loginState = { state: 'idle' }
   }
   async logout(): Promise<void> {
+    if (this.remote) throw new Error('Sign-out is managed by the external Quick outpost.')
     const agent = await this.ensureStarted()
     await this.request(agent, '/auth/logout', { method: 'POST', body: '{}' })
     this.sessionCache = null
@@ -254,13 +264,14 @@ export class AwsQuickOutpost {
   }
   async dispose(): Promise<void> {
     this.disposed = true
-    if (this.starting) await this.starting.then((agent) => { if (agent.child.exitCode === null) agent.child.kill() }).catch(() => undefined)
+    if (this.remote) { this.sessionCache = null; return }
+    if (this.starting) await this.starting.then((agent) => { if (agent.child && agent.child.exitCode === null) agent.child.kill() }).catch(() => undefined)
     const current = this.agent
     this.agent = null
     this.sessionCache = null
-    if (current && current.child.exitCode === null) {
+    if (current?.child && current.child.exitCode === null) {
       current.child.kill()
-      await new Promise<void>((resolve) => { const timer = setTimeout(resolve, 2_000); current.child.once('close', () => { clearTimeout(timer); resolve() }) })
+      await new Promise<void>((resolve) => { const timer = setTimeout(resolve, 2_000); current.child?.once('close', () => { clearTimeout(timer); resolve() }) })
     }
   }
 }

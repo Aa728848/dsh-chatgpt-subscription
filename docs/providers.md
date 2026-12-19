@@ -70,7 +70,7 @@
 | `qianwen-token-plan` | Qwen Token Plan（千问） | OpenAI Chat Completions | 单个 Token Plan 专属 API Key，系统加密存储；无账号池 | 官方个人版/团队版 24 个文本与视觉理解模型静态能力表 | `/qianwen-token-plan/api` |
 | `relayone` | MOSBRIDGE | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
 | `claude-api` | Claude API | Anthropic Messages（官方 Claude Code 形态） | 加密账号池；每账号独立 API Key + 端点，主备/轮询/粘性调度 | 主账号 live listing + 随包能力表 + 凭据隔离快照 | `/claude-api/api` |
-| `aws-quick` | AWS Quick | AIDP 双向 WebSocket（官方 `quickwork-agent` outpost） | 复用 Quick Desktop 凭据库（个人 `social` / 企业 `enterprise`，单账号） | 固定三种官方响应模式（Fast / Balanced / Smart） | `/aws-quick/api` |
+| `aws-quick` | AWS Quick | AIDP 双向 WebSocket（官方 `quickwork-agent` outpost） | 复用 Quick Desktop 凭据库（个人 `social` / 企业 `enterprise`）作为主账号，另可加密保存独立外部 outpost | 固定三种官方响应模式（Fast / Balanced / Smart） | `/aws-quick/api` |
 | `opencode-go` | OpenCode Go（订阅） | OpenAI Chat / Responses + Anthropic Messages + Gemini（按模型协议选择） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
 | `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
 | `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat Completions | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
@@ -515,10 +515,12 @@
 
 - **官方组件**：自动发现 Quick Desktop 随附的 `quickwork-agent`，以独立端口启动 outpost，并通过官方组件复用 Quick Desktop 默认配置与系统凭据库。随机实例令牌只经 stdin 传入并驻内存；长期登录凭据由官方组件保管。
 - **首次使用**：设置卡在未安装时链接到 [Quick 官方下载页](https://aws.amazon.com/quick/download/)；个人可免费注册，不需要 AWS 账户。登录后可先初始化 DeepSeek Harness 连接器并完成 Quick 原生批准，再开始编码；线路卸载保留该连接器和工具目录，不因宿主重启重复添加或清除批准。
-- **单账号**：个人 `social` 与企业 `enterprise` 共用登录状态机；企业可指定区域。没有账号池、账号轮换或账号导入。
+- **主账号与外部账号池**：个人 `social` 与企业 `enterprise` 共用登录状态机；企业可指定区域。主账号固定为本机 Quick Desktop，登录与导入方式不变。设置页还可添加最多 16 个独立外部 outpost（仅接受无内嵌凭据的回环地址）；其 Bearer 令牌单独写入系统加密存储，不出现在设置、状态 DTO 或日志中。池按轮询选择健康线路，遇到 401、403、5xx 或 Quick 服务端失败会指数冷却并在到期后自动重试。带 DSH 工具的主回合始终走本机主账号，因为 DSH 连接器只注册在该 outpost；外部线路只服务不带 DSH 工具的请求。真正独立的多个账号需要各自的 outpost；本机重复启动的 outpost 仍共享 Quick Desktop 的同一登录。没有账号导入。
 - **协议**：当前 AIDP 双向 WebSocket。出站 JSON 经 UTF-8 + Base64 放入 `rawInputEvent`；入站使用 AWS event-stream `rawOutputEvent`，再 Base64 解出聊天事件。旧 Gateway 通道明确拒绝。
 - **模型与思考**：Quick 未公开底层模型 ID，因此只列 Fast / Balanced / Smart 三种官方响应模式；Balanced 与 Smart 提供 off / low / medium / high，Fast 固定 off。上下文 131072 是保守的 DSH 调度预算，不是上游公布值。
 - **会话**：正常 DSH 会话按历史前缀续用 Quick `thread_id`；历史编辑、模型/档位变化或辅助标题/压缩请求使用独立会话。支持文本、思考、停止、JWT 刷新与退出。
+- **超长请求旁路**：超过单帧预算的已渲染对话先通过 Quick Desktop 的内部附件流程上传为纯文本文件，等待内容检查通过并投递到当前 Quick 会话，再以短引用和 `file` 附件发送，目标仍是一个模型回合。上传、检查或投递失败时退回原有行为：保留最新输入与策略，裁剪较早历史和系统上下文；必要内容仍放不进 64 KB 时明确报错。该旁路没有真实账号验证，只通过离线契约测试；使用它意味着继续依赖未公开的桌面协议。
+- **用量、投递与并发诊断**：设置页只读展示最近一次 `turn_usage` 的输入／输出 Token、缓存读写、费用、Quick 模式与实际解析模型，不显示虚构余额。普通回答结束后保留可复用的 WebSocket，同一会话下一条兼容请求免去重新握手；空闲连接保留 1 小时，最多 16 条并按最近使用顺序淘汰，传输关闭或已失效的连接自动回退到新连接。请求投递会记录为内联、已上传附件、回退裁剪或因超限拒绝；长文本旁路可在设置页关闭。每账号可设 1–32 个并发回合，满额直接返回限流错误而不排队；刷新状态会主动检查每条 outpost 的会话、账号身份和最近检查时间。大图超过 24 KB 内联预算时尝试走附件（单文件 3 MiB、单请求 5 MiB），工具结果图片目前仍内联。
 - **工具与边界**：DSH 工具 schema 通过稳定 stdio MCP 发布；Quick 的 `tool_call` 进入 DSH 审批与执行，下一趟调用按 `toolCallId` 回写结果；自动 MCP 调用通过随机 Bearer 的 loopback 停放器匹配同一活动调用，共享同一真实结果。带 DSH 工具的轮次通过官方 `custom_prompt` 明确禁止用 Quick 设备 Python 沙盒替代 DSH Shell；实测模型会调用 DSH `win_bash`。首次需在 Quick 连接器页面原生启用一次 DeepSeek Harness；插件不伪造确认 nonce。支持 DSH 图片附件与工具结果中的 MCP 图片；远程图片 URL 和不可读附件明确拒绝。没有可靠剩余配额接口，故无配额 DTO、Composer 徽章或 widget。
 - **风险**：桌面数据面是非公开契约，Quick 升级可能需要同步适配；离线通过不等于真实账号验收。个人 social 账号已于 2026-11-21/22 实测通过 Fast 流式对话、真实 Adapter 分块、取消与回收，以及 Quick 本机工具可见性、Quick 工具调用 → DSH 结果 → 同连接最终文本闭环和真实图片识别（红色 PNG → `Red, square.`）；企业账号、新浏览器登录 UI 和自然到期刷新仍待验。逐常量来源见 [线路实现记录](archive/aws-quick-line-plan.md)。
 - **路由**：`GET status|settings|models|login/status` · `POST settings|login/start|login/cancel|logout|refresh|tools/prepare`；所有写操作执行 Origin + Host 同源校验。

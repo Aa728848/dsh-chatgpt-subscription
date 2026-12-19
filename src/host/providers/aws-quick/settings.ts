@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
-import type { AwsQuickAccountProvider, AwsQuickEffort, AwsQuickMode } from '../../../shared/aws-quick-contracts.ts'
+import type { AwsQuickAccountProvider, AwsQuickDeliveryDto, AwsQuickEffort, AwsQuickMode, AwsQuickUsageDto } from '../../../shared/aws-quick-contracts.ts'
 import { AWS_QUICK_EFFORTS, AWS_QUICK_MODES } from '../../../shared/aws-quick-contracts.ts'
 
 export const SETTINGS_VERSION = 1
@@ -14,12 +14,16 @@ export interface AwsQuickSettings {
   defaultMode: AwsQuickMode
   defaultReasoningEffort: AwsQuickEffort | null
   lastTurnAt?: number
+  cloudAttachments: boolean
+  maxConcurrentTurns: number
+  lastUsage?: AwsQuickUsageDto
+  lastDelivery?: AwsQuickDeliveryDto
 }
 export function awsQuickSettingsPath(): string {
   return path.join(dshHomeDir(), 'storages', 'aws-quick-settings.json')
 }
 export function defaultAwsQuickSettings(): AwsQuickSettings {
-  return { enabled: true, enabledModelIds: null, binaryPath: null, accountProvider: 'social', region: null, defaultMode: 'balanced', defaultReasoningEffort: null }
+  return { enabled: true, enabledModelIds: null, binaryPath: null, accountProvider: 'social', region: null, defaultMode: 'balanced', defaultReasoningEffort: null, cloudAttachments: true, maxConcurrentTurns: 4 }
 }
 export function parseAwsQuickSettings(value: unknown): AwsQuickSettings {
   const defaults = defaultAwsQuickSettings()
@@ -33,9 +37,28 @@ export function parseAwsQuickSettings(value: unknown): AwsQuickSettings {
     region: typeof r.region === 'string' && r.region.trim() ? r.region.trim() : null,
     defaultMode: AWS_QUICK_MODES.includes(r.defaultMode as AwsQuickMode) ? r.defaultMode as AwsQuickMode : defaults.defaultMode,
     defaultReasoningEffort: AWS_QUICK_EFFORTS.includes(r.defaultReasoningEffort as AwsQuickEffort) ? r.defaultReasoningEffort as AwsQuickEffort : null,
+    cloudAttachments: r.cloudAttachments !== false,
+    maxConcurrentTurns: typeof r.maxConcurrentTurns === 'number' && Number.isSafeInteger(r.maxConcurrentTurns) && r.maxConcurrentTurns >= 1 && r.maxConcurrentTurns <= 32 ? r.maxConcurrentTurns : defaults.maxConcurrentTurns,
     ...(typeof r.lastTurnAt === 'number' && Number.isFinite(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : {}),
+    ...(validUsage(r.lastUsage) ? { lastUsage: validUsage(r.lastUsage)! } : {}),
+    ...(validDelivery(r.lastDelivery) ? { lastDelivery: validDelivery(r.lastDelivery)! } : {}),
   }
 }
+function finite(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined }
+function validUsage(value: unknown): AwsQuickUsageDto | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const r = value as Record<string, unknown>; const inputTokens = finite(r.inputTokens); const outputTokens = finite(r.outputTokens); const recordedAt = finite(r.recordedAt)
+  if (inputTokens === undefined || outputTokens === undefined || recordedAt === undefined) return undefined
+  const optional = (key: string) => { const found = finite(r[key]); return found === undefined ? {} : { [key]: found } }
+  return { inputTokens, outputTokens, recordedAt, ...optional('cacheReadTokens'), ...optional('cacheWriteTokens'), ...optional('costUsd'), ...optional('contextWindow'), ...(typeof r.model === 'string' && r.model ? { model: r.model.slice(0, 120) } : {}), ...(typeof r.resolvedModelId === 'string' && r.resolvedModelId ? { resolvedModelId: r.resolvedModelId.slice(0, 240) } : {}) }
+}
+function validDelivery(value: unknown): AwsQuickDeliveryDto | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const r = value as Record<string, unknown>; const recordedAt = finite(r.recordedAt)
+  if (recordedAt === undefined || !['inline', 'uploaded', 'trimmed', 'rejected'].includes(String(r.mode))) return undefined
+  return { mode: r.mode as AwsQuickDeliveryDto['mode'], recordedAt, ...(typeof r.detail === 'string' && r.detail ? { detail: r.detail.slice(0, 300) } : {}) }
+}
+
 export class AwsQuickSettingsStore {
   private cached: AwsQuickSettings | null = null
   private loading: Promise<AwsQuickSettings> | null = null

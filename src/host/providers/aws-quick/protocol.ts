@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { EventStreamCodec } from '@smithy/eventstream-codec'
 import type { AwsQuickEffort, AwsQuickMode } from '../../../shared/aws-quick-contracts.ts'
-import type { QuickImageAttachment } from './images.ts'
+import type { QuickAttachment } from './attachments.ts'
 
 export const QUICK_CHAT_WS_PATH = '/streaming/quickwork-chat-bidirectional-stream'
 export const QUICK_DESKTOP_SURFACE = process.platform === 'win32' ? 'QUICK_WORK_DESKTOP_WINDOWS' : 'QUICK_WORK_DESKTOP_MAC'
@@ -60,7 +60,7 @@ export function quickSessionConnect(actorArn: string | undefined,outpostId?:stri
   return { type: 'session_connect', payload: { actor_id: actorArn, surfaceType: QUICK_DESKTOP_SURFACE, outpostId, appVersion, acp_first_text: 1, user_notification: 1, subtask_progress: 1, self_registering_connectors: 1, external_agent_sign_in: 1, recents_promotion: 1 } }
 }
 export function quickUserMessage(input: {
-  text: string; threadId: string; messageId?: string; traceId?: string; mode: AwsQuickMode; effort?: AwsQuickEffort; preApprovedTools?: string[]; invokingOutpostId?:string; appVersion?:string; attachments?:QuickImageAttachment[]; customPrompt?:string; userLocale?: string; userTimezone?: string
+  text: string; threadId: string; messageId?: string; traceId?: string; mode: AwsQuickMode; effort?: AwsQuickEffort; preApprovedTools?: string[]; invokingOutpostId?:string; appVersion?:string; attachments?:QuickAttachment[]; customPrompt?:string; userLocale?: string; userTimezone?: string
 }): unknown {
   return {
     type: 'user_message',

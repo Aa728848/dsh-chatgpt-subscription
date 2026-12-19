@@ -41,6 +41,38 @@ export interface AwsQuickToolsDto {
   detail?: string
 }
 
+export interface AwsQuickUsageDto {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  model?: string
+  resolvedModelId?: string
+  costUsd?: number
+  contextWindow?: number
+  recordedAt: number
+}
+
+export interface AwsQuickDeliveryDto {
+  mode: 'inline' | 'uploaded' | 'trimmed' | 'rejected'
+  detail?: string
+  recordedAt: number
+}
+
+export interface AwsQuickAccountStatusDto {
+  id: string
+  name: string
+  kind: 'desktop' | 'external'
+  state: 'ready' | 'cooldown' | 'error'
+  cooldownUntil?: number
+  lastError?: string
+  activeTurns?: number
+  maxConcurrentTurns?: number
+  lastCheckedAt?: number
+  authenticated?: boolean
+  accountName?: string
+}
+
 export interface AwsQuickStatusDto {
   enabled: boolean
   agent: AwsQuickAgentDto
@@ -51,7 +83,12 @@ export interface AwsQuickStatusDto {
   region: string | null
   defaultMode: AwsQuickMode
   defaultReasoningEffort: AwsQuickEffort | null
+  cloudAttachments?: boolean
+  maxConcurrentTurns?: number
+  lastUsage?: AwsQuickUsageDto
+  lastDelivery?: AwsQuickDeliveryDto
   login: AwsQuickLoginDto
+  accounts?: AwsQuickAccountStatusDto[]
   tools?: AwsQuickToolsDto
   routeConflict?: string
 }
@@ -64,4 +101,12 @@ export interface AwsQuickSettingsUpdateDto {
   region?: string | null
   defaultMode?: AwsQuickMode
   defaultReasoningEffort?: AwsQuickEffort | null
+  cloudAttachments?: boolean
+  maxConcurrentTurns?: number
+}
+
+export interface AwsQuickAccountAddDto {
+  name: string
+  outpostUrl: string
+  outpostToken: string
 }

@@ -124,6 +124,8 @@ import { PROVIDER_ID as ANTIGRAVITY_ACP_PROVIDER_ID, PROVIDER_NAME as ANTIGRAVIT
 import { AwsQuickAdapter } from './host/providers/aws-quick/adapter.ts'
 import { AwsQuickSettingsStore } from './host/providers/aws-quick/settings.ts'
 import { AwsQuickOutpost } from './host/providers/aws-quick/outpost.ts'
+import { AwsQuickAccountStore } from './host/providers/aws-quick/accounts.ts'
+import { AwsQuickPool } from './host/providers/aws-quick/pool.ts'
 import { AwsQuickToolBridge } from './host/providers/aws-quick/tool-bridge.ts'
 import { registerAwsQuickRoutes } from './host/providers/aws-quick/routes.ts'
 import { PROVIDER_ID as AWS_QUICK_PROVIDER_ID, PROVIDER_NAME as AWS_QUICK_PROVIDER_NAME, QUICK_MODELS } from './host/providers/aws-quick/types.ts'
@@ -2739,16 +2741,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void warmChatGptApiCatalogOnStartup(chatgptApiCatalog).catch(() => undefined)
 
-    // AWS Quick: one official outpost and one account; no pool and no invented quota.
+    // AWS Quick: the managed desktop lane owns DSH tools; external outposts join the
+    // same-account pool for tool-free turns, with their bearer tokens stored encrypted.
     const awsQuickSettings = new AwsQuickSettingsStore()
     const awsQuickOutpost = new AwsQuickOutpost(awsQuickSettings)
+    const awsQuickAccounts = new AwsQuickAccountStore()
+    const awsQuickPool = new AwsQuickPool(awsQuickSettings, awsQuickOutpost, awsQuickAccounts)
     const awsQuickToolBridge = new AwsQuickToolBridge(awsQuickOutpost)
-    const awsQuickAdapter = new AwsQuickAdapter({ settings: awsQuickSettings, outpost: awsQuickOutpost, toolBridge: awsQuickToolBridge, attachments: ctx.attachments })
+    const awsQuickAdapter = new AwsQuickAdapter({ settings: awsQuickSettings, outpost: awsQuickOutpost, toolBridge: awsQuickToolBridge, attachments: ctx.attachments, pool: awsQuickPool })
     const awsQuickClaim = claimProviderRoute(ctx, {
       providerId: AWS_QUICK_PROVIDER_ID, label: AWS_QUICK_PROVIDER_NAME, adapter: awsQuickAdapter,
     })
     const disposeAwsQuickRoutes = registerAwsQuickRoutes(ctx, {
-      settings: awsQuickSettings, outpost: awsQuickOutpost, tools: awsQuickToolBridge, conflict: () => awsQuickClaim.conflict(),
+      settings: awsQuickSettings, outpost: awsQuickOutpost, tools: awsQuickToolBridge, accounts: awsQuickAccounts, pool: awsQuickPool, conflict: () => awsQuickClaim.conflict(),
     })
 
     const openCodeGoSettings = new OpenCodeGoSettingsStore()
@@ -3412,10 +3417,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         read: async () => {
           const current = await awsQuickSettings.read()
           const auth = awsQuickOutpost.cachedAuth()
+          const poolAccounts = await awsQuickPool.statuses().catch(() => [])
           const modelIds = current.enabledModelIds ?? QUICK_MODELS.map(model => model.id)
           return {
             enabled: current.enabled,
-            accountCount: auth.authenticated ? 1 : 0,
+            accountCount: auth.authenticated ? 1 + poolAccounts.filter(account => account.kind === 'external').length : 0,
             authenticated: auth.authenticated,
             enabledModelCount: modelIds.length,
             totalModelCount: QUICK_MODELS.length,
