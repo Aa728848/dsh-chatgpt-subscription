@@ -985,7 +985,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }).catch(() => undefined)
   // 用户音频不再直接内联，只在 agent/pre-step 注入按需读取的标签提示。
   installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID],
-    (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
+    (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal), { files: ctx.attachments })
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
   // 号池存储位置：设置卡文档优先，其次 profile poolStorage；getter 让运行中的设置变更生效。
   // 凭据存储可选并通过 get 读取：旧 host 没有该服务，inject 会导致插件无法挂载。

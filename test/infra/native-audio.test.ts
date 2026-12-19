@@ -7,8 +7,9 @@ import {
   type AudioAttachmentRef,
 } from '../../src/host/common/audio.ts'
 import { collectNativeAudioBlocks, readNativeAudioFile } from '../../src/host/common/native-audio.ts'
-import { installNativeAudioAdmission } from '../../src/host/common/native-audio-admission.ts'
+import { installNativeAudioAdmission, type NativeAudioAdmissionDependencies } from '../../src/host/common/native-audio-admission.ts'
 import { forgetAudios, recallAudio } from '../../src/host/common/audio-ids.ts'
+import { forgetAudioMetadata, recallAudioDuration } from '../../src/host/common/audio-metadata.ts'
 
 const WAV = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
 const ID = 'sha256:' + 'c'.repeat(64)
@@ -79,8 +80,11 @@ describe('native audio projection', () => {
 })
 
 describe('native audio admission', () => {
-  afterEach(() => forgetAudios())
-  function context(info: { inputModalities?: readonly string[] } = { inputModalities: ['text', 'image', 'audio'] }) {
+  afterEach(() => { forgetAudios(); forgetAudioMetadata() })
+  function context(
+    info: { inputModalities?: readonly string[] } = { inputModalities: ['text', 'image', 'audio'] },
+    dependencies?: NativeAudioAdmissionDependencies,
+  ) {
     let listener: ((payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
     const resolve = vi.fn(async () => info)
     const ctx = {
@@ -89,7 +93,7 @@ describe('native audio admission', () => {
         return () => undefined
       }),
     }
-    installNativeAudioAdmission(ctx, ['codex-chatgpt', 'chatgpt-api', 'sub2api'], resolve)
+    installNativeAudioAdmission(ctx, ['codex-chatgpt', 'chatgpt-api', 'sub2api'], resolve, dependencies)
     return { listener: listener!, resolve }
   }
 
@@ -146,6 +150,19 @@ describe('native audio admission', () => {
     const text = blocksOf(decision.messages.at(-1), 'text')[0]?.text
     expect(text).toContain('audio_read')
     expect(text).toContain('long.wav')
+  })
+
+  it('puts prefetched duration in the label so metadata_only is not mandatory', async () => {
+    const probe = vi.fn(async () => ({
+      duration_seconds: 12.5, codec: 'pcm_s16le', sample_rate: 44100, channels: 1, format: 'wav',
+    }))
+    const { listener } = context(undefined, { probe })
+    const decision = await admit(listener, 'sub2api', fileMessage())
+    const text = String(blocksOf(decision.messages.at(-1), 'text')[0]?.text ?? '')
+    expect(text).toContain('duration_seconds="12.5"')
+    expect(text).not.toContain('metadata_only=true first')
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(recallAudioDuration(ID)).toBe(12.5)
   })
 
   it('does not repeat a label already present in the conversation', async () => {

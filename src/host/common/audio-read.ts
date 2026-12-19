@@ -4,17 +4,19 @@ import { mkdtemp, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { extname, isAbsolute, join } from 'node:path'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { audioMediaTypeForFileName, maxInlineAudioFileBytes } from './audio.ts'
+import { MAX_AUDIO_SECONDS, audioMediaTypeForFileName, maxInlineAudioFileBytes, type AudioAttachmentRef } from './audio.ts'
 import { recallAudio } from './audio-ids.ts'
-import { runMediaCommand, type FfmpegTools } from './video-read.ts'
+import { locateFfmpeg, runMediaCommand, type FfmpegTools } from './video-read.ts'
+import { rememberAudioMetadata } from './audio-metadata.ts'
 
 export const AUDIO_READ_LIMITS = {
   defaultSpanSeconds: 30,
-  maxSeconds: 300,
+  maxSeconds: MAX_AUDIO_SECONDS,
   timeoutMs: 120_000,
   probeTimeoutMs: 30_000,
   probeMaxBytes: 4 * 1024 * 1024,
   commandMaxBytes: 1024 * 1024,
+  metadataPrefetchMs: 1_500,
 } as const
 
 export class AudioReadRefusal extends Error {}
@@ -46,35 +48,37 @@ async function cleanupFiles(paths: readonly string[], directory: string): Promis
   await rmdir(directory).catch(() => undefined)
 }
 
+export async function resolveAudioAttachment(ref: AudioAttachmentRef, files: AudioReadStore, signal?: AbortSignal): Promise<ResolvedAudioSource> {
+  const name = ref.name ?? 'audio'
+  const mediaType = audioMediaTypeForFileName(name)
+  if (mediaType === undefined) throw new AudioReadRefusal('The recording has an unsupported audio container.')
+  const extension = extname(name).toLowerCase()
+  const file = { attachmentId: ref.attachmentId, name, bytes: ref.bytes } as FileAttachmentRef
+  const hostPath = files.fileHostPath?.(file)
+  if (hostPath !== undefined) return { path: hostPath, extension, mediaType }
+  if (files.readFileStream === undefined) throw new AudioReadRefusal('The recording is stored where this host cannot read it.')
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-audio-source-'))
+  const path = join(directory, 'source' + extension)
+  try {
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for await (const chunk of files.readFileStream(file, signal)) {
+      total += chunk.byteLength
+      chunks.push(chunk)
+    }
+    if (total === 0) throw new AudioReadRefusal('The recording is empty.')
+    await writeFile(path, Buffer.concat(chunks))
+    return { path, extension, mediaType, cleanup: () => cleanupFiles([path], directory) }
+  } catch (error) {
+    await cleanupFiles([path], directory)
+    throw error
+  }
+}
+
 export async function resolveAudioSource(audio: string, files: AudioReadStore, signal?: AbortSignal): Promise<ResolvedAudioSource> {
   const value = audio.trim()
   const ref = recallAudio(value)
-  if (ref !== undefined) {
-    const name = ref.name ?? 'audio'
-    const mediaType = audioMediaTypeForFileName(name)
-    if (mediaType === undefined) throw new AudioReadRefusal('The recording has an unsupported audio container.')
-    const extension = extname(name).toLowerCase()
-    const file = { attachmentId: ref.attachmentId, name, bytes: ref.bytes } as FileAttachmentRef
-    const hostPath = files.fileHostPath?.(file)
-    if (hostPath !== undefined) return { path: hostPath, extension, mediaType }
-    if (files.readFileStream === undefined) throw new AudioReadRefusal('The recording is stored where this host cannot read it.')
-    const directory = await mkdtemp(join(tmpdir(), 'dsh-audio-source-'))
-    const path = join(directory, 'source' + extension)
-    try {
-      const chunks: Uint8Array[] = []
-      let total = 0
-      for await (const chunk of files.readFileStream(file, signal)) {
-        total += chunk.byteLength
-        chunks.push(chunk)
-      }
-      if (total === 0) throw new AudioReadRefusal('The recording is empty.')
-      await writeFile(path, Buffer.concat(chunks))
-      return { path, extension, mediaType, cleanup: () => cleanupFiles([path], directory) }
-    } catch (error) {
-      await cleanupFiles([path], directory)
-      throw error
-    }
-  }
+  if (ref !== undefined) return resolveAudioAttachment(ref, files, signal)
   if (isAbsolute(value)) {
     const info = await stat(value).catch(() => undefined)
     if (info?.isFile() !== true) throw new AudioReadRefusal(`No audio file at ${value}.`)
@@ -83,6 +87,35 @@ export async function resolveAudioSource(audio: string, files: AudioReadStore, s
     return { path: value, extension: extname(value).toLowerCase(), mediaType }
   }
   throw new AudioReadRefusal(`Unknown audio "${value}". Use the id from an <audio ... id="..."> label, or an absolute file path.`)
+}
+
+/** Best-effort metadata probe for labels; a slow or unavailable probe must not block the turn. */
+export async function prefetchAudioMetadata(
+  ref: AudioAttachmentRef,
+  files: AudioReadStore,
+  parentSignal?: AbortSignal,
+  timeoutMs: number = AUDIO_READ_LIMITS.metadataPrefetchMs,
+): Promise<AudioMetadata | undefined> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const abortFromParent = (): void => controller.abort()
+  if (parentSignal?.aborted === true) controller.abort()
+  else if (typeof parentSignal?.addEventListener === 'function') parentSignal.addEventListener('abort', abortFromParent, { once: true })
+  let source: ResolvedAudioSource | undefined
+  try {
+    const tools = await locateFfmpeg()
+    if (tools === undefined || controller.signal.aborted) return undefined
+    source = await resolveAudioAttachment(ref, files, controller.signal)
+    const metadata = await probeAudio(tools, source.path, controller.signal)
+    rememberAudioMetadata(ref.attachmentId, metadata)
+    return metadata
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    if (typeof parentSignal?.removeEventListener === 'function') parentSignal.removeEventListener('abort', abortFromParent)
+    await source?.cleanup?.()
+  }
 }
 
 function finitePositive(value: unknown): number | undefined {

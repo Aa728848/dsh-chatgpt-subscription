@@ -11,9 +11,17 @@ import { messagesHaveAudioFile, collectNativeAudioBlocks } from './native-audio.
 import type { ResolveModelModalities } from './native-video-admission.ts'
 import { rememberAudio } from './audio-ids.ts'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from './llm-compat.ts'
+import type { AudioAttachmentRef } from './audio.ts'
+import { prefetchAudioMetadata, type AudioMetadata, type AudioReadStore } from './audio-read.ts'
+import { rememberAudioMetadata } from './audio-metadata.ts'
 
 interface AdmissionContext {
   on?: (event: string, listener: (payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) => unknown
+}
+
+export interface NativeAudioAdmissionDependencies {
+  readonly files?: AudioReadStore
+  readonly probe?: (ref: AudioAttachmentRef, signal?: AbortSignal) => Promise<AudioMetadata | undefined>
 }
 
 const AUDIO_LABEL_RE = /<audio\b[^>]*\bid="([^"]+)"/g
@@ -22,10 +30,15 @@ function quoted(name: string): string {
   return name.replace(/["\r\n]/g, "'")
 }
 
-function audioLabelText(id: string, name: string, bytes: number): string {
-  return '<audio id="' + id + '" file="' + quoted(name) + '" bytes="' + bytes + '">\n'
-    + 'This recording is not sent inline. Use the audio_read tool with audio="' + id + '" and metadata_only=true first, '
-    + 'then request only the time ranges you need. Do not assume you heard any part until audio_read returns it.\n</audio>'
+function audioLabelText(id: string, name: string, bytes: number, metadata?: AudioMetadata): string {
+  const known = metadata === undefined ? '' : ' duration_seconds="' + metadata.duration_seconds + '"'
+  const guidance = metadata === undefined
+    ? 'Call audio_read with audio="' + id + '" and metadata_only=true first to learn its duration, '
+    : 'The duration is already known; call audio_read with audio="' + id + '" and start_seconds/end_seconds, '
+  return '<audio id="' + id + '" file="' + quoted(name) + '" bytes="' + bytes + known + '">\n'
+    + 'This recording is not sent inline. ' + guidance
+    + 'requesting only the time ranges you need (default 30 s, max 20 minutes per call). '
+    + 'Use metadata_only=true when you need codec or sample-rate details; do not assume you heard any part until audio_read returns it.\n</audio>'
 }
 
 function existingLabelIds(messages: readonly unknown[]): Set<string> {
@@ -46,6 +59,7 @@ export function installNativeAudioAdmission(
   ctx: unknown,
   providers: readonly string[],
   resolveModelInfo: ResolveModelModalities,
+  dependencies: NativeAudioAdmissionDependencies = {},
 ): void {
   const host = ctx as AdmissionContext
   if (typeof host.on !== 'function') return
@@ -74,14 +88,28 @@ export function installNativeAudioAdmission(
     const candidates = [...blocks, ...oversized.map(item => ({ name: item.name, attachment: item.attachment }))]
     if (candidates.length === 0) return decision
     const labelled = existingLabelIds(decision.messages)
-    const labels: string[] = []
+    const pending: Array<{ id: string; name: string; attachment: AudioAttachmentRef }> = []
     for (const candidate of candidates) {
       const id = rememberAudio(candidate.attachment)
       if (labelled.has(id)) continue
       labelled.add(id)
-      labels.push(audioLabelText(id, candidate.name, candidate.attachment.bytes))
+      pending.push({ id, name: candidate.name, attachment: candidate.attachment })
     }
-    if (labels.length === 0) return decision
+    if (pending.length === 0) return decision
+    const metadata = await Promise.all(pending.map(async (item) => {
+      try {
+        if (dependencies.probe !== undefined) {
+          const value = await dependencies.probe(item.attachment, signal)
+          if (value !== undefined) rememberAudioMetadata(item.attachment.attachmentId, value)
+          return value
+        }
+        if (dependencies.files !== undefined) return await prefetchAudioMetadata(item.attachment, dependencies.files, signal)
+        return undefined
+      } catch {
+        return undefined
+      }
+    }))
+    const labels = pending.map((item, index) => audioLabelText(item.id, item.name, item.attachment.bytes, metadata[index]))
     const content = [{ type: 'text', text: labels.join('\n') }] as unknown as ContentBlock[]
     const summary = labels.length === 1
       ? 'Audio is available through audio_read.'
