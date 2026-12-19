@@ -461,7 +461,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const nativeAudio = hasSub2ApiUserAudio(normalized)
       const videoRead = videoReadAvailable() && settings.accountVideoRead?.[account.id] === true && codexModelSupportsVideoRead(entry.id)
       const projected = projectSub2ApiVideoHistory(gateVideoReadTool(normalized, videoRead), videoRead)
-      const withinAudioBudget = offloadOldestRequestAudio(projected, SUB2API_MAX_REQUEST_AUDIO_BYTES)
+      const withinAudioBudget = offloadOldestRequestAudio(projected, SUB2API_MAX_REQUEST_AUDIO_BYTES, { includeToolResultAudio: false })
       const images = await resolveRequestImages(withinAudioBudget, this.options.attachments, signal)
       let requestOptions = offloadOldestRequestImages(withinAudioBudget, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
       const audio = requestHasAudio(withinAudioBudget)

@@ -29,10 +29,10 @@ async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
 }
 
 describe('Sub2API request audio budget', () => {
-  it('keeps the whole request at or below 256 MiB by omitting the oldest audio', async () => {
-    expect(SUB2API_MAX_REQUEST_AUDIO_BYTES).toBe(256 * 1024 * 1024)
+  it('keeps inline audio below the gateway body limit by omitting the oldest recordings', async () => {
+    expect(SUB2API_MAX_REQUEST_AUDIO_BYTES).toBe(192 * 1024 * 1024)
 
-    const bytes = 37 * 1024 * 1024
+    const bytes = 25 * 1024 * 1024
     const messages = Array.from({ length: 6 }, (_, index) => ({
       role: 'user',
       content: [{
@@ -65,5 +65,43 @@ describe('Sub2API request audio budget', () => {
     const wire = requestBodyText(sent!.body)
     expect(wire.match(/audio omitted to keep the request within its size budget/g)).toHaveLength(1)
     expect(wire.match(/\[audio unavailable:/g)).toHaveLength(5)
+  })
+
+  it('does not let tool-result audio replace a recording that actually fits on the wire', async () => {
+    const bytes = 37 * 1024 * 1024
+    const recording = (id: string) => ({
+      type: 'audio',
+      attachment: { attachmentId: id, mediaType: 'audio/wav', bytes, name: id + '.wav', origin: 'dsh-file' },
+    })
+    const messages = [
+      { role: 'user', content: [recording('real')] },
+      ...Array.from({ length: 5 }, (_, index) => ({
+        role: 'user',
+        content: [{ type: 'tool-result', toolCallId: 'call_' + index, content: [recording('history-' + index)] }],
+      })),
+    ]
+    let sent: RequestInit | undefined
+    const fetchFn: typeof fetch = async (_input, init) => {
+      sent = init
+      return jsonResponse({ error: { message: 'stop after capture' } }, 400)
+    }
+    const attachments = {
+      readImage: async () => { throw new Error('unused') },
+      async *readFileStream() { yield new Uint8Array([0x52, 0x49, 0x46, 0x46]) },
+    }
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount({ ...credentials(), protocol: 'responses' }, 'Gateway')
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([
+      modelEntry({ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', vendor: 'openai', protocol: 'responses', supportsAudio: true }),
+    ]), { accountPool: pool, fetchFn, attachments: attachments as never })
+
+    await expect(collect(adapter.stream({
+      provider: 'sub2api', model: 'gpt-6.3-astra', messages,
+    } as never))).rejects.toThrow()
+
+    const wire = requestBodyText(sent!.body)
+    const body = JSON.parse(wire) as { input: Array<{ content?: unknown[] }> }
+    expect(body.input[0]!.content).toContainEqual({ type: 'input_audio', audio_url: 'data:audio/wav;base64,UklGRg==' })
+    expect(wire).not.toContain('audio omitted to keep the request within its size budget')
   })
 })

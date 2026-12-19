@@ -20,19 +20,22 @@ export const NO_RESOLVED_AUDIO: ResolvedRequestAudios = new Map()
 const OMITTED_AUDIO_TEXT = '[audio omitted to keep the request within its size budget; older recordings are omitted first. '
   + 'If this recording is still needed, attach a shorter excerpt or ask the user to describe it.]'
 
-/** The serialized data-URL size one audio block contributes to a request. */
-function requestAudioBytes(block: Record<string, unknown>): number | undefined {
-  const ref = audioRefOf(block)
-  if (ref !== undefined) {
-    if (!Number.isFinite(ref.bytes) || ref.bytes <= 0) return undefined
-    return audioDataUrlPrefix(ref.mediaType).length + Math.ceil(ref.bytes / 3) * 4
-  }
-  const inline = block.data
-  return typeof inline === 'string' && inline !== '' ? inline.length : undefined
+const MAX_TOOL_RESULT_DEPTH = 64
+
+export interface RequestAudioBudgetOptions {
+  /** Whether this wire actually sends recordings nested inside tool results. */
+  readonly includeToolResultAudio?: boolean
 }
 
-function collectRequestAudioBytes(content: unknown, lengths: number[]): void {
-  if (!Array.isArray(content)) return
+/** Serialized data-URL size of an attachment that the audio wire can resolve. */
+function requestAudioBytes(block: Record<string, unknown>): number | undefined {
+  const ref = audioRefOf(block)
+  if (ref === undefined || !Number.isFinite(ref.bytes) || ref.bytes <= 0) return undefined
+  return audioDataUrlPrefix(ref.mediaType).length + Math.ceil(ref.bytes / 3) * 4
+}
+
+function collectRequestAudioBytes(content: unknown, lengths: number[], includeToolResultAudio: boolean, depth = 0): void {
+  if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return
   for (const block of content) {
     if (!isRecord(block)) continue
     if (block.type === 'audio') {
@@ -40,14 +43,23 @@ function collectRequestAudioBytes(content: unknown, lengths: number[]): void {
       if (bytes !== undefined) lengths.push(bytes)
       continue
     }
-    if (block.type === 'tool-result') collectRequestAudioBytes(block.content, lengths)
+    if (includeToolResultAudio && block.type === 'tool-result') {
+      collectRequestAudioBytes(block.content, lengths, includeToolResultAudio, depth + 1)
+    }
   }
 }
 
 /** Serialized audio payload lengths per occurrence, in request order. */
-export function requestAudioPayloadLengths(options: GenerateOptions): number[] {
+export function requestAudioPayloadLengths(
+  options: GenerateOptions,
+  budget: RequestAudioBudgetOptions = {},
+): number[] {
   const lengths: number[] = []
-  for (const message of options.messages) collectRequestAudioBytes(message.content, lengths)
+  const includeToolResultAudio = budget.includeToolResultAudio !== false
+  for (const message of options.messages) {
+    if (message.role !== 'user') continue
+    collectRequestAudioBytes(message.content, lengths, includeToolResultAudio)
+  }
   return lengths
 }
 
@@ -55,8 +67,12 @@ export function requestAudioPayloadLengths(options: GenerateOptions): number[] {
  * Drop the oldest audio occurrences above the whole-request budget, replacing
  * them with stated omissions; durable history stays unchanged.
  */
-export function offloadOldestRequestAudio(options: GenerateOptions, maxBytes: number): GenerateOptions {
-  const lengths = requestAudioPayloadLengths(options)
+export function offloadOldestRequestAudio(
+  options: GenerateOptions,
+  maxBytes: number,
+  budget: RequestAudioBudgetOptions = {},
+): GenerateOptions {
+  const lengths = requestAudioPayloadLengths(options, budget)
   const excess = lengths.reduce((sum, bytes) => sum + bytes, 0) - maxBytes
   if (excess <= 0) return options
 
@@ -68,9 +84,12 @@ export function offloadOldestRequestAudio(options: GenerateOptions, maxBytes: nu
     omitted += 1
   }
 
+  const includeToolResultAudio = budget.includeToolResultAudio !== false
   const remaining = { count: omitted }
-  const replaceIn = (content: unknown): { content: unknown; replaced: boolean } => {
-    if (!Array.isArray(content) || remaining.count === 0) return { content, replaced: false }
+  const replaceIn = (content: unknown, depth = 0): { content: unknown; replaced: boolean } => {
+    if (!Array.isArray(content) || remaining.count === 0 || depth >= MAX_TOOL_RESULT_DEPTH) {
+      return { content, replaced: false }
+    }
     let replaced = false
     const next = content.map((block) => {
       if (remaining.count === 0 || !isRecord(block)) return block
@@ -79,8 +98,8 @@ export function offloadOldestRequestAudio(options: GenerateOptions, maxBytes: nu
         replaced = true
         return { type: 'text', text: OMITTED_AUDIO_TEXT }
       }
-      if (block.type === 'tool-result' && Array.isArray(block.content)) {
-        const inner = replaceIn(block.content)
+      if (includeToolResultAudio && block.type === 'tool-result' && Array.isArray(block.content)) {
+        const inner = replaceIn(block.content, depth + 1)
         if (inner.replaced) {
           replaced = true
           return { ...block, content: inner.content }
@@ -93,7 +112,7 @@ export function offloadOldestRequestAudio(options: GenerateOptions, maxBytes: nu
 
   let changed = false
   const messages = options.messages.map((message) => {
-    if (remaining.count === 0 || !Array.isArray(message.content)) return message
+    if (remaining.count === 0 || message.role !== 'user' || !Array.isArray(message.content)) return message
     const mapped = replaceIn(message.content)
     if (!mapped.replaced) return message
     changed = true

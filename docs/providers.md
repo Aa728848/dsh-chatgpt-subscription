@@ -606,7 +606,7 @@
 - **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度；不同模型组的 Key 可以共存，请求会跳过不支持当前模型的账号。
 - **协议**：默认自动按模型选择：OpenAI 模型走 Responses，Claude 系列走 Anthropic Messages，其余模型走 Chat Completions；设置页还可为整条线路设默认协议，并在单个账号上覆盖为跟随线路、自动或具体协议。默认「自动」下原生入口不可用时回退 `/v1/chat/completions` 并记住结果；只要最终协议来自线路或账号的具体选择就严格生效（包括升级前已固定协议的旧账号），上游拒绝时直接报错、不转 Chat，也不读写自动模式的降级缓存。
 - **请求压缩**：最终序列化后的 Responses、Messages、Chat Completions 与 Gemini 模型 POST JSON 超过 4 KiB 时，以 zstd（level 1）压缩并发送 `Content-Encoding: zstd`，解压后保持原 JSON 逐字节一致；原文超过 64 MiB 时保持 identity，避免触发 Sub2API 解压后的 64 MiB 限制。模型列表 GET、生图 JSON 与 multipart 不参与；压缩失败直接原文发送。上游以 415 或明确编码不支持的 400 拒绝时，同一账号原文重发一次，并按协议入口暂停压缩 30 分钟，不记为账号故障。`DSH_SUB2API_REQUEST_COMPRESSION=0` 可关闭。
-- **音频总量**：一次请求中所有内联音频的序列化 data URL 合计预算为 256 MiB；超出时从最旧的录音开始替换为省略说明，保留最新录音，不改写持久化历史。单段录音仍受 50 MiB data URL 上限约束。
+- **音频总量**：Responses 用户消息中实际发送的内联音频序列化 data URL 合计预算为 192 MiB，为 JSON、文本、工具和图片留出余量；超出时从最旧的录音开始替换为省略说明，保留最新录音，不改写持久化历史。该线路不发送工具结果里的音频，它们也不计入此预算。单段录音仍受 50 MiB data URL 上限约束。
 - **GPT 推理摘要**：主对话使用 Responses 且已启用推理时，Sub2API、MOSBRIDGE、OpenCode Go / Zen 和 Command Code 为已确认支持的 GPT 型号请求摘要。摘要可能计入输出费用；网关明确拒绝该参数时，保留推理档位并去掉摘要重试一次。只有用量或加密内容时不会显示思考文本。
 - **精简思考示范**：设置页可对 Sub2API 模型手动开启；仅 Chat Completions 通道回放 `reasoning_content`，账号固定到 Responses、Anthropic Messages 或 Gemini 时不注入。默认仍只对 CodeArts 的 DeepSeek V4.1 Flash 开启；显式关闭思考时不注入，不限制思考档位。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；压缩窗口遵循用户覆盖，触发用量以上一次服务端计数加本地估算增量计算，刚压缩的回答不写计数锚点。上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。

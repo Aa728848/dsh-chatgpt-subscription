@@ -53,4 +53,63 @@ describe('request audio budget', () => {
 
     expect(offloadOldestRequestAudio(options, serializedBytes(3))).toBe(options)
   })
+
+  it('does not measure audio that the wire cannot carry', () => {
+    const options = {
+      messages: [
+        { role: 'assistant', content: [clip('assistant', 3)] },
+        { role: 'user', content: [{ type: 'audio', data: 'x'.repeat(1024) }, clip('real', 3)] },
+      ],
+    } as unknown as GenerateOptions
+
+    expect(requestAudioPayloadLengths(options)).toEqual([serializedBytes(3)])
+    expect(offloadOldestRequestAudio(options, serializedBytes(3))).toBe(options)
+  })
+
+  it('ignores text-only tool-result audio when the user recordings fit', () => {
+    const real = clip('real', 3)
+    const nested = clip('nested', 3)
+    const fitting = {
+      messages: [
+        { role: 'user', content: [real] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_1', content: [nested] }] },
+      ],
+    } as unknown as GenerateOptions
+    const budget = { includeToolResultAudio: false }
+
+    expect(requestAudioPayloadLengths(fitting, budget)).toEqual([serializedBytes(3)])
+    expect(offloadOldestRequestAudio(fitting, serializedBytes(3), budget)).toBe(fitting)
+
+    const newest = clip('newest', 3)
+    const over = {
+      messages: [
+        ...fitting.messages,
+        { role: 'user', content: [newest] },
+      ],
+    } as unknown as GenerateOptions
+    const trimmed = offloadOldestRequestAudio(over, serializedBytes(3), budget)
+    expect(requestAudioPayloadLengths(trimmed, budget)).toEqual([serializedBytes(3)])
+    expect(trimmed.messages[0]!.content[0]!.type).toBe('text')
+    const toolResult = trimmed.messages[1]!.content[0] as { content: unknown[] }
+    expect(toolResult.content[0]).toBe(nested)
+    expect(trimmed.messages[2]!.content[0]).toBe(newest)
+  })
+
+  it('bounds deeply nested tool results during measurement and replacement', () => {
+    let nested: unknown[] = [{ type: 'tool-result', toolCallId: 'call_0', content: [clip('deep', 3)] }]
+    for (let index = 1; index < 20_000; index += 1) {
+      nested = [{ type: 'tool-result', toolCallId: 'call_' + index, content: nested }]
+    }
+    const deepOnly = { messages: [{ role: 'user', content: nested }] } as unknown as GenerateOptions
+    expect(requestAudioPayloadLengths(deepOnly)).toEqual([])
+    expect(offloadOldestRequestAudio(deepOnly, 1)).toBe(deepOnly)
+
+    const withRootAudio = {
+      messages: [{ role: 'user', content: [...nested, clip('root', 3)] }],
+    } as unknown as GenerateOptions
+    expect(requestAudioPayloadLengths(withRootAudio)).toEqual([serializedBytes(3)])
+    const trimmed = offloadOldestRequestAudio(withRootAudio, 1)
+    expect(trimmed).not.toBe(withRootAudio)
+    expect(trimmed.messages[0]!.content.at(-1)!.type).toBe('text')
+  })
 })
