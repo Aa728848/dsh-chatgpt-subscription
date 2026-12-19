@@ -82,7 +82,13 @@ export class AtpCredentialStore extends SingleKeyCredentialStore<AtpCredentials>
   }
 }
 
-export const ATP_SELECTION_VERSION = 1
+export const ATP_SELECTION_VERSION = 2
+const V1_DEFAULT_IDS = [
+  'auto', 'qwen4-max', 'qwen4-max-preview', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-max',
+  'qwen3.7-plus', 'qwen3.6-flash', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214',
+  'deepseek-v4.1-flash-1017', 'deepseek-v4-pro', 'deepseek-v4-pro-0813', 'deepseek-v4-flash-0731',
+  'glm-5.3', 'glm-5.2',
+]
 
 export function defaultAtpSettings(): AtpSettings {
   return {
@@ -102,6 +108,7 @@ export function parseAtpSettings(value: unknown): AtpSettings {
   return {
     ...parseBaseSingleKeySettings(value, {
       selectionVersion: ATP_SELECTION_VERSION,
+      legacyDefaultIds: V1_DEFAULT_IDS,
       isReasoningEffort: isAtpReasoningEffort,
       isImageDetail: isAtpImageDetail,
       defaultImageDetail: 'auto',

@@ -43,7 +43,7 @@ Responses：离线覆盖 Sub2API、MOSBRIDGE、OpenCode Go / Zen、Command Code 
 | `longcat` | 单一 API Key | 实时 listing + 快照 + 随包兜底 | OpenAI Chat SSE | 快照冷启动、缓存命中率分母为 0 的占位 | 离线覆盖快照冷启动与命中率占位 |
 | `xiaomi-mimo` | Token Plan Key | 随包区域表 | OpenAI Chat SSE | 三区域端点、无思考字段的逐字段断言 | 离线覆盖三区域与无思考字段断言 |
 | `tencent-tokenhub` | 套餐 Key + 可选 SecretId/SecretKey | 随包双站表 | OpenAI Chat SSE | TC3 签名结构、企业版窗口解析、个人版无接口态 | 离线覆盖签名结构与双态展示 |
-| `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 | 离线覆盖签名结构与三部署表 |
+| `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署静态目录：24 个当前模型 + 旧预览别名 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态；逐模型思考档位、混合模型显式关闭、常开模型不提供关闭、旧选择迁移 | 离线覆盖签名结构、三部署表、目录资格／模态／档位、请求体映射与迁移；未用真实套餐 Key 逐模型实测 |
 | `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 | 离线覆盖三形状路由与回退 |
 | `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE；Imagine Images/Videos | 设备码凭据解析、两种 `cached_tokens`、订阅头与 `conv-id`、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 | 离线覆盖凭据、映射、额度与账户池迁移；未做真实订阅账号实测 |
 | `sub2api` | 自托管 Base URL + API Key，Host 加密池 | 实时 `/v1/models` 多形状解析 + 账号隔离快照；常见模型元数据补全；模型条目带协议 | Responses / Anthropic Messages / Gemini / Chat SSE；Images 生图与编辑；默认按模型分流，remote-v2 加密压缩 | 默认思考档、缓存读写分计、稳定前缀、账号粘性、401/429 换号、压缩检查点作用域 | 目录三形状、模型级协议分流与旧账号迁移、四协议 mapper、remote-v2 压缩、回退、账号池、生图/编辑/附件与设置卡；未做真实部署调用 |

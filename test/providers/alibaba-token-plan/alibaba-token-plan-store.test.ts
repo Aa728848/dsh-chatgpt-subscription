@@ -34,14 +34,17 @@ describe('Atp settings: the tri-state selection', () => {
     expect(parseAtpSettings({}).enabledModelIds).toBeNull()
     expect(parseAtpSettings({ enabledModelIds: [] }).enabledModelIds).toEqual([])
   })
-  it('never reinterprets a stored selection: no build has shipped another default', () => {
-    // The migration machinery exists for the day the default changes, but with no legacy
-    // default on disk it must leave every stored document exactly as written.
+  it('migrates an untouched v1 default once, but preserves every custom or explicit selection', () => {
+    const v1Defaults = [
+      'auto', 'qwen4-max', 'qwen4-max-preview', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-max',
+      'qwen3.7-plus', 'qwen3.6-flash', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214',
+      'deepseek-v4.1-flash-1017', 'deepseek-v4-pro', 'deepseek-v4-pro-0813', 'deepseek-v4-flash-0731',
+      'glm-5.3', 'glm-5.2',
+    ]
+    expect(parseAtpSettings({ selectionVersion: 1, enabledModelIds: v1Defaults }).enabledModelIds).toBeNull()
     expect(parseAtpSettings({ enabledModelIds: ['qwen4-max', 'deepseek-v4-pro'] }).enabledModelIds).toEqual(['qwen4-max', 'deepseek-v4-pro'])
     expect(parseAtpSettings({ enabledModelIds: ['qwen4-max'] }).enabledModelIds).toEqual(['qwen4-max'])
-    // The dangerous case: an explicit all-off stays all-off.
     expect(parseAtpSettings({ enabledModelIds: [] }).enabledModelIds).toEqual([])
-    // A document written before the marker (there is none today) still reads as written.
     expect(parseAtpSettings({ selectionVersion: 0, enabledModelIds: ['glm-5.3'] }).enabledModelIds).toEqual(['glm-5.3'])
   })
   it('keeps the deployment, the exact effort and null context-override semantics', () => {
@@ -49,9 +52,11 @@ describe('Atp settings: the tri-state selection', () => {
     const next = mergeAtpSettings(current, { deployment: 'alibaba', defaultReasoningEffort: 'none', imageDetail: 'high', contextWindowOverrides: { 'glm-5.3': null } })
     expect(next).toMatchObject({ deployment: 'alibaba', defaultReasoningEffort: 'none', imageDetail: 'high', contextWindowOverrides: {} })
   })
-  it('rejects an unknown deployment or effort instead of guessing', () => {
+  it('accepts graded efforts and rejects an unknown deployment or effort instead of guessing', () => {
     expect(parseAtpSettings({ deployment: 'payg' }).deployment).toBe('bailian')
-    expect(parseAtpSettings({ defaultReasoningEffort: 'xhigh' }).defaultReasoningEffort).toBeNull()
+    expect(parseAtpSettings({ defaultReasoningEffort: 'xhigh' }).defaultReasoningEffort).toBe('xhigh')
+    expect(parseAtpSettings({ defaultReasoningEffort: 'minimal' }).defaultReasoningEffort).toBe('minimal')
+    expect(parseAtpSettings({ defaultReasoningEffort: 'ultra' }).defaultReasoningEffort).toBeNull()
   })
 })
 

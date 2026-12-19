@@ -9,7 +9,7 @@ import {
   processAtpStreamLine,
 } from '../../../src/host/providers/alibaba-token-plan/mapper.ts'
 import { defaultAtpSettings } from '../../../src/host/providers/alibaba-token-plan/token-store.ts'
-import { ATP_MODEL_CATALOG } from '../../../src/host/providers/alibaba-token-plan/model-catalog.ts'
+import { ATP_MODEL_CATALOG, DEFAULT_VISIBLE_MODEL_IDS } from '../../../src/host/providers/alibaba-token-plan/model-catalog.ts'
 import { PROVIDER_ID } from '../../../src/host/providers/alibaba-token-plan/types.ts'
 import { ATP_REASONING_EFFORTS } from '../../../src/shared/alibaba-token-plan-contracts.ts'
 import { readAtpCacheStats, recordAtpCacheUsage, resetAtpCacheStats } from '../../../src/host/providers/alibaba-token-plan/cache-stats.ts'
@@ -31,40 +31,79 @@ const finishOf = (chunks: StreamChunk[]) => chunks.find(chunk => chunk.type === 
 beforeEach(() => resetAtpCacheStats())
 
 describe('Atp deployment catalog', () => {
-  it('carries exactly the deployment models with the documented image support', () => {
-    expect(ATP_MODEL_CATALOG).toHaveLength(16)
+  it('carries the current personal and team models with documented image support', () => {
+    const current = ATP_MODEL_CATALOG.filter(model => !model.deprecated)
+    expect(current).toHaveLength(24)
+    expect(DEFAULT_VISIBLE_MODEL_IDS).toHaveLength(24)
+    expect(DEFAULT_VISIBLE_MODEL_IDS).not.toContain('qwen4-max-preview')
     const ids = ATP_MODEL_CATALOG.map(model => model.id)
-    expect(ids).toContain('auto')
-    expect(ids).toContain('qwen4-max')
+    for (const id of ['auto', 'qwen4-max', 'qwen3.6-plus', 'glm-5.4', 'glm-5.1', 'kimi-k3.1-pro', 'kimi-k2.7-code', 'kimi-k2.6', 'MiniMax-M2.5']) {
+      expect(ids).toContain(id)
+    }
     expect(ids).not.toContain('doubao-seed-2.1-turbo')
-    expect(ids).not.toContain('kimi-k2.7-code')
-    // DeepSeek's V4 (not 4.1) is text-only; the deployment docs never describe glm-5.3.
-    expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4-pro')?.supportsImages).toBe(false)
-    expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash')?.supportsImages).toBe(true)
-    expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1214')?.supportsImages).toBe(true)
-    expect(ATP_MODEL_CATALOG.find(model => model.id === 'deepseek-v4.1-flash-1017')?.supportsImages).toBe(true)
-    expect(ATP_MODEL_CATALOG.find(model => model.id === 'glm-5.3')?.supportsImages).toBe(false)
+    expect(ids).not.toContain('qwen-image-3.0-pro')
+    expect(ATP_MODEL_CATALOG.find(model => model.id === 'qwen4-max-preview')?.deprecated).toBe(true)
+    for (const id of ['qwen3.6-plus', 'kimi-k3.1-pro', 'kimi-k2.7-code', 'glm-5.1', 'glm-5', 'MiniMax-M2.5']) {
+      expect(ATP_MODEL_CATALOG.find(model => model.id === id)?.availability).toBe('team-only')
+    }
+    for (const id of ['qwen3.7-plus', 'qwen3.6-flash', 'glm-5.4', 'kimi-k3.1-pro', 'kimi-k2.7-code']) {
+      expect(ATP_MODEL_CATALOG.find(model => model.id === id)?.supportsImages).toBe(true)
+    }
+    for (const id of ['qwen3.7-max', 'deepseek-v4-pro', 'glm-5.3', 'MiniMax-M2.5']) {
+      expect(ATP_MODEL_CATALOG.find(model => model.id === id)?.supportsImages).toBe(false)
+    }
+    for (const id of ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash-1214']) {
+      expect(ATP_MODEL_CATALOG.find(model => model.id === id)?.supportsImages).toBe(true)
+    }
   })
 })
 
-describe('Atp thinking switch', () => {
-  it('sends only the switch and never a graded effort', () => {
+describe('Atp graded thinking', () => {
+  it('sends a supported level as reasoning_effort without also sending the switch', () => {
     for (const value of ATP_REASONING_EFFORTS) {
-      const built = buildAtpChatRequest(options({ reasoningEffort: effort(value) }))
-      expect(built.body.enable_thinking).toBe(value !== 'none')
+      const model = value === 'max' ? 'glm-5.4' : value === 'high' ? 'qwen3.7-max' : 'qwen3.8-flash'
+      const built = buildAtpChatRequest(options({ model, reasoningEffort: effort(value) }))
+      if (value === 'none') {
+        expect(built.body.enable_thinking).toBe(false)
+        expect(built.body).not.toHaveProperty('reasoning_effort')
+      } else {
+        expect(built.body.reasoning_effort).toBe(value)
+        expect(built.body).not.toHaveProperty('enable_thinking')
+      }
       expect(built.thinkingSent).toBe(true)
-      expect(built.body).not.toHaveProperty('reasoning_effort')
       expect(built.body).not.toHaveProperty('thinking_budget')
+    }
+  })
+  it('keeps model-specific ladders exact, including always-on and snapshot-only ranges', () => {
+    const efforts = (id: string) => ATP_MODEL_CATALOG.find(model => model.id === id)?.reasoningEfforts
+    expect(efforts('qwen4-max')).toEqual(['none', 'low', 'high', 'xhigh'])
+    expect(efforts('qwen3.8-flash')).toEqual(['none', 'low', 'medium', 'xhigh'])
+    expect(efforts('deepseek-v4.1-flash')).toEqual(['none', 'low', 'high', 'max'])
+    expect(efforts('deepseek-v4.1-flash-1214')).toEqual(['none', 'high', 'max'])
+    expect(efforts('glm-5.4')).toEqual(['low', 'high', 'max'])
+    expect(efforts('glm-5.3')).toEqual(['low', 'high', 'max'])
+    expect(efforts('glm-5.2')).not.toContain('max')
+    expect(efforts('kimi-k2.7-code')).not.toContain('none')
+    expect(efforts('MiniMax-M2.5')).not.toContain('none')
+    expect(efforts('auto')).toEqual(['low', 'medium', 'high', 'xhigh'])
+  })
+  it('rejects unsupported or always-on-off selections without sending any thinking field', () => {
+    for (const [model, value] of [['qwen4-max', 'minimal'], ['deepseek-v4.1-flash-1214', 'low'], ['glm-5.4', 'none'], ['kimi-k2.7-code', 'none'], ['auto', 'none']]) {
+      const built = buildAtpChatRequest(options({ model, reasoningEffort: effort(value) }))
+      expect(built.thinkingSent).toBe(false)
+      expect(built.body).not.toHaveProperty('reasoning_effort')
+      expect(built.body).not.toHaveProperty('enable_thinking')
     }
   })
   it('sends no thinking field at all when neither the call nor the settings ask for one', () => {
     const built = buildAtpChatRequest(options())
     expect(built.body).not.toHaveProperty('enable_thinking')
+    expect(built.body).not.toHaveProperty('reasoning_effort')
     expect(built.thinkingSent).toBe(false)
   })
   it('lets a per-call effort win over the configured default', () => {
     const settings = { ...defaultAtpSettings(), defaultReasoningEffort: 'high' as const }
-    expect(buildAtpChatRequest(options(), undefined, settings).body.enable_thinking).toBe(true)
+    expect(buildAtpChatRequest(options({ reasoningEffort: effort('medium') }), undefined, settings).body.reasoning_effort).toBe('medium')
     expect(buildAtpChatRequest(options({ reasoningEffort: effort('none') }), undefined, settings).body.enable_thinking).toBe(false)
   })
   it('never sends an explicit cache field, because the deployments publish none', () => {

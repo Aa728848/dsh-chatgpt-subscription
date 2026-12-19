@@ -96,7 +96,7 @@ function parseSettingsPatch(body: Record<string, unknown>): AtpSettingsPatch {
   const patch: AtpSettingsPatch = parseBaseSettingsPatch(body, {
     knownModelIds: () => KNOWN_MODEL_IDS,
     isReasoningEffort: isAtpReasoningEffort,
-    invalidReasoningError: 'defaultReasoningEffort must be none, high or null',
+    invalidReasoningError: 'defaultReasoningEffort must be a documented reasoning effort or null',
     isImageDetail: isAtpImageDetail,
   })
   if (body.explicitCache !== undefined) {

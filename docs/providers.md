@@ -77,7 +77,7 @@
 | `longcat` | LongCat | OpenAI Chat Completions | 单一 API Key | 实时 `/models` + 落盘快照 + 随包兜底 | `/longcat/api` |
 | `xiaomi-mimo` | Xiaomi MiMo Token Plan（小米） | OpenAI Chat Completions | Token Plan API Key（三区域站点） | 随包区域模型表 | `/xiaomi-mimo/api` |
 | `tencent-tokenhub` | 腾讯 TokenHub（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-tp-`；额度可选账号 SecretId/SecretKey | 随包双站模型表（中国 / 全球） | `/tencent-tokenhub/api` |
-| `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
+| `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 官方个人版／团队版目录：24 个当前条目，另保留旧预览别名 | `/alibaba-token-plan/api` |
 | `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
 | `chatgpt-api` | ChatGPT API | OpenAI Responses | 加密账号池；每账号独立 API Key + Base URL，主备/轮询/粘性调度 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | `/chatgpt-api/api` |
 | `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.7/4.6/4.5 | `/grok/api` |
@@ -579,7 +579,10 @@
 - **一条线路、三个部署**：百炼、阿里云 Model Studio、Qwen Cloud，表驱动切换，不写三条分支。
 - **额度**：账号 AccessKey → ACS3 签名换 console token → 控制台网关读 5 小时 / 周 / 月窗口；Qwen Cloud 部署没有控制面路由，卡片明说。
 - **缓存**：默认保留客户端侧统计（稳定前缀、命中率）；支持按需开启显式缓存标记（对达标系统提示词与消息块附带 `cache_control: ephemeral`）。
-- **模型目录**：DeepSeek V4.1 Flash 的 1214、1017 与无日期条目均按上游文档声明视觉理解，1214 与旧快照分别列出。
+- **模型目录**：按官方 Token Plan 个人版／团队版清单同步为 24 个当前文本与视觉理解条目。个人版含 Auto、Qwen4 Max、Qwen3.8 Max／Flash、Qwen3.7 Max／Plus、Qwen3.6 Flash、DeepSeek V4.1 Flash 三个快照与 V4 Pro／Flash、GLM 5.4／5.3／5.2；团队版另含 Qwen3.6 Plus、Kimi K3.1 Pro／K2.7 Code／K2.6／K2.5、GLM 5.1／5 与 MiniMax M2.5。团队版专属条目在提示中标注，仍需团队套餐 Key；目录不做实时过滤。
+- **思考档位**：按模型提供 3～5 档不同强度并映射为 `reasoning_effort`；支持关闭的混合思考模型选择 `none` 时只发 `enable_thinking: false`。GLM 5.4／5.3、Kimi K2.7 Code、MiniMax M2.5 等思考常开模型不提供关闭项，Auto 只提供其声明的正向档位；不在该模型档位表中的选择不发送，沿用上游默认。
+- **旧预览兼容**：`qwen4-max-preview` 已下线，旧 ID 由上游转至 `qwen4-max` 并按后者计费。插件保留它供旧会话与已保存选择使用，但新安装的默认目录不再包含它。
+- **边界**：图片生成、语音、视频与专用 `decision-model` 不属于 Chat Completions 目录；上下文窗口按官方模型目录更新，最大输出保留可覆盖的保守预算。
 
 ## 28. OpenCode Zen：`opencode-zen`
 

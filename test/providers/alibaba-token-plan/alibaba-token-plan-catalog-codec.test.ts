@@ -61,4 +61,18 @@ describe('Atp catalog snapshot codec', () => {
     expect([current?.defaultContextWindow, current?.maxOutputTokens]).toEqual([base?.defaultContextWindow, base?.maxOutputTokens])
     expect(previous?.supportsImages).toBe(true)
   })
+  it('defaults to the 24 current models, keeps the retired preview resolvable, and labels team rows', () => {
+    const options = catalogModelOptions({})
+    expect(options.filter(option => option.enabled)).toHaveLength(24)
+    expect(options.find(option => option.id === 'qwen4-max-preview')).toMatchObject({ enabled: false, deprecated: true })
+    expect(options.find(option => option.id === 'kimi-k3.1-pro')).toMatchObject({ enabled: true, availability: 'team-only', supportsImages: true })
+    expect(options.find(option => option.id === 'qwen4-max-preview')?.hint).toContain('旧 ID')
+    expect(options.find(option => option.id === 'glm-5.4')?.hint).toContain('low/high/max')
+    expect(options.find(option => option.id === 'qwen4-max')?.hint).toContain('1M')
+  })
+  it('still resolves a saved retired preview ID with current capabilities', () => {
+    const selected = catalogModelOptions({ enabledModelIds: ['qwen4-max-preview'] }).find(option => option.id === 'qwen4-max-preview')
+    expect(selected).toMatchObject({ enabled: true, supportsImages: true, maxOutputTokens: 262_144 })
+    expect(selected?.reasoningEfforts).toContain('xhigh')
+  })
 })

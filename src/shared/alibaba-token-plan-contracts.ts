@@ -1,9 +1,10 @@
 /** Public host/client contract for the Alibaba Token Plan line. Secrets and signed control-plane payloads stay host-side. */
 import {
+  FULL_REASONING_EFFORTS,
+  isFullReasoningEffort,
   isSingleKeyImageDetail,
-  isSwitchReasoningEffort,
   SINGLE_KEY_IMAGE_DETAILS,
-  SWITCH_REASONING_EFFORTS,
+  type FullReasoningEffort,
   type SingleKeyCacheStatsDto,
   type SingleKeyConnectionDto,
   type SingleKeyImageDetail,
@@ -11,7 +12,6 @@ import {
   type SingleKeyQuotaWindowDto,
   type SingleKeySettingsUpdateBase,
   type SingleKeyStatusBase,
-  type SwitchReasoningEffort,
   type TokenPlanModelOption,
 } from './single-key-contracts.ts'
 
@@ -26,15 +26,23 @@ export function isAtpDeploymentId(value: unknown): value is AtpDeploymentId {
   return value === 'bailian' || value === 'alibaba' || value === 'qwencloud'
 }
 
-export type AtpReasoningEffort = SwitchReasoningEffort
-export const ATP_REASONING_EFFORTS: readonly AtpReasoningEffort[] = SWITCH_REASONING_EFFORTS
-export const isAtpReasoningEffort = isSwitchReasoningEffort
+export type AtpReasoningEffort = FullReasoningEffort
+/** Picker choices: `minimal` is accepted by the API but only aliases a depth already listed. */
+export const ATP_REASONING_EFFORTS: readonly AtpReasoningEffort[] = FULL_REASONING_EFFORTS.filter(effort => effort !== 'minimal')
+export const isAtpReasoningEffort = isFullReasoningEffort
+
+/** One API key is automatically matched to its plan; team-only rows are labelled, not filtered locally. */
+export type AtpPlanAvailability = 'personal-and-team' | 'team-only'
 
 export type AtpImageDetail = SingleKeyImageDetail
 export const ATP_IMAGE_DETAILS: readonly AtpImageDetail[] = SINGLE_KEY_IMAGE_DETAILS
 export const isAtpImageDetail = isSingleKeyImageDetail
 
-export interface AtpModelOption extends TokenPlanModelOption<AtpReasoningEffort> {}
+export interface AtpModelOption extends TokenPlanModelOption<AtpReasoningEffort> {
+  availability: AtpPlanAvailability
+  /** Retained for old conversations and saved selections, excluded from a fresh default selection. */
+  deprecated: boolean
+}
 
 export interface AtpSettingsUpdateDto extends SingleKeySettingsUpdateBase<AtpReasoningEffort> {
   /** Explicit prefix-cache markers; off unless enabled by the user. */

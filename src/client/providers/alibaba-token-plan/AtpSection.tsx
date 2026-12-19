@@ -9,7 +9,10 @@ import { useLineDict } from '../../common/line-locale.ts'
 import { NS_ATP, zh, type AtpLocaleKey } from './locales.ts'
 import { atpCacheHitRatio, useAtpSection, type AtpSectionProps } from './useAtpSection.ts'
 
-const EFFORT_KEYS: Record<AtpReasoningEffort, AtpLocaleKey> = { none: 'effortNone', high: 'effortHigh' }
+const EFFORT_KEYS: Record<AtpReasoningEffort, AtpLocaleKey> = {
+  none: 'effortNone', minimal: 'effortMinimal', low: 'effortLow', medium: 'effortMedium',
+  high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax',
+}
 const DEPLOYMENT_KEYS: Record<AtpDeploymentId, AtpLocaleKey> = { bailian: 'deploymentBailian', alibaba: 'deploymentAlibaba', qwencloud: 'deploymentQwencloud' }
 
 export function AlibabaTokenPlanSection(props: AtpSectionProps = {}): React.JSX.Element {

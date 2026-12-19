@@ -6,7 +6,6 @@ import { resolveAtpModel } from './model-catalog.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import {
   DEFAULT_MAX_REQUEST_IMAGE_BYTES,
-  binaryThinkingField,
   createStandardChatMapper,
   parseStandardUsageWithWrite,
   type StandardParsedUsageWithWrite,
@@ -68,7 +67,12 @@ const mapper = createStandardChatMapper<AtpParsedUsage>({
   parseUsage: (raw) => parseStandardUsageWithWrite(raw, true),
   emptyUsage: () => ({ promptTokens: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }),
   cacheWriteOf: (usage) => usage.cacheWriteTokens,
-  thinkingField: (requested, entry) => binaryThinkingField(requested, entry, 'enable_thinking'),
+  thinkingField: (requested, entry) => {
+    const effort = requested?.trim()
+    if (!effort || !entry.reasoningEfforts.includes(effort)) return { sent: false, fields: {} }
+    if (effort === 'none') return { sent: true, fields: { enable_thinking: false } }
+    return { sent: true, fields: { reasoning_effort: effort } }
+  },
 })
 
 export function buildAtpChatRequest(

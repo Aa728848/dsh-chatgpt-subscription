@@ -20,13 +20,37 @@ Token Plan 快速入门、docs.qwencloud.com 的 Token Plan 概览）。路径�
 
 ## 2. 模型目录
 
-ATP_MODEL_CATALOG 的 16 个 id 中，15 个转录自 magpie presets.go 的 alibabaPlanModels
-（三个预设共用同一份列表；注释指向阿里云 Token Plan 文档的模型表），另按官方当前模型表补入 `deepseek-v4.1-flash-1214`。
+2026-12-17 核对官方来源：
 
-- 上下文窗口与输出上限套餐未公布，全部是本地保守预算，并可在设置页按模型覆盖。
-- 图片输入对 Qwen 各代 Max/Flash 声明（这些模型页写明原生多模态），也对官方模型表标注“视觉理解”的 DeepSeek V4.1 Flash 无日期、1214、1017 条目声明；其余 DeepSeek 旧代与 GLM 等按纯文本处理。
-- 目录不做实时过滤：套餐没有可用的 /models 列表，白名单与兜底表因此共用一套 id 词汇，
-  冷启动不会被过滤成空（对应技能 5.10 条）。
+- 个人版与团队版模型表：`https://help.aliyun.com/zh/model-studio/token-plan-personal-overview`、`https://help.aliyun.com/zh/model-studio/token-plan-team-overview`。
+- Token Plan 的 Codex 模型目录：`https://help.aliyun.com/zh/model-studio/codex`，提供各模型声明的上下文窗口、输入模态与思考档位。
+- 原始 API 参数与厂商规则：`https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions`、`https://help.aliyun.com/zh/model-studio/deep-thinking/`、`https://help.aliyun.com/zh/model-studio/kimi-k3-1-pro`。
+
+ATP_MODEL_CATALOG 共 25 个条目：24 个当前文本与视觉理解型号，加 1 个已下线的 `qwen4-max-preview` 兼容别名。个人版清单含 Auto、Qwen4 Max、Qwen3.8 Max／Flash、Qwen3.7 Max／Plus、Qwen3.6 Flash、GLM 5.4／5.3／5.2，以及 DeepSeek V4.1 Flash 三个快照、V4 Pro 两个快照、V4 Flash 0731；团队版另含 Qwen3.6 Plus、Kimi K3.1 Pro／K2.7 Code／K2.6／K2.5、GLM 5.1／5、MiniMax M2.5。官方说明 `qwen4-max-preview` 已下线，旧 ID 仍可调用并由上游转至 `qwen4-max`，所以插件保留解析但不把它放进新安装的默认选择。
+
+- 上下文窗口取自官方 Codex 模型目录；部分模型的最大输出上限仍没有逐模型套餐证据，继续使用可覆盖的本地保守预算。`qwen4-max` 思考与回答合计上限为 262,144；DeepSeek V4 系列使用 393,216 的本地输出预算。
+- 图片输入按个人版／团队版能力表的“视觉理解”声明更新：Qwen3.7 Plus、Qwen3.6 Flash／Plus、GLM 5.4 与 Kimi 系列支持；Qwen3.7 Max、其余 DeepSeek／GLM、MiniMax 为纯文本。
+- 生成图片、语音、视频的专用模型和 `decision-model` 不属于 Chat Completions 目录；本线路没有新增对应媒体工具。
+- 目录不做实时过滤：套餐没有可用的 /models 列表，白名单与兜底表因此共用一套 id 词汇，冷启动不会被过滤成空（对应技能 5.10 条）。旧版未改动的默认选择通过 `ATP_SELECTION_VERSION = 2` 展开为新目录，自定义选择与显式全关保持不变；快照版本升到 2，旧快照不会用过期窗口或图片标记覆盖新表。
+
+逐模型思考档位（均为原始 API 接受的规范值；省略映射到同一实际力度的别名）：
+
+| 模型范围 | 可选档位 | 关闭方式 |
+| --- | --- | --- |
+| auto | low／medium／high／xhigh | 不提供关闭 |
+| qwen4-max、旧 preview 别名 | none／low／high／xhigh | none → `enable_thinking=false` |
+| qwen3.8-max／flash | none／low／medium／xhigh | 同上 |
+| qwen3.7-max／plus、qwen3.6-flash／plus | none／low／medium／high／xhigh | 同上 |
+| deepseek-v4.1-flash、v4-pro-0813、v4-flash-0731 | none／low／high／max | 同上 |
+| deepseek-v4.1-flash-1017／1214、v4-pro | none／high／max | 同上 |
+| glm-5.4、glm-5.3 | low／high／max | 思考常开 |
+| glm-5.2、glm-5.1、glm-5 | none／low／medium／high／xhigh | none → `enable_thinking=false` |
+| kimi-k3.1-pro | none／low／medium／high／max | 同上 |
+| kimi-k2.7-code | low／medium／high／xhigh | 思考常开 |
+| kimi-k2.6、kimi-k2.5 | none／low／medium／high／xhigh | none → `enable_thinking=false` |
+| MiniMax-M2.5 | low／medium／high／xhigh | 思考常开 |
+
+这张表来自通用接口的取值约束与官方 Token Plan Codex 档位表的交集；官方不同页面个别默认值或映射描述有差异，因此插件不自行发明档位、不发送 `thinking_budget`，只发送当前模型列表中的规范值。
 
 ## 3. 额度（控制面）
 
@@ -56,8 +80,7 @@ ATP_MODEL_CATALOG 的 16 个 id 中，15 个转录自 magpie presets.go 的 alib
 
 ## 4. 协议映射决定
 
-- 思考：enable_thinking: boolean（DashScope 兼容模式对混合思考模型的开关），不发送 reasoning_effort、
-  thinking_budget。没有解析出档位就一个字段都不发，交给上游默认。
+- 思考：正向档位发送 `reasoning_effort`；混合思考模型选择 `none` 时只发 `enable_thinking: false`。思考常开模型、Auto 或不在该模型档位表中的值不发任何思考字段，交给上游默认；不发送 `thinking_budget`。
 - 推理回放：reasoning_content 明文回放，只回放同一 provider + 同一 model 的推理块。
 - 图片：image_url + detail，超预算时按最旧优先降级为文字占位。
 - 工具：tools + tool_choice auto + parallel_tool_calls true；auto 动态路由模型不发 tool_choice。
@@ -69,11 +92,9 @@ ATP_MODEL_CATALOG 的 16 个 id 中，15 个转录自 magpie presets.go 的 alib
 
 1. ACS3 签名没有官方向量可比。signAcsRequest 的结构（排序后的 signed headers、canonical request 六段、
    ACS3-HMAC-SHA256 前缀、HMAC 链）与 magpie aliACSSign 一致，单测只钉结构性质，不断言与官方逐字节一致。
-2. 每个模型的上下文窗口/输出上限：套餐文档未公布，全部是本地保守预算。
-3. 图片模态：qwen 家族按各模型页推断，deepseek-v4.1-flash 记为支持、其余 DeepSeek/GLM 记为纯文本；
-   套餐文档没有逐模型写明输入模态。
-4. enable_thinking 是否对 glm/deepseek 等第三方模型生效：按 DashScope 兼容模式的混合思考契约发送，
-   上游若忽略该字段不会报错，但也无法从文档确认。
+2. 输出上限：上下文窗口已有官方 Token Plan Codex 目录依据，但该目录不含最大输出；现行值仍是可覆盖的本地保守预算。
+3. 推理档位与图片模态来自 2026-12-17 的官方文档与目录，只完成离线请求体断言，没有用三种部署的真实套餐 Key 逐模型验收。
+4. 通用百炼 API 文档给出完整 `reasoning_effort` 规则，Token Plan Codex 目录给出精简档位；插件选择两者可确认的规范档位，不验证别名映射在套餐端点的实际表现。
 5. per*ResetTime 的单位按毫秒处理（magpie 注释如此）；若上游改为秒，卡片会显示一个明显过去的时刻，
    不会显示成错误百分比。
 
