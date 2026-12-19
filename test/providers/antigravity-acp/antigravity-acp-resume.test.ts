@@ -298,7 +298,7 @@ describe('durable ACP session resume', () => {
       expect(await turn(first.adapter, 'dsh-load-4', [user('first')])).toBe('ok')
       await first.adapter.dispose()
 
-      const second = adapterFor(space, { ACP_RESUME: '0', ACP_LOAD: '1', ACP_LOAD_REPLAY_TEXT: 'another conversation' })
+      const second = adapterFor(space, { ACP_RESUME: '0', ACP_LOAD: '1', ACP_LOAD_REPLAY_TEXT: 'first in another conversation' })
       expect(await turn(second.adapter, 'dsh-load-4', [user('first'), assistant('ok'), user('second')])).toBe('ok')
       expect(second.adapter.recovery()).toMatchObject({ source: 'replay', outcome: 'replayed' })
       await second.adapter.dispose()

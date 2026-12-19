@@ -123,6 +123,12 @@
 
 新增或修改供应线路时，应优先复用 `src/host/common/`、`src/host/infra/`、`src/host/providers/{_openai-chat,_shared,_claude-shared}/`、`src/shared/` 与 `src/client/common/` 的共享设施，避免复制粘贴；同时遵循「不强行合并协议敏感的 Anthropic mapper、异构签名/额度代码或会净增行数的紧凑对」原则，并保留测试依赖的适配器 spy 接缝（如 `settings()`、`catalog()`、`primaryAccount()`）：
 
+### Antigravity ACP 的会话边界
+
+主模型与独立子代理共享版本协商、模型配置及终态判定。主模型把同一个原生 prompt 分段交给 DSH 工具循环；独立子代理直接使用官方工具，不继承主模型的桥。连接池只复用已经协商、身份相符的进程，持久化仅记录带归属的会话指针。协议细节见 [供应线路说明](providers.md#15-antigravityacpantigravity-acp)。
+
+当前保留插件的 stdio 适配层：宿主子代理使用的 `@agentclientprotocol/sdk` 1.4.0 稳定类型覆盖恢复、关闭和压缩通知，但未声明 `auth/status`、`session/options` 或标准 `systemPrompt`。不能假设各代宿主均提供这一依赖。迁移 SDK 的前提是这些能力、Google 扩展、工具续接和超时重接都能通过同一组离线协议测试。
+
 ### 宿主内核与存储（`src/host/common/` & `src/host/infra/storage/`）
 
 - **统一多账号池（`account-pool.ts` + `pool-storage.ts`）**：提供 `sequential`（顺序耗尽）、`round-robin`（轮询）、`sticky`（粘性固定）三种轮转策略、429 冷却计时、401 失效标记、主账号指定与备注；支持 `keyring` 与 `credentials` 双存储后端。`pool-storage.ts` 暴露设置水合与凭据 record seam 的只读入口，供单 Key 存储按显式模式解析；选择不可用时明确失败，不替换后端。账号主键必须使用**不可变内部 ID / 记录槽标识**，严禁用会轮换的 `refresh_token` 或其哈希做主键。故障切换路径在令牌刷新后再次校验账号可用性，确保并发删号或鉴权失效时平滑轮转。

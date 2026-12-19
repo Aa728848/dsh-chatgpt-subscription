@@ -105,8 +105,10 @@ describe('candidate discovery', () => {
         env: {},
         cacheRoot: () => join(space.dir, 'cache'),
         readVersion: async (command) => (command === local ? '1.5.3' : undefined),
+        readAcpHelp: async () => '  --process-per-session  Run isolated sessions',
       })
       expect(resolved.binary).toMatchObject({ path: local, kind: 'local-cli', version: '1.5.3' })
+      expect(acpLaunchArgs(resolved.binary!)).toContain('--process-per-session')
     } finally {
       space.dispose()
     }
@@ -345,6 +347,24 @@ describe('passive resolution', () => {
 })
 
 describe('AcpBinaryCache', () => {
+  it('cannot reinstate an invalidated executable after a delayed probe', async () => {
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    let first = true
+    const cache = new AcpBinaryCache(async () => {
+      const stale = first
+      first = false
+      if (stale) await pending
+      return { binary: { path: stale ? '/old' : '/new', kind: 'configured' }, diagnostics: { tried: [] } }
+    })
+    const old = cache.read()
+    cache.invalidate()
+    expect((await cache.read()).binary?.path).toBe('/new')
+    release()
+    await old
+    expect(cache.peek()?.binary?.path).toBe('/new')
+  })
+
   it('never serves a download-less miss to an active caller', async () => {
     let calls = 0
     const cache = new AcpBinaryCache(async () => {

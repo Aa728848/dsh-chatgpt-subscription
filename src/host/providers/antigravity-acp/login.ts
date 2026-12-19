@@ -5,7 +5,8 @@
  */
 
 import { spawn } from 'node:child_process'
-import { AcpClient, probeAcpSession } from './acp-client.ts'
+import { AcpClient } from './acp-client.ts'
+import { probeAcpMetadata } from './metadata-probe.ts'
 import { createAcpProcessTemp } from './process-temp.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { preferAuthMethod } from './types.ts'
@@ -766,17 +767,19 @@ function watchTerminalLauncher(
   })
 }
 
-/** Creating a short-lived session exercises the credential path without initiating sign-in. */
+/** Prefer read-only auth/status and session/options; only older servers need a disposable session. */
 export async function probeAuth(client: AcpClient, signal?: AbortSignal): Promise<AntigravityAcpAuthDto> {
   try {
-    const { init, session } = await probeAcpSession(client, signal)
+    const { init, session, authState } = await probeAcpMetadata(client, signal, 'auth')
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
         .filter((id) => id !== '')
       : []
-    if (session === undefined) return { authenticated: false }
-    const tier = readTier(session._meta)
+    if (authState === 'unauthenticated') return { authenticated: false }
+    const passivelyAuthenticated = authState === 'authenticated' || authState === 'not_required'
+    if (session === undefined && !passivelyAuthenticated) return { authenticated: false }
+    const tier = readTier(session?._meta)
     return {
       authenticated: true,
       ...(authMethods.includes('oauth-personal') ? { method: 'oauth-personal' } : {}),

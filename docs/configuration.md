@@ -423,7 +423,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **诊断** | `DSH_PROVIDER_TIMING` | 设为 `1` 时按请求输出 `[provider-timing]` 日志：发包前准备、响应头等待、首个内容块等待三段耗时 |
 | **OpenDesign** | `OPENDESIGN_API_KEY` | 号池为空时自动投射为首要账号的静态 API Key（不落盘） |
 | **WorkBuddy** | `CODEBUDDY_AUTH_DIR` / `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` | 覆盖本机 CodeBuddy / WorkBuddy 桌面端凭据与密钥目录 |
-| **Antigravity (ACP)** | `DSH_ANTIGRAVITY_ACP_BIN` | 显式覆盖官方 `agy` / `agy_acp_server` 可执行文件路径 |
+| **Antigravity (ACP)** | `DSH_ANTIGRAVITY_ACP_BIN` | 显式覆盖官方 `agy` / `agy_acp_server` 可执行文件路径；完整 CLI 支持时才启用每会话独立进程，独立服务端保持自身参数 |
 | **MOSBRIDGE** | `DSH_RELAYONE_REMOTE_COMPACTION` | 默认开启 GPT/OpenAI Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩 |
 | **Grok** | `GROK_AUTH_PATH` | 显式指定本机 Grok Build `auth.json` 路径（默认 `~/.grok/auth.json`；只读） |
 | **Sub2API** | `DSH_SUB2API_REMOTE_COMPACTION` | 默认开启 GPT/Codex Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩。原生端点不可用时自动回退 Chat |

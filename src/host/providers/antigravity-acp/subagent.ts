@@ -14,6 +14,8 @@ import { AcpPromptText, readChunkText } from './prompt-text.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { acpError } from './errors.ts'
 import type { AntigravityAcpSettingsStore } from './settings.ts'
+import { checkActive, configureModel, promptFailure, terminalReason } from './turn-engine.ts'
+import { permissionOption } from './tool-policy.ts'
 import { asRecord } from '../../common/json-utils.ts'
 
 /** Provider name this line registers under. */
@@ -96,13 +98,6 @@ export interface AntigravityAcpSubagentOptions {
   spawnClient?(launch: AcpLaunch, cwd: string, handlers: AcpClientHandlers): AcpClient
 }
 
-/** A settle handle plus the text the child has produced so far. */
-interface RunningSubagent {
-  client: AcpClient
-  output(): readonly ContentBlock[]
-  settle(result: AntigravitySubagentResult): void
-}
-
 /**
  * Register the backend when the host offers a `subagents` service. A host without that service is not
  * a failure: this line's main-model half works on every supported generation, and the subagent half
@@ -127,9 +122,7 @@ export function registerAntigravityAcpSubagent(
   }
 }
 
-/**
- * Build the provider described above. working directory, and that is all.
- */
+/** Each delegated agent owns an isolated process and an independent concurrency slot. */
 export function createProvider(options: AntigravityAcpSubagentOptions): AntigravitySubagentProvider {
   // One budget per registered provider: every run is a whole agent process, and a
   // burst of delegation must be bounded the way the main-model turns are.
@@ -137,10 +130,7 @@ export function createProvider(options: AntigravityAcpSubagentOptions): Antigrav
   let active = 0
   return {
     name: SUBAGENT_PROVIDER_NAME,
-    // `agentOptions` is advertised because the model and the thinking level *are*
-    // expressible (one `session/set_config_option` each). The host refuses to let a
-    // caller select a model or a preset on a backend that does not claim it, which
-
+    // Presets and output schemas cannot be applied to an independent native agent.
     capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: false },
     inheritsParentContext: false,
     async start(request): Promise<AntigravitySubagentRun> {
@@ -166,23 +156,12 @@ export function createProvider(options: AntigravityAcpSubagentOptions): Antigrav
         active = Math.max(0, active - 1)
       }
       try {
+        checkActive(request.signal)
         const launch = await options.resolveLaunch()
-        const task = promptText(request.prompt)
-        let settled = false
-        const running = startRun(launch, request.cwd, task, settings.permissionPolicy, options, request)
-        // The run's own settlement is the normal exit; a dispose without settle is
-        // the cancellation path, and both must hand the budget back exactly once.
-        void running.result.then(release, release)
-        return {
-          id: SUBAGENT_PROVIDER_NAME,
-          result: running.result,
-          dispose: async () => {
-            if (settled) return
-            settled = true
-            running.settle({ output: running.output(), stopReason: 'aborted' })
-            await running.client.dispose().catch(() => undefined)
-          },
-        }
+        checkActive(request.signal)
+        const run = startRun(launch, request.cwd, promptText(request.prompt), settings.permissionPolicy, options, request)
+        void run.result.then(release, release)
+        return run
       } catch (error) {
         release()
         throw error
@@ -198,86 +177,69 @@ function startRun(
   permissionPolicy: 'reject' | 'allow',
   options: AntigravityAcpSubagentOptions,
   request: AntigravitySubagentStartRequest,
-): { client: AcpClient; result: Promise<AntigravitySubagentResult>; settle(result: AntigravitySubagentResult): void; output(): readonly ContentBlock[] } {
-  const signal = request.signal
-  const model = textField(request.agentOptions?.model)
-  const effort = textField(request.agentOptions?.reasoningEffort)
-  let settle: (result: AntigravitySubagentResult) => void = () => undefined
-  const result = new Promise<AntigravitySubagentResult>((resolve) => {
-    settle = resolve
-  })
+): AntigravitySubagentRun {
+  const owner = new AbortController()
+  const deadline = AbortSignal.timeout(SUBAGENT_PROMPT_TIMEOUT_MS)
+  const signal = AbortSignal.any([owner.signal, deadline, ...(request.signal ? [request.signal] : [])])
   const messages = new AcpPromptText()
+  let sessionId: string | undefined
   let text = ''
-  const output = (): readonly ContentBlock[] => (text === '' ? [] : [{ type: 'text', text }])
+  const output = (): readonly ContentBlock[] => text ? [{ type: 'text', text }] : []
   const handlers: AcpClientHandlers = {
-    onSessionUpdate: (_sessionId, update) => {
-      if (update.sessionUpdate !== 'agent_message_chunk') return
+    onSessionUpdate: (id, update) => {
+      if (signal.aborted || !sessionId || id !== sessionId || update.sessionUpdate !== 'agent_message_chunk') return
       text += messages.push(readChunkText(update))
     },
-    onPermissionRequest: async (_sessionId, params) => {
-      // The child is a whole agent with its own tools. Its permission policy is
-      // the line's, and a rejected request is answered as cancelled - never
-      // quietly approved.
-      if (permissionPolicy !== 'allow') return undefined
-      const raw = params.options
-      if (!Array.isArray(raw)) return undefined
-      for (const entry of raw) {
-        if (typeof entry !== 'object' || entry === null) continue
-        const record = entry as Record<string, unknown>
-        if (record.kind === 'allow_once' && typeof record.optionId === 'string') return record.optionId
+    onPermissionRequest: async (id, params) => !signal.aborted && sessionId && id === sessionId
+      ? permissionOption(params, permissionPolicy === 'allow') : undefined,
+  }
+  const client = options.spawnClient?.(launch, cwd, handlers)
+    ?? new AcpClient({ command: launch.command, args: launch.args, cwd }, handlers)
+  let cleanup: Promise<void> | undefined
+  const execute = async (): Promise<AntigravitySubagentResult> => {
+    try {
+      await initializeAcpClient(client, signal)
+      checkActive(signal)
+      const session = asRecord(await client.request('session/new', { cwd, mcpServers: [] }, signal))
+      sessionId = textField(session?.sessionId)
+      if (!sessionId) throw acpError('ACP_UNKNOWN_STOP')
+      await configureModel(client, sessionId, textField(request.agentOptions?.model),
+        textField(request.agentOptions?.reasoningEffort), signal)
+      checkActive(signal)
+      const cancel = () => client.notify('session/cancel', { sessionId })
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
+        const answer = await client.request('session/prompt', {
+          sessionId, prompt: [{ type: 'text', text: task }],
+        }, signal)
+        checkActive(signal)
+        const reason = terminalReason(answer)
+        text += messages.finish(reason)
+        return { output: output(), stopReason: reason === 'cancelled' ? 'aborted' : reason === 'max_tokens' ? 'max-tokens' : 'completed' }
+      } finally {
+        signal.removeEventListener('abort', cancel)
       }
-      return undefined
+    } catch (error) {
+      if (deadline.aborted) return { output: output(), stopReason: 'error', diagnostic: 'Antigravity ACP subagent timed out.' }
+      if (signal.aborted) return { output: output(), stopReason: 'aborted' }
+      const failure = promptFailure(error).error
+      if (failure.code === 'ACP_REFUSAL') return { output: output(), stopReason: 'refusal' }
+      return { output: output(), stopReason: 'error', diagnostic: failure.message }
+    } finally {
+      if (sessionId) await closeAcpSession(client, sessionId)
+      // Publish after the bounded session close, not after the much longer process EOF grace.
+      cleanup = client.dispose().catch(() => undefined)
+    }
+  }
+  const result = execute()
+  return {
+    id: SUBAGENT_PROVIDER_NAME, result,
+    dispose: async () => {
+      owner.abort()
+      await result
+      await cleanup
     },
   }
-  const client = options.spawnClient !== undefined
-    ? options.spawnClient(launch, cwd, handlers)
-    : new AcpClient({ command: launch.command, args: launch.args, cwd }, handlers)
-
-  void (async () => {
-    let finished = false
-    const onAbort = (): void => {
-      if (finished) return
-      finished = true
-      settle({ output: output(), stopReason: 'aborted' })
-      void client.dispose().catch(() => undefined)
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    let sessionId: string | undefined
-    let outcome: AntigravitySubagentResult
-    try {
-      await initializeAcpClient(client)
-      const session = asRecord(await client.request('session/new', { cwd, mcpServers: [] }))
-      sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
-      if (sessionId === undefined) throw new Error('Antigravity ACP did not return a session id.')
-      // The model the caller asked for is applied to this conversation before the
-      // prompt: a rejected model fails the run here, because answering on a
-      // different model would be an answer to a request nobody made. A thinking
-      // level the account does not publish stays a preference and is dropped.
-      if (model !== undefined) {
-        await client.request('session/set_config_option', { sessionId, configId: 'model', value: model })
-      }
-      if (effort !== undefined) {
-        await client.request('session/set_config_option', { sessionId, configId: 'thought_level', value: effort })
-          .catch(() => undefined)
-      }
-      const answer = asRecord(await withTimeout(client.request('session/prompt', {
-        sessionId,
-        prompt: [{ type: 'text', text: task }],
-      }), SUBAGENT_PROMPT_TIMEOUT_MS))
-      const stopReason = typeof answer?.stopReason === 'string' ? answer.stopReason : 'end_turn'
-      text += messages.finish(stopReason)
-      outcome = { output: output(), stopReason: mapStopReason(stopReason) }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      outcome = { output: output(), stopReason: 'error', diagnostic: 'Antigravity ACP subagent failed: ' + detail }
-    } finally {
-      signal?.removeEventListener('abort', onAbort)
-      if (sessionId !== undefined) await closeAcpSession(client, sessionId)
-      await client.dispose().catch(() => undefined)
-    }
-    if (!finished) settle(outcome)
-  })()
-  return { client, result, settle, output }
 }
 
 /** A non-empty string, or undefined; the host's own values are untrusted input here. */
@@ -292,36 +254,4 @@ function promptText(prompt: readonly ContentBlock[]): string {
     if (block.type === 'text') parts.push(block.text)
   }
   return parts.join('\n').trim()
-}
-
-function mapStopReason(value: string | undefined): AntigravitySubagentStopReason {
-  switch (value) {
-    case 'max_tokens':
-      return 'max-tokens'
-    case 'refusal':
-      return 'refusal'
-    case 'cancelled':
-      return 'aborted'
-    case 'end_turn':
-      return 'completed'
-    default:
-      return 'error'
-  }
-}
-
-function withTimeout<T>(promise: Promise<T>, budgetMs: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error('Antigravity ACP subagent timed out after ' + String(budgetMs) + 'ms.')),
-      budgetMs,
-    )
-    timer.unref?.()
-    promise.then((value) => {
-      clearTimeout(timer)
-      resolve(value)
-    }, (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
-  })
 }

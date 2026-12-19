@@ -65,7 +65,7 @@
 | `opendesign` | OpenDesign | OpenAI Chat Completions | AMR 浏览器设备授权（签发控制 Key + 运行时 Key）/ 粘贴 API Key | 随包 53 模型表 + AMR 控制面与实时 `/v1/models` | `/opendesign/api` |
 | `workbuddy-subscription` | WorkBuddy（CodeBuddy 订阅） | OpenAI Chat Completions / Responses / Anthropic Messages / Gemini Generate Content | 浏览器轮询授权 / 只读采纳 CodeBuddy 桌面端登录态 | 实时 `/v3/config` + 本地快照与随包兜底 | `/workbuddy/api` |
 | `ollama` | Ollama | Ollama Native `/api/chat` + OpenAI `/v1/chat/completions` | 粘贴 Ollama Cloud API Key | 实时 `/api/tags` + `/api/show` 按模型元数据探测 | `/ollama/api` |
-| `antigravity-acp` | Antigravity（ACP） | ACP v1 / stdio JSON-RPC（官方 `agy acp` 服务端） | 复用官方 CLI 自己的登录态（`agy acp --login`）；插件不读取、不保存凭据 | 实时 ACP `session/new` 目录 + 本地快照 | `/antigravity-acp/api` |
+| `antigravity-acp` | Antigravity（ACP） | ACP v1 / stdio JSON-RPC（官方 `agy acp` 服务端） | 复用官方 CLI 自己的登录态（`agy acp --login`）；插件不读取、不保存凭据 | 优先 `session/options`，旧版用 `session/new`，保留本地快照 | `/antigravity-acp/api` |
 | `qianwen-token-plan` | Qwen Token Plan（千问） | OpenAI Chat Completions | 单个 Token Plan 专属 API Key，系统加密存储；无账号池 | 官方个人版/团队版 24 个文本与视觉理解模型静态能力表 | `/qianwen-token-plan/api` |
 | `relayone` | MOSBRIDGE | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
 | `claude-api` | Claude API | Anthropic Messages（官方 Claude Code 形态） | 加密账号池；每账号独立 API Key + 端点，主备/轮询/粘性调度 | 主账号 live listing + 随包能力表 + 凭据隔离快照 | `/claude-api/api` |
@@ -433,25 +433,28 @@
 ## 15. Antigravity（ACP）：`antigravity-acp`
 
 - **定位与鉴权**：
-  - 走 **Google 官方 Antigravity CLI 的 Agent Client Protocol（ACP v1）**：本插件把一次模型调用翻译成一次 ACP `session/prompt`，模型联网、登录、思考签名与提示缓存全部由官方 `agy` 进程负责；
+  - 使用 **Google 官方 Antigravity CLI 的 Agent Client Protocol（ACP v1）**。主模型通过一个原生回合完成多次 DSH 工具往返，子代理则独立执行任务。模型联网、登录、思考签名与提示缓存由 `agy` 负责；
   - **单账号**：ACP 服务端只持有一套凭据，插件**不读取、不复制、不保存**任何 Google token；登录由 `agy acp --login` 或设置卡的「登录 Google 账号」发起，浏览器**只由官方进程打开一次**；
   - 与已移除的旧 `antigravity` 线路（Cloud Code Assist `streamGenerateContent` 逆向实现，v0.70.0 删除）**没有任何代码或凭据迁移关系**。
 - **可执行文件**：`配置的路径` → `DSH_ANTIGRAVITY_ACP_BIN` → `~/.gemini/bin/agy` → 官方 ACP Registry 归档（当前固定 `1.5.2` 与六平台 sha256，仅缺失时下载到 `<DSH_HOME>/cache/antigravity-acp/`）。下载拒绝重定向、校验哈希、恢复归档中的执行位并确认随包辅助程序完整，失败按名删除半成品；**不随包分发 Google 二进制**。
   - **被动读取不下载**：卡片渲染、订阅总览、输入框胶囊与全局模型目录的被动读取只报告本地已有的事实，不会因为一次页面刷新就静默安装；只有发起对话、点「刷新」、改可执行文件路径或运行自检才允许下载。被动目录读取的二进制解析有 20 秒上限，解析结果（含 `--version`）缓存 5 分钟，避免每次轮询都拉起一个进程。
-- **工具由 DSH 执行并把关**：会话创建时带一个回环 MCP 桥描述符（127.0.0.1 + 每次会话新签发的 256-bit bearer token、校验 Host、拒绝浏览器 Origin、仅 `POST /mcp`、body ≤ 1 MiB）。agent 的 `tools/call` 被挂起并转成 DSH 工具调用，由 DSH 的权限预设执行；拒绝以 `isError` 回传，**永不绕过**。桥工具的权限请求**恒定放行**（它交回 DSH 后由 DSH 把关）；「工具权限」设置只作用于 agent 自己的工具，默认「自动批准」，可选「拒绝」。
+  - **连接与隔离**：完整 CLI 只在本机 `agy acp --help` 明确列出 `--process-per-session` 时启用按会话隔离。独立版不加完整 CLI 参数。每条连接只协商一次，拒绝不兼容的协议版本。参见 [Google 官方接入指南](https://antigravity.google/docs/ide/extensions/acp.md)。
+- **DSH 工具桥**：只有携带工具、且对端声明支持 HTTP MCP 的主模型请求才开启监听（127.0.0.1、每会话独立的 256-bit bearer token、校验 Host、拒绝浏览器 Origin、仅 `POST /mcp`、请求体 ≤ 1 MiB）。需要工具但不支持桥接时明确报错，不自动换成原生工具。`tools/call` 等待 DSH 权限与执行结果，拒绝以 `isError` 回传。只给当前会话中可核实的桥调用一次性许可；空名、泛化的 MCP 名称、参数正文提到桥名称都不是充分证据。停放时拒绝迟来的调用。
 - **自带工具策略（`nativeToolPolicy`）**：ACP 无法在协议层卸载 agent 的内置 shell/文件工具。默认 `cancel`：在 `session/request_permission` 上拒绝该次原生调用并让本轮继续，Agent 可以改走 DSH bridge；不再为了一个工具调用中断整轮。显式切到 `allow` 后，模型一旦使用自带工具，对话里出现一条可见记录（工具名 + 参数），该调用绕过 DSH 权限。若服务端不先请求权限就直接执行原生工具，客户端无法在不中断本轮的前提下拦截，会保留一条可见提示。
 - **工具名兼容**：暴露给 agy 的工具名最长 40 字符，给它追加会话前缀后仍满足 64 字符限制；合法短名优先原样保留，长 MCP 名使用可读别名和冲突摘要，描述保留 DSH 原名，调用仍路由到原工具。
-- **完整工具目录网关**：agy 明确支持 `systemPrompt.append` 时，MCP 只暴露一个 `dsh_call(tool, arguments)`，全部 DSH 工具的原名、完整描述和参数 schema 追加到会话系统提示，避开定制预算对大工具的静默裁剪；错误名称或参数立即返回并给出相近名称。恢复会话沿用原网关模式，旧版或不支持扩展的 agy 回退到上述逐工具声明。
-- **模型与思考档位**：目录来自实时 ACP `session/new`（`models.availableModels` 的档位 id 与 `configOptions[model].options` 的基名归一），思考档位走 DSH 的 reasoning effort → ACP `thought_level`；模型不接受的档位被丢弃而不是让整轮失败。
+- **系统指令与完整目录**：优先使用 [标准会话系统提示](https://agentclientprotocol.com/protocol/v1/session-setup.md) 的追加模式，创建或恢复时投递独立系统指令及开头的系统消息；中途指令保留在原位置。仅支持 Google 追加扩展时仍使用兼容网关，其他指令走首段文本。追加预算允许时只公布 `dsh_call(tool, arguments)`，把原工具名、描述与参数 schema 交给会话；不支持或目录过大则逐工具声明。恢复时不静默切换网关模式。
+- **目录、登录与图片**：支持时用 [auth/status](https://agentclientprotocol.com/protocol/v1/authentication.md) 和 [session/options](https://agentclientprotocol.com/protocol/v1/session-config-options.md) 被动读取，无需新建对话。旧版在缺少能力时才用临时会话探测，明确未登录时不继续探测。只按实际公布的型号和档位生成目录，优先设置 `thought_level`；不支持的思考档位使用官方默认。图片输入需要对端明确声明，旧快照不作为支持证据。
 - **官方登录管理**：登录由官方进程完成；官方 ACP server 声明 `agentCapabilities.auth.logout` 时，设置卡提供「退出登录」并通过 ACP `logout` 让官方进程清理凭据，否则回退为终端 `/logout` 提示。退出成功会同时丢弃内存中的停放会话并清空持久化指针，避免换号后误恢复旧账号的会话。
-- **会话复用（跨轮与跨进程）**：以 DSH 会话为键**停放**刚结束的 ACP 会话（连同跑它的进程与 MCP 桥，默认 2 个、闲置 5 分钟回收；闲置或容量回收只释放进程并保留持久化指针）；下一条用户消息若「前缀指纹未变 + 工具目录未变 + 进程存活」就只发送增量 prompt，换模型/思考档位用 `session/set_config_option` 在同一 conversation 内切。正常关闭适配器时保留持久化指针（`<DSH_HOME>/storages/antigravity-acp-sessions.json`，7 天过期、最多 64 条）；新进程启动后若官方声明 `sessionCapabilities.resume` 且工作目录、工具目录、历史前缀都匹配，就先发 `session/resume` 恢复上下文并只发送增量。历史被压缩或改写、工具集变化、工作目录变化、恢复失败、重配置被拒或会话失效时新建会话冷重放，且重放 prompt 末尾追加 history-boundary 锚点（当前任务=最后一条用户消息、不重跑已完成请求）。复用同一进程时，`session/update` 按 `sessionId` 过滤，旧会话的尾帧不会混进新回答。
-- **一次性会话**：标题、时间线报告和压缩等辅助请求有独立的 ACP 会话，不替换或取消主会话。服务端声明支持 `session/close` 时，插件在进程回池前请求关闭这些会话；目录读取、登录状态探测与独立子代理也会在用完后请求关闭。关闭失败不覆盖调用结果，插件不删除 CLI 的历史文件。
+- **会话恢复**：按 DSH 会话、有效工作目录、程序路径/版本/启动参数、工具目录和系统指令隔离。只有源历史前缀仍匹配、没有未决标记且上轮没有丢失上下文时，才尝试停放会话 → `session/resume` → `session/load`；加载回放须逐条匹配会话、角色和正文，否则按 DSH 历史重建。模型和思考档位可以在同一会话内调整。没有会话标识时只允许用尚未完成的随机工具调用号续接，不跨请求复用对话。换号、切换程序路径或停用线路会清理旧连接与指针。
+  - 默认停放 2 个会话，闲置 5 分钟回收。恢复指针保存在 `<DSH_HOME>/storages/antigravity-acp-sessions.json`（7 天、最多 64 条），不保存正文。发出请求前记入回合标记，确认后由原回合一次性更新指针并清除标记。拒答、会话失效、未知或缺失结束原因不当成功保存；投递后发生不确定的 RPC 错误不会自动重发，避免重复执行操作。
+- **辅助请求**：标题、时间线和压缩各有独立会话，不取得主会话工具权限，不替换主对话；同一会话同时发起的相同纯文本标题等短请求可以共享一次生成。支持时请求 `session/close` 释放临时会话，登录/目录的兼容探测和独立子代理同样处理。关闭不是删除，插件不调用 `session/delete`，不删除 CLI 历史文件，也不会自行换到其他付费线路。
 - **文本报错**：`agy` 可能发出 `⚠ INVALID_ARGUMENT (code 400): …` 后仍返回 `end_turn`。插件把末行的这类警告作为 `ACP_INVALID_PARAMS` 报错，不自动重试或触发账号冷却；对应的会话指针失效，下次根据 DSH 历史重建。旧指针对应的助手回复已是这类警告时，也会跳过恢复。
-- **请求预算与上下文声明**：单次 prompt 的文本块按 **UTF-8 字节**限制在 180KB 以内（官方服务端约在 192KB 静默截断尾部；图片字节走 ACP 单独的图片上限，不计入文本预算）。为让 DSH 在 `agy` 可能生成内部检查点前先压缩，ACP 线路向 DSH 声明的窗口取实际容量与 **524,288 tokens** 的较小值（默认 80% 阈值约 419,430，输出预留可能进一步降低它）。这是本地预算，不是模型的上下文上限或官方检查点阈值；状态卡保留原始占用读数。
-- **中断与工作中输入**：主会话流空闲超时（默认 120 秒，可在设置卡修改）只分离当前 DSH 消费者，原生 prompt 保留 60 秒等待重试；接回后先重放已输出内容再继续，不重复发送 `session/prompt`。主动停止或替换回合会等待取消终止响应（最多 10 秒），确认后复用原会话并注明上次中断，未确认才冷重放。Agent 工作期间新增的内容都会附到最后一个工具结果后：用户文本和图片标为来自用户，子智能体或后台任务完成、其他 agent 消息、提醒等 DSH 自己送达的内容标为来自 DSH；没有工具结果可搭载时，先确认取消再作为同一 session 的下一条 prompt 发送。压缩重放也会保留活动请求之后到达的这类结果和消息。
+- **历史与预算**：单次 prompt 的文本块按序列化后的 UTF-8 字节计，含桥接和中断提示在内不超过 180,000 字节；图片另计。超限时优先保留当前用户任务、检查点、约束和最新到达的消息；长历史冷重放和压缩会保留最近最多 16 组工具调用与结果（含标识和成功/失败状态），标明省略或截短的内容。标题和摘要不会误套对话重放锚点。
+- **上下文压力**：向 DSH 报告实际容量与 **524,288 tokens** 的较小值（默认 80% 约 419,430，输出预留可能进一步降低）。这是本地保守预算，不是官方检查点阈值或模型容量。状态卡区分真实占用与累计计量；[原生压缩](https://agentclientprotocol.com/protocol/v1/prompt-turn.md)完成后丢弃旧占用基线，不把压缩摘要显示成回答，也不改写 DSH 历史。
+- **中断与追加**：准备阶段取消不会再发送 prompt。主会话流空闲超时（默认 120 秒，可调）后，原回合保留 60 秒供同一调用接回，先重放已有输出再继续。主动取消等待原 RPC 终态，最多 10 秒；未确认时不复用该会话。工具执行中到达的用户输入、图片和 DSH 通知随最后一份结果送达。没有可用结果时只在明确声明支持时原生追加；否则先取消旧回合，再按确认状态续接或重建。
 - **上游拒绝冷却**：`ACP_UPSTREAM_BLOCKED`（429/403、配额、策略或验证拒绝）会写入 `<DSH_HOME>/storages/antigravity-acp-upstream-cooldown.json`，60 秒内不再发新 prompt；冷却只存时间戳，不含凭据或对话内容。
 - **子代理形态**：同时注册 `antigravity-acp` 子代理后端（`ctx.get('subagents')` 存在时才注册）；子代理子进程使用官方 Agent 自己的工具集，这是与主模型形态的已知不对称。后端声明了 `agentOptions` 能力：调用方选的模型与思考档位会以 `session/set_config_option` 下发到子会话（模型被拒即让该次委派失败，档位被拒则按官方默认继续），`maxTokens` 因 ACP 无法表达被丢弃。委派有**独立的并发预算**（默认 4），超出返回 `ACP_SESSION_LIMIT`，不与主对话的 `maxActiveTurns` 争抢。
-- **明确的能力边界**：标准 ACP 没有独立 system 提示槽位，本线路把 DSH 系统提示作为提示首段发送，不依赖厂商扩展，也没有 `temperature` / `stop`（显式拒绝为 `ACP_UNSUPPORTED_OPTION`）；`maxTokens` 会被丢弃而不是拒绝，因为标题生成等辅助调用固定带一个上限。官方服务端**不公布剩余额度**，因此设置卡与额度胶囊只显示套餐档位与真实返回的 token 用量，不显示任何百分比或余额。
+- **能力边界**：不支持 `temperature` / `stop`，显式传入会得到 `ACP_UNSUPPORTED_OPTION`；`maxTokens` 无法精确表达，兼容性忽略。官方服务端不公布剩余额度，设置卡只显示套餐与实际用量。
 
 ### 宿主路由（`/antigravity-acp/api`）
 

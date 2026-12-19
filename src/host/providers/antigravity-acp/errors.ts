@@ -24,6 +24,9 @@ export const ACP_ERROR_CODES = {
    * front of the same wall two more times is how a strict policy turns one failure into a pattern.
    */
   ACP_UPSTREAM_BLOCKED: 'The Antigravity service declined this account or request (quota, policy or verification). Retrying here will not change the answer - resolve it in the official client first.',
+  ACP_SESSION_EXPIRED: 'Antigravity no longer has this session. Continue from the saved conversation.',
+  ACP_DISABLED: 'The Antigravity (ACP) line is switched off.',
+  ACP_PROTOCOL_UNSUPPORTED: 'The Antigravity server does not advertise a required capability.',
   /** The server rejected the request parameters or the model id. */
   ACP_INVALID_PARAMS: 'The Antigravity ACP server rejected the request parameters or the model id.',
   /** The server does not implement the method this client called. */

@@ -201,6 +201,7 @@ function reuseHarness(): { adapter: AntigravityAcpAdapter; dispose(): void } {
 function optionsOf(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
   return {
     provider: 'antigravity-acp',
+    sessionId: 'scoped' as never,
     model: 'gemini-4-carbon',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
     ...overrides,

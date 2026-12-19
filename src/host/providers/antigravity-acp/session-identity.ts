@@ -1,0 +1,56 @@
+import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { extractSystemText, leadingSystemEndIndex, type GenerateOptions } from '../../common/llm-compat.ts'
+import type { AcpLaunch } from './adapter.ts'
+import { fingerprintTools } from './history.ts'
+
+export interface SessionScope {
+  id: string
+  cwd: string
+  launch: AcpLaunch
+  generation: number
+  connection: string
+  identity: string
+  tools: string
+  system: string
+  reusable: boolean
+  auxiliary: boolean
+}
+
+/** Older hosts have only the original session header, before the directory service. */
+export function sessionDirectory(ctx: Context, id?: string): string {
+  if (!id) return process.cwd()
+  let original: string | undefined
+  try {
+    const sessions = ctx.get('sessions') as { get?(key: string): { header?: { cwd?: string } } | undefined } | undefined
+    const session = sessions?.get?.(id)
+    if (!session) return process.cwd()
+    original = session.header?.cwd
+    const directory = ctx.get('workingDirectory') as { get?(session: unknown): string } | undefined
+    return directory?.get?.(session) ?? original ?? process.cwd()
+  } catch {
+    return original ?? process.cwd()
+  }
+}
+
+function digest(parts: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+}
+
+export function sessionScope(
+  options: GenerateOptions, id: string, directory: string, launch: AcpLaunch, generation: number, reusable: boolean,
+): SessionScope {
+  const cwd = resolve(directory)
+  const tools = fingerprintTools(options.tools)
+  const leading = options.messages.slice(0, leadingSystemEndIndex(options.messages))
+  const system = [options.system, ...leading.map(m => extractSystemText(m.content))]
+    .filter(Boolean).join('\n\n')
+  const identity = digest([id, cwd, launch.command, launch.args, launch.version, tools, system])
+  // An anonymous generation owns a unique session. Metadata-only calls on the same DSH
+  // session can share an initialized process, but never a conversation or a tool bridge.
+  const owner = reusable ? id : options.sessionId || id
+  const connection = digest([owner, cwd, launch.command, launch.args, launch.version, generation, tools, system])
+  const auxiliary = options.purpose !== undefined && options.purpose !== 'assistant'
+  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, identity }
+}

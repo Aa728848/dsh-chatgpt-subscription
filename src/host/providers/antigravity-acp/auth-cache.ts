@@ -1,15 +1,8 @@
-/**
- * Cached answer to "is the agent signed in?". Only the agent can answer, and each probe
- * spawns a process and creates a session, so several polling surfaces share one short-lived
- * result. Sign-in and explicit refresh invalidate it when the answer is known to change.
- */
+/** Share short-lived passive probes across polling surfaces. Only older agents need a session. */
 
 import type { AntigravityAcpAuthDto } from '../../../shared/antigravity-acp-contracts.ts'
 
-/**
- * How long one probe answers for. A probe spawns `agy` and creates a session, while the
- * answer changes only on sign-in or sign-out; explicit auth routes invalidate the cache.
- */
+/** Explicit sign-in and sign-out invalidate the cached status immediately. */
 export const AUTH_CACHE_TTL_MS = 10 * 60_000
 
 export class AcpAuthCache {
@@ -39,21 +32,24 @@ export class AcpAuthCache {
       if (cached !== undefined) return cached
     }
     if (this.inflight !== undefined) return this.inflight
-    this.inflight = this.probe()
+    const request = this.probe()
       .catch((): AntigravityAcpAuthDto => ({ authenticated: false }))
       .then((value) => {
+        if (this.inflight !== request) return value
         this.value = value
         this.fetchedAt = this.now()
         return value
       })
       .finally(() => {
-        this.inflight = undefined
+        if (this.inflight === request) this.inflight = undefined
       })
-    return this.inflight
+    this.inflight = request
+    return request
   }
 
   /** Forget the answer, e.g. because a sign-in was just started. */
   invalidate(): void {
+    this.inflight = undefined
     this.value = undefined
     this.fetchedAt = 0
   }

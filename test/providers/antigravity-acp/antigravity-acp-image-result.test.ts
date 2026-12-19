@@ -27,7 +27,7 @@ process.stdin.on('data', (chunk) => {
     buffer = buffer.slice(index + 1)
     if (!line.trim()) continue
     const request = JSON.parse(line)
-    if (request.method === 'initialize') { reply(request.id, { protocolVersion: 1, authMethods: [] }); continue }
+    if (request.method === 'initialize') { reply(request.id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } }, authMethods: [] }); continue }
     if (request.method === 'session/new') {
       const servers = request.params.mcpServers || []
       bridge = servers[0] || null

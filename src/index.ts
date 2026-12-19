@@ -107,6 +107,7 @@ import { OllamaAccountPool } from './host/providers/ollama/account-pool.ts'
 import { PROVIDER_ID as OLLAMA_PROVIDER_ID, PROVIDER_NAME as OLLAMA_PROVIDER_NAME } from './host/providers/ollama/types.ts'
 import { FileCredentialStore as OllamaCredentialStore, FileModelSettingsStore as OllamaModelSettingsStore } from './host/providers/ollama/token-store.ts'
 import { AntigravityAcpAdapter } from './host/providers/antigravity-acp/adapter.ts'
+import { sessionDirectory } from './host/providers/antigravity-acp/session-identity.ts'
 import { AntigravityAcpSettingsStore } from './host/providers/antigravity-acp/settings.ts'
 import { AntigravityAcpSessionStateStore } from './host/providers/antigravity-acp/session-state.ts'
 import { AntigravityAcpUpstreamCooldownStore } from './host/providers/antigravity-acp/cooldown.ts'
@@ -2102,10 +2103,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     )
     const antigravityAcpAdapter = new AntigravityAcpAdapter({
       settings: antigravityAcpSettings,
+      cwd: id => sessionDirectory(ctx, id),
       resolveLaunch: resolveAntigravityLaunch,
       loadCatalog: async (options) => {
         const read = await antigravityAcpCatalog.read(options)
-        return read === undefined ? undefined : { models: read.models, synced: !read.fromSnapshot }
+        return read === undefined ? undefined : {
+          models: read.models, synced: !read.fromSnapshot,
+          ...(read.imageSupported === undefined ? {} : { imageSupported: read.imageSupported }),
+        }
       },
       attachments: ctx.attachments,
       sessionState: antigravityAcpSessionState,
@@ -2178,7 +2183,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
 
     const antigravityAcpLogin = createLoginManager({
-      onAuthChanged: () => antigravityAcpAuth.invalidate(),
+      onAuthChanged: () => {
+        antigravityAcpAuth.invalidate()
+        antigravityAcpCatalog.invalidate()
+        void antigravityAcpAdapter.forgetConversations().catch(() => undefined)
+      },
     })
     const antigravityAcpClaim = claimProviderRoute(ctx, {
       providerId: ANTIGRAVITY_ACP_PROVIDER_ID,
@@ -2197,6 +2206,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         }
       },
       invalidateBinary: () => antigravityAcpBinary.invalidate(),
+      resetSessions: async () => {
+        antigravityAcpAuth.invalidate()
+        await antigravityAcpAdapter.forgetConversations()
+      },
       login: async (loginOptions) => {
         try {
           const launch = await resolveAntigravityLaunch()
@@ -2223,7 +2236,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
             antigravityAcpAuth.invalidate()
             antigravityAcpCatalog.invalidate()
             await antigravityAcpAdapter.forgetConversations().catch(() => undefined)
-            await antigravityAcpSessionState.clear().catch(() => undefined)
           }
           return result
         } catch (error) {

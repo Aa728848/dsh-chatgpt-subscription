@@ -1,11 +1,13 @@
 /**
- * Live model catalogue read through one disposable ACP session and cached in memory and on disk.
+ * Live model catalogue read through passive ACP metadata (falling back to one disposable session)
+ * and cached in memory and on disk.
  * The signed-in account, not this plugin, defines the catalogue, so no bundled model table is
  * authoritative.
  */
 
 import type { AcpClient } from './acp-client.ts'
-import { AcpClient as Client, probeAcpSession } from './acp-client.ts'
+import { AcpClient as Client } from './acp-client.ts'
+import { probeAcpMetadata } from './metadata-probe.ts'
 import { collapseModels, type AcpAvailableModel, type AcpModelOption } from './types.ts'
 import {
   catalogSnapshotName,
@@ -26,14 +28,16 @@ export const CATALOG_TTL_MS = 15 * 60_000
 /** A failed cold read is retried at most once per window unless explicitly forced. */
 export const CATALOG_FAILURE_TTL_MS = 5 * 60_000
 
-/** Budget for passive launch resolution and one ACP session read; explicit CLI downloads are outside it. */
+/** Budget for passive launch resolution and one metadata read (including legacy session fallback). */
 export const CATALOG_TIMEOUT_MS = 20_000
 
 export interface AcpCatalogRead {
   models: AntigravityAcpModelDto[]
   /** Subscription tier the server reported, when it reported one. */
   tier?: { id: string; name: string }
-  /** Whether this came from the persisted snapshot rather than a live session. */
+  /** Whether the negotiated agent capabilities explicitly allow image prompts. */
+  imageSupported?: boolean
+  /** Whether this came from the persisted snapshot rather than a live read. */
   fromSnapshot: boolean
   /** Unix milliseconds this listing was produced. */
   fetchedAt: number
@@ -41,6 +45,7 @@ export interface AcpCatalogRead {
 
 /** The reader, with the cache it maintains. */
 export class AcpCatalog {
+  private epoch = 0
   private cached: AcpCatalogRead | undefined
   private failedAt: number | undefined
   private inflight: Promise<AcpCatalogRead | undefined> | undefined
@@ -49,7 +54,7 @@ export class AcpCatalog {
   constructor(
     private readonly resolveLaunch: (options: { download: boolean }) => Promise<AcpLaunch>,
     private readonly spawnClient: (launch: AcpLaunch) => AcpClient,
-    private readonly scope: string = 'default',
+    scope: string = 'default',
     private readonly now: () => number = Date.now,
   ) {
     this.snapshotName = catalogSnapshotName(CATALOG_SNAPSHOT_NAME, scope)
@@ -57,9 +62,9 @@ export class AcpCatalog {
 
   /** The listing without touching the network: what the picker renders first. */
   async rehydrate(): Promise<AcpCatalogRead | undefined> {
-    if (this.cached !== undefined) return this.cached
+    if (this.cached !== undefined || this.epoch > 0) return this.cached
     const snapshot = await readCatalogSnapshot<AntigravityAcpModelDto>(this.snapshotName, parseSnapshotModels)
-    if (snapshot === undefined) return undefined
+    if (snapshot === undefined || this.epoch > 0) return this.cached
     this.cached = { models: snapshot.models, fromSnapshot: true, fetchedAt: snapshot.fetchedAt }
     return this.cached
   }
@@ -74,33 +79,40 @@ export class AcpCatalog {
       if (this.failedAt !== undefined && this.now() - this.failedAt < CATALOG_FAILURE_TTL_MS) return current
     }
     if (this.inflight !== undefined) return this.inflight
-    this.inflight = this.refresh(options.signal, options.force === true)
+    const epoch = this.epoch
+    this.inflight = this.refresh(options.signal, options.force === true, epoch)
       .catch(() => {
+        if (epoch !== this.epoch) return undefined
         this.failedAt = this.now()
         return current
       })
       .finally(() => {
-        this.inflight = undefined
+        if (epoch === this.epoch) this.inflight = undefined
       })
     return this.inflight
   }
 
-  /** Discard the in-memory listing; the next read rehydrates from disk. */
+  /** A login or executable change invalidates both pending results and the old disk snapshot. */
   invalidate(): void {
+    this.epoch++
+    this.inflight = undefined
     this.cached = undefined
     this.failedAt = undefined
   }
 
-  private async refresh(signal: AbortSignal | undefined, download: boolean): Promise<AcpCatalogRead | undefined> {
+  private async refresh(signal: AbortSignal | undefined, download: boolean, epoch: number): Promise<AcpCatalogRead | undefined> {
     const resolving = this.resolveLaunch({ download })
     // A deliberate refresh may install a large CLI archive; passive model aggregation must stay bounded.
     const launch = download ? await resolving : await withTimeout(resolving, CATALOG_TIMEOUT_MS)
+    if (signal?.aborted || epoch !== this.epoch) return undefined
     const client = this.spawnClient(launch)
     try {
       const result = await withTimeout(readCatalogFrom(client, signal), CATALOG_TIMEOUT_MS)
+      if (epoch !== this.epoch) return undefined
       const read: AcpCatalogRead = {
         models: result.models,
         ...(result.tier === undefined ? {} : { tier: result.tier }),
+        ...(result.imageSupported === undefined ? {} : { imageSupported: result.imageSupported }),
         fromSnapshot: false,
         fetchedAt: this.now(),
       }
@@ -118,14 +130,19 @@ export class AcpCatalog {
  * Read one catalogue from a connected agent. ACP publishes the model list twice - as `availableModels`
  * (tier ids) and as a `model` config option (base ids) - and the thinking ladder as a separate
  * `thought_level` option. The three are reconciled here rather than in three call sites; see {@link
- * collapseModels}.
+ * collapseModels}. `session/options` may carry the same model data without opening a session;
+ * servers without it fall back to a disposable `session/new`.
  */
 export async function readCatalogFrom(
   client: AcpClient,
   signal?: AbortSignal,
-): Promise<{ models: AntigravityAcpModelDto[]; tier?: { id: string; name: string } }> {
+): Promise<{
+  models: AntigravityAcpModelDto[]
+  tier?: { id: string; name: string }
+  imageSupported?: boolean
+}> {
   // This is a passive read. Never start OAuth or open the browser on an authentication wall.
-  const { session } = await probeAcpSession(client, signal)
+  const { session, imageSupported } = await probeAcpMetadata(client, signal, 'catalog')
   if (session === undefined) throw new Error('Antigravity ACP did not return a session.')
   // Accept both nested and top-level tier lists; reading only one can silently
   // empty every model's thinking ladder.
@@ -140,7 +157,11 @@ export async function readCatalogFrom(
   const optionValues = readOptionValues(modelOption)
   const models = collapseModels(optionValues, availableModels)
   const tier = readTier(session._meta)
-  return { models, ...(tier === undefined ? {} : { tier }) }
+  return {
+    models,
+    ...(tier === undefined ? {} : { tier }),
+    ...(imageSupported === undefined ? {} : { imageSupported }),
+  }
 }
 
 function readAvailableModels(raw: unknown): AcpAvailableModel[] {

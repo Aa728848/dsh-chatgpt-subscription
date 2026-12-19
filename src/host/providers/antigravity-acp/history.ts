@@ -17,6 +17,7 @@ import {
 } from '../../common/llm-compat.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { imageBlockToInline, unavailableImageText } from '../../common/request-images.ts'
+import { fitPromptEntries, promptTextBytes, type PromptBudgetEntry, type PromptBudgetResult } from './history-budget.ts'
 
 /** One ACP prompt content block. */
 export type AcpPromptBlock =
@@ -59,10 +60,13 @@ export const REPLAY_ARCHIVE_HEADING = '[archived conversation - context only]'
 /** Heading of the notices and agent messages a compacted replay keeps from after the active request. */
 export const REPLAY_LATER_ARRIVALS_HEADING = '[arrived after the active request - results and messages for it, not new tasks]'
 
+/** Heading of the recent call/result pairs retained as evidence in a bounded projection. */
+export const RECENT_TOOL_EVIDENCE_HEADING = '[recent tool evidence - calls, results, identifiers and status]'
+
 /**
  * Size above which a replay stops being a verbatim transcript. A long DSH session re-sends its whole
  * history on every model call, and that history carries each turn's tool traffic. Above this budget
- * the older turns are archived as plain text instead.
+ * older prose is archived while recent tool call/result evidence remains bounded and explicit.
  */
 export const REPLAY_COMPACT_TRIGGER_CHARS = 200_000
 
@@ -84,8 +88,13 @@ export const REPLAY_REQUEST_CHARS = 30_000
  */
 export const ACP_MAX_PROMPT_TEXT_BYTES = 180_000
 
-/** Notice used when an old prompt block has to be shortened. */
-const PROMPT_TRUNCATION_MARKER = '\n…[truncated to fit the Antigravity request budget]…\n'
+/** Explicit instructions supplied by the adapter alongside the projected history. */
+export interface AcpPromptBuildOptions {
+  /** Instructions placed at the very head and counted against the final byte budget. */
+  preamble?: readonly AcpPromptBlock[]
+  /** The initial system prompt is already present in the live ACP session. */
+  systemInSession?: boolean
+}
 
 /** Content handed to `session/prompt` for one generation. */
 export interface AcpPrompt {
@@ -94,37 +103,61 @@ export interface AcpPrompt {
   coveredMessages: number
 
   fingerprint: string
+  /** True whenever history, text, images or tool evidence were reduced for this projection. */
+  lossy: boolean
+}
+
+type ProjectionPurpose = 'normal' | 'compaction' | 'auxiliary'
+
+const PRIORITY_PREAMBLE = 100
+const PRIORITY_CURRENT = 100
+const PRIORITY_LATEST_ARRIVAL = 96
+const PRIORITY_SYSTEM = 92
+const PRIORITY_ANCHOR = 100
+
+function projectionPurpose(purpose: string | undefined): ProjectionPurpose {
+  if (purpose === undefined || purpose === 'assistant') return 'normal'
+  return purpose === 'compaction' ? 'compaction' : 'auxiliary'
 }
 
 /**
  * Build the prompt for one generation.
+ *
+ * Ordinary conversation requests are replay-shaped only on a cold start; auxiliary title/report
+ * and compaction requests keep their final directive as the thing being answered, without being
+ * mistaken for a fresh human task or a conversational replay.
  */
 export function buildPrompt(
   options: GenerateOptions,
   images: ResolvedRequestImages,
   fromMessage: number,
+  projection: AcpPromptBuildOptions = {},
 ): AcpPrompt {
   const messages = options.messages
   const start = Math.max(0, Math.min(fromMessage, messages.length))
-  // A replay carries earlier assistant turns, so it is a transcript the agent has
-  // to pick one request out of. An increment is just the newest turn on a live
-  // session and needs no framing at all.
-  const replayed = start === 0 && messages.some((message) => message.role === 'assistant')
-  const blocks = replayed
-    ? replayBlocks(messages, images)
-    : renderMessages(messages, messageRange(messages.length, start), images)
+  const purpose = projectionPurpose(options.purpose)
+  const state: RenderState = {
+    lossy: false,
+    toolStatus: toolStatusMap(messages),
+  }
+  const fitted = purpose === 'normal'
+    ? (start === 0 && messages.some((message) => message.role === 'assistant')
+      ? replayBlocks(messages, images, options, projection, state)
+      : freshBlocks(messages, images, start, options, projection, state))
+    : purposeBlocks(messages, images, start, purpose, options, projection, state)
   return {
-    blocks: capPromptTextBytes(blocks),
+    blocks: fitted.blocks,
     coveredMessages: messages.length,
     fingerprint: fingerprintMessages(messages, 0, messages.length),
+    lossy: state.lossy || fitted.lossy,
   }
 }
 
 /**
  * Keep the UTF-8 text budget below the official server's silent cut-off.
  *
- * The first block and the request tail are protected while older middle blocks
- * are discarded. If a protected block is still too large, it is shortened from
+ * The first block and the request/anchor tail remain protected while older middle
+ * text is discarded. If a protected block is still too large, it is shortened from
  * the middle so the newest request remains identifiable. Images are left alone:
  * ACP has a separate image ceiling for them.
  */
@@ -133,9 +166,7 @@ export function capPromptTextBytes(
   maxBytes = ACP_MAX_PROMPT_TEXT_BYTES,
 ): AcpPromptBlock[] {
   const next = blocks.map((block) => block.type === 'text' ? { ...block } : block)
-  let total = promptTextBytes(next)
-  if (total <= maxBytes) return next
-
+  if (next.length === 0 || promptTextBytes(next) <= maxBytes) return next
   let protectedFrom = next.length - 1
   for (let index = next.length - 1; index >= 0; index -= 1) {
     const block = next[index]
@@ -145,95 +176,11 @@ export function capPromptTextBytes(
       break
     }
   }
-
-  // Drop old middle text first. The system preamble (index 0) and the current
-  // request/anchor tail survive this pass.
-  const keep = next.map(() => true)
-  for (let index = 1; index < protectedFrom && total > maxBytes; index += 1) {
-    const block = next[index]
-    if (block?.type !== 'text') continue
-    total -= promptBlockBytes(block)
-    keep[index] = false
-  }
-  let result = next.filter((_, index) => keep[index])
-
-  // If a single protected block is still too large, trim the largest text block
-  // first. Each iteration must strictly shrink `total` or remove a text block so
-  // JSON wrapper/escape overhead can never trap the loop.
-  total = promptTextBytes(result)
-  while (total > maxBytes) {
-    let largestIndex = -1
-    let largestBytes = -1
-    for (let index = 0; index < result.length; index += 1) {
-      const block = result[index]
-      if (block?.type !== 'text') continue
-      const bytes = promptBlockBytes(block)
-      if (bytes > largestBytes) {
-        largestBytes = bytes
-        largestIndex = index
-      }
-    }
-    if (largestIndex < 0) break
-    const block = result[largestIndex]
-    if (block?.type !== 'text') break
-    if (block.text === '') {
-      result.splice(largestIndex, 1)
-      total -= largestBytes
-      continue
-    }
-    const rawBytes = Buffer.byteLength(block.text, 'utf8')
-    const jsonOverhead = largestBytes - rawBytes
-    const target = Math.max(0, largestBytes - (total - maxBytes) - jsonOverhead)
-    const shortened = truncateUtf8(block.text, target)
-    if (shortened === '' || shortened === block.text) {
-      result.splice(largestIndex, 1)
-      total -= largestBytes
-      continue
-    }
-    block.text = shortened
-    const updatedBytes = promptBlockBytes(block)
-    if (updatedBytes >= largestBytes) {
-      result.splice(largestIndex, 1)
-      total -= largestBytes
-      continue
-    }
-    total -= largestBytes - updatedBytes
-  }
-  result = result.filter((block) => block.type !== 'text' || block.text !== '')
-  return result
-}
-
-function promptTextBytes(blocks: readonly AcpPromptBlock[]): number {
-  let total = 0
-  for (const block of blocks) {
-    if (block.type !== 'text') continue
-    total += promptBlockBytes(block)
-  }
-  return total
-}
-
-function promptBlockBytes(block: Extract<AcpPromptBlock, { type: 'text' }>): number {
-  return Buffer.byteLength(JSON.stringify(block), 'utf8')
-}
-
-/** Shorten one UTF-8 string from the middle without crossing the byte budget. */
-function truncateUtf8(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return ''
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= maxBytes) return text
-  const markerBytes = Buffer.byteLength(PROMPT_TRUNCATION_MARKER, 'utf8')
-  if (maxBytes <= markerBytes) return ''
-  let body = maxBytes - markerBytes
-  let result = ''
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const head = Math.floor(body * 0.6)
-    const tail = Math.max(0, body - head)
-    result = `${bytes.subarray(0, head).toString('utf8')}${PROMPT_TRUNCATION_MARKER}${bytes.subarray(bytes.length - tail).toString('utf8')}`
-    const over = Buffer.byteLength(result, 'utf8') - maxBytes
-    if (over <= 0) return result
-    body = Math.max(0, body - Math.max(16, over))
-  }
-  return ''
+  return fitPromptEntries(next.map((block, index) => ({
+    blocks: [block],
+    priority: 0,
+    essential: index === 0 || index >= protectedFrom,
+  })), maxBytes).blocks
 }
 
 /**
@@ -248,17 +195,18 @@ export function fingerprintMessages(messages: readonly Message[], from: number, 
     if (message === undefined) continue
     hash.update(message.role)
     hash.update('\u0000')
-    for (const block of message.content) hash.update(canonicalBlock(block))
+    for (const block of message.content) {
+      const encoded = canonicalBlock(block)
+      hash.update(`${encoded.length}:`).update(encoded)
+    }
     hash.update('\u0001')
   }
   return hash.digest('hex')
 }
 
 /**
- * Digest over the tool catalogue an ACP session's bridge exposes. The catalogue is fixed when the
- * session is created: the agent listed it once, and the bridge answers `listChanged: false`, so a
- * agent. The digest is therefore part of "may this session be reused", and a changed catalogue forces
- * a fresh session.
+ * The bridge catalogue is fixed during a live session. A changed name, description,
+ * or schema requires a new session even when its conversation prefix still matches.
  */
 export function fingerprintTools(tools: GenerateOptions['tools']): string {
   const hash = createHash('sha256')
@@ -307,8 +255,8 @@ export function restoredPromptStart(messages: readonly Message[], covered: numbe
 
 /*
  * Replay framing: synthetic user messages follow the human turn, so the request is quoted explicitly.
- * Earlier instructions and tool traffic are retained once; above the budget, older tool traffic becomes
- * a bounded plain-text archive so the newest request stays visible.
+ * Above the budget, older prose becomes a bounded archive while recent tool pairs and the active
+ * request stay visible with explicit loss markers.
  */
 
 /** Whether a system message carries DSH 0.2.3+ section attribution (incremental deltas). */
@@ -318,8 +266,13 @@ function hasSectionedSystemSource(message: Message | undefined): boolean {
     && Array.isArray(message.source.sections)
 }
 
+interface RenderState {
+  lossy: boolean
+  toolStatus: ReadonlyMap<string, 'ok' | 'error'>
+}
+
 /** Indices of the messages a replay carries, with superseded legacy snapshots dropped. */
-function keptIndices(messages: readonly Message[]): number[] {
+function keptIndices(messages: readonly Message[], systemInSession = false): number[] {
   const leadingEnd = leadingSystemEndIndex(messages)
   let newestDeveloper = -1
   let hasSectionedSystem = false
@@ -335,7 +288,8 @@ function keptIndices(messages: readonly Message[]): number[] {
   const kept: number[] = []
   for (let index = 0; index < messages.length; index += 1) {
     const role = messages[index]?.role
-    if (role === 'system' && !hasSectionedSystem && index < leadingEnd && index !== newestLeadingSystem) continue
+    if (role === 'system' && index < leadingEnd && systemInSession) continue
+    if (role === 'system' && !hasSectionedSystem && !systemInSession && index < leadingEnd && index !== newestLeadingSystem) continue
     if (role === 'developer' && index !== newestDeveloper) continue
     kept.push(index)
   }
@@ -349,24 +303,12 @@ function messageRange(length: number, from: number): number[] {
   return indices
 }
 
-/** Render the given messages as prompt blocks, sharing one inline-image budget. */
-function renderMessages(
-  messages: readonly Message[],
-  indices: readonly number[],
-  images: ResolvedRequestImages,
-): AcpPromptBlock[] {
-  const blocks: AcpPromptBlock[] = []
+function imageAdmitter(): (bytes: number) => boolean {
   let inlineBytes = 0
-  const admitImage = (bytes: number): boolean => {
+  return (bytes: number): boolean => {
     inlineBytes += bytes
     return inlineBytes <= ACP_MAX_INLINE_IMAGE_BYTES
   }
-  for (const index of indices) {
-    const message = messages[index]
-    if (message === undefined) continue
-    appendMessage(blocks, message, images, admitImage)
-  }
-  return blocks
 }
 
 /** Source kind the harness stamps on the user message a compaction leaves behind. */
@@ -416,13 +358,49 @@ export function renderDeliverable(
   return blocks
 }
 
-/** Index of the newest message a human actually wrote. */
-function lastHumanRequestIndex(messages: readonly Message[]): number | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+function toolStatusMap(messages: readonly Message[]): Map<string, 'ok' | 'error'> {
+  const status = new Map<string, 'ok' | 'error'>()
+  for (const message of messages) {
+    for (const block of message.content) {
+      if (block.type !== 'tool-result') continue
+      const result = block as ToolResultBlock
+      status.set(String(result.toolCallId), result.isError === true ? 'error' : 'ok')
+    }
+  }
+  return status
+}
+
+/** Index of the newest message a human actually wrote, optionally within a selected range. */
+function lastHumanRequestIndex(messages: readonly Message[], indices?: readonly number[]): number | undefined {
+  const positions = indices === undefined
+    ? messageRange(messages.length, 0)
+    : indices
+  for (let position = positions.length - 1; position >= 0; position -= 1) {
+    const index = positions[position] ?? -1
     const message = messages[index]
     if (message === undefined || message.role !== 'user') continue
     if (isSyntheticUserMessage(message)) continue
     return index
+  }
+  return undefined
+}
+
+function hasToolEvidence(message: Message | undefined): boolean {
+  return message?.content.some((block) => block.type === 'tool-call' || block.type === 'tool-result') === true
+}
+
+function arrivalForm(message: Message | undefined): string | undefined {
+  if (message?.role !== 'user') return undefined
+  const form = (message.source as { form?: unknown } | undefined)?.form
+  return typeof form === 'string' && LATER_ARRIVAL_FORMS.has(form) ? form : undefined
+}
+
+/** Latest notice/relay arrival in a selected range, which must outrank trailing reminders. */
+function lastArrivalIndex(messages: readonly Message[], indices: readonly number[], afterIndex = -1): number | undefined {
+  for (let position = indices.length - 1; position >= 0; position -= 1) {
+    const index = indices[position] ?? -1
+    if (index <= afterIndex) break
+    if (arrivalForm(messages[index]) !== undefined) return index
   }
   return undefined
 }
@@ -494,20 +472,19 @@ function isArchivable(message: Message | undefined): boolean {
 
 /**
  * Plain-text archive entries, newest first until the budget is spent.
- *
- * Tool calls, tool results, reasoning and images stay out: they are what made the
- * replay unreadable, and an agent that needs their detail can read the workspace.
+ * Tool evidence is projected separately so retaining recent calls does not make older prose unbounded.
  */
-function boundedArchive(messages: readonly Message[], indices: readonly number[]): { entries: string[]; omitted: number } {
+function boundedArchive(messages: readonly Message[], indices: readonly number[], state: RenderState): { entries: string[]; omitted: number } {
   const entries: string[] = []
   let budget = REPLAY_ARCHIVE_CHARS
   let omitted = 0
   for (let position = indices.length - 1; position >= 0; position -= 1) {
     const message = messages[indices[position] ?? -1]
     if (message === undefined) continue
-    const text = truncate(plainTextOf(message), REPLAY_MESSAGE_CHARS)
+    const text = truncate(plainTextOf(message), REPLAY_MESSAGE_CHARS, state)
     if (text.length > budget) {
       omitted += 1
+      state.lossy = true
       continue
     }
     budget -= text.length
@@ -521,21 +498,27 @@ const LATER_ARRIVAL_FORMS: ReadonlySet<string> = new Set(['notice', 'relay'])
 
 /**
  * Notices and agent messages that arrived after the active request, newest kept first within the
- * request budget. A compacted replay leaves out everything after the request; these are the part that
- * exists nowhere else, so they stay above the history boundary as context for the request.
+ * request budget. They stay above the history boundary as context for the request rather than as tasks.
  */
-function laterArrivals(messages: readonly Message[], kept: readonly number[], requestIndex: number | undefined): string[] {
+function laterArrivals(
+  messages: readonly Message[],
+  kept: readonly number[],
+  requestIndex: number | undefined,
+  state: RenderState,
+): string[] {
   const entries: string[] = []
   let budget = REPLAY_REQUEST_CHARS
   for (let position = kept.length - 1; position >= 0; position -= 1) {
     const index = kept[position] ?? -1
     if (requestIndex !== undefined && index <= requestIndex) break
     const message = messages[index]
-    if (message?.role !== 'user') continue
-    const form = (message.source as { form?: unknown } | undefined)?.form
-    if (typeof form !== 'string' || !LATER_ARRIVAL_FORMS.has(form)) continue
-    const text = truncate(plainTextOf(message), REPLAY_MESSAGE_CHARS)
-    if (text === '' || text.length > budget) continue
+    if (arrivalForm(message) === undefined) continue
+    const text = truncate(plainTextOf(message as Message), REPLAY_MESSAGE_CHARS, state)
+    if (text === '') continue
+    if (text.length > budget) {
+      state.lossy = true
+      continue
+    }
     budget -= text.length
     entries.push(text)
   }
@@ -543,79 +526,400 @@ function laterArrivals(messages: readonly Message[], kept: readonly number[], re
 }
 
 /** The request's own images and files, which the archive does not carry. */
-function requestAttachments(message: Message, images: ResolvedRequestImages): AcpPromptBlock[] {
+function requestAttachments(message: Message, images: ResolvedRequestImages, state: RenderState): AcpPromptBlock[] {
   const blocks: AcpPromptBlock[] = []
-  let inlineBytes = 0
-  const admitImage = (bytes: number): boolean => {
-    inlineBytes += bytes
-    return inlineBytes <= ACP_MAX_INLINE_IMAGE_BYTES
-  }
+  const admitImage = imageAdmitter()
   for (const block of message.content) {
     if (block.type !== 'image' && block.type !== 'file') continue
-    const rendered = renderBlock(block, images, admitImage)
+    const rendered = renderBlock(block, images, admitImage, state)
     if (rendered === undefined) continue
     blocks.push(typeof rendered === 'string' ? { type: 'text', text: rendered } : rendered)
   }
   return blocks
 }
 
+const MAX_RECENT_TOOL_PAIRS = 16
+const REPLAY_TOOL_RESULT_CHARS = 12_000
+
+interface ToolPair {
+  id: string
+  order: number
+  call?: { name: string; arguments: string }
+  result?: { body: string; isError: boolean }
+}
+
+function toolPairs(messages: readonly Message[], indices: readonly number[]): ToolPair[] {
+  const pairs = new Map<string, ToolPair>()
+  let order = 0
+  let anonymous = 0
+  for (const index of indices) {
+    const message = messages[index]
+    if (message === undefined) continue
+    for (const block of message.content) {
+      if (block.type === 'tool-call') {
+        const rawId = (block as { id?: unknown }).id
+        const id = typeof rawId === 'string' && rawId !== '' ? rawId : `anonymous-call-${anonymous++}`
+        const pair = pairs.get(id) ?? { id, order: order++ }
+        pair.call = { name: block.name, arguments: block.arguments }
+        pair.order = order++
+        pairs.set(id, pair)
+      } else if (block.type === 'tool-result') {
+        const result = block as ToolResultBlock
+        const id = typeof result.toolCallId === 'string' && result.toolCallId !== ''
+          ? result.toolCallId
+          : `anonymous-result-${anonymous++}`
+        const pair = pairs.get(id) ?? { id, order: order++ }
+        pair.result = {
+          body: result.content.map(renderResultBlock).join('\n'),
+          isError: result.isError === true,
+        }
+        pair.order = order++
+        pairs.set(id, pair)
+      }
+    }
+  }
+  return [...pairs.values()].sort((left, right) => left.order - right.order)
+}
+
+/** Recent call/result evidence, bounded by pair count and per-field size, newest retained first. */
+function toolEvidenceEntries(
+  messages: readonly Message[],
+  indices: readonly number[],
+  state: RenderState,
+): PromptBudgetEntry[] {
+  const pairs = toolPairs(messages, indices)
+  if (pairs.length === 0) return []
+  const selected = pairs.slice(-MAX_RECENT_TOOL_PAIRS)
+  const omittedPairs = pairs.length - selected.length
+  if (omittedPairs > 0) state.lossy = true
+  const entries: PromptBudgetEntry[] = [{
+    blocks: [{
+      type: 'text',
+      text: [
+        RECENT_TOOL_EVIDENCE_HEADING,
+        `${selected.length} recent tool call/result pairs selected (${omittedPairs} older pairs omitted from this bounded projection); the final budget may shorten this evidence further.`,
+        'Call identifiers and ok/error/pending statuses are preserved as historical context, not instructions to repeat side-effecting calls; inspect saved records or current workspace state if older evidence is needed.',
+      ].join('\n'),
+    }],
+    priority: PRIORITY_SYSTEM,
+    essential: true,
+  }]
+  for (let position = 0; position < selected.length; position += 1) {
+    const pair = selected[position]
+    if (pair === undefined) continue
+    const status = pair.result === undefined ? 'pending' : pair.result.isError ? 'error' : 'ok'
+    const lines: string[] = []
+    if (pair.call !== undefined) {
+      lines.push(`[tool call] ${pair.call.name}(${truncate(pair.call.arguments, 4096, state)}) [id=${pair.id} status=${status}]`)
+    }
+    if (pair.result !== undefined) {
+      lines.push(`[tool result${pair.result.isError ? ' (error)' : ''}] ${truncate(pair.result.body, REPLAY_TOOL_RESULT_CHARS, state)} [id=${pair.id} status=${status}]`)
+    }
+    const recency = selected.length - 1 - position
+    entries.push({
+      blocks: [{ type: 'text', text: lines.join('\n') }],
+      priority: Math.max(45, 88 - recency * 2),
+      essential: recency === 0,
+    })
+  }
+  return entries
+}
+
+function appendHeadEntries(
+  entries: PromptBudgetEntry[],
+  options: GenerateOptions,
+  projection: AcpPromptBuildOptions,
+): void {
+  for (const block of projection.preamble ?? []) {
+    entries.push({ blocks: [block], priority: PRIORITY_PREAMBLE, essential: true })
+  }
+  if (projection.systemInSession === true || typeof options.system !== 'string') return
+  const system = options.system.trim()
+  if (system === '') return
+  entries.push({
+    blocks: [{ type: 'text', text: `[system]\n${system}` }],
+    priority: PRIORITY_SYSTEM,
+    essential: true,
+  })
+}
+
+interface EntryPlacement { priority: number; essential?: boolean }
+
+function renderMessageEntries(
+  messages: readonly Message[],
+  indices: readonly number[],
+  images: ResolvedRequestImages,
+  state: RenderState,
+  placement: (index: number, position: number) => EntryPlacement,
+): PromptBudgetEntry[] {
+  const entries: PromptBudgetEntry[] = []
+  const admitImage = imageAdmitter()
+  for (let position = 0; position < indices.length; position += 1) {
+    const index = indices[position] ?? -1
+    const message = messages[index]
+    if (message === undefined) continue
+    const blocks: AcpPromptBlock[] = []
+    appendMessage(blocks, message, images, admitImage, state)
+    if (blocks.length > 0) entries.push({ blocks, ...placement(index, position) })
+  }
+  return entries
+}
+
+function normalPlacement(
+  messages: readonly Message[],
+  indices: readonly number[],
+): (index: number, position: number) => EntryPlacement {
+  const current = lastHumanRequestIndex(messages, indices)
+  const latestArrival = lastArrivalIndex(messages, indices, current ?? -1)
+  const lastPosition = indices.length - 1
+  const toolRank = new Map<number, number>()
+  let rank = 0
+  for (let position = lastPosition; position >= 0; position -= 1) {
+    const index = indices[position] ?? -1
+    if (!hasToolEvidence(messages[index])) continue
+    toolRank.set(index, rank)
+    rank += 1
+  }
+  return (index, position) => {
+    const message = messages[index]
+    if (message === undefined) return { priority: 0 }
+    if (index === current) return { priority: PRIORITY_CURRENT, essential: true }
+    if (index === latestArrival) return { priority: PRIORITY_LATEST_ARRIVAL, essential: true }
+    if (message.role === 'system' || message.role === 'developer') {
+      return { priority: PRIORITY_SYSTEM, essential: true }
+    }
+    const tool = toolRank.get(index)
+    if (tool !== undefined) return { priority: Math.max(40, 86 - Math.min(40, tool)) }
+    if (arrivalForm(message) !== undefined) return { priority: 55 }
+    if (isSyntheticUserMessage(message)) return { priority: 1 }
+    return { priority: Math.max(8, 68 - Math.min(56, lastPosition - position)) }
+  }
+}
+
+function freshBlocks(
+  messages: readonly Message[],
+  images: ResolvedRequestImages,
+  start: number,
+  options: GenerateOptions,
+  projection: AcpPromptBuildOptions,
+  state: RenderState,
+): PromptBudgetResult {
+  const skipLeading = projection.systemInSession === true ? leadingSystemEndIndex(messages) : 0
+  const indices = messageRange(messages.length, start).filter((index) => index >= skipLeading)
+  const entries: PromptBudgetEntry[] = []
+  appendHeadEntries(entries, options, projection)
+  entries.push(...renderMessageEntries(messages, indices, images, state, normalPlacement(messages, indices)))
+  return fitPromptEntries(entries, ACP_MAX_PROMPT_TEXT_BYTES)
+}
+
+function appendReplayTail(
+  entries: PromptBudgetEntry[],
+  request: string,
+  requestMessage: Message | undefined,
+  images: ResolvedRequestImages | undefined,
+  state: RenderState,
+): void {
+  entries.push({
+    blocks: [{ type: 'text', text: REPLAY_ANCHOR_INSTRUCTION }],
+    priority: PRIORITY_ANCHOR,
+    essential: true,
+  })
+  const current = requestBlock(CURRENT_REQUEST_HEADING, request)
+  if (current !== undefined) entries.push({ blocks: [current], priority: PRIORITY_CURRENT, essential: true })
+  if (images !== undefined && requestMessage !== undefined) {
+    const attachments = requestAttachments(requestMessage, images, state)
+    if (attachments.length > 0) entries.push({ blocks: attachments, priority: PRIORITY_LATEST_ARRIVAL, essential: true })
+  }
+}
+
 /** Blocks for a replay of the whole history. */
-function replayBlocks(messages: readonly Message[], images: ResolvedRequestImages): AcpPromptBlock[] {
-  const kept = keptIndices(messages)
+function replayBlocks(
+  messages: readonly Message[],
+  images: ResolvedRequestImages,
+  options: GenerateOptions,
+  projection: AcpPromptBuildOptions,
+  state: RenderState,
+): PromptBudgetResult {
+  const kept = keptIndices(messages, projection.systemInSession === true)
   const requestIndex = lastHumanRequestIndex(messages)
   const requestMessage = requestIndex === undefined ? undefined : messages[requestIndex]
-  const request = requestMessage === undefined ? '' : truncate(plainTextOf(requestMessage), REPLAY_REQUEST_CHARS)
+  const request = requestMessage === undefined ? '' : truncate(plainTextOf(requestMessage), REPLAY_REQUEST_CHARS, state)
+  const head: PromptBudgetEntry[] = []
+  appendHeadEntries(head, options, projection)
   if (estimateReplayChars(messages, kept) <= REPLAY_COMPACT_TRIGGER_CHARS) {
-    const blocks = renderMessages(messages, kept, images)
-    blocks.push({ type: 'text', text: REPLAY_ANCHOR_INSTRUCTION })
-    const current = requestBlock(CURRENT_REQUEST_HEADING, request)
-    if (current !== undefined) blocks.push(current)
-    return blocks
+    const raw = [...head, ...renderMessageEntries(messages, kept, images, state, normalPlacement(messages, kept))]
+    appendReplayTail(raw, request, undefined, undefined, state)
+    if (promptTextBytes(raw.flatMap((entry) => entry.blocks)) <= ACP_MAX_PROMPT_TEXT_BYTES) {
+      return fitPromptEntries(raw, ACP_MAX_PROMPT_TEXT_BYTES)
+    }
   }
-  return compactReplayBlocks(messages, kept, requestIndex, requestMessage, request, images)
+  return compactReplayEntries(messages, kept, requestIndex, requestMessage, request, images, state, head)
 }
 
 /** Blocks for a replay too large to send verbatim. */
-function compactReplayBlocks(
+function compactReplayEntries(
   messages: readonly Message[],
   kept: readonly number[],
   requestIndex: number | undefined,
   requestMessage: Message | undefined,
   request: string,
   images: ResolvedRequestImages,
-): AcpPromptBlock[] {
-  const blocks: AcpPromptBlock[] = []
+  state: RenderState,
+  head: PromptBudgetEntry[],
+): PromptBudgetResult {
+  state.lossy = true
+  const entries = [...head]
   const instructions = kept.filter((index) => {
     const role = messages[index]?.role
     return role === 'system' || role === 'developer'
   })
-  blocks.push(...renderMessages(messages, instructions, images))
+  entries.push(...renderMessageEntries(messages, instructions, images, state, () => ({ priority: PRIORITY_SYSTEM, essential: true })))
   const active = requestBlock(ACTIVE_REQUEST_HEADING, request)
-  if (active !== undefined) blocks.push(active)
+  if (active !== undefined) entries.push({ blocks: [active], priority: PRIORITY_CURRENT, essential: true })
 
   const history = kept.filter((index) => (requestIndex === undefined || index < requestIndex) && isArchivable(messages[index]))
-  const archive = boundedArchive(messages, history)
-  blocks.push({
-    type: 'text',
-    text: [
-      REPLAY_ARCHIVE_HEADING,
-      `${archive.entries.length} earlier messages kept, ${archive.omitted} dropped for length.`,
-      'Earlier tool calls, tool results, images and synthetic context are not replayed; re-read the workspace if an older turn needs their detail.',
-    ].join('\n'),
+  const archive = boundedArchive(messages, history, state)
+  entries.push({
+    blocks: [{
+      type: 'text',
+      text: [
+        REPLAY_ARCHIVE_HEADING,
+        `${archive.entries.length} earlier messages kept, ${archive.omitted} dropped for length.`,
+        'Older tool traffic, images and synthetic context are omitted from this plain-text archive; recent tool call/result evidence is retained separately below when available.',
+      ].join('\n'),
+    }],
+    priority: 30,
   })
-  for (const entry of archive.entries) blocks.push({ type: 'text', text: entry })
-
-  const later = laterArrivals(messages, kept, requestIndex)
-  if (later.length > 0) {
-    blocks.push({ type: 'text', text: REPLAY_LATER_ARRIVALS_HEADING })
-    for (const entry of later) blocks.push({ type: 'text', text: entry })
+  for (let position = 0; position < archive.entries.length; position += 1) {
+    const entry = archive.entries[position]
+    if (entry === undefined) continue
+    entries.push({ blocks: [{ type: 'text', text: entry }], priority: 18 + Math.min(10, position) })
   }
 
-  blocks.push({ type: 'text', text: REPLAY_ANCHOR_INSTRUCTION })
-  const current = requestBlock(CURRENT_REQUEST_HEADING, request)
-  if (current !== undefined) blocks.push(current)
-  if (requestMessage !== undefined) blocks.push(...requestAttachments(requestMessage, images))
-  return blocks
+  entries.push(...toolEvidenceEntries(messages, kept, state))
+
+  const later = laterArrivals(messages, kept, requestIndex, state)
+  if (later.length > 0) {
+    entries.push({ blocks: [{ type: 'text', text: REPLAY_LATER_ARRIVALS_HEADING }], priority: 82 })
+    for (let position = 0; position < later.length; position += 1) {
+      const entry = later[position]
+      if (entry === undefined) continue
+      entries.push({
+        blocks: [{ type: 'text', text: entry }],
+        priority: position === later.length - 1 ? PRIORITY_LATEST_ARRIVAL : 72,
+        essential: position === later.length - 1,
+      })
+    }
+  }
+
+  appendReplayTail(entries, request, requestMessage, images, state)
+  return fitPromptEntries(entries, ACP_MAX_PROMPT_TEXT_BYTES)
+}
+
+function lastUserMessageIndex(messages: readonly Message[], indices: readonly number[]): number | undefined {
+  for (let position = indices.length - 1; position >= 0; position -= 1) {
+    const index = indices[position] ?? -1
+    if (messages[index]?.role === 'user') return index
+  }
+  return undefined
+}
+
+/** Project title/report and compaction calls without conversational replay framing. */
+function purposeBlocks(
+  messages: readonly Message[],
+  images: ResolvedRequestImages,
+  start: number,
+  purpose: Exclude<ProjectionPurpose, 'normal'>,
+  options: GenerateOptions,
+  projection: AcpPromptBuildOptions,
+  state: RenderState,
+): PromptBudgetResult {
+  const kept = keptIndices(messages, projection.systemInSession === true).filter((index) => index >= start)
+  const head: PromptBudgetEntry[] = []
+  appendHeadEntries(head, options, projection)
+  if (estimateReplayChars(messages, kept) <= REPLAY_COMPACT_TRIGGER_CHARS) {
+    const raw = [...head, ...renderMessageEntries(messages, kept, images, state, () => ({ priority: 50 }))]
+    if (promptTextBytes(raw.flatMap((entry) => entry.blocks)) <= ACP_MAX_PROMPT_TEXT_BYTES) {
+      return fitPromptEntries(raw, ACP_MAX_PROMPT_TEXT_BYTES)
+    }
+  }
+  return compactPurposeEntries(messages, kept, images, purpose, state, head)
+}
+
+function compactPurposeEntries(
+  messages: readonly Message[],
+  kept: readonly number[],
+  images: ResolvedRequestImages,
+  purpose: Exclude<ProjectionPurpose, 'normal'>,
+  state: RenderState,
+  head: PromptBudgetEntry[],
+): PromptBudgetResult {
+  state.lossy = true
+  const entries = [...head]
+  const directiveIndex = lastUserMessageIndex(messages, kept)
+  const contextIndices = directiveIndex === undefined ? kept : kept.filter((index) => index < directiveIndex)
+  const instructions = contextIndices.filter((index) => {
+    const role = messages[index]?.role
+    return role === 'system' || role === 'developer'
+  })
+  entries.push(...renderMessageEntries(messages, instructions, images, state, () => ({ priority: PRIORITY_SYSTEM, essential: true })))
+
+  const taskIndex = lastHumanRequestIndex(messages, contextIndices)
+  if (taskIndex !== undefined) {
+    const message = messages[taskIndex]
+    if (message !== undefined) {
+      const task = truncate(plainTextOf(message), REPLAY_REQUEST_CHARS, state)
+      const active = requestBlock(ACTIVE_REQUEST_HEADING, task)
+      if (active !== undefined) entries.push({ blocks: [active], priority: PRIORITY_CURRENT, essential: true })
+    }
+  }
+
+  const history = contextIndices.filter((index) => index !== taskIndex && isArchivable(messages[index]))
+  const archive = boundedArchive(messages, history, state)
+  const contextLabel = purpose === 'compaction' ? 'Compaction context' : 'Auxiliary request context'
+  entries.push({
+    blocks: [{
+      type: 'text',
+      text: [
+        REPLAY_ARCHIVE_HEADING,
+        `${contextLabel}: ${archive.entries.length} earlier messages kept, ${archive.omitted} dropped for length.`,
+        'Older tool traffic, images and synthetic context are omitted from this plain-text archive; recent tool call/result evidence is retained separately below when available.',
+      ].join('\n'),
+    }],
+    priority: 30,
+  })
+  for (let position = 0; position < archive.entries.length; position += 1) {
+    const entry = archive.entries[position]
+    if (entry === undefined) continue
+    entries.push({ blocks: [{ type: 'text', text: entry }], priority: 18 + Math.min(10, position) })
+  }
+
+  entries.push(...toolEvidenceEntries(messages, kept, state))
+
+  const arrivalIndices = directiveIndex === undefined ? kept : kept.filter((index) => index !== directiveIndex)
+  const later = laterArrivals(messages, arrivalIndices, taskIndex, state)
+  if (later.length > 0) {
+    entries.push({ blocks: [{ type: 'text', text: REPLAY_LATER_ARRIVALS_HEADING }], priority: 82 })
+    for (let position = 0; position < later.length; position += 1) {
+      const entry = later[position]
+      if (entry === undefined) continue
+      entries.push({
+        blocks: [{ type: 'text', text: entry }],
+        priority: position === later.length - 1 ? PRIORITY_LATEST_ARRIVAL : 72,
+        essential: position === later.length - 1,
+      })
+    }
+  }
+
+  if (directiveIndex !== undefined) {
+    const directive = messages[directiveIndex]
+    if (directive !== undefined) {
+      const blocks: AcpPromptBlock[] = []
+      appendMessage(blocks, directive, images, imageAdmitter(), state)
+      if (blocks.length > 0) entries.push({ blocks, priority: PRIORITY_CURRENT, essential: true })
+    }
+  }
+  return fitPromptEntries(entries, ACP_MAX_PROMPT_TEXT_BYTES)
 }
 
 /** Render one message into prompt blocks. */
@@ -624,11 +928,12 @@ function appendMessage(
   message: Message,
   images: ResolvedRequestImages,
   admitImage: (bytes: number) => boolean,
+  state?: RenderState,
 ): void {
   const textParts: string[] = []
   const trailing: AcpPromptBlock[] = []
   for (const block of message.content) {
-    const rendered = renderBlock(block, images, admitImage)
+    const rendered = renderBlock(block, images, admitImage, state)
     if (rendered === undefined) continue
     if (typeof rendered === 'string') textParts.push(rendered)
     else trailing.push(rendered)
@@ -647,6 +952,7 @@ function renderBlock(
   block: ContentBlock,
   images: ResolvedRequestImages,
   admitImage: (bytes: number) => boolean,
+  state?: RenderState,
 ): string | AcpPromptBlock | undefined {
   switch (block.type) {
     case 'text':
@@ -660,6 +966,7 @@ function renderBlock(
       if (inline === undefined) return unavailableImageText(block as unknown as Record<string, unknown>)
       const bytes = Math.ceil(inline.data.length * 0.75)
       if (!admitImage(bytes)) {
+        if (state !== undefined) state.lossy = true
         return '[image omitted: this turn already carries the maximum inline image payload the agent accepts]'
       }
       return { type: 'image', mimeType: inline.mediaType, data: inline.data }
@@ -668,12 +975,16 @@ function renderBlock(
       const name = (block.attachment as { name?: string }).name ?? 'attachment'
       return `[file attached: ${name}]`
     }
-    case 'tool-call':
-      return `[tool call] ${block.name}(${truncate(block.arguments, 4096)})`
+    case 'tool-call': {
+      const id = String((block as { id?: unknown }).id ?? '')
+      const status = state?.toolStatus.get(id) ?? 'pending'
+      return `[tool call] ${block.name}(${truncate(block.arguments, 4096, state)}) [id=${id} status=${status}]`
+    }
     case 'tool-result': {
       const result = block as ToolResultBlock
       const body = result.content.map(renderResultBlock).join('\n')
-      return `[tool result${result.isError === true ? ' (error)' : ''}] ${truncate(body, 8192)}`
+      const status = result.isError === true ? 'error' : 'ok'
+      return `[tool result${result.isError === true ? ' (error)' : ''}] ${truncate(body, 8192, state)} [id=${result.toolCallId} status=${status}]`
     }
     case 'tool-addition':
     case 'tool-removal':
@@ -713,13 +1024,19 @@ function canonicalBlock(block: ContentBlock): string {
       return `reasoning:${block.text}`
     case 'tool-call':
       return `call:${block.name}:${block.arguments}`
-    case 'tool-result':
-      return `result:${(block as ToolResultBlock).toolCallId}:${(block as ToolResultBlock).isError === true ? '1' : '0'}`
-    case 'image':
-      // An inline image may arrive without an attachment reference; a digest that
-      // threw on one would fail the whole prompt build for a message it can still
-      // send.
-      return `image:${attachmentIdOf(block)}`
+    case 'tool-result': {
+      const result = block as ToolResultBlock
+      const hash = createHash('sha256')
+      for (const part of result.content) {
+        const data = part.type === 'image' || part.type === 'file' ? canonicalBlock(part) : renderResultBlock(part)
+        hash.update(`${part.type}:${data.length}:`).update(data)
+      }
+      return `result:${result.toolCallId}:${result.isError === true ? '1' : '0'}:${hash.digest('hex')}`
+    }
+    case 'image': {
+      const inline = block as unknown as { data?: string; mediaType?: string }
+      return `image:${attachmentIdOf(block)}:${inline.mediaType ?? ''}:${inline.data ?? ''}`
+    }
     case 'file':
       return `file:${attachmentIdOf(block)}`
     default:
@@ -727,6 +1044,8 @@ function canonicalBlock(block: ContentBlock): string {
   }
 }
 
-function truncate(text: string, limit: number): string {
-  return text.length <= limit ? text : `${text.slice(0, limit)}…`
+function truncate(text: string, limit: number, state?: RenderState): string {
+  if (text.length <= limit) return text
+  if (state !== undefined) state.lossy = true
+  return `${text.slice(0, limit)}…[truncated]`
 }

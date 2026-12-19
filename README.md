@@ -33,7 +33,7 @@
 | MOSBRIDGE | `relayone` | API Key |
 | Sub2API | `sub2api` | 自托管部署地址 + API Key（多账号池、自动协议、GPT 推理摘要、可配置生图工具） |
 | Ollama Cloud | `ollama` | API Key |
-| Google Antigravity | `antigravity-acp` | 复用本机官方 `agy` 登录态，支持[长对话压缩与会话恢复](docs/providers.md#15-antigravityacpantigravity-acp) |
+| Google Antigravity | `antigravity-acp` | 复用本机官方 `agy` 登录态，支持 [DSH 工具桥、原生子代理、长对话压缩与隔离恢复](docs/providers.md#15-antigravityacpantigravity-acp) |
 | AWS Quick | `aws-quick` | 复用本机 Quick Desktop 登录态 |
 | OpenCode Go | `opencode-go` | OpenCode Console API Key |
 | GitHub Copilot（订阅） | `copilot` | GitHub 设备码 OAuth |

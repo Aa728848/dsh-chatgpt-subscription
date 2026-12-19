@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createLoginManager, extractAuthUrl, logout, startLogin } from '../../../src/host/providers/antigravity-acp/login.ts'
+import { createLoginManager, extractAuthUrl, logout, probeAuth, startLogin } from '../../../src/host/providers/antigravity-acp/login.ts'
+import { AcpClient, AcpError } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
 import { isolatedTempEnvironment } from '../../../src/host/providers/antigravity-acp/process-temp.ts'
 
 function workspace(): { dir: string; dispose(): void } {
@@ -320,6 +321,108 @@ describe('startLogin', () => {
     } finally {
       space.dispose()
     }
+  })
+})
+
+describe('probeAuth', () => {
+  it('reads passive auth status and tier without opening a session or returning accounts', async () => {
+    const request = vi.fn(async (method: string, _params: unknown) => {
+      if (method === 'initialize') {
+        return {
+          protocolVersion: 1,
+          agentCapabilities: {
+            auth: { status: {} },
+            sessionCapabilities: { options: {} },
+            promptCapabilities: { image: true },
+          },
+          authMethods: [{ id: 'oauth-personal' }],
+        }
+      }
+      if (method === 'auth/status') {
+        return { state: 'authenticated', accounts: [{ label: 'Private', email: 'secret@example.com' }] }
+      }
+      if (method === 'session/options') {
+        return { configOptions: [], _meta: { antigravity: { tier: { id: 't', name: 'Google AI Ultra' } } } }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    const client = { request } as unknown as AcpClient
+
+    const auth = await probeAuth(client)
+
+    expect(auth).toEqual({
+      authenticated: true,
+      method: 'oauth-personal',
+      tier: { id: 't', name: 'Google AI Ultra' },
+    })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'auth/status', 'session/options'])
+    expect(request.mock.calls[2][1]).toEqual({ cwd: process.cwd() })
+    expect(request.mock.calls[2][1]).not.toHaveProperty('mcpServers')
+    const rendered = JSON.stringify(auth)
+    expect(rendered).not.toContain('secret@example.com')
+    expect(rendered).not.toContain('Private')
+    expect(rendered).not.toContain('accounts')
+  })
+
+  it('reports unauthenticated without opening a session or disclosing accounts', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'initialize') {
+        return {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { status: {} }, sessionCapabilities: { options: {} } },
+          authMethods: [{ id: 'oauth-personal' }],
+        }
+      }
+      if (method === 'auth/status') {
+        return { state: 'unauthenticated', accounts: [{ label: 'Private', email: 'secret@example.com' }] }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    const client = { request } as unknown as AcpClient
+
+    const auth = await probeAuth(client)
+
+    expect(auth).toEqual({ authenticated: false })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'auth/status'])
+    expect(JSON.stringify(auth)).not.toContain('secret@example.com')
+  })
+
+  it('falls back to one legacy session when an advertised method reports method-not-found', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'initialize') {
+        return {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { status: {} }, sessionCapabilities: { options: {} } },
+          authMethods: [{ id: 'oauth-personal' }],
+        }
+      }
+      if (method === 'auth/status') throw new AcpError('Method not found', -32601)
+      if (method === 'session/new') {
+        return { sessionId: 's1', _meta: { antigravity: { tier: { id: 't', name: 'Google AI Ultra' } } } }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    const client = { request } as unknown as AcpClient
+
+    const auth = await probeAuth(client)
+
+    expect(auth).toEqual({
+      authenticated: true,
+      method: 'oauth-personal',
+      tier: { id: 't', name: 'Google AI Ultra' },
+    })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'auth/status', 'session/new'])
+    expect(request.mock.calls.filter(([method]) => method === 'initialize')).toHaveLength(1)
+  })
+
+  it('does not initialize or open a session when the signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const request = vi.fn(async () => { throw new Error('no request expected') })
+    const client = { request } as unknown as AcpClient
+
+    await expect(probeAuth(client, controller.signal)).resolves.toEqual({ authenticated: false })
+    expect(request).not.toHaveBeenCalled()
   })
 })
 

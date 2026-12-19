@@ -87,6 +87,8 @@ export interface ResolvedAcpBinary {
   kind: 'configured' | 'local-cli' | 'downloaded'
   /** The CLI version when it could be read. */
   version?: string
+  /** A full CLI whose own ACP help advertises worker isolation. */
+  processPerSession?: boolean
 }
 
 /**
@@ -99,7 +101,7 @@ export function acpLaunchArgs(binary: ResolvedAcpBinary, platform = process.plat
   const standalone = binary.kind === 'downloaded'
     || executable === 'agy_acp_server.exe'
     || executable === 'agy_acp_server.par'
-  if (!standalone) return ['acp', '--disable-telemetry']
+  if (!standalone) return ['acp', '--disable-telemetry', ...(binary.processPerSession ? ['--process-per-session'] : [])]
   // The official Registry requires an empty uid for both Linux standalone builds.
   return platform === 'linux' ? ['--uid='] : []
 }
@@ -131,6 +133,7 @@ export interface AcpBinaryOptions {
   home?(): string
   /** Reads the CLI version; returns undefined when the binary does not answer. */
   readVersion?(command: string): Promise<string | undefined>
+  readAcpHelp?(command: string): Promise<string | undefined>
   /**
    * Whether a missing executable may be downloaded. Passive reads defer installation; only
    * explicit refresh, self-check, or turn requests may fetch it. Defaults to true.
@@ -194,7 +197,7 @@ export async function resolveAcpBinary(
   const env = options.env ?? process.env
   const home = options.home?.() ?? os.homedir()
   const tried: string[] = []
-  const readVersion = options.readVersion ?? readCliVersion
+  const readVersion = options.readVersion ?? ((file: string) => readCliInfo(file, ['--version']))
 
   const candidates: Array<{ path: string; kind: ResolvedAcpBinary['kind'] }> = []
   if (configured !== null && configured !== '') candidates.push({ path: configured, kind: 'configured' })
@@ -210,7 +213,12 @@ export async function resolveAcpBinary(
     const version = await readVersion(candidate.path).catch(() => undefined)
     // A file that exists but does not answer is not this line's executable.
     if (version === undefined) continue
-    return { binary: { path: candidate.path, kind: candidate.kind, version }, diagnostics: { tried } }
+    const binary: ResolvedAcpBinary = { ...candidate, version: version.split(/\r?\n/, 1)[0]! }
+    if (acpLaunchArgs(binary)[0] === 'acp' && (options.readAcpHelp || !options.readVersion)) {
+      const help = await (options.readAcpHelp?.(candidate.path) ?? readCliInfo(candidate.path, ['acp', '--help'])).catch(() => undefined)
+      if (help && /(?:^|\s)--process-per-session(?:[\s=,]|$)/m.test(help)) binary.processPerSession = true
+    }
+    return { binary, diagnostics: { tried } }
   }
 
   const release = ACP_BINARY_RELEASES[platform]
@@ -298,9 +306,11 @@ export class AcpBinaryCache {
       // to be reading the disk at that moment.
       if (!(download && !this.inflightDownload)) return this.inflight
       await this.inflight.catch(() => undefined)
+      return this.read(options)
     }
     const promise = this.resolve({ download })
       .then((value) => {
+        if (this.inflight !== promise) return value
         this.value = value
         this.fetchedAt = this.now()
         this.withDownload = download
@@ -316,6 +326,7 @@ export class AcpBinaryCache {
 
   /** Forget the answer, e.g. because the configured path just changed. */
   invalidate(): void {
+    this.inflight = undefined
     this.value = undefined
     this.fetchedAt = 0
     this.withDownload = false
@@ -372,20 +383,19 @@ async function exists(candidate: string): Promise<boolean> {
   }
 }
 
-/** Read `agy --version`, or undefined when the executable does not answer. */
-async function readCliVersion(command: string): Promise<string | undefined> {
+/** Use the resolved executable, never an unrelated command on PATH. */
+async function readCliInfo(command: string, args: string[]): Promise<string | undefined> {
   const { execFile } = await import('node:child_process')
   const temp = createAcpProcessTemp()
   return new Promise<string | undefined>((resolve) => {
     try {
-      execFile(command, ['--version'], { timeout: 10_000, windowsHide: true, env: temp.environment }, (error, stdout) => {
+      execFile(command, args, { timeout: 8_000, maxBuffer: 256 * 1024, windowsHide: true, env: temp.environment }, (error, stdout) => {
         temp.release()
         if (error !== null) {
           resolve(undefined)
           return
         }
-        const text = stdout.trim().split(/\r?\n/)[0]?.trim()
-        resolve(text === undefined || text === '' ? undefined : text)
+        resolve(stdout.trim() || undefined)
       })
     } catch {
       temp.release()

@@ -112,7 +112,7 @@ async function harness(overrides: Record<string, unknown> = {}) {
 const user = (text: string): Message => ({ role: 'user', content: [{ type: 'text', text }] })
 const assistant = (text: string): Message => ({ role: 'assistant', content: [{ type: 'text', text }] })
 function options(messages: Message[], signal?: AbortSignal): GenerateOptions {
-  return { provider: 'antigravity-acp', model: 'gemini-4-neon', messages, signal } as GenerateOptions
+  return { provider: 'antigravity-acp', model: 'gemini-4-neon', sessionId: 'detached', messages, signal } as GenerateOptions
 }
 async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
   const chunks: StreamChunk[] = []
@@ -131,7 +131,7 @@ describe('Antigravity ACP detached turns', () => {
       await h.settings.update({ streamIdleTimeoutMs: 40 })
       const request = options([user('DETACH')])
       await expect(collect(h.adapter.stream(request as never))).rejects.toMatchObject({ code: 'TIMEOUT' })
-      const live = (h.adapter as unknown as { live: Map<string, { detached: boolean; closed: boolean; settled?: { stopReason?: string }; queue: { items: unknown[] } }> }).live.get('unscoped-session')
+      const live = (h.adapter as unknown as { live: Map<string, { detached: boolean; closed: boolean; settled?: { stopReason?: string }; queue: { items: unknown[] } }> }).live.get('detached')
       expect({ detached: live?.detached, closed: live?.closed }).toEqual({ detached: true, closed: false })
       await delay(220)
       expect({ stopReason: live?.settled?.stopReason, queued: live?.queue.items.length }).toEqual({ stopReason: 'end_turn', queued: 2 })

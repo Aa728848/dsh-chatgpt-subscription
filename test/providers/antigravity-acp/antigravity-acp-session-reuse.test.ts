@@ -40,6 +40,7 @@ process.stdin.on('data', (chunk) => {
       reply(request.id, {
         protocolVersion: 1,
         agentCapabilities: {
+          mcpCapabilities: { http: true },
           loadSession: true,
           promptCapabilities: { image: true },
           sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} },
@@ -139,6 +140,7 @@ const assistant = (text: string): Message => ({ role: 'assistant', content: [{ t
 function optionsOf(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
   return {
     provider: 'antigravity-acp',
+    sessionId: 'reuse' as never,
     model: 'gemini-4-carbon',
     messages: [user('first request')],
     ...overrides,

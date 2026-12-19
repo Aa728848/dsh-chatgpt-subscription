@@ -27,7 +27,7 @@ process.stdin.on('data', (chunk) => {
     buffer = buffer.slice(index + 1)
     if (!line.trim()) continue
     const request = JSON.parse(line)
-    if (request.method === 'initialize') { reply(request.id, { protocolVersion: 1, authMethods: [] }); continue }
+    if (request.method === 'initialize') { reply(request.id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } }, authMethods: [] }); continue }
     if (request.method === 'session/new') { reply(request.id, { sessionId: 's1', models: { availableModels: [] }, configOptions: [] }); continue }
     if (request.method === 'session/set_config_option') { reply(request.id, {}); continue }
     if (request.method === 'session/prompt') {
@@ -65,7 +65,7 @@ process.stdin.on('data', (chunk) => {
     buffer = buffer.slice(index + 1)
     if (!line.trim()) continue
     const message = JSON.parse(line)
-    if (message.method === 'initialize') { reply(message.id, { protocolVersion: 1, authMethods: [] }); continue }
+    if (message.method === 'initialize') { reply(message.id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } }, authMethods: [] }); continue }
     if (message.method === 'session/new') { reply(message.id, { sessionId: 's1', models: { availableModels: [] }, configOptions: [] }); continue }
     if (message.method === 'session/set_config_option') { reply(message.id, {}); continue }
     if (message.method === 'session/prompt') {

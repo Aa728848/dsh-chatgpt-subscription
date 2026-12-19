@@ -99,6 +99,9 @@ export class McpBridge {
   private gateway = false
   private readonly parked = new Map<string, ParkedToolCall>()
   private readonly waiters = new Set<() => void>()
+  private onWork: (() => void) | undefined
+  private suspended = false
+  private lease = 0
   private closed = false
 
 
@@ -134,29 +137,60 @@ export class McpBridge {
     return this.gateway
   }
 
-  /** Select the mode before session creation; restored sessions pass their stored mode. */
-  configureSystemPrompt(supported: boolean, restoredGateway?: boolean): Record<string, unknown> | undefined {
-    const gateway = restoredGateway ?? (supported && this.exposed.length > 0)
-    if (gateway && (!supported || this.exposed.length === 0)) {
-      throw new Error('The restored ACP gateway session requires systemPrompt.append support and its original tools.')
-    }
-    this.gateway = gateway
-    if (!gateway) return undefined
-    return {
-      _meta: { antigravity: { systemPrompt: { append: this.cataloguePrompt() } } },
+  accepts(name: string): boolean {
+    return this.gateway ? name === GATEWAY_TOOL_NAME : this.exposed.some(tool => tool.exposedName === name)
+  }
+
+  activate(wake: () => void): void {
+    this.onWork = wake
+    this.suspended = false
+  }
+
+  /** Reject late calls, including requests whose body was still arriving when the turn ended. */
+  suspend(): void {
+    this.suspended = true
+    this.lease++
+    this.onWork = undefined
+    this.parked.clear()
+    for (const callId of this.pendingResponses.keys()) {
+      this.settle(callId, { text: 'This DSH tool turn has ended.', isError: true })
     }
   }
 
-  private cataloguePrompt(): string {
-    const catalogue = this.exposed.map((tool) => [
-      `Tool: ${tool.name}`,
-      `Description: ${tool.definition.description ?? ''}`,
-      `Parameters:\n${JSON.stringify(tool.definition.parameters ?? {}, null, 2)}`,
-    ].join('\n')).join('\n\n')
-    return [
+  get hasTools(): boolean {
+    return this.exposed.length > 0
+  }
+
+  selectGateway(supported: boolean, restoredGateway: boolean | undefined, budget: number): string | undefined {
+    const catalogue = supported && this.hasTools && restoredGateway !== false ? this.cataloguePrompt(budget) : undefined
+    if (restoredGateway && !catalogue) {
+      throw new Error('The saved ACP gateway requires its original catalogue and systemPrompt.append support.')
+    }
+    this.gateway = catalogue !== undefined
+    return catalogue
+  }
+
+  configureSystemPrompt(supported: boolean, restoredGateway?: boolean): Record<string, unknown> | undefined {
+    const append = this.selectGateway(supported, restoredGateway, 128 * 1024)
+    return append ? { _meta: { antigravity: { systemPrompt: { append } } } } : undefined
+  }
+
+  private cataloguePrompt(budget: number): string | undefined {
+    const entries = [
       `Use the ${GATEWAY_TOOL_NAME} MCP tool for every DSH action. Pass the exact original tool name in "tool" and an object in "arguments". The following entries are the complete DSH catalogue; do not truncate or infer missing schemas.`,
-      catalogue,
-    ].join('\n\n')
+    ]
+    let used = Buffer.byteLength(entries[0]!) + 2
+    for (const tool of this.exposed) {
+      const entry = [
+        `Tool: ${tool.name}`,
+        `Description: ${tool.definition.description ?? ''}`,
+        `Parameters:\n${JSON.stringify(tool.definition.parameters ?? {}, null, 2)}`,
+      ].join('\n')
+      used += Buffer.byteLength(entry) + 2
+      if (used > budget) return undefined
+      entries.push(entry)
+    }
+    return entries.join('\n\n')
   }
 
   /** Calls parked since the last read, in arrival order. */
@@ -194,7 +228,7 @@ export class McpBridge {
    */
   waitForWork(signal?: AbortSignal): Promise<boolean> {
     if (this.parked.size > 0) return Promise.resolve(true)
-    if (this.closed) return Promise.resolve(false)
+    if (this.closed || signal?.aborted) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       const wake = (): void => {
         cleanup()
@@ -216,12 +250,9 @@ export class McpBridge {
   /** Close the listener and refuse every outstanding call. */
   async close(): Promise<void> {
     this.closed = true
+    this.suspend()
     for (const wake of [...this.waiters]) wake()
     this.waiters.clear()
-    for (const [callId, pending] of [...this.pendingResponses]) {
-      this.pendingResponses.delete(callId)
-      pending({ text: 'The tool bridge was closed before the call was answered.', isError: true })
-    }
     const server = this.server
     this.server = undefined
     if (server === undefined) return
@@ -240,6 +271,7 @@ export class McpBridge {
       respond(response, 403, { error: 'Forbidden.' })
       return
     }
+    const lease = this.lease
     let size = 0
     const chunks: Buffer[] = []
     try {
@@ -282,6 +314,10 @@ export class McpBridge {
       return
     }
     if (method === 'tools/call') {
+      if (this.closed || this.suspended || lease !== this.lease) {
+        respond(response, 200, jsonRpcError(id, -32600, 'There is no active DSH tool turn.'))
+        return
+      }
       await this.handleToolCall(id, message.params, response)
       return
     }
@@ -361,7 +397,7 @@ export class McpBridge {
       }))
       return
     }
-    if (this.parked.size >= BRIDGE_MAX_PENDING) {
+    if (this.pendingResponses.size >= BRIDGE_MAX_PENDING) {
       respond(response, 200, jsonRpcResult(id, {
         content: [{ type: 'text', text: 'Too many pending tool calls; wait for the running ones to finish.' }],
         isError: true,
@@ -371,6 +407,7 @@ export class McpBridge {
     const callId = `acp-${randomBytes(8).toString('hex')}`
     const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
     this.parked.set(callId, { callId, name: tool.name, argumentsText })
+    this.onWork?.()
     for (const wake of [...this.waiters]) wake()
     this.waiters.clear()
     // The MCP request stays open until the harness answers. `settle` is called from

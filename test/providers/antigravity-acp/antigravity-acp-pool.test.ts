@@ -73,6 +73,7 @@ async function turn(adapter: AntigravityAcpAdapter, text: string): Promise<void>
   for await (const _chunk of adapter.stream({
     provider: 'antigravity-acp',
     model: 'gemini-4-carbon',
+    sessionId: 'pool-owner',
     messages: [{ role: 'user', content: [{ type: 'text', text }] }],
   } as never)) { }
 }

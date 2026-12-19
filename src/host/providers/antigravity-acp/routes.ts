@@ -53,6 +53,8 @@ export interface AntigravityAcpRouteOptions {
   resolveBinary(options?: { fresh?: boolean }): Promise<{ binary?: ResolvedAcpBinary; error?: string; deferred?: boolean }>
   /** Forget the cached resolution, e.g. after `binaryPath` changed. */
   invalidateBinary?(): void
+  /** Drop old conversations when the executable or enabled state changes. */
+  resetSessions?(): Promise<void>
   /** Start the official sign-in. */
   login(options?: AntigravityAcpLoginStartRequestDto): Promise<LoginStartResult>
   /** Snapshot of the active or most recent sign-in session, when managed. */
@@ -197,12 +199,12 @@ export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityA
           // Only a real change rebuilds the picker; a body that changed nothing
           // must not make the model list flicker under the user.
           if (!sameSettings(before, wrote)) ctx.emit?.('llm/adapters-updated')
-          if (update.binaryPath !== undefined) {
-            // A different executable means a different account and a different
-
+          const changedBinary = before.binaryPath !== wrote.binaryPath
+          if (changedBinary || (before.enabled && !wrote.enabled)) await options.resetSessions?.()
+          if (changedBinary) {
             options.catalog.invalidate()
             options.invalidateBinary?.()
-            await options.catalog.read({ force: true }).catch(() => undefined)
+            if (wrote.enabled) await options.catalog.read({ force: true }).catch(() => undefined)
           }
           // A settings change is a user action, so this answer may resolve the
           // executable for real (and download it when the user just pointed at

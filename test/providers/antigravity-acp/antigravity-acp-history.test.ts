@@ -12,6 +12,7 @@ import {
   REPLAY_ANCHOR_INSTRUCTION,
   REPLAY_ARCHIVE_HEADING,
   REPLAY_LATER_ARRIVALS_HEADING,
+  RECENT_TOOL_EVIDENCE_HEADING,
   buildPrompt,
   canContinue,
   fingerprintMessages,
@@ -203,11 +204,14 @@ describe('replay framing', () => {
     const prompt = buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0)
     const texts = textsOf(prompt)
     const joined = texts.join('\n')
-    // The request survives, the finished tool traffic does not, and the archive
-    // is bounded: that is what makes the request readable at all.
-    expect(joined.length).toBeLessThan(100_000)
-    expect(joined).not.toContain('r'.repeat(20))
-    expect(joined).not.toContain('a'.repeat(20))
+    // The request survives while old prose is archived; recent tool evidence stays
+    // paired with ids/statuses so the summarizer or agent can continue real work.
+    expect(joined.length).toBeLessThan(ACP_MAX_PROMPT_TEXT_BYTES)
+    expect(joined).toContain('r'.repeat(20))
+    expect(joined).toContain('a'.repeat(20))
+    expect(joined).toContain('[tool call] read_file')
+    expect(joined).toContain('[id=c3 status=ok]')
+    expect(prompt.lossy).toBe(true)
     expect(texts[0]).toBe('[system]\nreplay instructions')
     expect(texts[1]).toBe(`${ACTIVE_REQUEST_HEADING}\nA。`)
     expect(joined).toContain(REPLAY_ARCHIVE_HEADING)
@@ -286,10 +290,15 @@ describe('replay framing', () => {
       )
     }
     messages.push(RECALL, TIME)
-    const texts = textsOf(buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0))
+    const prompt = buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0)
+    const texts = textsOf(prompt)
     expect(texts[1]).toBe(`${ACTIVE_REQUEST_HEADING}\n${CHECKPOINT_TEXT}`)
     expect(texts.at(-1)).toBe(`${CURRENT_REQUEST_HEADING}\n${CHECKPOINT_TEXT}`)
-    expect(texts.join('\n')).not.toContain('r'.repeat(20))
+    // The latest tool outcome survives beside the checkpoint instead of vanishing with the archive.
+    expect(texts.join('\n')).toContain('r'.repeat(20))
+    expect(texts.join('\n')).toContain('[id=c15 status=ok]')
+    expect(texts.join('\n')).toContain(RECENT_TOOL_EVIDENCE_HEADING)
+    expect(prompt.lossy).toBe(true)
   })
 
   it('archives the checkpoint as context when a newer request follows it', () => {

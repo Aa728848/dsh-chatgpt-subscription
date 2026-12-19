@@ -43,7 +43,7 @@ process.stdin.on('data', (chunk) => {
       if (id !== undefined) setTimeout(() => reply(id, { stopReason: 'cancelled' }), 40)
       continue
     }
-    if (request.method === 'initialize') { reply(request.id, { protocolVersion: 1, authMethods: [] }); continue }
+    if (request.method === 'initialize') { reply(request.id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } }, authMethods: [] }); continue }
     if (request.method === 'session/new') {
       bridge = (request.params.mcpServers || [])[0]
       record({ kind: 'session/new', sessionId: 's1' })

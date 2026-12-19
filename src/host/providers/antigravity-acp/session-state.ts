@@ -10,6 +10,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
+import { serializePathOperation, writeAtomicPrivateFile } from '../../infra/storage/platform-token-store.ts'
 
 /** Schema version of the stored document. */
 export const SESSION_STATE_VERSION = 2
@@ -37,6 +38,10 @@ export interface AcpSessionRef {
   tools: string
   /** Model selected at the last completed turn. */
   model: string
+  /** Opaque digest of the isolated session identity; absent on legacy records. */
+  identity?: string
+  /** True when the covered history is only a lossy projection of the DSH conversation. */
+  lossy?: boolean
   /** True when this session received its catalogue through systemPrompt.append and dsh_call. */
   gateway?: boolean
   /** Thinking level selected at the last completed turn. */
@@ -74,6 +79,8 @@ export interface AcpPendingTurnRef {
   tools: string
   /** Model selected for the prompt. */
   model: string
+  /** Opaque digest of the isolated session identity that sent the prompt. */
+  identity?: string
   /** Thinking level selected for the prompt. */
   effort?: string
   /** Unix milliseconds the marker was durably written, before the prompt was attempted. */
@@ -87,13 +94,15 @@ export interface AcpSessionStateStore {
   /** Store the pointer from a completed turn. */
   write(dshSessionId: string, ref: Omit<AcpSessionRef, 'updatedAt'>): Promise<void>
   /** Delete one completed-session pointer; an uncertain turn marker is kept. */
-  delete(dshSessionId: string): Promise<void>
+  delete(dshSessionId: string, expectedAcpSessionId?: string): Promise<void>
   /** Record a prompt before it is attempted. A rejected write must stop the prompt. */
   begin(dshSessionId: string, ref: Omit<AcpPendingTurnRef, 'startedAt'>): Promise<void>
   /** Read the uncertain prompt for one DSH session, when one exists. */
   readPending(dshSessionId: string): Promise<AcpPendingTurnRef | undefined>
   /** Settle only the owning prompt; discard an unusable pointer in the same write. */
   settle(dshSessionId: string, turnId: string, disposition?: 'keep' | 'discard'): Promise<void>
+  /** Atomically replace the pointer and clear its marker only while both still belong to this turn. */
+  commit?(dshSessionId: string, turnId: string, ref: Omit<AcpSessionRef, 'updatedAt'>): Promise<boolean>
   /** Forget every pointer, e.g. after signing out of the account. */
   clear(): Promise<void>
 }
@@ -106,52 +115,47 @@ export function antigravityAcpSessionStatePath(): string {
 /**
  * File-backed session pointers.
  *
- * Writes are serialized so two completed turns cannot lose each other's update,
- * and each replacement is atomic. Expired or corrupt entries are ignored rather
- * than becoming a reason to fail a generation.
+ * Operations on the same resolved path share one lock and reread the file, so
+ * separate store instances cannot overwrite each other's newer updates. Each
+ * replacement is atomic. Expired or corrupt entries are ignored rather than
+ * becoming a reason to fail a generation.
  */
 export class AntigravityAcpSessionStateStore implements AcpSessionStateStore {
-  private cache: SessionDocument | null = null
-  private loading: Promise<SessionDocument> | null = null
-  private writes: Promise<void> = Promise.resolve()
-
   constructor(
     private readonly filePath = antigravityAcpSessionStatePath(),
     private readonly now: () => number = Date.now,
   ) {}
 
   async read(dshSessionId: string): Promise<AcpSessionRef | undefined> {
-    const document = await this.all()
-    const ref = document.sessions[dshSessionId]
-    if (ref === undefined) return undefined
-    if (this.now() - ref.updatedAt > SESSION_STATE_TTL_MS) {
-      void this.delete(dshSessionId).catch(() => undefined)
-      return undefined
-    }
-    return ref
+    return serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
+      return document.sessions[dshSessionId]
+    })
   }
 
   async write(dshSessionId: string, ref: Omit<AcpSessionRef, 'updatedAt'>): Promise<void> {
-    await this.enqueue(async () => {
-      const document = await this.all()
+    await serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
       document.sessions[dshSessionId] = { ...ref, updatedAt: this.now() }
       this.prune(document)
       await this.persist(document)
     })
   }
 
-  async delete(dshSessionId: string): Promise<void> {
-    await this.enqueue(async () => {
-      const document = await this.all()
-      if (document.sessions[dshSessionId] === undefined) return
+  async delete(dshSessionId: string, expectedAcpSessionId?: string): Promise<void> {
+    await serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
+      const current = document.sessions[dshSessionId]
+      if (current === undefined) return
+      if (expectedAcpSessionId !== undefined && current.acpSessionId !== expectedAcpSessionId) return
       delete document.sessions[dshSessionId]
       await this.persist(document)
     })
   }
 
   async begin(dshSessionId: string, ref: Omit<AcpPendingTurnRef, 'startedAt'>): Promise<void> {
-    await this.enqueue(async () => {
-      const document = await this.all()
+    await serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
       document.pending[dshSessionId] = { ...ref, startedAt: this.now() }
       this.prune(document)
       await this.persist(document)
@@ -159,13 +163,15 @@ export class AntigravityAcpSessionStateStore implements AcpSessionStateStore {
   }
 
   async readPending(dshSessionId: string): Promise<AcpPendingTurnRef | undefined> {
-    const document = await this.all()
-    return document.pending[dshSessionId]
+    return serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
+      return document.pending[dshSessionId]
+    })
   }
 
   async settle(dshSessionId: string, turnId: string, disposition: 'keep' | 'discard' = 'keep'): Promise<void> {
-    await this.enqueue(async () => {
-      const document = await this.all()
+    await serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
       if (document.pending[dshSessionId]?.turnId !== turnId) return
       if (disposition === 'discard') delete document.sessions[dshSessionId]
       delete document.pending[dshSessionId]
@@ -173,25 +179,23 @@ export class AntigravityAcpSessionStateStore implements AcpSessionStateStore {
     })
   }
 
+  async commit(dshSessionId: string, turnId: string, ref: Omit<AcpSessionRef, 'updatedAt'>): Promise<boolean> {
+    return serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
+      const marker = document.pending[dshSessionId]
+      if (marker === undefined || marker.turnId !== turnId || marker.acpSessionId !== ref.acpSessionId) return false
+      document.sessions[dshSessionId] = { ...ref, updatedAt: this.now() }
+      delete document.pending[dshSessionId]
+      this.prune(document)
+      await this.persist(document)
+      return true
+    })
+  }
+
   async clear(): Promise<void> {
-    await this.enqueue(async () => {
+    await serializePathOperation(this.filePath, async () => {
       await this.persist(emptyDocument())
     })
-  }
-
-  private async enqueue(work: () => Promise<void>): Promise<void> {
-    const next = this.writes.then(work, work)
-    this.writes = next.catch(() => undefined)
-    return next
-  }
-
-  private async all(): Promise<SessionDocument> {
-    if (this.cache !== null) return this.cache
-    if (this.loading !== null) return this.loading
-    this.loading = this.load().finally(() => {
-      this.loading = null
-    })
-    return this.loading
   }
 
   private async load(): Promise<SessionDocument> {
@@ -229,17 +233,12 @@ export class AntigravityAcpSessionStateStore implements AcpSessionStateStore {
     } catch {
       // A missing or unreadable document is an empty one.
     }
-    this.cache = document
     return document
   }
 
   private async persist(document: SessionDocument): Promise<void> {
-    await fs.mkdir(path.dirname(this.filePath), { recursive: true })
-    const temp = `${this.filePath}.tmp.${process.pid}.${this.now()}`
     const body = JSON.stringify({ version: SESSION_STATE_VERSION, sessions: document.sessions, pending: document.pending }, null, 2)
-    await fs.writeFile(temp, body, 'utf8')
-    await fs.rename(temp, this.filePath)
-    this.cache = document
+    await writeAtomicPrivateFile(this.filePath, body)
   }
 
   private prune(document: SessionDocument): void {
@@ -278,16 +277,20 @@ function emptyDocument(): SessionDocument {
   }
 }
 
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
 function parseRef(value: unknown, now: number, unverified = false): AcpSessionRef | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
   if (typeof record.acpSessionId !== 'string' || record.acpSessionId === '') return undefined
   if (typeof record.cwd !== 'string' || record.cwd === '') return undefined
-  if (typeof record.covered !== 'number' || !Number.isInteger(record.covered) || record.covered < 0) return undefined
+  if (!isNonNegativeSafeInteger(record.covered)) return undefined
   if (typeof record.fingerprint !== 'string' || record.fingerprint === '') return undefined
   if (typeof record.tools !== 'string' || record.tools === '') return undefined
   if (typeof record.model !== 'string' || record.model === '') return undefined
-  if (typeof record.updatedAt !== 'number' || !Number.isFinite(record.updatedAt)) return undefined
+  if (!isNonNegativeSafeInteger(record.updatedAt)) return undefined
   if (now - record.updatedAt > SESSION_STATE_TTL_MS) return undefined
   return {
     acpSessionId: record.acpSessionId,
@@ -296,6 +299,8 @@ function parseRef(value: unknown, now: number, unverified = false): AcpSessionRe
     fingerprint: record.fingerprint,
     tools: record.tools,
     model: record.model,
+    ...(typeof record.identity === 'string' && record.identity !== '' ? { identity: record.identity } : {}),
+    ...(typeof record.lossy === 'boolean' ? { lossy: record.lossy } : {}),
     ...(typeof record.gateway === 'boolean' ? { gateway: record.gateway } : {}),
     ...(typeof record.effort === 'string' && record.effort !== '' ? { effort: record.effort } : {}),
     updatedAt: record.updatedAt,
@@ -309,11 +314,11 @@ function parsePending(value: unknown): AcpPendingTurnRef | undefined {
   if (typeof record.turnId !== 'string' || record.turnId === '') return undefined
   if (typeof record.acpSessionId !== 'string' || record.acpSessionId === '') return undefined
   if (typeof record.cwd !== 'string' || record.cwd === '') return undefined
-  if (typeof record.covered !== 'number' || !Number.isInteger(record.covered) || record.covered < 0) return undefined
+  if (!isNonNegativeSafeInteger(record.covered)) return undefined
   if (typeof record.fingerprint !== 'string' || record.fingerprint === '') return undefined
   if (typeof record.tools !== 'string' || record.tools === '') return undefined
   if (typeof record.model !== 'string' || record.model === '') return undefined
-  if (typeof record.startedAt !== 'number' || !Number.isFinite(record.startedAt)) return undefined
+  if (!isNonNegativeSafeInteger(record.startedAt)) return undefined
   return {
     turnId: record.turnId,
     acpSessionId: record.acpSessionId,
@@ -322,6 +327,7 @@ function parsePending(value: unknown): AcpPendingTurnRef | undefined {
     fingerprint: record.fingerprint,
     tools: record.tools,
     model: record.model,
+    ...(typeof record.identity === 'string' && record.identity !== '' ? { identity: record.identity } : {}),
     ...(typeof record.effort === 'string' && record.effort !== '' ? { effort: record.effort } : {}),
     startedAt: record.startedAt,
   }

@@ -81,6 +81,122 @@ describe('readCatalogFrom', () => {
     expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'session/new'])
   })
 
+  it('reads auth status and session options without creating a session', async () => {
+    const request = vi.fn(async (method: string, _params: unknown) => {
+      if (method === 'initialize') {
+        return {
+          protocolVersion: 1,
+          agentCapabilities: {
+            auth: { status: {} },
+            sessionCapabilities: { options: {} },
+            promptCapabilities: { image: true },
+          },
+          authMethods: [{ id: 'oauth-personal' }],
+        }
+      }
+      if (method === 'auth/status') {
+        return { state: 'authenticated', accounts: [{ label: 'Private', email: 'secret@example.com' }] }
+      }
+      if (method === 'session/options') {
+        return {
+          configOptions: [
+            { id: 'model', type: 'select', options: [
+              { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+              { value: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
+            ] },
+            { id: 'thought_level', type: 'select', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+          ],
+          models: { availableModels: [
+            { modelId: 'gemini-4-carbon-low', name: 'Gemini 4 Carbon (Low)' },
+            { modelId: 'gemini-4-carbon-medium', name: 'Gemini 4 Carbon (Medium)' },
+            { modelId: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)' },
+          ] },
+          _meta: { antigravity: { tier: { id: 't', name: 'Google AI Ultra' } } },
+        }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    const client = { request } as unknown as AcpClient
+
+    const read = await readCatalogFrom(client)
+
+    expect(read).toEqual({
+      models: [
+        { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] },
+        { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)', efforts: [] },
+      ],
+      tier: { id: 't', name: 'Google AI Ultra' },
+      imageSupported: true,
+    })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'auth/status', 'session/options'])
+    expect(request.mock.calls[2][1]).toEqual({ cwd: process.cwd() })
+    expect(request.mock.calls[2][1]).not.toHaveProperty('mcpServers')
+    expect(JSON.stringify(read)).not.toContain('secret@example.com')
+  })
+
+  it('reads snake-case passive capabilities without inventing an effort ladder for a base model', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'initialize') {
+        return {
+          protocolVersion: 1,
+          agent_capabilities: {
+            auth: { status: {} },
+            session_capabilities: { options: {} },
+            prompt_capabilities: { image: false },
+          },
+        }
+      }
+      if (method === 'auth/status') return { state: 'authenticated' }
+      if (method === 'session/options') {
+        return {
+          configOptions: [
+            { id: 'model', type: 'select', options: [{ value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
+            { id: 'thought_level', type: 'select', options: [{ value: 'low' }, { value: 'high' }] },
+          ],
+          _meta: { antigravity: { tier: { id: 't', name: 'Google AI Ultra' } } },
+        }
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+    const client = { request } as unknown as AcpClient
+
+    const read = await readCatalogFrom(client)
+
+    expect(read).toEqual({
+      models: [{ id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', efforts: [] }],
+      tier: { id: 't', name: 'Google AI Ultra' },
+      imageSupported: false,
+    })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'auth/status', 'session/options'])
+  })
+
+  it('does not open a session when the passive auth state is unauthenticated', async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === 'initialize') {
+        return {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { status: {} }, sessionCapabilities: { options: {} } },
+        }
+      }
+      if (method === 'auth/status') return { state: 'unauthenticated', accounts: [{ email: 'secret@example.com' }] }
+      throw new Error(`unexpected ${method}`)
+    })
+    const client = { request } as unknown as AcpClient
+
+    await expect(readCatalogFrom(client)).rejects.toThrow('Antigravity ACP did not return a session.')
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['initialize', 'auth/status'])
+  })
+
+  it('does not initialize or open a session when already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const request = vi.fn(async () => { throw new Error('no request expected') })
+    const client = { request } as unknown as AcpClient
+
+    await expect(readCatalogFrom(client, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('negative-caches a failed read while allowing an explicit refresh', async () => {
     let now = 1_000
     const resolveLaunch = vi.fn(async () => ({ command: 'agy', args: [], version: '1.5.0' }))

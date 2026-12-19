@@ -31,6 +31,24 @@ describe('AcpAuthCache', () => {
     expect(calls).toBe(2)
   })
 
+  it('never publishes a stale probe after logout', async () => {
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    let first = true
+    const cache = new AcpAuthCache(async () => {
+      if (!first) return { authenticated: false }
+      first = false
+      await pending
+      return { authenticated: true }
+    })
+    const old = cache.read()
+    cache.invalidate()
+    expect(await cache.read()).toEqual({ authenticated: false })
+    release()
+    await old
+    expect(cache.peek()).toEqual({ authenticated: false })
+  })
+
   it('forgets the answer when a sign-in was started', async () => {
     let calls = 0
     const cache = new AcpAuthCache(async () => {

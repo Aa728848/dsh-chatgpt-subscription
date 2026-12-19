@@ -23,6 +23,7 @@ process.stdin.on('data', (chunk) => {
     if (!line.trim()) continue
     const request = JSON.parse(line)
     if (request.method === 'split') {
+      process.stdout.write('null\\n')
       // One response, emitted in three pieces with no newline until the end:
       // a decoder that split on chunk boundaries would lose it.
       const payload = JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { text: 'AB' + 'CD' } })
@@ -176,12 +177,15 @@ describe('readAcpSessionCapabilities', () => {
     })).toEqual({ resume: false, close: false, load: false })
   })
 
-  it('accepts the nested load extension only when the v1 bit is not explicitly false', () => {
+  it('accepts a legacy nested load only with vendor evidence and no v1 override', () => {
     expect(readAcpSessionCapabilities({
       agentCapabilities: { sessionCapabilities: { load: {} } },
+    }).load).toBe(false)
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { _meta: { antigravity: {} }, sessionCapabilities: { load: {} } },
     }).load).toBe(true)
     expect(readAcpSessionCapabilities({
-      agentCapabilities: { loadSession: false, sessionCapabilities: { load: {} } },
+      agentCapabilities: { _meta: { antigravity: {} }, loadSession: false, sessionCapabilities: { load: {} } },
     }).load).toBe(false)
   })
 

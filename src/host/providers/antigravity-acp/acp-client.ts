@@ -87,21 +87,20 @@ export interface AcpSessionCapabilities {
 /**
  * Read the session capabilities from one `initialize` result.
  *
- * ACP v1 gates `session/load` on the top-level `loadSession` boolean, while newer
- * servers may additionally publish `sessionCapabilities.load`. An explicit
- * top-level `false` wins over that extension; an object capability is required for
- * resume/close, so `null`, `false` and a missing field all mean unsupported.
+ * ACP v1 gates load on the top-level boolean. Only a positively identified legacy
+ * Antigravity extension can stand in for an omitted bit, never an explicit denial.
  */
 export function readAcpSessionCapabilities(value: unknown): AcpSessionCapabilities {
   const root = asRecord(value)
   const agent = asRecord(root?.agentCapabilities) ?? asRecord(root?.agent_capabilities)
   const session = asRecord(agent?.sessionCapabilities) ?? asRecord(agent?.session_capabilities)
   const topLevelLoad = agent?.loadSession ?? agent?.load_session
-  const nestedLoad = isCapabilityObject(session?.load)
+  const vendor = asRecord(asRecord(agent?._meta)?.antigravity)
+  const nestedLoad = vendor !== undefined && isCapabilityObject(session?.load)
   return {
     close: isCapabilityObject(session?.close),
     resume: isCapabilityObject(session?.resume),
-    load: topLevelLoad === true || (topLevelLoad !== false && nestedLoad),
+    load: topLevelLoad === true || (topLevelLoad === undefined && nestedLoad),
   }
 }
 
@@ -109,13 +108,32 @@ function isCapabilityObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** The extension is available only for an explicit true or capability object, never a parent marker. */
-export function supportsAcpSystemPromptAppend(value: unknown): boolean {
+export interface AcpFeatures {
+  image: boolean
+  http: boolean
+  system: 'standard' | 'vendor' | undefined
+  steering: boolean
+}
+
+export function acpFeatures(value: unknown): AcpFeatures {
   const root = asRecord(value)
   const agent = asRecord(root?.agentCapabilities) ?? asRecord(root?.agent_capabilities)
-  const antigravity = asRecord(asRecord(agent?._meta)?.antigravity)
-  const append = asRecord(antigravity?.systemPrompt)?.append
-  return append === true || isCapabilityObject(append)
+  const session = asRecord(agent?.sessionCapabilities) ?? asRecord(agent?.session_capabilities)
+  const prompt = asRecord(agent?.promptCapabilities) ?? asRecord(agent?.prompt_capabilities)
+  const mcp = asRecord(agent?.mcpCapabilities) ?? asRecord(agent?.mcp_capabilities)
+  const vendor = asRecord(asRecord(agent?._meta)?.antigravity)
+  const append = asRecord(vendor?.systemPrompt)?.append
+  return {
+    image: prompt?.image === true,
+    http: mcp?.http === true,
+    system: isCapabilityObject(session?.systemPrompt ?? session?.system_prompt) ? 'standard'
+      : append === true || isCapabilityObject(append) ? 'vendor' : undefined,
+    steering: isCapabilityObject(session?.steering) || vendor?.steering === true,
+  }
+}
+
+export function supportsAcpSystemPromptAppend(value: unknown): boolean {
+  return acpFeatures(value).system !== undefined
 }
 
 /** PyInstaller onefile needs time to unpack and to remove its own `_MEI` directory after stdin EOF. */
@@ -193,7 +211,10 @@ export class AcpClient {
       this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_BYTES)
       this.handlers.onStderr?.(text)
     })
+    this.child.stdin.on('error', error => this.failAll(error))
     this.child.on('error', (error) => {
+      // A failed spawn has no process and will never emit exit.
+      if (this.child.pid === undefined) this.closed = true
       this.temp.release()
       this.failAll(error)
     })
@@ -358,7 +379,7 @@ export class AcpClient {
         // not echoed - the raw frame could carry anything.
         continue
       }
-      this.dispatch(message)
+      if (asRecord(message) !== undefined) this.dispatch(message)
     }
   }
 
@@ -382,7 +403,9 @@ export class AcpClient {
     if (pending === undefined) return
     this.pending.delete(id)
     if (message.error !== undefined) {
-      pending.reject(new AcpError(message.error.message ?? 'Antigravity ACP request failed', message.error.code))
+      const failure = asRecord(message.error)
+      const text = typeof failure?.message === 'string' ? failure.message : 'Antigravity ACP request failed'
+      pending.reject(new AcpError(text, typeof failure?.code === 'number' ? failure.code : -32603))
       return
     }
     pending.resolve(message.result)
@@ -417,20 +440,31 @@ export class AcpClient {
   }
 }
 
+const connections = new WeakMap<AcpClient, Record<string, unknown>>()
+
 /** All session users must consult capabilities from this connection, including one-shot probes. */
 export async function initializeAcpClient(client: AcpClient, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  signal?.throwIfAborted()
+  const negotiated = connections.get(client)
+  if (negotiated !== undefined) return negotiated
   const init = asRecord(await client.request('initialize', {
     protocolVersion: 1,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { compaction: {} } },
     clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
   }, signal))
+  signal?.throwIfAborted()
+  if (init?.protocolVersion !== 1) throw new AcpError('Incompatible ACP version. Expected protocol v1.', -32601)
+  connections.set(client, init)
   client.noteAgentCapabilities?.(init)
   return init
 }
 
 /** A metadata probe needs only the session/new reply, never a live conversation. */
-export async function probeAcpSession(client: AcpClient, signal?: AbortSignal) {
-  const init = await initializeAcpClient(client, signal)
+export async function probeAcpSession(
+  client: AcpClient, signal?: AbortSignal, initialized?: Record<string, unknown> | null,
+) {
+  const init = initialized === undefined ? await initializeAcpClient(client, signal) : initialized ?? undefined
+  signal?.throwIfAborted()
   const session = asRecord(await client.request('session/new', { cwd: process.cwd(), mcpServers: [] }, signal))
   if (typeof session?.sessionId === 'string') await closeAcpSession(client, session.sessionId)
   return { init, session }

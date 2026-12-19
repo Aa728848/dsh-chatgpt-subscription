@@ -139,14 +139,11 @@ export function defaultContextWindow(modelId: string): number {
 /**
  * Project one collapsed model into harness model metadata.
  */
-export function toModelInfo(provider: string, model: AntigravityAcpModelDto): LlmModelInfo {
-  return { provider, id: model.id, name: model.name, inputModalities: ['text', 'image'] }
+export function toModelInfo(provider: string, model: AntigravityAcpModelDto, imageSupported = false): LlmModelInfo {
+  return { provider, id: model.id, name: model.name, inputModalities: imageSupported ? ['text', 'image'] : ['text'] }
 }
 
-/**
- * Local pressure budget, not a model limit. agy can checkpoint around 512 Ki tokens
- * even when it reports a 1 Mi window. Let DSH apply its own headroom to this ceiling.
- */
+/** Local pressure ceiling only. Neither model capacity nor an official checkpoint threshold. */
 const ACP_DSH_CONTEXT_LIMIT = 512 * 1024
 
 function validWindow(value: number | undefined): number | undefined {
@@ -161,8 +158,9 @@ export function toResolvedModelInfo(
   provider: string,
   model: AntigravityAcpModelDto,
   observedContextWindow?: number,
+  imageSupported = false,
 ): LlmResolvedModelInfo {
-  const base = toModelInfo(provider, model)
+  const base = toModelInfo(provider, model, imageSupported)
   const capacity = validWindow(observedContextWindow) ?? validWindow(model.contextWindow) ?? defaultContextWindow(model.id)
   const contextWindow = Math.min(capacity, ACP_DSH_CONTEXT_LIMIT)
   return {

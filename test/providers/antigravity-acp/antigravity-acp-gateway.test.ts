@@ -31,6 +31,7 @@ process.stdin.on('data', (chunk) => {
       reply(request.id, {
         protocolVersion: 1,
         agentCapabilities: {
+          mcpCapabilities: { http: true },
           sessionCapabilities: { resume: {} },
           ...(gateway ? { _meta: { antigravity: { systemPrompt: { append: true } } } } : {}),
         },
@@ -125,7 +126,7 @@ async function collect(stream: AsyncIterable<StreamChunk>) {
   return chunks
 }
 
-async function callTool(adapter: AntigravityAcpAdapter, sessionId: string, messages: Message[], tool: typeof SUBAGENT | typeof READ_FILE) {
+async function callTool(adapter: AntigravityAcpAdapter, sessionId: string | undefined, messages: Message[], tool: typeof SUBAGENT | typeof READ_FILE) {
   const base = { provider: 'antigravity-acp', model: 'gemini-4-neon', sessionId, tools: [tool] }
   const first = await collect(adapter.stream({ ...base, messages } as never))
   const delta = first.find((chunk) => chunk.type === 'tool-call-delta')
@@ -190,6 +191,19 @@ describe('ACP dsh_call gateway', () => {
       expect(append).toContain(JSON.stringify(SUBAGENT.parameters, null, 2))
       expect(recorded.find((event) => event.kind === 'session/resume')?.meta).toBeUndefined()
     } finally {
+      space.dispose()
+    }
+  })
+
+  it('uses only the outstanding random tool id for an anonymous continuation', async () => {
+    const space = workspace()
+    const h = adapterFor(space, false)
+    try {
+      const answer = await callTool(h.adapter, undefined, [user('CALL_READ')], READ_FILE)
+      expect(answer.text).toBe('ok:done:read_file')
+      expect(events(space).filter(e => e.kind === 'session/new')).toHaveLength(1)
+    } finally {
+      await h.adapter.dispose()
       space.dispose()
     }
   })
