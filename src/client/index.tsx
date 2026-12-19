@@ -137,6 +137,9 @@ import { dictionaries as sessionQuotaDicts, NS_SESSION_QUOTA, type SessionQuotaL
 import { installSessionQuotaStyles } from './features/session-quota/styles.ts'
 import { RELAYONE_IMAGE_TOOL_NAME, RELAYONE_VIDEO_TOOL_NAME } from '../shared/relayone-contracts.ts'
 import { SUB2API_IMAGE_TOOL_NAME } from '../shared/sub2api-contracts.ts'
+import { VercelTokenPassComposerQuota } from './providers/vercel-token-pass/VercelTokenPassComposerQuota.tsx'
+import { dictionaries as vercelTokenPassDicts, NS_VERCEL_TOKEN_PASS, type VercelTokenPassLocaleKey } from './providers/vercel-token-pass/locales.ts'
+import { installVercelTokenPassStyles } from './providers/vercel-token-pass/styles.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   /** Every registered namespace, typed by its own dictionary, so a renamed key is a compile error instead of rendering the key name. */
@@ -178,6 +181,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-compact-after-turn': CompactAfterTurnLocaleKey
     'dsh-session-quota': SessionQuotaLocaleKey
     'dsh-model-checklist': ModelChecklistLocaleKey
+    'dsh-vercel-token-pass': VercelTokenPassLocaleKey
   }
 }
 
@@ -317,6 +321,8 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installAtpStyles(); return () => {} }, 'dsh-alibaba-token-plan: styles')
   ctx.effect(() => ctx.locale.register(NS_ZEN, zenDicts), 'dsh-opencode-zen: dictionaries')
   ctx.effect(() => { installZenStyles(); return () => {} }, 'dsh-opencode-zen: styles')
+  ctx.effect(() => ctx.locale.register(NS_VERCEL_TOKEN_PASS, vercelTokenPassDicts), 'dsh-vercel-token-pass: dictionaries')
+  ctx.effect(() => { installVercelTokenPassStyles(); return () => {} }, 'dsh-vercel-token-pass: styles')
   // Subagent card: same id and lower priority shadow the host card; the plugin keeps its own global-plus-per-primary-model lists.
   ctx.effect(() => ctx.locale.register(NS_SUBAGENT, subagentDicts), 'dsh-subagent-settings: dictionaries')
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')
@@ -493,6 +499,10 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'codearts-quota', order: 63, locale: NS_CODEARTS,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, CodeartsComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'vercel-token-pass-quota', order: 64, locale: NS_VERCEL_TOKEN_PASS,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, VercelTokenPassComposerQuota))
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: CODEX_IMAGE_TOOL_NAME,

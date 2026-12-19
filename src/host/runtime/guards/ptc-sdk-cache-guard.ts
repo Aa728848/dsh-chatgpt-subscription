@@ -50,6 +50,7 @@ export const DEFAULT_PTC_SDK_CACHE_PROVIDERS: readonly string[] = Object.freeze(
   'sub2api',
   'chatgpt-api',
   'codearts',
+  'vercel-token-pass',
 ])
 
 export const PTC_SDK_SECTION_NAME = 'tools:sdk'

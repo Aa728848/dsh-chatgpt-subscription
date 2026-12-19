@@ -9,10 +9,11 @@ import {
   qianfanTokenPlanToSnapshot,
   tencentTokenHubToSnapshot,
   xiaomiMimoToSnapshot,
+  vercelTokenPassToSnapshot,
 } from '../../src/client/features/session-quota/adapters.ts'
 import { zh } from '../../src/client/features/session-quota/locales.ts'
 
-/** Adapters for the eight added lines: a plan's windows come from what the control plane said, and a line with no quota interface never draws 0%. */
+/** Adapters for the nine added lines: a plan's windows come from what the control plane said, and a line with no quota interface never draws 0%. */
 
 const cacheStats = { requests: 3, missedInputTokens: 250, cacheReadTokens: 750, cacheWriteTokens: 0, outputTokens: 10, reasoningTokens: 0 }
 
@@ -108,6 +109,7 @@ describe('lines with no quota interface report cache traffic only', () => {
     ['longcat', longcatToSnapshot],
     ['xiaomi-mimo', xiaomiMimoToSnapshot],
     ['opencode-zen', openCodeZenToSnapshot],
+    ['vercel-token-pass', vercelTokenPassToSnapshot],
   ] as const
 
   for (const [providerId, convert] of cases) {
@@ -127,8 +129,8 @@ describe('lines with no quota interface report cache traffic only', () => {
 })
 
 describe('the registry carries one entry per new line', () => {
-  it('has all eight', () => {
-    for (const id of ['volcengine-ark', 'copilot', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen']) {
+  it('has all nine', () => {
+    for (const id of ['volcengine-ark', 'copilot', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'vercel-token-pass']) {
       expect(SESSION_QUOTA_ADAPTERS.get(id)?.providerId).toBe(id)
     }
   })

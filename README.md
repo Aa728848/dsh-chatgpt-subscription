@@ -12,7 +12,7 @@
 
 ## 支持线路
 
-在 **设置 → 订阅服务** 中统一管理以下 **30 条**线路的启停、账号池、模型勾选与网络代理：
+在 **设置 → 订阅服务** 中统一管理以下 **31 条**线路的启停、账号池、模型勾选与网络代理：
 
 | 线路 | Provider ID | 登录方式 |
 | --- | --- | --- |
@@ -46,10 +46,15 @@
 | OpenCode Zen | `opencode-zen` | 可免 Key（免费模型）；付费模型用 Key |
 | Grok | `grok` | SuperGrok / X Premium+ 订阅 OAuth / 导入 Grok Build / xAI API Key；多账号池、Responses、Imagine 图片/视频 |
 | 华为云 CodeArts（码道） | `codearts` | 浏览器 OAuth（PKCE + DPoP）/ 多账号池；自动续期、积分模型目录与额度 |
+| Vercel Token Pass | `vercel-token-pass` | Vercel AI Gateway API Key；8 个精选模型、实时目录与缓存统计 |
 
 ### 华为云 CodeArts（码道）
 
 在设置页用华为云账号登录后即可使用 CodeArts 的积分模型。线路使用 OAuth2（PKCE + DPoP）换取临时 STS 凭据，聊天请求在宿主内完成华为云签名；支持多账号轮转、自动续期、实时模型目录、模型勾选、上下文窗口覆盖与按账号的积分额度；该线路默认对 DeepSeek V4.1 Flash 开启「精简思考示范」（显式关闭思考时不注入），其他 CodeArts 模型也可在设置中选中并回放自身历史思考。CodeArts 的 OAuth 与模型网关来自客户端协议，非公开 API 契约，上游变更时可能需要重新登录或等待线路适配。
+
+### Vercel Token Pass
+
+粘贴 Vercel AI Gateway API Key 即可使用 Token Pass 的 Kimi K3/K3.1 Pro、GLM 5.3/5.3 Flash、DeepSeek V4.1 Flash（含 1017/1214）与 Amazon Ergo 1.0。线路支持流式思考与工具、同模型历史思考回放、图片输入、实时目录、缓存统计和独立代理；额度请在 Vercel 控制台查看。普通 Key 在套餐额度耗尽或上游故障时可能改用 AI Gateway 余额扣费，如需严格只用 Token Pass，请创建限定 Token Pass 的 Key。
 
 > 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
 

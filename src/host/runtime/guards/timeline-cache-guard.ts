@@ -38,6 +38,7 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'sub2api',
   'chatgpt-api',
   'codearts',
+  'vercel-token-pass',
 ])
 
 export const TIMELINE_NOTICE_SOURCE_KIND = 'timeline-cache-notice'

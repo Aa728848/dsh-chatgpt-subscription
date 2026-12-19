@@ -61,6 +61,8 @@ import { CODEARTS_PROVIDER_NAME, CODEARTS_ROUTE_PREFIX } from '../../shared/code
 import { GrokSection } from '../providers/grok/GrokSection.tsx'
 import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contracts.ts'
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
+import { VercelTokenPassSection } from '../providers/vercel-token-pass/VercelTokenPassSection.tsx'
+import { VERCEL_TOKEN_PASS_PROVIDER_NAME, VERCEL_TOKEN_PASS_ROUTE_PREFIX } from '../../shared/vercel-token-pass-contracts.ts'
 import type { HubProviderId } from './brand-icons.tsx'
 
 export interface HubDetailRenderProps {
@@ -355,6 +357,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'subscription',
     setEnabled: (enabled) => postLineSettings(CODEARTS_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <CodeartsSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'vercel-token-pass',
+    proxyLine: 'vercel-token-pass',
+    name: VERCEL_TOKEN_PASS_PROVIDER_NAME,
+    category: 'api-key',
+    setEnabled: (enabled) => postLineSettings(VERCEL_TOKEN_PASS_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <VercelTokenPassSection onModelChange={onModelChange} />,
   },
 ]
 

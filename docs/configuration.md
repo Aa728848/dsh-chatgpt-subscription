@@ -282,7 +282,7 @@ promptCacheOverrides:
 - **不设 `auto` 自动切换**：避免钥匙环锁定时静默切换到另一处存储，造成用户误以为“已登录账号全部丢失”；
 - **Linux 密钥环的临时故障**：`secret-tool` 读取会限制并发，并在超时、启动失败或被信号终止时做有界重试；只有确认密钥环不可用时才标记为缺少密钥环，临时无应答不会停用已选密钥环，也不会自动切换存储；
 - **不做跨存储自动搬迁**：在「设置 → 订阅服务 → ChatGPT → 账号存储位置」切换后端后立刻写入 `<dshHome>/storages/dsh-chatgpt-subscription-pool-storage.json` 并即时重解析全部号池，原后端中的账号原封不动保留在原处，切回即可恢复；
-- **单 Key 线路同样显式选择**：千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub 与阿里云百炼的 API Key 遵循同一个 `poolStorage`。选择 `credentials` 后写入上述 `single-key-` grant record；选择 `keyring` 时仍使用各平台密钥环，Secret Service 不可用会明确失败并提示切换，不会自动改用凭据库；
+- **单 Key 线路同样显式选择**：千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼与 Vercel Token Pass 的 API Key 遵循同一个 `poolStorage`。选择 `credentials` 后写入上述 `single-key-` grant record；选择 `keyring` 时仍使用各平台密钥环，Secret Service 不可用会明确失败并提示切换，不会自动改用凭据库；
 - **单 Key 同样不迁移**：切换后只读取新后端，旧 keyring 凭据留在原处；首次切换到 `credentials` 后需要在所选后端重新保存 API Key；
 - **单凭据文件清理位置**（若卸载前未点击注销需手工清理）：
   - Windows：`%DSH_HOME%\storages\`（默认 `%USERPROFILE%\.dsh\storages\`）下的 `dsh-chatgpt-subscription\oauth.dpapi` 及各线路 `*.dpapi`；
@@ -314,7 +314,7 @@ promptCacheOverrides:
 - **Antigravity（ACP）流空闲超时**：设置卡以毫秒配置，默认 `120000`，只接受不超过 Node 定时器上限的正整数；超时后重试接回原生回合，不取消仍在运行的 Agent。
 - **Antigravity（ACP）工具协作**：默认「工具权限 → 自动批准」「自带工具 → 允许，与 DSH 协作」。升级后第一次读取旧配置时，这两项和 Auto 会一次性改为新默认值，包括之前手动设为拒绝或关闭的选项。线路启停、模型、超时等不变。自带工具在 DSH 之外执行，不经 DSH 审批；需要限制时，请在升级后、发起任务前重新选择拒绝，后续会保留你的选择。
 - **Auto 模式**：默认开启，仅在两项工具设置都允许且官方支持时请求。仍需许可的操作（可能包括高风险命令）也按「工具权限」自动批准，不会转为 DSH 人工确认。可在「最近一轮工具活动」查看实际结果。
-- **从旧版本升级**：原来那份全局代理设置会**一次性复制到 `LINE_PROXY_PROVIDER_IDS` 中的全部线路**（29 条，不含 `aws-quick`），升级后行为不变；此后每条线路各自独立。
+- **从旧版本升级**：原来那份全局代理设置会**一次性复制到 `LINE_PROXY_PROVIDER_IDS` 中的全部线路**（30 条，不含 `aws-quick`），升级后行为不变；此后每条线路各自独立。
 
 ### 搜索后端与 `web_fetch` 抓取接管
 
@@ -341,7 +341,7 @@ promptCacheOverrides:
 $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queueTimeoutMs":120000}'
 ```
 
-- 支持键：`default`、`queueTimeoutMs`，以及全部 30 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`。
+- 支持键：`default`、`queueTimeoutMs`，以及全部 31 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`、`vercel-token-pass`。
 - `0` 或缺省表示不限制；非法 JSON 或未知字段会在启动时直接报错拒绝（fail-closed）。
 
 ### 脱敏请求诊断日志（`DSH_PROVIDER_DIAGNOSTICS`）

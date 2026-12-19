@@ -126,6 +126,8 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
   'qoder',
 ])
 const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts', 'sub2api'])
+const VERCEL_TOKEN_PASS_PROVIDER = 'vercel-token-pass'
+const VERCEL_TOKEN_PASS_SEED_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
 /**
  * These providers inject the seed themselves after their real wire protocol is known.
  * The global stream listener must skip them: a forced or fallback protocol would otherwise
@@ -140,6 +142,10 @@ export function reasoningSeedCarriage(provider: unknown, model?: unknown): Reaso
   if (NATIVE_PROVIDERS.has(id)) return 'native'
   if (ENVELOPE_PROVIDERS.has(id)) return 'envelope'
   if (MARKER_PROVIDERS.has(id)) return 'marker'
+  // Positive carriage evidence is route- and snapshot-specific; never extend it to moving aliases or siblings.
+  if (id === VERCEL_TOKEN_PASS_PROVIDER) {
+    return typeof model === 'string' && model.trim().toLowerCase() === VERCEL_TOKEN_PASS_SEED_MODEL ? 'marker' : undefined
+  }
   if (id === WORKBUDDY_PROVIDER) {
     return workBuddyReasoningSeedMode(model) === 'reasoning' ? 'chat-reasoning' : undefined
   }
@@ -151,7 +157,7 @@ export function reasoningSeedProviderSupported(provider: unknown): boolean {
   if (typeof provider !== 'string') return false
   const id = provider.trim().toLowerCase()
   return NATIVE_PROVIDERS.has(id) || ENVELOPE_PROVIDERS.has(id) || MARKER_PROVIDERS.has(id)
-    || id === WORKBUDDY_PROVIDER
+    || id === VERCEL_TOKEN_PASS_PROVIDER || id === WORKBUDDY_PROVIDER
 }
 
 export interface SeedMessage {

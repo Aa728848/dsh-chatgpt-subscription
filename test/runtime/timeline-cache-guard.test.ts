@@ -106,6 +106,7 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'sub2api',
       'chatgpt-api',
       'codearts',
+      'vercel-token-pass',
     ])
   })
 })

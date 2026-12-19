@@ -15,6 +15,7 @@ export const LOCAL_COMPACTION_PROVIDERS = [
   'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp',
   'qianwen-token-plan', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan',
   'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts',
+  'vercel-token-pass',
 ] as const
 
 export type LocalCompactionProvider = typeof LOCAL_COMPACTION_PROVIDERS[number]

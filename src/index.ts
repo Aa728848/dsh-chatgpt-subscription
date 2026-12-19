@@ -537,6 +537,11 @@ import { ChatGptApiCatalogManager } from './host/providers/chatgpt-api/catalog-m
 import { ChatGptApiCacheStats } from './host/providers/chatgpt-api/cache-stats.ts'
 import { chatGptApiModelOptions } from './host/providers/chatgpt-api/model-catalog.ts'
 import { PROVIDER_ID as CHATGPT_API_PROVIDER_ID, PROVIDER_NAME as CHATGPT_API_PROVIDER_NAME } from './host/providers/chatgpt-api/types.ts'
+import { VercelTokenPassAdapter } from './host/providers/vercel-token-pass/adapter.ts'
+import { VercelTokenPassCredentialStore, VercelTokenPassSettingsStore } from './host/providers/vercel-token-pass/token-store.ts'
+import { VercelTokenPassCatalogManager, VERCEL_TOKEN_PASS_MODEL_CATALOG, vercelTokenPassModelOptions } from './host/providers/vercel-token-pass/model-catalog.ts'
+import { registerVercelTokenPassRoutes } from './host/providers/vercel-token-pass/routes.ts'
+import { VERCEL_TOKEN_PASS_PROVIDER_ID, VERCEL_TOKEN_PASS_PROVIDER_NAME } from './shared/vercel-token-pass-contracts.ts'
 
 interface Volatile<T> {
   get(): T
@@ -2930,6 +2935,25 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // Warm the public listing behind setup, never in front; a keyless scope needs no sign-in.
     void zenCatalog.warm(null).catch(() => undefined)
 
+    // Token Pass uses one encrypted Gateway key and a featured-only public catalog.
+    const vercelTokenPassStore = new VercelTokenPassCredentialStore()
+    const vercelTokenPassSettings = new VercelTokenPassSettingsStore()
+    const vercelTokenPassCatalog = new VercelTokenPassCatalogManager()
+    const vercelTokenPassAdapter = new VercelTokenPassAdapter(vercelTokenPassStore, vercelTokenPassSettings, vercelTokenPassCatalog, {
+      fetchFn: modelFetch[VERCEL_TOKEN_PASS_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[VERCEL_TOKEN_PASS_PROVIDER_ID],
+    })
+    const vercelTokenPassClaim = claimProviderRoute(ctx, {
+      providerId: VERCEL_TOKEN_PASS_PROVIDER_ID, label: VERCEL_TOKEN_PASS_PROVIDER_NAME, adapter: vercelTokenPassAdapter,
+    })
+    const disposeVercelTokenPassRoutes = registerVercelTokenPassRoutes(ctx, vercelTokenPassStore, vercelTokenPassSettings, vercelTokenPassCatalog, {
+      fetchFn: proxyFetchFor(VERCEL_TOKEN_PASS_PROVIDER_ID),
+      serving: () => vercelTokenPassClaim.serving(),
+      conflict: () => vercelTokenPassClaim.conflict(),
+    })
+    void vercelTokenPassCatalog.restore().catch(() => undefined)
+
     // ChatGPT pool mirrors into the platform store, so a pre-pool sign-in is projected as
     // primary without an import step.
     // sign-in is the primary account with no migration.
@@ -3490,6 +3514,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
+      planLineSource('vercel-token-pass', VERCEL_TOKEN_PASS_PROVIDER_ID, vercelTokenPassSettings, vercelTokenPassStore, current => {
+        const snapshot = vercelTokenPassCatalog.snapshot()
+        return vercelTokenPassModelOptions(snapshot.entries, current)
+      }, VERCEL_TOKEN_PASS_MODEL_CATALOG.length),
     ]
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
     // Update check/apply belongs to the page, not a line. Host proxy fetch is required
@@ -3751,6 +3779,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       atpClaim.dispose()
       disposeZenRoutes()
       zenClaim.dispose()
+      disposeVercelTokenPassRoutes()
+      vercelTokenPassClaim.dispose()
     }
   }, 'dsh-chatgpt-subscription: adapter, routes, and lifecycle')
 }
@@ -4790,3 +4820,8 @@ export { OpenCodeZenCredentialStore, OpenCodeZenSettingsStore } from './host/pro
 export { OpenCodeZenCatalogManager } from './host/providers/opencode-zen/model-catalog.ts'
 export { registerOpenCodeZenRoutes } from './host/providers/opencode-zen/routes.ts'
 export * from './shared/opencode-zen-contracts.ts'
+export { VercelTokenPassAdapter } from './host/providers/vercel-token-pass/adapter.ts'
+export { VercelTokenPassCredentialStore, VercelTokenPassSettingsStore } from './host/providers/vercel-token-pass/token-store.ts'
+export { VercelTokenPassCatalogManager } from './host/providers/vercel-token-pass/model-catalog.ts'
+export { registerVercelTokenPassRoutes, getVercelTokenPassWebStatus } from './host/providers/vercel-token-pass/routes.ts'
+export * from './shared/vercel-token-pass-contracts.ts'

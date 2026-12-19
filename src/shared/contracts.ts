@@ -184,6 +184,7 @@ export const LINE_PROXY_PROVIDER_IDS = [
   'sub2api',
   'chatgpt-api',
   'codearts',
+  'vercel-token-pass',
 ] as const
 
 export type LineProxyProviderId = typeof LINE_PROXY_PROVIDER_IDS[number]

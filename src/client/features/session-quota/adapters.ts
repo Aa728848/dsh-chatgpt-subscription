@@ -43,6 +43,7 @@ import {
 } from '../../../shared/volcengine-ark-contracts.ts'
 import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_ROUTE_PREFIX, type XiaomiMimoStatusDto } from '../../../shared/xiaomi-mimo-contracts.ts'
 import { CODEARTS_PROVIDER_ID, CODEARTS_PROVIDER_NAME, CODEARTS_ROUTE_PREFIX, type CodeartsStatusDto } from '../../../shared/codearts-contracts.ts'
+import { VERCEL_TOKEN_PASS_PROVIDER_ID, VERCEL_TOKEN_PASS_ROUTE_PREFIX, type VercelTokenPassStatusDto } from '../../../shared/vercel-token-pass-contracts.ts'
 import { quotaLevel } from '../../common/ComposerQuotaBadge.tsx'
 import { formatPercent } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
@@ -735,6 +736,7 @@ const xiaomiMimoApi = createLineApi(XIAOMI_MIMO_ROUTE_PREFIX, '小米 MiMo')
 const tokenHubApi = createLineApi(TENCENT_TOKENHUB_ROUTE_PREFIX, '腾讯 TokenHub')
 const atpApi = createLineApi(ALIBABA_TOKEN_PLAN_ROUTE_PREFIX, '阿里云百炼')
 const openCodeZenApi = createLineApi(OPENCODE_ZEN_ROUTE_PREFIX, 'OpenCode Zen')
+const vercelTokenPassApi = createLineApi(VERCEL_TOKEN_PASS_ROUTE_PREFIX, 'Vercel Token Pass')
 
 /** The three counters every line's cache stats share; a hit rate needs all three. */
 interface CacheCounters {
@@ -928,6 +930,14 @@ export function openCodeZenToSnapshot(
   return cacheOnlySnapshot(OPENCODE_ZEN_PROVIDER_ID, 'OpenCode Zen', dict, status.cacheStats)
 }
 
+export function vercelTokenPassToSnapshot(
+  status: VercelTokenPassStatusDto,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+): SessionQuotaSnapshot | null {
+  return cacheOnlySnapshot(VERCEL_TOKEN_PASS_PROVIDER_ID, 'Vercel Token Pass', dict, status.cacheStats)
+}
+
 export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any>> = new Map<string, SessionQuotaAdapter<any>>([
   [CODEX_CHATGPT_PROVIDER_ID, {
     providerId: CODEX_CHATGPT_PROVIDER_ID,
@@ -1065,6 +1075,11 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
       ? codeartsApi.post<CodeartsStatusDto>('/quota/refresh', {})
       : codeartsApi.get<CodeartsStatusDto>('/status'),
     toSnapshot: codeartsToSnapshot,
+  }],
+  [VERCEL_TOKEN_PASS_PROVIDER_ID, {
+    providerId: VERCEL_TOKEN_PASS_PROVIDER_ID,
+    readStatus: () => vercelTokenPassApi.get<VercelTokenPassStatusDto>('/status'),
+    toSnapshot: vercelTokenPassToSnapshot,
   }],
 ])
 

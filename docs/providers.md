@@ -1,12 +1,12 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **30 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **31 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
 > [跨线路运行增强](configuration.md#跨线路的长任务与工具结果)按实际模型识别能力。OpenDesign 的 `claude-fable-5.1`、RelayOne 的 Gemini 4 按次型号和价格标记、Ollama 已登记的尺寸标签仅在对应线路生效。Gemini 3.8、3.7、3.6、3.5 Flash 和 3.5、3.1 Flash Lite 使用轻量档，Gemini Helium 使用标准档。请求仍使用原始模型名。
 
-> `poolStorage` 同时决定多账号池与单 Key 线路的凭据后端。`keyring` 使用 Windows DPAPI、macOS Keychain 或 Linux Secret Service；显式选择 `credentials` 后，千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub 与阿里云百炼的 API Key 写入 DSH 凭据库。两种后端之间不会自动迁移、复制或回退，切换后只读取新选择；Linux 无 Secret Service 时应显式选择 `credentials`。
+> `poolStorage` 同时决定多账号池与单 Key 线路的凭据后端。`keyring` 使用 Windows DPAPI、macOS Keychain 或 Linux Secret Service；显式选择 `credentials` 后，千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼与 Vercel Token Pass 的 API Key 写入 DSH 凭据库。两种后端之间不会自动迁移、复制或回退，切换后只读取新选择；Linux 无 Secret Service 时应显式选择 `credentials`。
 
 ---
 
@@ -44,6 +44,7 @@
 30. [Sub2API：`sub2api`](#30-sub2apisub2api)
 31. [ChatGPT API：`chatgpt-api`](#31-chatgpt-apichatgpt-api)
 32. [华为云 CodeArts（码道）：`codearts`](#32-华为云-codearts码道codearts)
+33. [Vercel Token Pass：`vercel-token-pass`](#33-vercel-token-passvercel-token-pass)
 
 ---
 
@@ -83,6 +84,7 @@
 | `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.7/4.6/4.5 | `/grok/api` |
 | `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（默认按模型自动选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 | `codearts` | 华为云 CodeArts（码道） | OpenAI Chat Completions（华为云签名） | OAuth2（PKCE + DPoP）换取临时 STS AK/SK；加密账号池与自动续期 | 实时 `/v1/model/builtin` 等发现 + 落盘快照 + 随包保守参数表 | `/codearts/api` |
+| `vercel-token-pass` | Vercel Token Pass | OpenAI Chat Completions | 单一 Vercel AI Gateway API Key，Host 加密 | 公开 `/v1/models` 精选 ID 过滤 + 落盘快照 + 随包表 | `/vercel-token-pass/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -160,7 +162,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/status` | 账号（脱敏）、连接状态、额度、抓取后端状态及本机 Codex CLI 文件存在性 |
-| `GET` | `/hub/overview` | 订阅中心首页 30 条线路的聚合只读摘要 |
+| `GET` | `/hub/overview` | 订阅中心首页 31 条线路的聚合只读摘要 |
 | `GET` / `POST` | `/update`（检测 / 应用） | 检查 npm 新版本并在支持的部署上一键升级插件 |
 | `POST` | `/i18n/locale` | 客户端向宿主同步当前界面语言（`zh` / `en` / `ru`） |
 | `POST` | `/login/start` | 启动浏览器回调 OAuth 登录 |
@@ -649,3 +651,13 @@
 - **额度**：读取 `/snap-manager/v1/statistics/plugin` 的积分指标；总量未知或为 0 时显示未知，不画 0% 进度条。额度读取失败不会阻断聊天。
 - **账号池**：复用共享 `AccountPoolCore`，支持主账号、顺序/轮询/粘性、429 冷却、失效重登、删除和单账号额度。
 - **验证边界**：登录/签名/聊天端点来自 `dsh-codearts` 1.4.18 与 CodeArts2API 的公开实现；本环境没有华为云账号，未做真实登录和聊天外网验收，详见 [线路设计与证据](codearts-line-plan.md)。
+
+## 33. Vercel Token Pass：`vercel-token-pass`
+
+- **认证**：设置页保存一个 Vercel AI Gateway API Key，聊天发往 `https://ai-gateway.vercel.sh/v1/chat/completions`。支持普通 Key 与 Token Pass-scoped Key；后者才能严格禁止回退到 AI Gateway credits。
+- **目录**：公开 `/v1/models` 只保留官方 8 个精选 ID；实时目录、快照与随包表不会自动加入其它按量模型。无 Key 也可刷新，冷启动先读本地快照。
+- **协议**：OpenAI Chat SSE，按目录发送 `reasoning.effort`，支持 `delta.reasoning`、工具增量与同模型 `reasoning_content` 回放；图片按目录声明内联，视频/PDF 尚未桥接。
+- **缓存**：可选 Gateway 自动缓存标记，隐式缓存可能始终发生；发送散列会话亲和头，缓存读写分开统计，写入不算命中。实际上游 TTL 未公开，不作留存保证。
+- **额度**：没有公开可用推理 Key 读取的 Token Pass 额度接口，卡片链接控制台且不画 0% 条。连接测试不证明实际由 Token Pass 结算；应检查 Observability 的最终提供方。
+- **路由**：`GET status`、`PUT/POST/DELETE credentials`、`POST settings`、`POST connection`、`POST cache/reset`、`POST catalog/refresh`；写操作全部执行同源校验。
+- **验证边界**：官方文档与公开目录已核对，协议、存储、UI 和身份测试均离线完成；未用真实 Token Pass Key 验证生成、扣费、额度窗口或缓存命中。详见 [线路设计与证据](vercel-token-pass-line-plan.md)。

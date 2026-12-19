@@ -291,6 +291,7 @@ export const dictionary: Record<LocaleKey, string> = {
   'cardName.sub2api': 'Sub2API',
   'cardName.chatgpt-api': 'ChatGPT API',
   'cardName.codearts': 'Huawei Cloud CodeArts',
+  'cardName.vercel-token-pass': 'Vercel Token Pass',
   modelChecklistCount: 'Включено {count}/{total}',
   codeRunTitle: 'Вызов инструмента',
   codeRunOutput: 'Вывод',

@@ -21,7 +21,7 @@
 ```text
 .
 ├── src/
-│   ├── index.ts                     # 核心宿主入口（30 条线路接线、工具注册、全局守卫、Config）
+│   ├── index.ts                     # 核心宿主入口（31 条线路接线、工具注册、全局守卫、Config）
 │   ├── compat.ts                    # 跨层常量与插件版本标识（PLUGIN_VERSION）
 │   ├── entries/                     # 独立构建的子入口（打包为 lib/<name>.js）
 │   │   ├── progress-updates.ts      # ./progress-updates（进展汇报独立组件）
@@ -38,11 +38,11 @@
 │   │   │   ├── storage/             # 跨平台凭据与原子 JSON 存储（DPAPI / Keychain / Secret Service）
 │   │   │   ├── network/             # 代理管理、SSRF 地址策略、web_fetch 接管、搜索切换、中继探针
 │   │   │   └── hub/                 # 订阅中心聚合摘要、npm 更新检查、压缩提示词
-│   │   ├── providers/               # 30 条供应线路与共享抽象层
+│   │   ├── providers/               # 31 条供应线路与共享抽象层
 │   │   │   ├── _claude-shared/      # 两条 Claude 线路共享的第一方签名与版本控制
 │   │   │   ├── _openai-chat/        # 单 Key OpenAI 兼容线路共享层（adapter/catalog/client/mapper/routes/token-store）
 │   │   │   ├── _shared/             # 跨线路共享模块（24 个：区域/CLI/Key 池、OAuth 路由、mapper、签到、媒体辅助等）
-│   │   │   └── <line>/              # 30 条独立供应线路（codex-chatgpt、claude、claude-api、chatgpt-api、kimi-code、grok、sub2api、codearts 等）
+│   │   │   └── <line>/              # 31 条独立供应线路（codex-chatgpt、claude、claude-api、chatgpt-api、kimi-code、grok、sub2api、codearts 等）
 │   │   └── runtime/                 # 宿主运行时子系统与护栏
 │   │       ├── advisor/             # 只读顾问（consult_advisor）与历史投影
 │   │       ├── cache-warmup/        # 受控线路大结果 ref:// 投影与分页补读
@@ -67,12 +67,12 @@
 │   │       ├── widget-board/        # dsh-widget-board 看板数据源与能力
 │   │       └── event-host.ts        # 共享事件订阅与尾部系统提示段安装辅助
 │   ├── client/                      # Web 浏览器侧实现（React + CSS-in-TS + Slots）
-│   │   ├── index.tsx                # 浏览器端总入口（打包为 lib/client.js，37 个强类型 locale 命名空间）
+│   │   ├── index.tsx                # 浏览器端总入口（打包为 lib/client.js，38 个强类型 locale 命名空间）
 │   │   ├── hub/                     # 订阅服务总览页、品牌图标与一键更新检查
 │   │   ├── common/                  # 共享号池/单 Key/OAuth 设置卡、hooks、API 客户端、模型勾选表与基础语言包
-│   │   ├── providers/<line>/        # 30 条线路的独立设置页、API 封装与输入框额度胶囊
+│   │   ├── providers/<line>/        # 31 条线路的独立设置页、API 封装与输入框额度胶囊
 │   │   ├── features/                # 跨线路界面特性（advisor、codemode、compact-after-turn、dispatch-ledger、mermaid、progress-updates、session-island、session-quota、subagent 等）
-│   │   └── locales-ru/              # 俄语语言包（39 个文件，含 base-line.ts 与 index.ts）
+│   │   └── locales-ru/              # 俄语语言包（40 个文件，含 base-line.ts 与 index.ts）
 │   └── shared/                      # Host 与 Client 共享的无副作用纯类型与 DTO 契约（含 single-key-contracts.ts）
 ├── config/                          # 拆分后的 TypeScript 配置（tsconfig.host.json / tsconfig.client.json）
 ├── assets/                          # 包内 SVG 图标（icon.svg、progress-updates.svg）
@@ -201,7 +201,7 @@
 
 客户端入口 `src/client/index.tsx` 挂载以下界面能力：
 
-- **订阅服务总览中心（`settings.section: subscription-hub`）**：聚合全部 **30 条**线路的状态开关、账号池管理、模型勾选、上下文窗口覆盖、思考档位、缓存诊断，以及一键 npm 版本检查与升级（自动识别并保护 `link:` 本地开发目录不被覆盖）。
+- **订阅服务总览中心（`settings.section: subscription-hub`）**：聚合全部 **31 条**线路的状态开关、账号池管理、模型勾选、上下文窗口覆盖、思考档位、缓存诊断，以及一键 npm 版本检查与升级（自动识别并保护 `link:` 本地开发目录不被覆盖）。
 - **共享客户端组件与 API 层（`src/client/common/`）**：提供 `createLineApi` / `createStrictEnvelopeApi`（`line-api.ts`）、`base-line-locales.ts`（俄语对应 `src/client/locales-ru/base-line.ts`）、`ApiKeyLineSection` / `useApiKeyLineSection` / `ApiKeyComposerQuota`、`OAuthPoolLineSection` / `useOAuthPoolSection`、`PooledApiLineSection` / `usePooledApiSection`、`useSubscriptionPoolSection`、`DeviceOAuthSectionParts`、`KeyPoolLineSection`、`SimplePoolSection`、`AccountPoolSection`、`ModelChecklist`、`ContextWindowEditor`、`LineProxySection` 与 `ComposerQuotaBadge`。
 - **输入框额度胶囊（`conversation.input.right`）**：按当前会话选中的模型自动展示对应线路的剩余额度、余额或真实缓存指标；无公开数据时保持隐藏，不伪造百分比。
 - **多媒体工具视图与命令**：`codex_image_generate` 生图预览卡，`minimax_generate_video` 视频卡片、右侧栏文档预览器及 `/video` 斜杠命令参数表单。

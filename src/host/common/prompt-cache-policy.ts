@@ -164,6 +164,10 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   codearts: policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
+  // Gateway-managed markers plus a hashed session-affinity header; actual cache TTL is not published.
+  'vercel-token-pass': policy({
+    ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
+  }),
 })
 
 const OVERRIDE_KEYS = new Set([

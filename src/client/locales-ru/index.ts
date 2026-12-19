@@ -36,6 +36,7 @@ import { NS_XIAOMI_MIMO } from '../providers/xiaomi-mimo/locales.ts'
 import { NS_TOKENHUB } from '../providers/tencent-tokenhub/locales.ts'
 import { NS_ATP } from '../providers/alibaba-token-plan/locales.ts'
 import { NS_ZEN } from '../providers/opencode-zen/locales.ts'
+import { NS_VERCEL_TOKEN_PASS } from '../providers/vercel-token-pass/locales.ts'
 import { NS_ADVISOR } from '../features/advisor/locales.ts'
 import { dictionary as claude } from './claude.ts'
 import { dictionary as clinePass } from './cline-pass.ts'
@@ -73,6 +74,7 @@ import { dictionary as xiaomiMimo } from './xiaomi-mimo.ts'
 import { dictionary as tencentTokenHub } from './tencent-tokenhub.ts'
 import { dictionary as alibabaTokenPlan } from './alibaba-token-plan.ts'
 import { dictionary as openCodeZen } from './opencode-zen.ts'
+import { dictionary as vercelTokenPass } from './vercel-token-pass.ts'
 
 export const RU_LOCALE = 'ru'
 
@@ -131,6 +133,7 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_GROK, grok],
     [NS_SUB2API, sub2Api],
     [NS_CODEARTS, codearts],
+    [NS_VERCEL_TOKEN_PASS, vercelTokenPass],
   ]
 
   for (const [ns, dictionary] of dictionaries) {

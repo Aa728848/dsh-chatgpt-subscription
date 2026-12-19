@@ -179,6 +179,7 @@ export const EXACT_MODEL_TIERS: Readonly<Record<string, ModelCapabilityTier>> = 
   'beam-1.0-501b-a23b': 'standard',
   'laguna-s-2.1': 'standard',
   'laguna-s-2.1-free': 'standard',
+  'ergo-1.0': 'standard',
   // DeepSeek V4 Pro & V4.1 Flash (large MoE, DeepSWE 74-77% / AA ~39.5) + V3.x / R1
   'deepseek-v4-pro': 'standard',
   'deepseek-v4-pro-0813': 'standard',

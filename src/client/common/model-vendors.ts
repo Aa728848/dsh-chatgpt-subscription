@@ -32,6 +32,7 @@ const MICROSOFT = vendor('microsoft', 'Microsoft')
 const IBM = vendor('ibm', 'IBM')
 const COHERE = vendor('cohere', 'Cohere')
 const HUAWEI = vendor('huawei', 'Huawei')
+const AMAZON = vendor('amazon', 'Amazon')
 
 const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   anthropic: ANTHROPIC,
@@ -78,6 +79,7 @@ const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   ornith: vendor('ornith', 'Ornith'),
   reflection: vendor('reflection', 'Reflection'),
   poolside: vendor('poolside', 'Poolside'),
+  amazon: AMAZON,
 }
 
 /** Families are matched at the start, so a fine-tune named `foo-llama` does not steal the vendor. */

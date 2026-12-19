@@ -80,6 +80,8 @@ import { dictionaries as arkDicts, NS_ARK } from '../../src/client/providers/vol
 import { dictionary as arkRu } from '../../src/client/locales-ru/volcengine-ark.ts'
 import { dictionaries as codeartsDicts, NS_CODEARTS } from '../../src/client/providers/codearts/locales.ts'
 import { dictionary as codeartsRu } from '../../src/client/locales-ru/codearts.ts'
+import { dictionaries as vercelTokenPassDicts, NS_VERCEL_TOKEN_PASS } from '../../src/client/providers/vercel-token-pass/locales.ts'
+import { dictionary as vercelTokenPassRu } from '../../src/client/locales-ru/vercel-token-pass.ts'
 
 const NAMESPACES = [
   { ns: NS, zh: hubDicts.zh as Record<string, string>, en: hubDicts.en as Record<string, string>, ru: hubRu },
@@ -118,6 +120,7 @@ const NAMESPACES = [
   { ns: NS_GROK, zh: grokDicts.zh as Record<string, string>, en: grokDicts.en as Record<string, string>, ru: grokRu },
   { ns: NS_SUB2API, zh: sub2ApiDicts.zh as Record<string, string>, en: sub2ApiDicts.en as Record<string, string>, ru: sub2ApiRu },
   { ns: NS_CODEARTS, zh: codeartsDicts.zh as Record<string, string>, en: codeartsDicts.en as Record<string, string>, ru: codeartsRu },
+  { ns: NS_VERCEL_TOKEN_PASS, zh: vercelTokenPassDicts.zh as Record<string, string>, en: vercelTokenPassDicts.en as Record<string, string>, ru: vercelTokenPassRu },
 ]
 
 function placeholders(template: string): string[] {

@@ -1,5 +1,6 @@
 import {
   type ModelFactsRecord,
+  type ModelInputModality,
   confirmedFact,
   conflictingFact,
   defineModelFactsRecord,
@@ -44,6 +45,9 @@ const INKLING_SMALL_HF = 'https://huggingface.co/thinkingmachines/Inkling-Small'
 const LAGUNA_S_21_HF = 'https://huggingface.co/poolside/Laguna-S-2.1'
 const QWEN3_VL_235B_HF = 'https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Instruct'
 const SAKANA_FUGU_DOC = 'https://sakana.ai'
+const VERCEL_TOKEN_PASS_MODEL_DOC = 'https://vercel.com/docs/ai-gateway/token-pass'
+const VERCEL_AI_GATEWAY_MODEL_CATALOG = 'https://ai-gateway.vercel.sh/v1/models'
+const VERCEL_AI_GATEWAY_CACHE_DOC = 'https://vercel.com/docs/ai-gateway/models-and-providers/automatic-caching'
 
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
@@ -51,6 +55,7 @@ const AS_OF_DEEPSEEK = '2026-12-14'
 const AS_OF_QODER_SOTA = '2026-12-07'
 const AS_OF_OPEN_MODELS = '2026-12-08'
 const AS_OF_QODER_QCS = '2026-12-10'
+const AS_OF_VERCEL_TOKEN_PASS = '2026-12-17'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -72,6 +77,29 @@ function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
     structuredOutput: confirmedFact(true, DEEPSEEK_CHAT_COMPLETION_DOC),
     automaticPromptCaching: confirmedFact(true, DEEPSEEK_MODEL_PRICING_DOC),
     explicitCacheControl: notDisclosedFact<boolean>(DEEPSEEK_CHAT_COMPLETION_DOC),
+  }
+}
+
+function vercelTokenPassFields(input: {
+  contextWindowTokens: number
+  maxOutputTokens: number
+  reasoningEfforts: readonly string[]
+  inputModalities: readonly ModelInputModality[]
+  explicitCacheControl: boolean
+}): ModelFactsRecord['fields'] {
+  return {
+    contextWindowTokens: confirmedFact(input.contextWindowTokens, VERCEL_AI_GATEWAY_MODEL_CATALOG),
+    maxOutputTokens: confirmedFact(input.maxOutputTokens, VERCEL_AI_GATEWAY_MODEL_CATALOG),
+    defaultMaxOutputTokens: notDisclosedFact<number>(VERCEL_AI_GATEWAY_MODEL_CATALOG, 'The catalog publishes a ceiling, not a default request reservation.'),
+    reasoningEfforts: confirmedFact(input.reasoningEfforts, VERCEL_AI_GATEWAY_MODEL_CATALOG),
+    defaultReasoningEffort: notDisclosedFact<string>(VERCEL_AI_GATEWAY_MODEL_CATALOG, 'Reasoning options are declared without a route-specific default.'),
+    inputModalities: confirmedFact(input.inputModalities, VERCEL_AI_GATEWAY_MODEL_CATALOG, 'Gateway endpoint modalities; this plugin currently maps text and image attachments only.'),
+    structuredOutput: confirmedFact(true, VERCEL_AI_GATEWAY_MODEL_CATALOG),
+    automaticPromptCaching: confirmedFact(true, VERCEL_AI_GATEWAY_CACHE_DOC),
+    explicitCacheControl: input.explicitCacheControl
+      ? confirmedFact(true, VERCEL_AI_GATEWAY_CACHE_DOC)
+      : notDisclosedFact<boolean>(VERCEL_AI_GATEWAY_MODEL_CATALOG, 'The route has implicit caching; no model-specific explicit-marker contract is declared.'),
+    openWeights: notDisclosedFact<boolean>(VERCEL_TOKEN_PASS_MODEL_DOC, 'Token Pass describes featured open-weight models, but this route evidence is not proof of downloadable weight files.'),
   }
 }
 
@@ -887,6 +915,26 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       openWeights: confirmedFact(true, QWEN3_VL_235B_HF),
     },
   }),
+
+  ...([
+    { wireId: 'moonshotai/kimi-k3', identity: 'exact', canonicalId: 'kimi-k3', resolvedVersion: 'Kimi K3', fields: vercelTokenPassFields({ contextWindowTokens: 1_000_000, maxOutputTokens: 131_072, reasoningEfforts: ['low', 'high', 'max'], inputModalities: ['text', 'image', 'pdf', 'video'], explicitCacheControl: true }) },
+    { wireId: 'moonshotai/kimi-k3.1-pro', identity: 'exact', canonicalId: 'kimi-k3.1-pro', resolvedVersion: 'Kimi K3.1 Pro', fields: vercelTokenPassFields({ contextWindowTokens: 1_000_000, maxOutputTokens: 262_144, reasoningEfforts: ['low', 'high', 'max'], inputModalities: ['text', 'image'], explicitCacheControl: false }) },
+    { wireId: 'zai/glm-5.3', identity: 'exact', canonicalId: 'GLM-5.3', resolvedVersion: 'GLM 5.3', fields: vercelTokenPassFields({ contextWindowTokens: 1_000_000, maxOutputTokens: 1_000_000, reasoningEfforts: ['low', 'high', 'max'], inputModalities: ['text'], explicitCacheControl: true }) },
+    { wireId: 'zai/glm-5.3-flash', identity: 'exact', canonicalId: 'GLM-5.3-Flash', resolvedVersion: 'GLM 5.3 Flash', fields: vercelTokenPassFields({ contextWindowTokens: 1_000_000, maxOutputTokens: 131_000, reasoningEfforts: ['low', 'high', 'max'], inputModalities: ['text', 'image', 'video'], explicitCacheControl: false }) },
+    { wireId: 'deepseek/deepseek-v4.1-flash', identity: 'provider-alias', canonicalId: 'deepseek-v4.1-flash-1214', resolvedVersion: 'DeepSeek-V4.1-Flash-1214', fields: vercelTokenPassFields({ contextWindowTokens: 1_048_576, maxOutputTokens: 32_768, reasoningEfforts: ['none', 'low', 'high', 'max'], inputModalities: ['text', 'image', 'pdf'], explicitCacheControl: false }) },
+    { wireId: 'deepseek/deepseek-v4.1-flash-1017', identity: 'exact', canonicalId: 'deepseek-v4.1-flash-1017', resolvedVersion: 'DeepSeek-V4.1-Flash-1017', fields: vercelTokenPassFields({ contextWindowTokens: 1_048_576, maxOutputTokens: 262_144, reasoningEfforts: ['none', 'low', 'high', 'max'], inputModalities: ['text', 'image', 'pdf'], explicitCacheControl: false }) },
+    { wireId: 'deepseek/deepseek-v4.1-flash-1214', identity: 'exact', canonicalId: 'deepseek-v4.1-flash-1214', resolvedVersion: 'DeepSeek-V4.1-Flash-1214', fields: vercelTokenPassFields({ contextWindowTokens: 1_048_576, maxOutputTokens: 262_144, reasoningEfforts: ['none', 'low', 'high', 'max'], inputModalities: ['text', 'image', 'pdf'], explicitCacheControl: false }) },
+    { wireId: 'amazon/ergo-1.0', identity: 'exact', canonicalId: 'amazon-ergo-1.0', resolvedVersion: 'Amazon Ergo 1.0', fields: vercelTokenPassFields({ contextWindowTokens: 1_048_576, maxOutputTokens: 131_072, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], inputModalities: ['text'], explicitCacheControl: true }) },
+  ] as const).map(record => defineModelFactsRecord({
+    id: record.wireId,
+    provider: 'vercel-token-pass',
+    wireId: record.wireId,
+    identity: record.identity,
+    canonicalId: record.canonicalId,
+    resolvedVersion: record.resolvedVersion,
+    asOf: AS_OF_VERCEL_TOKEN_PASS,
+    fields: record.fields,
+  })),
 ]
 
 export default MODEL_FACT_RECORDS

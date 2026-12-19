@@ -190,6 +190,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'provider.relayone': 'MOSBRIDGE',
   'provider.claude-api': 'Claude API',
   'provider.aws-quick': 'AWS Quick',
+  'provider.vercel-token-pass': 'Vercel Token Pass',
   'qwen.notConfigured': 'Сначала укажите API-ключ Qwen Token Plan в настройках.',
   'qwen.invalidApiKey': 'API-ключ Qwen Token Plan пуст или слишком длинный.',
   'qwen.responseMissingChoices': 'В ответе Qianwen отсутствует choices.',
