@@ -19,6 +19,7 @@ const WARMUP_BUDGET: PreviewBudget = Object.freeze({
 
 export interface CacheWarmupDurableHint {
   lastActiveAt?: number
+  lastWarmedAt?: number | undefined
   consecutiveHits?: number
   hitRatio?: number
 }
@@ -62,16 +63,19 @@ export function cacheWarmupBudget(
       return { ...WARMUP_BUDGET }
     }
     const last = reports[reports.length - 1]
-    const hitRatio = last === undefined ? 0 : cacheWarmupHitRatio(last)
-    const observedTtl = last?.cacheTtlMs
+    if (last === undefined) return { ...WARMUP_BUDGET }
+    const hitRatio = cacheWarmupHitRatio(last)
+    const observedTtl = last.cacheTtlMs
     const effectiveTtl = typeof observedTtl === 'number' && Number.isFinite(observedTtl) && observedTtl > 0
       ? observedTtl : CACHE_WARMUP_DEFAULTS.cacheTtlMs
+    // A confirmed replay extends the existing prefix without adding a turn or a hit.
+    const warmedAt = durable?.lastWarmedAt
+    const activityAt = warmedAt !== undefined && Number.isSafeInteger(warmedAt) && warmedAt <= now
+      ? Math.max(last.at, warmedAt) : last.at
     const expired =
-      last !== undefined &&
-      typeof last.at === 'number' &&
-      Number.isFinite(last.at) &&
+      Number.isFinite(activityAt) &&
       Number.isFinite(now) &&
-      now - last.at > effectiveTtl
+      now - activityAt > effectiveTtl
     const consecutiveHits = expired ? 0 : consecutiveWarmupHits(reports)
     const warmup = consecutiveHits < CACHE_WARMUP_DEFAULTS.consecutiveHitsRequired
     return {

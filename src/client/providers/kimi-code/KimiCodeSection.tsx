@@ -47,6 +47,15 @@ function formatByteSize(bytes: number): string {
   return `${Math.round(bytes)} B`
 }
 
+function idleWarmupText(cache: NonNullable<KimiCodeWebStatus['cache']>, t: typeof zh): string {
+  const { idleWarmup, idleWarmupSuccess: success, idleWarmupNextAt: nextAt } = cache
+  const parts: string[] = []
+  if (idleWarmup && (idleWarmup !== 'warmed' || !success)) parts.push(t[`idle_${idleWarmup}`])
+  if (success) parts.push(t.idleSuccess.replace('{count}', String(success.count)).replace('{time}', formatDate(success.at)))
+  if (nextAt !== undefined) parts.push(t.idleNext.replace('{time}', formatDate(nextAt)))
+  return parts.join(' · ')
+}
+
 function driftLabel(
   cause: NonNullable<NonNullable<KimiCodeWebStatus['cache']>['lastDrift']>,
   t: typeof zh,
@@ -495,7 +504,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             {status.cache.idleWarmup && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.idleWarmup}</span>
-                <span className="dsha-value">{t[`idle_${status.cache.idleWarmup}`]}</span>
+                <span className="dsha-value">{idleWarmupText(status.cache, t)}</span>
               </div>
             )}
             {/* Keep cache writes separate from fresh prompt tokens because they are billed distinctly. */}
