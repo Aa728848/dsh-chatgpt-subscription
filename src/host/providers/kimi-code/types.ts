@@ -132,9 +132,10 @@ export const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT'
 export const STREAM_FIRST_OUTPUT_TIMEOUT_MS = 360_000
 
 /**
- * Transport safety net for response headers, strictly beyond the app deadline.
- * The watchdog must settle a slow first chunk as TIMEOUT before undici can turn
- * the same silence into a retryable TRANSPORT error at its own default 300 s.
+ * Transport safety net for response headers and post-header body idle time,
+ * strictly beyond the app deadline. The watchdog must settle a slow first chunk
+ * as TIMEOUT before undici turns the same silence into a retryable TRANSPORT error
+ * at its own default 300 s.
  */
 export const TRANSPORT_HEADERS_TIMEOUT_MS = 420_000
 

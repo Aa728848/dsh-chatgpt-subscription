@@ -25,24 +25,26 @@ export function proxyAgentOptions(
   uri: string,
   allowH2?: boolean,
   headersTimeoutMs?: number,
-): { uri: string; connectTimeout: number; allowH2?: false; headersTimeout?: number } {
+  bodyTimeoutMs?: number,
+): { uri: string; connectTimeout: number; allowH2?: false; headersTimeout?: number; bodyTimeout?: number } {
   return {
     uri,
     connectTimeout: PROXY_CONNECT_TIMEOUT_MS,
     ...(allowH2 === false ? { allowH2: false as const } : {}),
     ...(headersTimeoutMs === undefined ? {} : { headersTimeout: headersTimeoutMs }),
+    ...(bodyTimeoutMs === undefined ? {} : { bodyTimeout: bodyTimeoutMs }),
   }
 }
 
 /** One pool per (proxy, protocol policy, credential). */
-function agentCacheKey(proxyUrl: string, allowH2?: boolean, poolKey?: string, headersTimeoutMs?: number, line?: string): string {
+function agentCacheKey(proxyUrl: string, allowH2?: boolean, poolKey?: string, headersTimeoutMs?: number, line?: string, bodyTimeoutMs?: number): string {
   // The provider line is part of the identity: two lines may pin different protocol
   // policies, and sharing a pool would let the first choice answer the second.
-  return `${line ?? 'shared'}:${poolKey ?? 'shared'}:${allowH2 === false ? 'h1' : 'auto'}:${headersTimeoutMs ?? 'default'}:${proxyUrl}`
+  return `${line ?? 'shared'}:${poolKey ?? 'shared'}:${allowH2 === false ? 'h1' : 'auto'}:${headersTimeoutMs ?? 'default'}:${bodyTimeoutMs ?? 'default'}:${proxyUrl}`
 }
 
-function directAgentKey(poolKey: string, allowH2?: boolean, omitAlpn?: boolean, headersTimeoutMs?: number): string {
-  return `direct:${poolKey}:${allowH2 === true ? 'auto' : 'h1'}:${omitAlpn === true ? 'noalpn' : 'alpn'}:${headersTimeoutMs ?? 'default'}`
+function directAgentKey(poolKey: string, allowH2?: boolean, omitAlpn?: boolean, headersTimeoutMs?: number, bodyTimeoutMs?: number): string {
+  return `direct:${poolKey}:${allowH2 === true ? 'auto' : 'h1'}:${omitAlpn === true ? 'noalpn' : 'alpn'}:${headersTimeoutMs ?? 'default'}:${bodyTimeoutMs ?? 'default'}`
 }
 
 /**
@@ -671,13 +673,13 @@ export class ProxyManager {
     return this.getSystemProxy()
   }
 
-  private getOrCreateAgent(proxyUrl: string, allowH2?: boolean, poolKey?: string, headersTimeoutMs?: number, line?: string): ProxyAgent {
-    const key = agentCacheKey(proxyUrl, allowH2, poolKey, headersTimeoutMs, line)
+  private getOrCreateAgent(proxyUrl: string, allowH2?: boolean, poolKey?: string, headersTimeoutMs?: number, line?: string, bodyTimeoutMs?: number): ProxyAgent {
+    const key = agentCacheKey(proxyUrl, allowH2, poolKey, headersTimeoutMs, line, bodyTimeoutMs)
     const existing = this.agents.get(key)
     if (existing instanceof ProxyAgent) return existing
     // Use the options-object form: undici's ProxyAgent takes one argument, so a second
     // is silently dropped and the connect timeout would never apply.
-    const agent = new ProxyAgent(proxyAgentOptions(proxyUrl, allowH2, headersTimeoutMs))
+    const agent = new ProxyAgent(proxyAgentOptions(proxyUrl, allowH2, headersTimeoutMs, bodyTimeoutMs))
     this.remember(key, agent)
     return agent
   }
@@ -688,14 +690,15 @@ export class ProxyManager {
    */
   private getOrCreateDirectAgent(
     poolKey: string,
-    overrides?: { allowH2?: boolean; omitAlpn?: boolean; headersTimeoutMs?: number },
+    overrides?: { allowH2?: boolean; omitAlpn?: boolean; headersTimeoutMs?: number; bodyTimeoutMs?: number },
   ): Agent {
-    const key = directAgentKey(poolKey, overrides?.allowH2, overrides?.omitAlpn, overrides?.headersTimeoutMs)
+    const key = directAgentKey(poolKey, overrides?.allowH2, overrides?.omitAlpn, overrides?.headersTimeoutMs, overrides?.bodyTimeoutMs)
     const existing = this.agents.get(key)
     if (existing instanceof Agent) return existing
     const agent = new Agent({
       allowH2: overrides?.allowH2 === true,
       ...(overrides?.headersTimeoutMs === undefined ? {} : { headersTimeout: overrides.headersTimeoutMs }),
+      ...(overrides?.bodyTimeoutMs === undefined ? {} : { bodyTimeout: overrides.bodyTimeoutMs }),
       ...(overrides?.omitAlpn === true ? { connect: NATIVE_CONNECTOR } : {}),
     })
     this.remember(key, agent)
@@ -752,6 +755,7 @@ export class ProxyManager {
     stripHeaders?: readonly string[]
     omitAlpn?: boolean
     headersTimeoutMs?: number
+    bodyTimeoutMs?: number
   }): FetchLike {
     const shape = <T extends object>(dispatcher: T): T => {
       const headers = overrides?.stripHeaders
@@ -767,7 +771,7 @@ export class ProxyManager {
       const activeProxy = this.resolveActiveProxyUrl(overrides?.line)
 
       if (!activeProxy) {
-        return poolKey === undefined && overrides?.headersTimeoutMs === undefined
+        return poolKey === undefined && overrides?.headersTimeoutMs === undefined && overrides?.bodyTimeoutMs === undefined
           ? this.baseFetch(input, init)
           : this.dispatchWith(input, init, shape(this.getOrCreateDirectAgent(poolKey ?? 'shared', overrides)))
       }
@@ -775,7 +779,7 @@ export class ProxyManager {
       // Loopback or NO_PROXY targets are reached better directly; a fake-ip proxy
       // cannot reach its own host at all.
       if (shouldBypassProxy(requestTarget(input), this.getNoProxyList())) {
-        return poolKey === undefined && overrides?.headersTimeoutMs === undefined
+        return poolKey === undefined && overrides?.headersTimeoutMs === undefined && overrides?.bodyTimeoutMs === undefined
           ? this.baseFetch(input, init)
           : this.dispatchWith(input, init, shape(this.getOrCreateDirectAgent(poolKey ?? 'shared', overrides)))
       }
@@ -784,11 +788,11 @@ export class ProxyManager {
       // failing instantly until the process restarts.
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const agent = shape(this.getOrCreateAgent(activeProxy, overrides?.allowH2, poolKey, overrides?.headersTimeoutMs, overrides?.line))
+          const agent = shape(this.getOrCreateAgent(activeProxy, overrides?.allowH2, poolKey, overrides?.headersTimeoutMs, overrides?.line, overrides?.bodyTimeoutMs))
           return await this.dispatchWith(input, init, agent)
         } catch (error) {
           if (attempt === 0 && isDestroyedClientError(error)) {
-            this.agents.delete(agentCacheKey(activeProxy, overrides?.allowH2, poolKey, overrides?.headersTimeoutMs, overrides?.line))
+            this.agents.delete(agentCacheKey(activeProxy, overrides?.allowH2, poolKey, overrides?.headersTimeoutMs, overrides?.line, overrides?.bodyTimeoutMs))
             continue
           }
           throw error

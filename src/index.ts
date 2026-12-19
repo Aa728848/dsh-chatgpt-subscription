@@ -139,7 +139,7 @@ import { Sub2ApiAccountPool } from './host/providers/sub2api/account-pool.ts'
 import { Sub2ApiCatalogManager, sub2ApiModelOptions } from './host/providers/sub2api/model-catalog.ts'
 import { Sub2ApiSettingsStore } from './host/providers/sub2api/token-store.ts'
 import { registerSub2ApiRoutes } from './host/providers/sub2api/routes.ts'
-import { TRANSPORT_HEADERS_TIMEOUT_MS as SUB2API_TRANSPORT_HEADERS_TIMEOUT_MS } from './host/providers/sub2api/types.ts'
+import { TRANSPORT_BODY_TIMEOUT_MS as SUB2API_TRANSPORT_BODY_TIMEOUT_MS, TRANSPORT_HEADERS_TIMEOUT_MS as SUB2API_TRANSPORT_HEADERS_TIMEOUT_MS } from './host/providers/sub2api/types.ts'
 import { SUB2API_PROVIDER_ID, SUB2API_PROVIDER_NAME } from './shared/sub2api-contracts.ts'
 import { CopilotAdapter } from './host/providers/copilot/adapter.ts'
 import { CopilotAccountPool } from './host/providers/copilot/account-pool.ts'
@@ -2032,14 +2032,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const proxyFetchFor = (line: string): ReturnType<ProxyManager['createFetch']> => {
       let fetchForLine = lineProxyFetches.get(line)
       if (fetchForLine === undefined) {
-        // Kimi and Sub2API first-chunk budgets outlast undici's 300 s default header deadline;
-        // raise their transport net above the app window so the watchdog settles the wait.
+        // Kimi and Sub2API first-chunk budgets outlast undici's 300 s default header and
+        // body deadlines; raise both transport limits above the app window so it settles first.
         const transportHeadersTimeoutMs = line === 'kimi-code'
           ? KIMI_CODE_TRANSPORT_HEADERS_TIMEOUT_MS
           : line === 'sub2api' ? SUB2API_TRANSPORT_HEADERS_TIMEOUT_MS : undefined
+        const transportBodyTimeoutMs = line === 'kimi-code'
+          ? KIMI_CODE_TRANSPORT_HEADERS_TIMEOUT_MS
+          : line === 'sub2api' ? SUB2API_TRANSPORT_BODY_TIMEOUT_MS : undefined
         fetchForLine = proxyManager.createFetch({
           line,
           ...(transportHeadersTimeoutMs === undefined ? {} : { headersTimeoutMs: transportHeadersTimeoutMs }),
+          ...(transportBodyTimeoutMs === undefined ? {} : { bodyTimeoutMs: transportBodyTimeoutMs }),
           // Cloudflare and local proxies can reset h2 with NGHTTP2_PROTOCOL_ERROR; HTTP/1.1
           // is accepted by every hop.
           ...(line === 'opendesign' ? { allowH2: false } : {}),
