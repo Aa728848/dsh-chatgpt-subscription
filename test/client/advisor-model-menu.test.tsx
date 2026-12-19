@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { AdvisorEffortTrigger, AdvisorModelPane, AdvisorModelTrigger, type AdvisorApi } from '../../src/client/features/advisor/AdvisorModelOption.tsx'
+import { installAdvisorStyles } from '../../src/client/features/advisor/styles.ts'
 import type { AdvisorRoute, AdvisorStateDto } from '../../src/shared/advisor-contracts.ts'
 
 const t = (key: string) => key
@@ -124,6 +125,50 @@ describe('Advisor composer entry', () => {
     await act(async () => { slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
     expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
   })
+
+  it('keeps reasoning adjustable inside the model pane used by the compact seat', async () => {
+    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
+    const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
+    await act(async () => {
+      root.render(<AdvisorModelPane compact sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    const wrapper = container.querySelector('.dshadv-model-effort')!
+    const slider = wrapper.querySelector<HTMLElement>('[role=slider]')!
+    expect(slider.getAttribute('aria-valuetext')).toBe('High')
+    await act(async () => { slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
+    expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
+  })
+
+  it('keeps reasoning out of the model pane on the wide two-seat layout', async () => {
+    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    expect(container.querySelector('.dshadv-model-effort')).toBeNull()
+    expect(container.querySelector('[role=slider]')).toBeNull()
+  })
+
+  it('retains the advisor caption while the selected model is shown beside it', async () => {
+    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-trigger')!
+    expect(trigger.getAttribute('data-enabled')).toBe('true')
+    expect(trigger.querySelector('.dshadv-trigger-caption')?.textContent).toBe('label')
+    expect(trigger.querySelector('.dshadv-trigger-label')?.textContent).toBe('k3')
+  })
+
+  it('gives the compact composer one menu button without removing effort access', () => {
+    installAdvisorStyles()
+    const css = document.getElementById('dsh-advisor-style')?.textContent ?? ''
+    expect(css).toContain('@container (max-width:560px)')
+    expect(css).toContain('.dshadv-effort-trigger{display:none}')
+    expect(css).toContain('.dshadv-trigger[data-enabled=true] .dshadv-trigger-label{display:none}')
+  })
 })
 
 describe('Advisor effort seat under the Claude skin', () => {
@@ -228,5 +273,26 @@ describe('Advisor effort seat under the Claude skin', () => {
     await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-effort-trigger')!.click() })
     const slider = document.querySelector<HTMLElement>('#dshadv-effort-popover [role=slider]')!
     expect(slider.getAttribute('aria-valuetext')).toBe('High')
+  })
+
+  it('uses the skin card for reasoning embedded in the compact model pane', async () => {
+    const current = selected()
+    const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
+    const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
+    const mounted = installSkin()
+    await act(async () => {
+      root.render(<AdvisorModelPane compact sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    expect(container.querySelector('.dshadv-model-effort .dshadv-skin-effort')).not.toBeNull()
+    expect(mounted).toHaveLength(1)
+    expect(mounted[0].options.read()).toEqual({
+      reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] },
+      effective: 'high',
+      label: 'High',
+    })
+    await act(async () => { mounted[0].options.onPick('max') })
+    expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
+    await act(async () => { root.unmount() })
+    expect(mounted[0].stop).toHaveBeenCalled()
   })
 })

@@ -9,6 +9,7 @@ interface AdvisorDirectoryStore {
 import { ADVISOR_STATE_PATH, type AdvisorRoute, type AdvisorStateDto } from '../../../shared/advisor-contracts.ts'
 import { canMountSkinEffortCard, mountSkinEffortCard, setSkinEffortDisabled, type AdvisorEffortDrive, type AdvisorEffortSource } from './skin-effort-card.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
+import { ADVISOR_COMPACT_MAX_WIDTH } from './styles.ts'
 
 type ProviderGroup = ModelDirectoryState['groups'][number]
 type CatalogModel = ProviderGroup['models'][number]
@@ -216,12 +217,39 @@ export interface AdvisorTriggerProps extends AdvisorInjected {
   api?: AdvisorApi
 }
 
-/** Model seat: enable switch plus the advisor model list, with no reasoning control. */
+/** Tracks the composer row itself: open sidebars can narrow it even on a wide viewport. */
+function useCompactComposerSeat(anchor: React.RefObject<HTMLButtonElement | null>, active: boolean): boolean {
+  const [compact, setCompact] = useState(false)
+  useEffect(() => {
+    if (!active) { setCompact(false); return }
+    const seat = anchor.current
+    if (seat === null) return
+    let container: HTMLElement | null = seat.parentElement
+    while (container !== null && window.getComputedStyle(container).containerType !== 'inline-size') container = container.parentElement
+    const read = (): void => {
+      const width = container === null ? window.innerWidth : container.clientWidth
+      setCompact(width <= ADVISOR_COMPACT_MAX_WIDTH)
+    }
+    read()
+    if (container === null || typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', read)
+      return () => { window.removeEventListener('resize', read) }
+    }
+    const observer = new ResizeObserver(read)
+    observer.observe(container)
+    return () => { observer.disconnect() }
+  }, [anchor, active])
+  return compact
+}
+
+/** Model seat: enable switch plus the advisor model list. Only the compact seat embeds reasoning here. */
 export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
   const { sessionId, locked, reportFailure, t } = props
   const api = props.api ?? advisorApi
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
+  const compact = useCompactComposerSeat(anchor, state !== null && state.sessionId === sessionId)
+  const directory = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
   useEffect(() => { props.load() }, [props.load])
   useEffect(() => {
     if (!open) return
@@ -241,8 +269,10 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   }, [open])
   if (state === null || state.sessionId !== sessionId) return null
   const selected = state.selection
-  // While Advisor is off the catalog stays closed and the seat reads as a plain "Advisor" switch.
-  const caption = !state.enabled ? t('label') : selected === null ? t('enableFirst') : selected.model
+  const selectedModel = selected === null ? undefined : directory.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
+  const embeddedSkin = compact && state.enabled && selected !== null && (selectedModel?.reasoning?.efforts.length ?? 0) > 0 && canMountSkinEffortCard()
+  // Keep the advisor identity outside the model name so a compact seat can hide only the name.
+  const modelLabel = selected === null ? t('enableFirst') : selected.model
   return <>
     <button
       ref={anchor}
@@ -260,16 +290,16 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       onClick={(event) => openPanel(event.currentTarget)}
       onPointerLeave={scheduleClose}
     >
-      {state.enabled && selected !== null && <span className="dshadv-trigger-caption">{t('label')}</span>}
-      <span className="dshadv-trigger-label">{caption}</span>
+      <span className="dshadv-trigger-caption">{t('label')}</span>
+      {state.enabled && <span className="dshadv-trigger-label">{modelLabel}</span>}
     </button>
-    {open && createPortal(<div id="dshadv-model-popover" className="dshadv-popover" role="dialog" aria-label={t('model')} style={style}
+    {open && createPortal(<div id="dshadv-model-popover" className={embeddedSkin ? 'dshadv-popover dsh-claude-popover-card dsh-claude-effort-popover' : 'dshadv-popover'} data-open={embeddedSkin ? 'true' : undefined} role="dialog" aria-label={t('model')} style={style}
       onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
       <div className="dshadv-popover-head">
         <span className="dshadv-popover-title">{t('label')}</span>
         <button type="button" role="switch" className="dshadv-switch" aria-checked={state.enabled} aria-label={t('label')} disabled={pending} onClick={() => update({ enabled: !state.enabled })} />
       </div>
-      {state.enabled && <AdvisorModelPane sessionId={sessionId} directory={props.directory} load={props.load} locked={locked || pending} reportFailure={reportFailure} t={t} api={api} />}
+      {state.enabled && <AdvisorModelPane sessionId={sessionId} directory={props.directory} load={props.load} locked={locked || pending} reportFailure={reportFailure} t={t} api={api} compact={compact} />}
       {!state.enabled && <p className="dshadv-off-hint">{t('enableHint')}</p>}
     </div>, document.body)}
   </>
@@ -283,12 +313,16 @@ function restingTint(efforts: ReasoningEffort[], id: string | undefined): number
   return Math.round((at / (efforts.length - 1)) * 100)
 }
 
-/** Reasoning seat: the same effort ladder as the main model, for the advisor model. */
-export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
-  const { sessionId, locked, reportFailure, t } = props
-  const api = props.api ?? advisorApi
-  const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
-  const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
+/** Shared effort surface: the skin's card when available, otherwise the built-in slider. */
+function AdvisorReasoningControl({ selection, directory, pending, locked, update, t }: {
+  selection: AdvisorRoute
+  directory: AdvisorDirectoryStore
+  pending: boolean
+  locked: boolean
+  update: AdvisorUpdate
+  t: Translate
+}): React.JSX.Element | null {
+  const snapshot = useSyncExternalStore((cb) => directory.subscribe(cb), () => directory.getSnapshot())
   const [skinFailed, setSkinFailed] = useState(false)
   const skin = !skinFailed && canMountSkinEffortCard()
   const cardRef = useRef<HTMLDivElement | null>(null)
@@ -296,11 +330,64 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   const sourceRef = useRef<AdvisorEffortSource | null>(null)
   const pickRef = useRef<(levelId: string | undefined) => void>(() => undefined)
   const tintRef = useRef<number | null>(null)
-  /** The seat's own gate: the skin's slider takes no disabled state of its own. */
+  /** The caller's own gate: the skin's slider takes no disabled state of its own. */
   const lockedRef = useRef(locked)
   const pendingRef = useRef(pending)
   lockedRef.current = locked
   pendingRef.current = pending
+  const model = snapshot.groups.find((group) => group.id === selection.provider)?.models.find((item: CatalogModel) => item.id === selection.model)
+  const efforts = model?.reasoning?.efforts ?? []
+  const currentId = selection.reasoningEffort ?? model?.reasoning?.defaultEffort ?? efforts[0]?.id
+  const currentEffort = efforts.find((effort: ReasoningEffort) => effort.id === currentId) ?? efforts[0]
+  const tint = currentEffort === undefined ? null : restingTint(efforts, currentId)
+  sourceRef.current = currentEffort === undefined ? null : {
+    reasoning: { defaultEffort: model?.reasoning?.defaultEffort, efforts: efforts.map((effort: ReasoningEffort) => ({ id: effort.id, name: effort.name })) },
+    effective: currentId,
+    label: currentEffort.name,
+  }
+  pickRef.current = (levelId) => {
+    if (lockedRef.current || pendingRef.current) return
+    if (levelId === selection.reasoningEffort) return
+    update({ selection: { ...selection, reasoningEffort: levelId } })
+  }
+  tintRef.current = tint
+  // Mount once per open surface: remounting restarts the skin card's entrance and top-rung field.
+  useEffect(() => {
+    if (!skin) return
+    const card = cardRef.current
+    if (card === null) return
+    const stop = mountSkinEffortCard({
+      card,
+      read: () => sourceRef.current,
+      onPick: (levelId) => { pickRef.current(levelId) },
+      disabled: locked || pending,
+      tint: () => tintRef.current,
+      onReady: (drive) => { driveRef.current = drive; drive.update(); drive.wake() },
+    })
+    if (stop === null) { setSkinFailed(true); return }
+    return () => { driveRef.current = null; stop() }
+  }, [skin])
+  useEffect(() => {
+    if (!skin) return
+    driveRef.current?.update()
+    driveRef.current?.wake()
+    const card = cardRef.current
+    if (card !== null) setSkinEffortDisabled(card, locked || pending)
+  }, [skin, snapshot, selection, locked, pending])
+  if (currentEffort === undefined) return null
+  return skin
+    ? <div ref={cardRef} className="dshadv-skin-effort" />
+    : <AdvisorReasoningSlider selection={selection} directory={directory} pending={pending} locked={locked} update={update} t={t} />
+}
+
+/** Reasoning seat: the same effort ladder as the main model, for the advisor model. */
+export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
+  const { sessionId, locked, reportFailure, t } = props
+  const api = props.api ?? advisorApi
+  const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
+  const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
+  const compact = useCompactComposerSeat(anchor, state !== null && state.sessionId === sessionId)
+  const skin = canMountSkinEffortCard()
   useEffect(() => { props.load() }, [props.load])
   useEffect(() => {
     if (!open) return
@@ -318,30 +405,9 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
       document.removeEventListener('keydown', escape, true)
     }
   }, [open])
+  // The compact menu owns the only effort surface; discard a separate popover when the row shrinks.
+  useEffect(() => { if (compact) close() }, [compact])
   const snapshot = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
-  // Mount the skin card once per opening: remounting restarts its entrance and top-rung field.
-  useEffect(() => {
-    if (!open || !skin) return
-    const card = cardRef.current
-    if (card === null) return
-    const stop = mountSkinEffortCard({
-      card,
-      read: () => sourceRef.current,
-      onPick: (levelId) => { pickRef.current(levelId) },
-      disabled: locked || pending,
-      tint: () => tintRef.current,
-      onReady: (drive) => { driveRef.current = drive; drive.update(); drive.wake() },
-    })
-    if (stop === null) { setSkinFailed(true); return }
-    return () => { driveRef.current = null; stop() }
-  }, [open, skin, sessionId])
-  useEffect(() => {
-    if (!open || !skin) return
-    driveRef.current?.update()
-    driveRef.current?.wake()
-    const card = cardRef.current
-    if (card !== null) setSkinEffortDisabled(card, locked || pending)
-  }, [open, skin, snapshot, state?.selection, locked, pending])
   if (state === null || state.sessionId !== sessionId || !state.enabled || state.selection === null) return null
   const selected = state.selection
   const model = snapshot.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
@@ -350,17 +416,6 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   const currentId = selected.reasoningEffort ?? model?.reasoning?.defaultEffort ?? efforts[0]!.id
   const currentEffort = efforts.find((effort: ReasoningEffort) => effort.id === currentId) ?? efforts[0]!
   const tint = restingTint(efforts, currentId)
-  sourceRef.current = {
-    reasoning: { defaultEffort: model?.reasoning?.defaultEffort, efforts: efforts.map((effort: ReasoningEffort) => ({ id: effort.id, name: effort.name })) },
-    effective: currentId,
-    label: currentEffort.name,
-  }
-  pickRef.current = (levelId) => {
-    if (lockedRef.current || pendingRef.current) return
-    if (levelId === selected.reasoningEffort) return
-    update({ selection: { ...selected, reasoningEffort: levelId } })
-  }
-  tintRef.current = tint
   const width = skin ? 264 : 232
   return <>
     <button
@@ -382,12 +437,11 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
     {open && createPortal(<div id="dshadv-effort-popover" role="dialog" aria-label={t('reasoning')} style={style} data-open={skin ? 'true' : undefined}
       className={skin ? 'dshadv-popover dshadv-effort-popover dsh-claude-popover-card dsh-claude-effort-popover' : 'dshadv-popover dshadv-effort-popover'}
       onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
-      {skin
-        ? <div ref={cardRef} className="dshadv-skin-effort" />
-        : <AdvisorReasoningSlider selection={selected} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />}
+      <AdvisorReasoningControl selection={selected} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />
     </div>, document.body)}
   </>
 }
+
 const GROUP_EXPANDED_KEY = 'dsh-claude-style:model-group-expanded:'
 
 function readGroupExpanded(id: string): boolean {
@@ -419,6 +473,8 @@ export interface AdvisorPaneProps extends AdvisorInjected {
   reportFailure: (message: string) => void
   t: Translate
   api?: AdvisorApi
+  /** Only the narrow single-button seat folds reasoning into this pane. */
+  compact?: boolean
 }
 
 export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | null {
@@ -432,7 +488,12 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
   const selection = state.selection
   const normalizedQuery = query.trim().toLowerCase()
   const visibleGroups = directory.groups.map((group) => ({ ...group, models: group.models.filter((model: CatalogModel) => normalizedQuery === '' || `${group.name} ${model.name} ${model.id}`.toLowerCase().includes(normalizedQuery)) })).filter((group) => group.models.length > 0)
+  const selectedModel = selection === null ? undefined : directory.groups.find((group) => group.id === selection.provider)?.models.find((model: CatalogModel) => model.id === selection.model)
+  const hasReasoning = (selectedModel?.reasoning?.efforts.length ?? 0) > 0
   return <div className="dshadv-pane">
+    {props.compact === true && state.enabled && selection !== null && hasReasoning && <div className="dshadv-model-effort">
+      <AdvisorReasoningControl selection={selection} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />
+    </div>}
     <div className="dsh-claude-model-search dshadv-search-wrap">
       <div className="dsh-claude-model-search-field">
         <input className="dsh-claude-model-search-input dshadv-search" type="search" value={query} placeholder={t('search')} aria-label={t('search')} onChange={(event) => setQuery(event.target.value)} />

@@ -1,4 +1,5 @@
 import { installPluginStyle } from '../../common/plugin-style.ts'
+export const ADVISOR_COMPACT_MAX_WIDTH = 560
 const CSS = `
 /* One type for the composer's bottom line, shared with the seats beside it:
    13px at the page's own interface scale, weight 500, the primary ink receded
@@ -15,6 +16,17 @@ const CSS = `
 .dshadv-trigger-caption{color:var(--dsw-alias-label-secondary,#b8b8b8);flex:none;margin-right:6px}
 /* Advisor off: the seat keeps its shape and recedes to the secondary ink. */
 .dshadv-trigger[data-enabled=false]{color:var(--dsw-alias-label-secondary,#b8b8b8)}
+.dshadv-trigger[data-enabled=false] .dshadv-trigger-caption{margin-right:0}
+/* The composer row is the size container: when it gets narrow, the advisor
+   keeps one explicit menu button. Model and reasoning remain available inside
+   that menu, so hiding the separate effort seat never removes its function. */
+@container (max-width:${ADVISOR_COMPACT_MAX_WIDTH}px){
+  .dshadv-effort-trigger{display:none}
+  .dshadv-trigger[data-enabled=true] .dshadv-trigger-label{display:none}
+  .dshadv-trigger[data-enabled=true] .dshadv-trigger-caption{margin-right:0}
+  .dshadv-trigger::after{content:'';display:block;flex:none;width:5px;height:5px;margin-left:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;opacity:.65;transform:translateY(-2px) rotate(45deg);transition:transform 120ms ease}
+  .dshadv-trigger[aria-expanded=true]::after{transform:translateY(1px) rotate(225deg)}
+}
 /* The level's rung takes the skin's effort ramp on its own trigger, the same
    two marks the skin writes on the composer's level seat: no skin, no tint. */
 body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigger[data-tint]{--dshadv-seat-ramp:color-mix(in oklch,var(--dsh-claude-effort-low,var(--dsw-alias-brand-primary,#397ee8)),var(--dsh-claude-effort-high,var(--dsw-alias-brand-primary,#397ee8)) calc(var(--dshadv-effort-tint,0)*1%));color:hsl(from var(--dshadv-seat-ramp) calc(h + (359 * clamp(0,(h - 180)*1000,1) - h) * var(--dshadv-effort-tint,0) * 0.0025) s l)}
@@ -27,6 +39,7 @@ body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigge
 .dshadv-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary,#397ee8)}
 .dshadv-switch[aria-checked=true]:before{transform:translateX(12px)}
 .dshadv-pane{box-sizing:border-box;flex:1 1 auto;min-height:0;overflow:auto;padding:6px}
+.dshadv-model-effort{border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;margin:0 2px 6px;padding:0 2px 6px}
 .dshadv-search{background:var(--dsw-alias-bg-primary,rgba(0,0,0,.25));border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;margin-bottom:6px;padding:7px 9px;width:100%}
 /* Row typography belongs to the skin when it is mounted: scoping these to a page
    without it leaves the skin's own padding, size and rhythm untouched. */
