@@ -774,26 +774,29 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
               }
               const audioBlocks = !isError && Array.isArray(outcome.content) ? outcome.content.filter(isAudioBlock) : []
               const audioAllowance = Math.max(0, MAX_DEFERRED_AUDIO_PER_RUN - deferredAudio.forwarded)
-              const allowedAudio = new Set(audioBlocks.slice(0, audioAllowance))
-              deferredAudio.forwarded += allowedAudio.size
-              deferredAudio.omitted += audioBlocks.length - allowedAudio.size
               const unboundImages = !isError && programImageValue === undefined && Array.isArray(outcome.content) && hasImageBlock(outcome.content)
               const needsImageContext = (workspaceSwitch === subController && Array.isArray(outcome.content) && outcome.content.length > 0) || unboundImages
-              if (needsImageContext) {
-                const content = Array.isArray(outcome.content)
-                  ? outcome.content.filter(block => !isAudioBlock(block) || allowedAudio.has(block))
-                  : outcome.content
-                const deferredMsg = host.createImageContext?.(content!)
-                if (deferredMsg !== undefined) exec.deferContext?.(deferredMsg)
-              }
-              if (!needsImageContext && allowedAudio.size > 0 && Array.isArray(outcome.content)) {
-                const content = outcome.content.filter(block => !isImageBlock(block) && (!isAudioBlock(block) || allowedAudio.has(block)))
-                if (content.length > 0) {
+              let audioForwarded = 0
+              if (needsImageContext && Array.isArray(outcome.content)) {
+                const filtered = limitAudioOccurrences(outcome.content, audioAllowance, true)
+                const deferredMsg = host.createImageContext?.(filtered.content)
+                if (deferredMsg !== undefined && typeof exec.deferContext === 'function') {
+                  exec.deferContext(deferredMsg)
+                  audioForwarded = filtered.audioCount
+                }
+              } else if (!needsImageContext && audioAllowance > 0 && Array.isArray(outcome.content)) {
+                const filtered = limitAudioOccurrences(outcome.content, audioAllowance, false)
+                if (filtered.audioCount > 0 && filtered.content.length > 0) {
                   const createAudioContext = host.createAudioContext ?? host.createImageContext
-                  const audioMsg = createAudioContext?.(content)
-                  if (audioMsg !== undefined) exec.deferContext?.(audioMsg)
+                  const audioMsg = createAudioContext?.(filtered.content)
+                  if (audioMsg !== undefined && typeof exec.deferContext === 'function') {
+                    exec.deferContext(audioMsg)
+                    audioForwarded = filtered.audioCount
+                  }
                 }
               }
+              deferredAudio.forwarded += audioForwarded
+              deferredAudio.omitted += audioBlocks.length - audioForwarded
               if (Array.isArray(outcome.additionalContexts)) {
                 for (const contextMsg of outcome.additionalContexts) {
                   exec.deferContext?.(contextMsg)
@@ -1152,6 +1155,24 @@ function isImageBlock(block: unknown): boolean {
 
 function withoutAudioBlocks(content: readonly unknown[]): readonly unknown[] {
   return content.filter((block) => !isAudioBlock(block))
+}
+
+/** Count allowed clips by occurrence, not object identity; tools may repeat one block reference. */
+function limitAudioOccurrences(
+  content: readonly unknown[],
+  maxAudio: number,
+  includeImages: boolean,
+): { readonly content: readonly unknown[]; readonly audioCount: number } {
+  let audioCount = 0
+  const kept = content.filter((block) => {
+    if (isAudioBlock(block)) {
+      if (audioCount >= maxAudio) return false
+      audioCount += 1
+      return true
+    }
+    return includeImages || !isImageBlock(block)
+  })
+  return { content: kept, audioCount }
 }
 
 function audioDeferralNotice(forwarded: number, omitted: number): readonly unknown[] {

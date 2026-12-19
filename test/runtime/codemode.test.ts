@@ -1121,6 +1121,42 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     expect(deferred.flatMap((msg) => msg.content).filter((block) => (block as { type?: string }).type === 'audio')).toHaveLength(1)
     expect(deferred.flatMap((msg) => msg.content).filter((block) => (block as { type?: string }).type === 'image')).toHaveLength(1)
   })
+
+  it('按音频出现次数执行转发上限，重复引用同一音频块也不能绕过', async () => {
+    const deferred: { kind: string; content: readonly unknown[] }[] = []
+    const repeated = { type: 'audio', attachment: { attachmentId: 'repeat', mediaType: 'audio/wav' } }
+    const host = {
+      catalog: () => [{ name: 'song', description: 'read audio', parameters: {}, isConcurrencySafe: () => true }],
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      createImageContext: (content: readonly unknown[]) => ({ kind: 'image-msg', content }),
+      createAudioContext: (content: readonly unknown[]) => ({ kind: 'audio-msg', content }),
+      async callTool() {
+        return { value: 'ok', content: [{ type: 'text', text: 'repeated clip' }, ...Array.from({ length: 6 }, () => repeated)] }
+      },
+      runtime: () => ({
+        async run(request: { bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
+          await request.bindings[0]!.functions['song']!({})
+          return { output: [] }
+        },
+      }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    await (definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      code: 'await tools.song({})',
+      description: 'repeated audio references',
+    }, {
+      callId: 'c-audio-repeated',
+      signal: new AbortController().signal,
+      deferContext: (msg: unknown) => { deferred.push(msg as { kind: string; content: readonly unknown[] }) },
+    })
+    expect(deferred.flatMap((msg) => msg.content).filter((block) => (block as { type?: string }).type === 'audio')).toHaveLength(4)
+    const notice = deferred.at(-1)!
+    expect(notice.kind).toBe('audio-msg')
+    expect((notice.content[0] as { text: string }).text).toContain('6 audio clips')
+    expect((notice.content[0] as { text: string }).text).toContain('4 were attached')
+    expect((notice.content[0] as { text: string }).text).toContain('2 were omitted')
+  })
 })
 
 describe('子调用回放', () => {
