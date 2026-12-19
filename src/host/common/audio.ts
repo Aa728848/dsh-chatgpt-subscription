@@ -19,6 +19,13 @@ const AUDIO_EXTENSION_TYPES: Readonly<Record<string, string>> = {
 
 export const AUDIO_MEDIA_TYPES: readonly string[] = [...new Set(Object.values(AUDIO_EXTENSION_TYPES))]
 
+/** Responses accepts recordings up to 20 minutes; longer media must be read in ranges. */
+export const MAX_AUDIO_SECONDS = 1200
+/** Official Codex counts one second of 24 kHz mono PCM16 as 48,000 hydration bytes and 10 tokens. */
+export const AUDIO_PCM_BYTES_PER_SECOND = 24_000 * 2
+export const REQUEST_AUDIO_PCM_BYTES = 64 * 1024 * 1024
+export const MAX_REQUEST_AUDIO_SECONDS = REQUEST_AUDIO_PCM_BYTES / AUDIO_PCM_BYTES_PER_SECOND
+
 export function audioMediaTypeForFileName(name: string): string | undefined {
   const dot = name.lastIndexOf('.')
   if (dot < 0) return undefined

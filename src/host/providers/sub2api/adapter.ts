@@ -20,7 +20,7 @@ import { isAuxiliaryRequest } from '../../common/prefix-request-coordinator.ts'
 import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
 import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
-import { NO_RESOLVED_AUDIO, offloadOldestRequestAudio, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { NO_RESOLVED_AUDIO, offloadOldestRequestAudio, offloadOldestRequestAudioByDuration, omitOldestRequestAudio, requestAudioDurations, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { gateAudioReadTool } from '../../common/audio-read-tool.ts'
 import { projectAudioReadHistory } from '../../common/audio-read-history.ts'
 import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
@@ -110,6 +110,12 @@ function isProtocolUnsupported(status: number, detail: string): boolean {
   if (status !== 400 && status !== 422) return false
   if (/context length|maximum context|too many tokens|max_tokens|max_output_tokens/i.test(detail)) return false
   return /unsupported (?:api|protocol|endpoint)|not supported|unknown (?:api|protocol|endpoint)|no route|method not allowed/i.test(detail)
+}
+
+function isSub2ApiAudioTooLong(error: ClassifiedError): boolean {
+  if (error.sub2ApiStatus !== 400 && error.sub2ApiStatus !== 422) return false
+  const detail = error.sub2ApiDetail ?? ''
+  return /invalid audio input|audio[^.\n]{0,80}(?:too long|too large|combined audio|exceeds?)/i.test(detail)
 }
 
 function withSub2ApiProvider(chunk: StreamChunk): StreamChunk {
@@ -463,12 +469,14 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const settings = await this.settingsStore.read()
       const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options) as NormalizedGenerateOptions, this.options.promptCache)
       const videoRead = videoReadAvailable() && settings.accountVideoRead?.[account.id] === true && codexModelSupportsVideoRead(entry.id)
-      const projected = projectAudioReadHistory(projectSub2ApiVideoHistory(gateVideoReadTool(normalized, videoRead), videoRead))
+      const videoGated = gateVideoReadTool(normalized, videoRead)
+      const durationBudgeted = offloadOldestRequestAudioByDuration(videoGated)
+      const projected = projectAudioReadHistory(projectSub2ApiVideoHistory(durationBudgeted, videoRead))
       const nativeAudio = hasSub2ApiUserAudio(normalized) || requestHasAudio(projected)
       const withinAudioBudget = offloadOldestRequestAudio(projected, SUB2API_MAX_REQUEST_AUDIO_BYTES, { includeToolResultAudio: false })
       const images = await resolveRequestImages(withinAudioBudget, this.options.attachments, signal)
       let requestOptions = offloadOldestRequestImages(withinAudioBudget, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
-      const audio = requestHasAudio(withinAudioBudget)
+      let audio = requestHasAudio(withinAudioBudget)
         ? await resolveRequestAudio(withinAudioBudget, this.options.attachments, signal)
         : NO_RESOLVED_AUDIO
       const scope = sub2ApiCredentialFingerprint(credentials)
@@ -498,7 +506,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
         noteSub2ApiRemoteCompactionResult(sessionId, entry.id, true)
       }
       let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey, audio)
-      const payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
+      let payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
         ? estimateSub2ApiPayloadTokens(body) : undefined
       if (protocol === 'responses' && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
         && requestOptions.purpose === undefined
@@ -527,7 +535,9 @@ export class Sub2ApiAdapter extends LlmAdapter {
       }
       let response: Response | null = null
       let retryAccount = false
-      for (let recovery = 0; recovery < 3; recovery += 1) {
+      let audioRecoveries = 0
+      // Audio recovery gets three extra attempts without consuming protocol/compaction recovery.
+      for (let recovery = 0; recovery < 3 + audioRecoveries; recovery += 1) {
         // Sub2API's OpenAI Chat gateway copies this header into prompt_cache_key for API-key accounts,
         // and DeepSeek's Responses bridge rejects the field. Keep it only where the model accepts it.
         const sessionAffinity = protocol === 'chat' && !isSub2ApiPromptCacheKeyModel(entry.id) ? undefined : sessionKey
@@ -535,6 +545,24 @@ export class Sub2ApiAdapter extends LlmAdapter {
         activity?.pulse()
         if (candidate.ok) { response = candidate; break }
         const classified = await classifySub2ApiResponse(candidate, credentials.apiKey)
+        if (isSub2ApiAudioTooLong(classified)
+          && audioRecoveries < 3
+          && requestAudioDurations(requestOptions, { includeToolResultAudio: true }).length > 1) {
+          const reduced = omitOldestRequestAudio(requestOptions, 1, { includeToolResultAudio: true })
+          if (reduced !== requestOptions) {
+            requestOptions = reduced
+            audio = requestHasAudio(requestOptions)
+              ? await resolveRequestAudio(requestOptions, this.options.attachments, signal)
+              : NO_RESOLVED_AUDIO
+            body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey, audio)
+            if (freshCompaction !== null) body = projectFreshSub2ApiCompaction(body, freshCompaction)
+            payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
+              ? estimateSub2ApiPayloadTokens(body) : undefined
+            audioRecoveries += 1
+            lastError = classified
+            continue
+          }
+        }
         if (checkpoint !== null && isDefiniteSub2ApiCompactionFailure(classified)) {
           this.unsupportedRemoteCompaction.add(remotePair)
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)

@@ -15,6 +15,8 @@ import {
   type ResolvedAudioSource,
 } from './audio-read.ts'
 import { locateFfmpeg } from './video-read.ts'
+import { recallAudio } from './audio-ids.ts'
+import { recallAudioMetadata, rememberAudioDuration, rememberAudioMetadata } from './audio-metadata.ts'
 
 export const AUDIO_READ_TOOL_NAME = 'audio_read'
 export const AUDIO_READ_SUMMARY_PREFIX = 'audio_read result: '
@@ -83,8 +85,9 @@ function signedAborted(signal?: AbortSignal): boolean {
 export function createAudioReadTool(files: AudioStore) {
   return defineTool({
     name: AUDIO_READ_TOOL_NAME,
-    description: 'Inspect an audio recording without sending the whole file. Call metadata_only=true first to learn its duration. '
-      + 'Then request only the time ranges you need: one call returns at most 300 s of audio; use shorter ranges for '
+    description: 'Inspect an audio recording without sending the whole file. The <audio> label usually states the duration; '
+      + 'call metadata_only=true first only if the duration is missing. Request only the time ranges you need: one call '
+      + 'returns at most 20 minutes (1200 s) of audio; use shorter ranges for '
       + 'large or long recordings. Audio is attached only after this tool returns a segment.',
     parameters: {
       audio: {
@@ -127,7 +130,10 @@ export function createAudioReadTool(files: AudioStore) {
       try {
         let metadata: AudioMetadata
         try {
-          metadata = await probeAudio(tools, source.path, exec.signal)
+          const ref = recallAudio(args.audio)
+          const cached = ref === undefined ? undefined : recallAudioMetadata(ref.attachmentId)
+          metadata = cached ?? await probeAudio(tools, source.path, exec.signal)
+          if (ref !== undefined && cached === undefined) rememberAudioMetadata(ref.attachmentId, metadata)
         } catch (error) {
           refuse(error, exec.signal)
         }
@@ -137,6 +143,7 @@ export function createAudioReadTool(files: AudioStore) {
           request = normalizeAudioRead(args, metadata.duration_seconds)
           const slice = await readAudioSegment(tools, source, request, exec.signal)
           const stored = await files.saveFile({ data: slice.data, name: slice.name })
+          rememberAudioDuration(stored.attachmentId, request.end_seconds - request.start_seconds)
           return {
             audio: args.audio,
             metadata,

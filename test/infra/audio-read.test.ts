@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { AUDIO_READ_LIMITS, AudioReadRefusal, normalizeAudioRead } from '../../src/host/common/audio-read.ts'
 import { projectAudioReadHistory } from '../../src/host/common/audio-read-history.ts'
 import { AUDIO_READ_SUMMARY_PREFIX } from '../../src/host/common/audio-read-tool.ts'
+import { offloadOldestRequestAudioByDuration } from '../../src/host/common/audio-request.ts'
+import { forgetAudioMetadata, rememberAudioDuration } from '../../src/host/common/audio-metadata.ts'
 
 describe('audio_read range normalization', () => {
   it('uses a short default range and clamps the end to the recording', () => {
@@ -10,10 +12,51 @@ describe('audio_read range normalization', () => {
   })
 
   it('refuses invalid or oversized ranges', () => {
+    expect(AUDIO_READ_LIMITS.maxSeconds).toBe(1200)
     expect(() => normalizeAudioRead({ start_seconds: -1 }, 100)).toThrow(AudioReadRefusal)
     expect(() => normalizeAudioRead({ start_seconds: 100 }, 100)).toThrow(/before the end/)
     expect(() => normalizeAudioRead({ start_seconds: 10, end_seconds: 10 }, 100)).toThrow(/after start_seconds/)
-    expect(() => normalizeAudioRead({ start_seconds: 0, end_seconds: AUDIO_READ_LIMITS.maxSeconds + 1 }, 1000)).toThrow(/at most/)
+    expect(() => normalizeAudioRead({ start_seconds: 0, end_seconds: AUDIO_READ_LIMITS.maxSeconds + 1 }, 2000)).toThrow(/at most/)
+  })
+})
+
+describe('combined request audio budget', () => {
+  afterEach(() => forgetAudioMetadata())
+
+  const audio = (id: string) => ({
+    type: 'audio',
+    attachment: { attachmentId: id, mediaType: 'audio/mp4', bytes: 4, name: id + '.m4a', origin: 'dsh-file' },
+  })
+
+  it('omits the oldest recordings by duration and keeps the newest', () => {
+    rememberAudioDuration('old-a', 600)
+    rememberAudioDuration('new-b', 600)
+    rememberAudioDuration('newest-c', 600)
+    const options = { messages: ['old-a', 'new-b', 'newest-c'].map(id => ({ role: 'user', content: [audio(id)] })) }
+    const budgeted = offloadOldestRequestAudioByDuration(options as never, 1398)
+    expect(JSON.stringify(budgeted.messages[0])).toContain('combined audio budget')
+    expect(JSON.stringify(budgeted.messages[1])).toContain('new-b')
+    expect(JSON.stringify(budgeted.messages[2])).toContain('newest-c')
+  })
+
+  it('reads the duration of a tool-returned segment from its summary', () => {
+    const segment = (id: string) => ({
+      role: 'user',
+      content: [{ type: 'tool-result', toolCallId: 'call-' + id, content: [
+        { type: 'text', text: AUDIO_READ_SUMMARY_PREFIX + JSON.stringify({ audio: 'source', start_seconds: 0, end_seconds: 600 }) },
+        audio(id),
+      ] }],
+    })
+    const options = { messages: [segment('first'), segment('second')] }
+    const budgeted = offloadOldestRequestAudioByDuration(options as never, 1000)
+    expect(JSON.stringify(budgeted.messages[0])).toContain('combined audio budget')
+    expect(JSON.stringify(budgeted.messages[1])).toContain('second')
+  })
+
+  it('keeps a single oversized recording for the server to validate', () => {
+    rememberAudioDuration('very-long', 1811)
+    const options = { messages: [{ role: 'user', content: [audio('very-long')] }] }
+    expect(offloadOldestRequestAudioByDuration(options as never, 1398)).toBe(options)
   })
 })
 

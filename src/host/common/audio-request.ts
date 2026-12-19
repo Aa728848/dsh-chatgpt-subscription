@@ -6,8 +6,11 @@
 
 import { isRecord } from './json-utils.ts'
 import type { GenerateOptions } from './llm-compat.ts'
-import { audioBlockLabel, audioDataUrlPrefix, isAudioMediaType, type AudioAttachmentRef } from './audio.ts'
+import { MAX_AUDIO_SECONDS, MAX_REQUEST_AUDIO_SECONDS, audioBlockLabel, audioDataUrlPrefix, isAudioMediaType, type AudioAttachmentRef } from './audio.ts'
 import { readNativeAudioFile, type NativeFileStore } from './native-audio.ts'
+import { recallAudioDuration } from './audio-metadata.ts'
+import { parseAudioReadSummary } from './audio-read-tool.ts'
+import { parseVideoReadSummary } from './video-read-tool.ts'
 
 export type ResolvedRequestAudio =
   | { readonly kind: 'inline'; readonly url: string }
@@ -19,12 +22,73 @@ export const NO_RESOLVED_AUDIO: ResolvedRequestAudios = new Map()
 
 const OMITTED_AUDIO_TEXT = '[audio omitted to keep the request within its size budget; older recordings are omitted first. '
   + 'If this recording is still needed, attach a shorter excerpt or ask the user to describe it.]'
+const OMITTED_AUDIO_DURATION_TEXT = '[audio omitted to fit the combined audio budget; older recordings are omitted first. '
+  + 'If this recording is still needed, call audio_read again with the original audio id and a shorter range.]'
 
 const MAX_TOOL_RESULT_DEPTH = 64
 
 export interface RequestAudioBudgetOptions {
   /** Whether this wire actually sends recordings nested inside tool results. */
   readonly includeToolResultAudio?: boolean
+}
+
+function summaryAudioDuration(content: readonly unknown[]): number | undefined {
+  let audioBlocks = 0
+  for (const block of content) {
+    if (isRecord(block) && block.type === 'audio') audioBlocks += 1
+  }
+  if (audioBlocks !== 1) return undefined
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== 'text' || typeof block.text !== 'string') continue
+    const audio = parseAudioReadSummary(block.text)
+    if (audio?.start_seconds !== undefined && audio.end_seconds !== undefined && audio.end_seconds > audio.start_seconds) {
+      return audio.end_seconds - audio.start_seconds
+    }
+    const video = parseVideoReadSummary(block.text)
+    if (video?.audio != null && video.audio.end_seconds > video.audio.start_seconds) {
+      return video.audio.end_seconds - video.audio.start_seconds
+    }
+  }
+  return undefined
+}
+
+function audioDuration(block: Record<string, unknown>, summaryDuration?: number): number {
+  const ref = audioRefOf(block)
+  return (ref === undefined ? undefined : recallAudioDuration(ref.attachmentId)) ?? summaryDuration ?? MAX_AUDIO_SECONDS
+}
+
+function collectRequestAudioDurations(
+  content: unknown,
+  durations: number[],
+  includeToolResultAudio: boolean,
+  depth = 0,
+): void {
+  if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return
+  const summary = summaryAudioDuration(content)
+  for (const block of content) {
+    if (!isRecord(block)) continue
+    if (block.type === 'audio') {
+      durations.push(audioDuration(block, summary))
+      continue
+    }
+    if (includeToolResultAudio && block.type === 'tool-result') {
+      collectRequestAudioDurations(block.content, durations, includeToolResultAudio, depth + 1)
+    }
+  }
+}
+
+/** Estimated durations of the audio occurrences the wire will carry, in request order. */
+export function requestAudioDurations(
+  options: GenerateOptions,
+  budget: RequestAudioBudgetOptions = {},
+): number[] {
+  const durations: number[] = []
+  const includeToolResultAudio = budget.includeToolResultAudio !== false
+  for (const message of options.messages) {
+    if (message.role !== 'user') continue
+    collectRequestAudioDurations(message.content, durations, includeToolResultAudio)
+  }
+  return durations
 }
 
 /** Serialized data-URL size of an attachment that the audio wire can resolve. */
@@ -84,8 +148,17 @@ export function offloadOldestRequestAudio(
     omitted += 1
   }
 
+  return replaceOldestRequestAudio(options, omitted, OMITTED_AUDIO_TEXT, budget)
+}
+
+function replaceOldestRequestAudio(
+  options: GenerateOptions,
+  count: number,
+  text: string,
+  budget: RequestAudioBudgetOptions,
+): GenerateOptions {
   const includeToolResultAudio = budget.includeToolResultAudio !== false
-  const remaining = { count: omitted }
+  const remaining = { count }
   const replaceIn = (content: unknown, depth = 0): { content: unknown; replaced: boolean } => {
     if (!Array.isArray(content) || remaining.count === 0 || depth >= MAX_TOOL_RESULT_DEPTH) {
       return { content, replaced: false }
@@ -96,7 +169,7 @@ export function offloadOldestRequestAudio(
       if (block.type === 'audio' && requestAudioBytes(block) !== undefined) {
         remaining.count -= 1
         replaced = true
-        return { type: 'text', text: OMITTED_AUDIO_TEXT }
+        return { type: 'text', text }
       }
       if (includeToolResultAudio && block.type === 'tool-result' && Array.isArray(block.content)) {
         const inner = replaceIn(block.content, depth + 1)
@@ -119,6 +192,36 @@ export function offloadOldestRequestAudio(
     return { ...message, content: mapped.content } as typeof message
   })
   return changed ? { ...options, messages } : options
+}
+
+/** Drop the oldest audio occurrence above the combined hydration budget, keeping the newest. */
+export function offloadOldestRequestAudioByDuration(
+  options: GenerateOptions,
+  maxSeconds: number = MAX_REQUEST_AUDIO_SECONDS,
+  budget: RequestAudioBudgetOptions = {},
+): GenerateOptions {
+  const durations = requestAudioDurations(options, budget)
+  if (durations.length === 0) return options
+  let remaining = durations.reduce((sum, seconds) => sum + seconds, 0)
+  if (remaining <= maxSeconds) return options
+  let omitted = 0
+  const maxOmittable = Math.max(0, durations.length - 1)
+  while (remaining > maxSeconds && omitted < maxOmittable) {
+    remaining -= durations[omitted]!
+    omitted += 1
+  }
+  if (omitted === 0) return options
+  return replaceOldestRequestAudio(options, omitted, OMITTED_AUDIO_DURATION_TEXT, budget)
+}
+
+/** Remove the oldest audio occurrences, for bounded retries after an upstream length rejection. */
+export function omitOldestRequestAudio(
+  options: GenerateOptions,
+  count = 1,
+  budget: RequestAudioBudgetOptions = {},
+): GenerateOptions {
+  if (count <= 0) return options
+  return replaceOldestRequestAudio(options, count, OMITTED_AUDIO_DURATION_TEXT, budget)
 }
 
 function audioRefOf(block: Record<string, unknown>): AudioAttachmentRef | undefined {
