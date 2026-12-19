@@ -23,7 +23,7 @@ export const NO_RESOLVED_AUDIO: ResolvedRequestAudios = new Map()
 const OMITTED_AUDIO_TEXT = '[audio omitted to keep the request within its size budget; older recordings are omitted first. '
   + 'If this recording is still needed, attach a shorter excerpt or ask the user to describe it.]'
 const OMITTED_AUDIO_DURATION_TEXT = '[audio omitted to fit the combined audio budget; older recordings are omitted first. '
-  + 'If this recording is still needed, call audio_read again with the original audio id and a shorter range.]'
+  + 'If this audio is still needed, read a shorter range from its original recording.]'
 
 const MAX_TOOL_RESULT_DEPTH = 64
 
@@ -214,14 +214,34 @@ export function offloadOldestRequestAudioByDuration(
   return replaceOldestRequestAudio(options, omitted, OMITTED_AUDIO_DURATION_TEXT, budget)
 }
 
-/** Remove the oldest audio occurrences, for bounded retries after an upstream length rejection. */
-export function omitOldestRequestAudio(
-  options: GenerateOptions,
-  count = 1,
-  budget: RequestAudioBudgetOptions = {},
-): GenerateOptions {
-  if (count <= 0) return options
-  return replaceOldestRequestAudio(options, count, OMITTED_AUDIO_DURATION_TEXT, budget)
+/** Drop the oldest wire audio only while another remains, for bounded upstream recovery. */
+export function omitOldestResponseInputAudio(body: Record<string, unknown>): Record<string, unknown> | undefined {
+  const input = body.input
+  if (!Array.isArray(input)) return undefined
+  let occurrences = 0
+  for (const item of input) {
+    if (!isRecord(item) || !Array.isArray(item.content)) continue
+    for (const part of item.content) if (isRecord(part) && part.type === 'input_audio') occurrences += 1
+  }
+  if (occurrences <= 1) return undefined
+  let omitted = false
+  const nextInput = input.map((item) => {
+    if (omitted || !isRecord(item) || !Array.isArray(item.content)) return item
+    const index = item.content.findIndex(part => isRecord(part) && part.type === 'input_audio')
+    if (index < 0) return item
+    omitted = true
+    const before = item.content[index - 1]
+    const after = item.content[index + 1]
+    const framed = index > 0 && index + 1 < item.content.length
+      && isRecord(before) && before.type === 'input_text' && typeof before.text === 'string' && before.text.startsWith('<audio')
+      && isRecord(after) && after.type === 'input_text' && after.text === '</audio>'
+    const replacement = { type: 'input_text', text: OMITTED_AUDIO_DURATION_TEXT }
+    const content = framed
+      ? [...item.content.slice(0, index - 1), replacement, ...item.content.slice(index + 2)]
+      : [...item.content.slice(0, index), replacement, ...item.content.slice(index + 1)]
+    return { ...item, content }
+  })
+  return omitted ? { ...body, input: nextInput } : undefined
 }
 
 function audioRefOf(block: Record<string, unknown>): AudioAttachmentRef | undefined {

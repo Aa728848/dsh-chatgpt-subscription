@@ -3,7 +3,7 @@ import { AUDIO_READ_LIMITS, AudioReadRefusal, normalizeAudioRead } from '../../s
 import { projectAudioReadHistory } from '../../src/host/common/audio-read-history.ts'
 import { AUDIO_READ_SUMMARY_PREFIX } from '../../src/host/common/audio-read-tool.ts'
 import { offloadOldestRequestAudioByDuration } from '../../src/host/common/audio-request.ts'
-import { forgetAudioMetadata, rememberAudioDuration } from '../../src/host/common/audio-metadata.ts'
+import { forgetAudioMetadata, recallAudioDuration, rememberAudioDuration } from '../../src/host/common/audio-metadata.ts'
 
 describe('audio_read range normalization', () => {
   it('uses a short default range and clamps the end to the recording', () => {
@@ -37,6 +37,25 @@ describe('combined request audio budget', () => {
     expect(JSON.stringify(budgeted.messages[0])).toContain('combined audio budget')
     expect(JSON.stringify(budgeted.messages[1])).toContain('new-b')
     expect(JSON.stringify(budgeted.messages[2])).toContain('newest-c')
+  })
+
+  it('keeps projected audio_read spans available to the wire-only duration budget', () => {
+    const segment = (id: string) => ({
+      role: 'user',
+      content: [{ type: 'tool-result', toolCallId: 'call-' + id, content: [
+        { type: 'text', text: AUDIO_READ_SUMMARY_PREFIX + JSON.stringify({ audio: 'source', start_seconds: 0, end_seconds: 600 }) },
+        audio(id),
+      ] }],
+    })
+    const projected = projectAudioReadHistory({ messages: [segment('first'), segment('second')] } as never)
+    expect(recallAudioDuration('first')).toBe(600)
+    expect(recallAudioDuration('second')).toBe(600)
+
+    const budgeted = offloadOldestRequestAudioByDuration(projected, 1000, { includeToolResultAudio: false })
+    const wire = JSON.stringify(budgeted.messages)
+    expect(wire).toContain('combined audio budget')
+    expect(wire).toContain('"attachmentId":"second"')
+    expect(wire).not.toContain('"attachmentId":"first"')
   })
 
   it('reads the duration of a tool-returned segment from its summary', () => {

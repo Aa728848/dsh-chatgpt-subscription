@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { audioDataUrlPrefix } from '../../src/host/common/audio.ts'
-import { offloadOldestRequestAudio, requestAudioPayloadLengths } from '../../src/host/common/audio-request.ts'
+import { offloadOldestRequestAudio, omitOldestResponseInputAudio, requestAudioPayloadLengths } from '../../src/host/common/audio-request.ts'
 import type { GenerateOptions } from '../../src/host/common/llm-compat.ts'
 
 function clip(id: string, bytes: number): Record<string, unknown> {
@@ -93,6 +93,40 @@ describe('request audio budget', () => {
     const toolResult = trimmed.messages[1]!.content[0] as { content: unknown[] }
     expect(toolResult.content[0]).toBe(nested)
     expect(trimmed.messages[2]!.content[0]).toBe(newest)
+  })
+
+  it('removes the oldest framed wire audio only while a newer recording remains', () => {
+    const body = {
+      input: [
+        { role: 'developer', content: [{ type: 'input_text', text: 'developer' }] },
+        { role: 'user', content: [
+          { type: 'input_text', text: '<audio name=[Audio #1] path="old.wav">' },
+          { type: 'input_audio', audio_url: 'data:audio/wav;base64,b2xk' },
+          { type: 'input_text', text: '</audio>' },
+          { type: 'input_text', text: 'tail' },
+        ] },
+        { role: 'user', content: [
+          { type: 'input_text', text: '<audio>' },
+          { type: 'input_audio', audio_url: 'data:audio/wav;base64,bmV3' },
+          { type: 'input_text', text: '</audio>' },
+        ] },
+      ],
+    }
+
+    const reduced = omitOldestResponseInputAudio(body)
+    expect(reduced).toBeDefined()
+    const first = (reduced!.input as Array<{ content: Array<Record<string, unknown>> }>)[1]!.content
+    expect(first).toHaveLength(2)
+    expect(first[0]).toMatchObject({ type: 'input_text' })
+    expect(String(first[0]!.text)).toContain('combined audio budget')
+    expect(first[1]).toEqual({ type: 'input_text', text: 'tail' })
+    expect(JSON.stringify(reduced)).toContain('bmV3')
+    expect(JSON.stringify(body)).toContain('b2xk')
+    expect(reduced!.input).not.toBe(body.input)
+
+    const final = (reduced!.input as Array<{ content: unknown[] }>)[2]!.content
+    expect(omitOldestResponseInputAudio({ ...body, input: [{ role: 'user', content: final }] })).toBeUndefined()
+    expect(body.input).toHaveLength(3)
   })
 
   it('bounds deeply nested tool results during measurement and replacement', () => {

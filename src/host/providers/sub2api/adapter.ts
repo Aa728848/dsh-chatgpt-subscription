@@ -20,7 +20,8 @@ import { isAuxiliaryRequest } from '../../common/prefix-request-coordinator.ts'
 import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
 import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
-import { NO_RESOLVED_AUDIO, offloadOldestRequestAudio, offloadOldestRequestAudioByDuration, omitOldestRequestAudio, requestAudioDurations, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { MAX_REQUEST_AUDIO_SECONDS } from '../../common/audio.ts'
+import { NO_RESOLVED_AUDIO, offloadOldestRequestAudio, offloadOldestRequestAudioByDuration, omitOldestResponseInputAudio, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
 import { gateAudioReadTool } from '../../common/audio-read-tool.ts'
 import { projectAudioReadHistory } from '../../common/audio-read-history.ts'
 import { codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
@@ -115,7 +116,17 @@ function isProtocolUnsupported(status: number, detail: string): boolean {
 function isSub2ApiAudioTooLong(error: ClassifiedError): boolean {
   if (error.sub2ApiStatus !== 400 && error.sub2ApiStatus !== 422) return false
   const detail = error.sub2ApiDetail ?? ''
-  return /invalid audio input|audio[^.\n]{0,80}(?:too long|too large|combined audio|exceeds?)/i.test(detail)
+  return /audio[^.\n]{0,80}(?:too (?:long|large)|combined|exceed(?:s|ed)?|max(?:imum)?|limit|length|duration)/i.test(detail)
+}
+
+function reapplyAudioOmissions(body: Record<string, unknown>, count: number): Record<string, unknown> {
+  let next = body
+  for (let index = 0; index < count; index += 1) {
+    const reduced = omitOldestResponseInputAudio(next)
+    if (reduced === undefined) break
+    next = reduced
+  }
+  return next
 }
 
 function withSub2ApiProvider(chunk: StreamChunk): StreamChunk {
@@ -470,13 +481,13 @@ export class Sub2ApiAdapter extends LlmAdapter {
       const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options) as NormalizedGenerateOptions, this.options.promptCache)
       const videoRead = videoReadAvailable() && settings.accountVideoRead?.[account.id] === true && codexModelSupportsVideoRead(entry.id)
       const videoGated = gateVideoReadTool(normalized, videoRead)
-      const durationBudgeted = offloadOldestRequestAudioByDuration(videoGated)
-      const projected = projectAudioReadHistory(projectSub2ApiVideoHistory(durationBudgeted, videoRead))
+      const projected = projectAudioReadHistory(projectSub2ApiVideoHistory(videoGated, videoRead))
       const nativeAudio = hasSub2ApiUserAudio(normalized) || requestHasAudio(projected)
-      const withinAudioBudget = offloadOldestRequestAudio(projected, SUB2API_MAX_REQUEST_AUDIO_BYTES, { includeToolResultAudio: false })
+      const durationBudgeted = offloadOldestRequestAudioByDuration(projected, MAX_REQUEST_AUDIO_SECONDS, { includeToolResultAudio: false })
+      const withinAudioBudget = offloadOldestRequestAudio(durationBudgeted, SUB2API_MAX_REQUEST_AUDIO_BYTES, { includeToolResultAudio: false })
       const images = await resolveRequestImages(withinAudioBudget, this.options.attachments, signal)
       let requestOptions = offloadOldestRequestImages(withinAudioBudget, SUB2API_MAX_REQUEST_IMAGE_BYTES, images)
-      let audio = requestHasAudio(withinAudioBudget)
+      const audio = requestHasAudio(withinAudioBudget)
         ? await resolveRequestAudio(withinAudioBudget, this.options.attachments, signal)
         : NO_RESOLVED_AUDIO
       const scope = sub2ApiCredentialFingerprint(credentials)
@@ -545,17 +556,10 @@ export class Sub2ApiAdapter extends LlmAdapter {
         activity?.pulse()
         if (candidate.ok) { response = candidate; break }
         const classified = await classifySub2ApiResponse(candidate, credentials.apiKey)
-        if (isSub2ApiAudioTooLong(classified)
-          && audioRecoveries < 3
-          && requestAudioDurations(requestOptions, { includeToolResultAudio: true }).length > 1) {
-          const reduced = omitOldestRequestAudio(requestOptions, 1, { includeToolResultAudio: true })
-          if (reduced !== requestOptions) {
-            requestOptions = reduced
-            audio = requestHasAudio(requestOptions)
-              ? await resolveRequestAudio(requestOptions, this.options.attachments, signal)
-              : NO_RESOLVED_AUDIO
-            body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey, audio)
-            if (freshCompaction !== null) body = projectFreshSub2ApiCompaction(body, freshCompaction)
+        if (isSub2ApiAudioTooLong(classified) && audioRecoveries < 3) {
+          const reduced = omitOldestResponseInputAudio(body)
+          if (reduced !== undefined) {
+            body = reduced
             payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
               ? estimateSub2ApiPayloadTokens(body) : undefined
             audioRecoveries += 1
@@ -568,7 +572,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           checkpoint = null
           freshCompaction = null
-          body = this.buildBody(protocol, requestOptions, images, entry, settings, undefined, sessionKey, audio)
+          body = reapplyAudioOmissions(this.buildBody(protocol, requestOptions, images, entry, settings, undefined, sessionKey, audio), audioRecoveries)
           continue
         }
         if (protocol !== 'chat' && isProtocolUnsupported(classified.sub2ApiStatus ?? 0, classified.sub2ApiDetail ?? '')) {

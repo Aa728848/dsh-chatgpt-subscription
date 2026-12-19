@@ -1,7 +1,19 @@
 import type { ContentBlock, GenerateOptions, Message } from './llm-compat.ts'
 import { isRecord } from './json-utils.ts'
 import { createVideoLabelState, videoLabelText } from './video-label.ts'
-import { VIDEO_READ_SUMMARY_PREFIX, VIDEO_READ_TOOL_NAME } from './video-read-tool.ts'
+import { VIDEO_READ_SUMMARY_PREFIX, VIDEO_READ_TOOL_NAME, parseVideoReadSummary } from './video-read-tool.ts'
+import { rememberAudioBlockDuration } from './audio-metadata.ts'
+
+function soundtrackSeconds(content: readonly ContentBlock[]): number | undefined {
+  for (const inner of content) {
+    if (inner.type !== 'text') continue
+    const audio = parseVideoReadSummary(inner.text)?.audio
+    if (audio != null && Number.isFinite(audio.start_seconds) && Number.isFinite(audio.end_seconds) && audio.end_seconds > audio.start_seconds) {
+      return audio.end_seconds - audio.start_seconds
+    }
+  }
+  return undefined
+}
 
 function toolCallIdsNamed(messages: readonly Message[], name: string): Set<string> {
   const ids = new Set<string>()
@@ -54,9 +66,13 @@ export function projectVideoReadHistory(
         continue
       }
       const kept: ContentBlock[] = []
+      const spanSeconds = soundtrackSeconds(block.content)
       for (const inner of block.content) {
-        if (inner.type === 'image' || inner.type === 'audio') media.push(inner)
-        else kept.push(inner)
+        if (inner.type === 'image') media.push(inner)
+        else if (inner.type === 'audio') {
+          rememberAudioBlockDuration(inner, spanSeconds)
+          media.push(inner)
+        } else kept.push(inner)
       }
       if (kept.length !== block.content.length) {
         calls.push(String(block.toolCallId))

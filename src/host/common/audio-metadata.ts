@@ -30,6 +30,13 @@ export function rememberAudioDuration(attachmentId: string, seconds: number): vo
   remember(durations, attachmentId, seconds)
 }
 
+/** Carry a read summary's span onto the stored attachment before projection hides it. */
+export function rememberAudioBlockDuration(block: unknown, seconds: number | undefined): void {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return
+  const attachment = (block as { attachment?: { attachmentId?: unknown } } | null)?.attachment
+  if (typeof attachment?.attachmentId === 'string') rememberAudioDuration(attachment.attachmentId, seconds)
+}
+
 export function recallAudioDuration(attachmentId: string): number | undefined {
   return durations.get(attachmentId)
 }

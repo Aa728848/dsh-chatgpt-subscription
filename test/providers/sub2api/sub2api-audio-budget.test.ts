@@ -201,4 +201,74 @@ describe('Sub2API request audio budget', () => {
     expect(counts).toEqual([4, 3, 2, 1])
     expect(bodies[1]).toContain('combined audio budget')
   })
+
+  it('does not let non-wire tool audio consume the combined duration budget', async () => {
+    rememberAudioDuration('actual', 1200)
+    rememberAudioDuration('nested-unused', 600)
+    const recording = (id: string) => ({
+      type: 'audio',
+      attachment: { attachmentId: id, mediaType: 'audio/wav', bytes: 4, name: id + '.wav', origin: 'dsh-file' },
+    })
+    let sent: RequestInit | undefined
+    const fetchFn: typeof fetch = async (_input, init) => {
+      sent = init
+      return jsonResponse({ error: { message: 'stop after capture' } }, 400)
+    }
+    const attachments = {
+      readImage: async () => { throw new Error('unused') },
+      async *readFileStream() { yield new Uint8Array([0x52, 0x49, 0x46, 0x46]) },
+    }
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount({ ...credentials(), protocol: 'responses' }, 'Gateway')
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([
+      modelEntry({ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', vendor: 'openai', protocol: 'responses', supportsAudio: true }),
+    ]), { accountPool: pool, fetchFn, attachments: attachments as never })
+
+    await expect(collect(adapter.stream({
+      provider: 'sub2api', model: 'gpt-6.3-astra',
+      messages: [
+        { role: 'user', content: [recording('actual')] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_unused', content: [recording('nested-unused')] }] },
+      ],
+    } as never))).rejects.toThrow(/stop after capture/)
+
+    const wire = requestBodyText(sent!.body)
+    const body = JSON.parse(wire) as { input: Array<{ content?: unknown[] }> }
+    expect(body.input.flatMap(item => item.content ?? []).filter(part => (part as { type?: string }).type === 'input_audio')).toHaveLength(1)
+    expect(wire).toContain('data:audio/wav;base64,UklGRg==')
+    expect(wire).not.toContain('combined audio budget')
+  })
+
+  it('does not evict audio for an invalid-input error that is not a length limit', async () => {
+    rememberAudioDuration('invalid-a', 300)
+    rememberAudioDuration('invalid-b', 300)
+    const recording = (id: string) => ({
+      type: 'audio',
+      attachment: { attachmentId: id, mediaType: 'audio/wav', bytes: 4, name: id + '.wav', origin: 'dsh-file' },
+    })
+    const bodies: string[] = []
+    const fetchFn: typeof fetch = async (_input, init) => {
+      bodies.push(requestBodyText(init!.body))
+      return jsonResponse({ error: { message: 'Invalid audio input: unsupported codec.' } }, 400)
+    }
+    const attachments = {
+      readImage: async () => { throw new Error('unused') },
+      async *readFileStream() { yield new Uint8Array([0x52, 0x49, 0x46, 0x46]) },
+    }
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount({ ...credentials(), protocol: 'responses' }, 'Gateway')
+    const adapter = new Sub2ApiAdapter(pool, store(), catalog([
+      modelEntry({ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', vendor: 'openai', protocol: 'responses', supportsAudio: true }),
+    ]), { accountPool: pool, fetchFn, attachments: attachments as never })
+
+    await expect(collect(adapter.stream({
+      provider: 'sub2api', model: 'gpt-6.3-astra',
+      messages: ['invalid-a', 'invalid-b'].map(id => ({ role: 'user', content: [recording(id)] })),
+    } as never))).rejects.toThrow(/Invalid audio input/)
+
+    expect(bodies).toHaveLength(1)
+    const count = (JSON.parse(bodies[0]!) as { input: Array<{ content?: unknown[] }> }).input
+      .flatMap(item => item.content ?? []).filter(part => (part as { type?: string }).type === 'input_audio').length
+    expect(count).toBe(2)
+  })
 })
