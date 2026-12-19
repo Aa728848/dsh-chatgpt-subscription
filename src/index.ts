@@ -139,6 +139,7 @@ import { Sub2ApiAccountPool } from './host/providers/sub2api/account-pool.ts'
 import { Sub2ApiCatalogManager, sub2ApiModelOptions } from './host/providers/sub2api/model-catalog.ts'
 import { Sub2ApiSettingsStore } from './host/providers/sub2api/token-store.ts'
 import { registerSub2ApiRoutes } from './host/providers/sub2api/routes.ts'
+import { TRANSPORT_HEADERS_TIMEOUT_MS as SUB2API_TRANSPORT_HEADERS_TIMEOUT_MS } from './host/providers/sub2api/types.ts'
 import { SUB2API_PROVIDER_ID, SUB2API_PROVIDER_NAME } from './shared/sub2api-contracts.ts'
 import { CopilotAdapter } from './host/providers/copilot/adapter.ts'
 import { CopilotAccountPool } from './host/providers/copilot/account-pool.ts'
@@ -203,12 +204,13 @@ import type { VideoAttachmentRef } from './host/providers/kimi-code/modalities.t
 import { readNativeVideoFile } from './host/common/native-video.ts'
 import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
 import { installNativeAudioAdmission } from './host/common/native-audio-admission.ts'
+import { createAudioReadTool } from './host/common/audio-read-tool.ts'
 import { CODEX_CHATGPT_PROVIDER_ID } from './compat.ts'
 import { createVideoReadTool, setVideoReadAvailable } from './host/common/video-read-tool.ts'
 import { loadAgentToolRegistry, offerToModels, offerToModelsWhenEnabled } from './host/common/model-scoped-tool.ts'
 import { registerToolWhenEnabled } from './host/common/tool-gate.ts'
 import { locateFfmpeg } from './host/common/video-read.ts'
-import { codexModelSupportsVideoRead } from './shared/model-catalog.ts'
+import { codexModelSupportsAudioInput, codexModelSupportsVideoRead } from './shared/model-catalog.ts'
 
 /** The largest composer video GPT-6.3 Astra may read locally through video_read. */
 const MAX_LOCAL_VIDEO_READ_BYTES = 4 * 1024 * 1024 * 1024
@@ -970,7 +972,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       && codexModelSupportsVideoRead(selection.model ?? '')
     offerToModels(ctx, createVideoReadTool(ctx.attachments), servesVideo, AgentToolRegistry, 'dsh-chatgpt-subscription: video_read tool')
   }).catch(() => undefined)
-  // 原生音频同样在 agent/pre-step 放宽为 audio 块，只给声明了音频输入的线路。
+  void loadAgentToolRegistry().then((AgentToolRegistry) => {
+    if (AgentToolRegistry === undefined) return
+    // Sub2API decides audio input from the live catalog; its adapter removes this tool
+    // per request unless the selected model and protocol can accept audio.
+    const servesAudioRead = (selection: { provider?: string; model?: string }): boolean => {
+      if (selection.provider === SUB2API_PROVIDER_ID) return true
+      return (selection.provider === CODEX_CHATGPT_PROVIDER_ID || selection.provider === CHATGPT_API_PROVIDER_ID)
+        && codexModelSupportsAudioInput(selection.model ?? '')
+    }
+    offerToModels(ctx, createAudioReadTool(ctx.attachments), servesAudioRead, AgentToolRegistry, 'dsh-chatgpt-subscription: audio_read tool')
+  }).catch(() => undefined)
+  // 用户音频不再直接内联，只在 agent/pre-step 注入按需读取的标签提示。
   installNativeAudioAdmission(ctx, [CODEX_CHATGPT_PROVIDER_ID, CHATGPT_API_PROVIDER_ID, SUB2API_PROVIDER_ID],
     (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
@@ -2019,11 +2032,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const proxyFetchFor = (line: string): ReturnType<ProxyManager['createFetch']> => {
       let fetchForLine = lineProxyFetches.get(line)
       if (fetchForLine === undefined) {
-        // Kimi's 360 s first-chunk budget must precede the transport net; undici's 300 s
-        // header deadline would otherwise surface a retryable TRANSPORT failure first.
+        // Kimi and Sub2API first-chunk budgets outlast undici's 300 s default header deadline;
+        // raise their transport net above the app window so the watchdog settles the wait.
+        const transportHeadersTimeoutMs = line === 'kimi-code'
+          ? KIMI_CODE_TRANSPORT_HEADERS_TIMEOUT_MS
+          : line === 'sub2api' ? SUB2API_TRANSPORT_HEADERS_TIMEOUT_MS : undefined
         fetchForLine = proxyManager.createFetch({
           line,
-          ...(line === 'kimi-code' ? { headersTimeoutMs: KIMI_CODE_TRANSPORT_HEADERS_TIMEOUT_MS } : {}),
+          ...(transportHeadersTimeoutMs === undefined ? {} : { headersTimeoutMs: transportHeadersTimeoutMs }),
           // Cloudflare and local proxies can reset h2 with NGHTTP2_PROTOCOL_ERROR; HTTP/1.1
           // is accepted by every hop.
           ...(line === 'opendesign' ? { allowH2: false } : {}),

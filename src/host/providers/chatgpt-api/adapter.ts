@@ -40,6 +40,7 @@ import type { ChatGptApiSettings, ChatGptApiSettingsStore } from './token-store.
 import { buildChatGptApiHeaders, classifyChatGptApiResponse } from './client.ts'
 import { buildChatGptApiRequest } from './mapper.ts'
 import { NO_RESOLVED_AUDIO, requestHasAudio, resolveRequestAudio, type ResolvedRequestAudios } from '../../common/audio-request.ts'
+import { projectAudioReadHistory } from '../../common/audio-read-history.ts'
 import { codexModelSupportsAudioInput, codexModelSupportsVideoRead } from '../../../shared/model-catalog.ts'
 import { videoReadAvailable } from '../../common/video-read-tool.ts'
 import { ChatGptApiCacheStats } from './cache-stats.ts'
@@ -209,7 +210,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
     // The harness delivers each tool result as a role:'tool' message. Normalize at the
     // adapter boundary so the mapper answers with function_call_output instead of
     // forwarding an unsupported 'tool' role to the Responses API.
-    const normalized = normalizeGenerateOptions(options)
+    const normalized = projectAudioReadHistory(normalizeGenerateOptions(options))
     const images = this.options.attachments === undefined
       ? NO_RESOLVED_IMAGES
       : await resolveRequestImages(normalized, this.options.attachments, signal, undefined, MAX_REQUEST_IMAGE_BYTES)

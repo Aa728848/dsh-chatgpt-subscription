@@ -104,4 +104,28 @@ describe('Sub2API request audio budget', () => {
     expect(body.input[0]!.content).toContainEqual({ type: 'input_audio', audio_url: 'data:audio/wav;base64,UklGRg==' })
     expect(wire).not.toContain('audio omitted to keep the request within its size budget')
   })
+
+  it('includes audio_read only when the selected model accepts audio on Responses', async () => {
+    async function toolsFor(supportsAudio: boolean): Promise<string[]> {
+      const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+      await pool.addAccount({ ...credentials(), protocol: 'responses' }, 'Gateway')
+      let sent: RequestInit | undefined
+      const fetchFn: typeof fetch = async (_input, init) => {
+        sent = init
+        return jsonResponse({ error: { message: 'stop after capture' } }, 400)
+      }
+      const adapter = new Sub2ApiAdapter(pool, store(), catalog([
+        modelEntry({ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', vendor: 'openai', protocol: 'responses', supportsAudio }),
+      ]), { accountPool: pool, fetchFn })
+      await expect(collect(adapter.stream({
+        provider: 'sub2api', model: 'gpt-6.3-astra',
+        tools: [{ name: 'audio_read', description: 'read audio', parameters: { type: 'object' } }],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply OK' }] }],
+      } as never))).rejects.toThrow()
+      return (JSON.parse(requestBodyText(sent!.body)) as { tools?: { name: string }[] }).tools?.map(tool => tool.name) ?? []
+    }
+
+    expect(await toolsFor(false)).not.toContain('audio_read')
+    expect(await toolsFor(true)).toContain('audio_read')
+  })
 })

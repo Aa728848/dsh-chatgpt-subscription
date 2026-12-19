@@ -10,6 +10,10 @@ import {
 } from '../../src/host/providers/kimi-code/types.ts'
 import { STREAM_IDLE_TIMEOUT_MS as MINIMAX } from '../../src/host/providers/minimax-code/types.ts'
 import { STREAM_IDLE_TIMEOUT_MS as OLLAMA } from '../../src/host/providers/ollama/types.ts'
+import {
+  STREAM_FIRST_OUTPUT_TIMEOUT_MS as SUB2API_FIRST_OUTPUT,
+  TRANSPORT_HEADERS_TIMEOUT_MS as SUB2API_HEADERS,
+} from '../../src/host/providers/sub2api/types.ts'
 import { STREAM_IDLE_TIMEOUT_MS as WORKBUDDY } from '../../src/host/providers/workbuddy/types.ts'
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS as CLINE_PASS } from '../../src/host/providers/cline-pass/types.ts'
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS as OPENDESIGN } from '../../src/host/providers/opendesign/types.ts'
@@ -56,6 +60,13 @@ describe('every route fails a silent stream before the transport does', () => {
     expect(KIMI_HEADERS).toBe(420_000)
     expect(KIMI_FIRST_OUTPUT).toBeGreaterThan(KIMI)
     expect(KIMI_FIRST_OUTPUT).toBeLessThan(KIMI_HEADERS)
+  })
+
+  it('gives Sub2API a six-minute first-chunk window inside its own transport safety net', () => {
+    expect(SUB2API_FIRST_OUTPUT).toBe(360_000)
+    expect(SUB2API_HEADERS).toBe(420_000)
+    expect(SUB2API_FIRST_OUTPUT).toBeGreaterThan(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
+    expect(SUB2API_FIRST_OUTPUT).toBeLessThan(SUB2API_HEADERS)
   })
 
   it('keeps ollama longer than the shared budget, on purpose', () => {

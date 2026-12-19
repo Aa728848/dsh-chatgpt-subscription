@@ -22,6 +22,10 @@ const SUB2API_GATEWAY_DEFAULT_MAX_BODY_BYTES = 256 * 1024 * 1024
 const SUB2API_NON_AUDIO_BODY_RESERVE_BYTES = 64 * 1024 * 1024
 /** Inline-audio budget; leaves room for JSON framing, text, tools and the 32 MiB image budget. */
 export const SUB2API_MAX_REQUEST_AUDIO_BYTES = SUB2API_GATEWAY_DEFAULT_MAX_BODY_BYTES - SUB2API_NON_AUDIO_BODY_RESERVE_BYTES
+/** Large prompts and audio prefill may outlast the shared idle window before the first chunk. */
+export const STREAM_FIRST_OUTPUT_TIMEOUT_MS = 360_000
+/** Transport headers deadline strictly above the first-chunk window. */
+export const TRANSPORT_HEADERS_TIMEOUT_MS = 420_000
 
 /** Remove a credential echoed by an upstream error before it reaches a DTO or a log. */
 export function sub2ApiSafeDetail(value: unknown, apiKey?: string, limit = 1000): string {

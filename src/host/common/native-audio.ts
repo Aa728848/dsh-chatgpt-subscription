@@ -27,6 +27,7 @@ export interface OversizedNativeAudio {
   readonly name: string
   readonly bytes: number
   readonly maxBytes: number
+  readonly attachment: AudioAttachmentRef
 }
 
 export interface NativeAudioCollection {
@@ -72,19 +73,20 @@ export function collectNativeAudioBlocks(messages: readonly unknown[]): NativeAu
       if (mediaType === undefined || existing.has(file.attachmentId)) continue
       existing.add(file.attachmentId)
       const maxBytes = maxInlineAudioFileBytes(mediaType)
+      const attachment: AudioAttachmentRef = {
+        attachmentId: file.attachmentId,
+        mediaType,
+        bytes: file.bytes,
+        name: file.name,
+        origin: 'dsh-file',
+      }
       if (file.bytes > maxBytes) {
-        oversized.push({ name: file.name, bytes: file.bytes, maxBytes })
+        oversized.push({ name: file.name, bytes: file.bytes, maxBytes, attachment })
         continue
       }
       blocks.push({
         name: file.name,
-        attachment: {
-          attachmentId: file.attachmentId,
-          mediaType,
-          bytes: file.bytes,
-          name: file.name,
-          origin: 'dsh-file',
-        },
+        attachment,
       })
     }
   }

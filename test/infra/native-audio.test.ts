@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   audioDataUrlPrefix,
   audioMediaTypeForFileName,
@@ -8,6 +8,7 @@ import {
 } from '../../src/host/common/audio.ts'
 import { collectNativeAudioBlocks, readNativeAudioFile } from '../../src/host/common/native-audio.ts'
 import { installNativeAudioAdmission } from '../../src/host/common/native-audio-admission.ts'
+import { forgetAudios, recallAudio } from '../../src/host/common/audio-ids.ts'
 
 const WAV = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
 const ID = 'sha256:' + 'c'.repeat(64)
@@ -70,11 +71,15 @@ describe('native audio projection', () => {
     const max = maxInlineAudioFileBytes('audio/mpeg')
     const { blocks, oversized } = collectNativeAudioBlocks([fileMessage('call.mp3', max + 1)])
     expect(blocks).toEqual([])
-    expect(oversized).toEqual([{ name: 'call.mp3', bytes: max + 1, maxBytes: max }])
+    expect(oversized).toEqual([{
+      name: 'call.mp3', bytes: max + 1, maxBytes: max,
+      attachment: { attachmentId: ID, mediaType: 'audio/mpeg', bytes: max + 1, name: 'call.mp3', origin: 'dsh-file' },
+    }])
   })
 })
 
 describe('native audio admission', () => {
+  afterEach(() => forgetAudios())
   function context(info: { inputModalities?: readonly string[] } = { inputModalities: ['text', 'image', 'audio'] }) {
     let listener: ((payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
     const resolve = vi.fn(async () => info)
@@ -84,7 +89,7 @@ describe('native audio admission', () => {
         return () => undefined
       }),
     }
-    installNativeAudioAdmission(ctx, ['codex-chatgpt', 'chatgpt-api'], resolve)
+    installNativeAudioAdmission(ctx, ['codex-chatgpt', 'chatgpt-api', 'sub2api'], resolve)
     return { listener: listener!, resolve }
   }
 
@@ -96,23 +101,26 @@ describe('native audio admission', () => {
     }, async () => ({ kind: 'enter', messages: [message] })) as { kind: string; messages: Record<string, unknown>[] }
   }
 
-  it('adds an audio notice for a route whose model declares audio', async () => {
+  it('adds a tool label without attaching an audio block for a route whose model declares audio', async () => {
     const { listener } = context()
     const message = fileMessage()
     const decision = await admit(listener, 'codex-chatgpt', message)
     expect(decision.messages).toHaveLength(2)
     expect(decision.messages[0]).toEqual(message)
-    expect(blocksOf(decision.messages[1], 'audio')).toEqual([{
-      type: 'audio',
-      attachment: { attachmentId: ID, mediaType: 'audio/wav', bytes: WAV.byteLength, name: 'beeps.wav', origin: 'dsh-file' },
-    }])
-    expect(decision.messages[1]?.source).toMatchObject({ form: 'notice', summary: 'Attached audio beeps.wav for the next request.' })
+    expect(blocksOf(decision.messages[1], 'audio')).toEqual([])
+    const text = String(blocksOf(decision.messages[1], 'text')[0]?.text ?? '')
+    expect(text).toContain('<audio id="audio-')
+    expect(text).toContain('audio_read')
+    const id = text.match(/id="([^"]+)"/)?.[1]
+    expect(id !== undefined ? recallAudio(id)?.attachmentId : undefined).toBe(ID)
+    expect(decision.messages[1]?.source).toMatchObject({ form: 'notice', summary: 'Audio is available through audio_read.' })
   })
 
   it('serves the ChatGPT API line through the same table', async () => {
     const { listener } = context()
     const decision = await admit(listener, 'chatgpt-api', fileMessage())
-    expect(blocksOf(decision.messages.at(-1), 'audio')).toHaveLength(1)
+    expect(blocksOf(decision.messages.at(-1), 'audio')).toHaveLength(0)
+    expect(blocksOf(decision.messages.at(-1), 'text')[0]?.text).toContain('audio_read')
   })
 
   it('leaves the step alone for a model without audio input', async () => {
@@ -130,13 +138,26 @@ describe('native audio admission', () => {
     expect(resolve).not.toHaveBeenCalled()
   })
 
-  it('tells the model when a recording is too large to attach', async () => {
+  it('labels an oversized recording so the model can request a shorter slice', async () => {
     const { listener } = context()
     const max = maxInlineAudioFileBytes('audio/wav')
     const decision = await admit(listener, 'codex-chatgpt', fileMessage('long.wav', max + 1))
     expect(blocksOf(decision.messages.at(-1), 'audio')).toEqual([])
     const text = blocksOf(decision.messages.at(-1), 'text')[0]?.text
-    expect(text).toMatch(/^\[audio not attached: long\.wav is 37\.50 MB, and one inline recording may be at most 37\.50 MB\./)
+    expect(text).toContain('audio_read')
+    expect(text).toContain('long.wav')
+  })
+
+  it('does not repeat a label already present in the conversation', async () => {
+    const { listener } = context()
+    const message = fileMessage()
+    const first = await admit(listener, 'sub2api', message)
+    const second = await listener({
+      modelSelection: { provider: 'sub2api', model: 'gpt-6.3-astra' },
+      messages: first.messages,
+      signal: new AbortController().signal,
+    }, async () => ({ kind: 'enter', messages: first.messages })) as { messages: unknown[] }
+    expect(second.messages).toHaveLength(first.messages.length)
   })
 
   it('preserves a rejected step', async () => {

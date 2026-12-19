@@ -91,7 +91,7 @@ export function resetFfmpegLookup(): void {
   located = undefined
 }
 
-interface RunOptions {
+export interface RunOptions {
   readonly signal?: AbortSignal
   readonly timeoutMs: number
   readonly maxBytes: number
@@ -143,6 +143,10 @@ function run(command: string, args: readonly string[], options: RunOptions): Pro
       else finish(new Error(`${command} exited with ${code}: ${stderr.trim().split('\n').at(-1) ?? ''}`))
     })
   })
+}
+
+export function runMediaCommand(command: string, args: readonly string[], options: RunOptions): Promise<Buffer> {
+  return run(command, args, options)
 }
 
 function parseRate(value: unknown): number | undefined {
