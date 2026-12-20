@@ -118,7 +118,7 @@ export class AwsQuickToolBridge{
     const published=registered?.tools?.map((tool)=>typeof tool==='object'&&tool&&typeof (tool as {name?:unknown}).name==='string'?(tool as {name:string}).name:'')??[]
     const covered=[...this.union.keys()].every((name)=>published.some((candidate)=>candidate===name||candidate.endsWith('__'+name)))
     const ready=registered&&(registered.status===undefined||registered.status==='connected')&&(!requireTools||covered)
-    if(ready&&(!requireTools||reloaded)){this.tools={state:'ready'};return}
+    if(ready){this.tools={state:'ready'};return}
     if(registered?.error)throw new Error('DeepSeek Harness MCP startup failed: '+registered.error)
     if(!reloaded&&registered&&registered.status!=='starting'){control(await this.outpost.mcp('reload',{id:config.id}),'reload');reloaded=true}
     if(Date.now()>=deadline)throw new Error('DeepSeek Harness MCP did not become ready within 45 seconds.')
@@ -130,15 +130,21 @@ export class AwsQuickToolBridge{
  ensure(tools:Tool[]):Promise<QuickToolCatalog>{return this.inOrder(()=>this.ensureCatalog(tools))}
  private async ensureCatalog(tools:Tool[]):Promise<QuickToolCatalog>{
   if(tools.length===0)throw new Error('Cannot register an empty Quick tool catalog.')
-  const digest=fingerprint(tools);const existing=this.catalogs.get(digest);if(existing)return existing
+  const digest=fingerprint(tools)
   for(const tool of tools)this.union.set(tool.name,tool)
+  // A digest only proves the DSH schemas match. Quick can forget its connector at any time,
+  // so re-check it on every tool-bearing turn before reusing a cached catalog.
   await this.register(true)
   if(this.tools.state==='approval_required')throw new Error('DeepSeek Harness tools need one-time native approval. Open Quick → Customize → Connectors, enable DeepSeek Harness, then retry. This plugin does not bypass Quick confirmation.')
-  const outpostId=await this.outpost.outpostId();const catalog:QuickToolCatalog={id:'dsh-quick',fingerprint:digest,outpostId,resolve:(name)=>{
+  const outpostId=await this.outpost.outpostId();const existing=this.catalogs.get(digest)
+  if(existing&&existing.outpostId===outpostId)return existing
+  const catalog:QuickToolCatalog={id:'dsh-quick',fingerprint:digest,outpostId,resolve:(name)=>{
    if(tools.some((tool)=>tool.name===name))return name
    for(const prefix of ['mcp__dsh-quick__','mcp__dsh_quick__','dsh-quick__','dsh_quick__']){if(name.startsWith(prefix)){const original=name.slice(prefix.length);return tools.some((tool)=>tool.name===original)?original:null}}
    return null
   }}
+  // Rebuild lazily for every digest after re-creation or an outpost restart.
+  this.catalogs.clear()
   this.catalogs.set(digest,catalog);return catalog
  }
 

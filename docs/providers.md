@@ -514,7 +514,7 @@
 ## 19. AWS Quick：`aws-quick`
 
 - **官方组件**：自动发现 Quick Desktop 随附的 `quickwork-agent`，以独立端口启动 outpost，并通过官方组件复用 Quick Desktop 默认配置与系统凭据库。随机实例令牌只经 stdin 传入并驻内存；长期登录凭据由官方组件保管。
-- **首次使用**：设置卡在未安装时链接到 [Quick 官方下载页](https://aws.amazon.com/quick/download/)；个人可免费注册，不需要 AWS 账户。登录后可先初始化 DeepSeek Harness 连接器并完成 Quick 原生批准，再开始编码；线路卸载保留该连接器和工具目录，不因宿主重启重复添加或清除批准。
+- **首次使用**：设置卡在未安装时链接到 [Quick 官方下载页](https://aws.amazon.com/quick/download/)；个人可免费注册，不需要 AWS 账户。登录后可先初始化 DeepSeek Harness 连接器并完成 Quick 原生批准，再开始编码；线路卸载保留该连接器和工具目录，不因宿主重启重复添加或清除批准。若连接器在 Quick 中被手动删除，下一次初始化或带工具的会话会重新登记它；需要原生批准时保持停用提示，不自动绕过 Quick 确认。
 - **主账号与外部账号池**：个人 `social` 与企业 `enterprise` 共用登录状态机；企业可指定区域。主账号固定为本机 Quick Desktop，登录与导入方式不变。设置页还可添加最多 16 个独立外部 outpost（仅接受无内嵌凭据的回环地址）；其 Bearer 令牌单独写入系统加密存储，不出现在设置、状态 DTO 或日志中。池按轮询选择健康线路，遇到 401、403、5xx 或 Quick 服务端失败会指数冷却并在到期后自动重试。带 DSH 工具的主回合始终走本机主账号，因为 DSH 连接器只注册在该 outpost；外部线路只服务不带 DSH 工具的请求。真正独立的多个账号需要各自的 outpost；本机重复启动的 outpost 仍共享 Quick Desktop 的同一登录。没有账号导入。
 - **协议**：当前 AIDP 双向 WebSocket。出站 JSON 经 UTF-8 + Base64 放入 `rawInputEvent`；入站使用 AWS event-stream `rawOutputEvent`，再 Base64 解出聊天事件。旧 Gateway 通道明确拒绝。
 - **模型与思考**：Quick 未公开底层模型 ID，因此只列 Fast / Balanced / Smart 三种官方响应模式；Balanced 与 Smart 提供 off / low / medium / high，Fast 固定 off。上下文 131072 是保守的 DSH 调度预算，不是上游公布值。

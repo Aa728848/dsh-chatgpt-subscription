@@ -177,4 +177,65 @@ describe('AWS Quick stdio tool bridge',()=>{
    await expect(first).resolves.toMatchObject({content:[{type:'text',text:'first'}]});await expect(second).resolves.toMatchObject({content:[{type:'text',text:'second'}]})
   }finally{await client.close();await bridge.dispose();await fs.unlink(statePath).catch(()=>undefined);await fs.rmdir(dir).catch(()=>undefined)}
  })
+ it('recreates a connector deleted from Quick even when the tool digest is unchanged',async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dsh-quick-recreate-'));const statePath=path.join(dir,'tools.json');const entryFile=path.join(process.cwd(),'src/entries/aws-quick-mcp.ts')
+  const actions:string[]=[];let present=false;let outpost='outpost-1';const published=[{name:'dsh_quick__read'}]
+  const outpostClient={mcp:async(action:string)=>{
+   actions.push(action)
+   if(action==='list')return{servers:present?[{id:'dsh-quick',name:'DeepSeek Harness',enabled:true,status:'connected',transport:'stdio',command:process.execPath,args:[entryFile,statePath],tools:published}]:[]}
+   if(action==='add'){present=true;return{success:true}}
+   return{success:true}
+  },outpostId:async()=>outpost} as unknown as AwsQuickOutpost
+  const bridge=new AwsQuickToolBridge(outpostClient,{statePath,entryFile})
+  const tools=[{name:'read',description:'Read file',parameters:{type:'object',properties:{path:{type:'string'}}}}]
+  try{
+   const first=await bridge.ensure(tools)
+   const cached=await bridge.ensure(tools)
+   expect(cached).toBe(first);expect(first.outpostId).toBe('outpost-1')
+   expect(actions.filter((action)=>action==='add')).toHaveLength(1)
+   expect(actions.filter((action)=>action==='reload')).toHaveLength(0)
+   // Deleting the connector in Quick must not be hidden by the in-memory digest cache.
+   present=false;outpost='outpost-2'
+   const rebuilt=await bridge.ensure(tools)
+   expect(rebuilt).not.toBe(first);expect(rebuilt.outpostId).toBe('outpost-2');expect(rebuilt.resolve('dsh_quick__read')).toBe('read')
+   expect(actions.filter((action)=>action==='add')).toHaveLength(2)
+  }finally{await bridge.dispose();await fs.unlink(statePath).catch(()=>undefined);await fs.rmdir(dir).catch(()=>undefined)}
+ })
+ it('waits for native approval after recreating without adding duplicates or bypassing Quick',async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dsh-quick-recreate-approval-'));const statePath=path.join(dir,'tools.json');const entryFile=path.join(process.cwd(),'src/entries/aws-quick-mcp.ts')
+  let present=false;let enabled=false;let adds=0
+  const outpost={mcp:async(action:string)=>{
+   if(action==='list')return{servers:present?[{id:'dsh-quick',name:'DeepSeek Harness',enabled,status:'connected',transport:'stdio',command:process.execPath,args:[entryFile,statePath],tools:[{name:'dsh_quick__read'}]}]:[]}
+   if(action==='add'){present=true;adds++;return{success:true}}
+   return{success:true}
+  },outpostId:async()=> 'outpost'} as unknown as AwsQuickOutpost
+  const bridge=new AwsQuickToolBridge(outpost,{statePath,entryFile})
+  const tools=[{name:'read',description:'Read file',parameters:{type:'object'}}]
+  try{
+   await expect(bridge.ensure(tools)).rejects.toThrow(/one-time native approval/)
+   await expect(bridge.ensure(tools)).rejects.toThrow(/one-time native approval/)
+   expect(adds).toBe(1);expect(bridge.status().state).toBe('approval_required')
+   enabled=true
+   await expect(bridge.ensure(tools)).resolves.toMatchObject({outpostId:'outpost'})
+   expect(bridge.status().state).toBe('ready')
+  }finally{await bridge.dispose();await fs.unlink(statePath).catch(()=>undefined);await fs.rmdir(dir).catch(()=>undefined)}
+ })
+ it('reloads once when a healthy connector lacks the newly requested schemas',async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dsh-quick-schema-reload-'));const statePath=path.join(dir,'tools.json');const entryFile=path.join(process.cwd(),'src/entries/aws-quick-mcp.ts')
+  const actions:string[]=[];let published=[{name:'dsh_quick__read'}]
+  const outpost={mcp:async(action:string)=>{
+   actions.push(action)
+   if(action==='list')return{servers:[{id:'dsh-quick',name:'DeepSeek Harness',enabled:true,status:'connected',transport:'stdio',command:process.execPath,args:[entryFile,statePath],tools:published}]}
+   if(action==='reload'){published=[...published,{name:'dsh_quick__write'}];return{success:true}}
+   return{success:true}
+  },outpostId:async()=> 'outpost'} as unknown as AwsQuickOutpost
+  const bridge=new AwsQuickToolBridge(outpost,{statePath,entryFile})
+  const read={name:'read',description:'Read file',parameters:{type:'object'}};const write={name:'write',description:'Write file',parameters:{type:'object'}}
+  try{
+   await bridge.ensure([read]);expect(actions.filter((action)=>action==='reload')).toHaveLength(0)
+   const catalog=await bridge.ensure([read,write])
+   expect(actions.filter((action)=>action==='reload')).toHaveLength(1);expect(catalog.resolve('dsh_quick__write')).toBe('write')
+   await bridge.ensure([read,write]);expect(actions.filter((action)=>action==='reload')).toHaveLength(1)
+  }finally{await bridge.dispose();await fs.unlink(statePath).catch(()=>undefined);await fs.rmdir(dir).catch(()=>undefined)}
+ })
 })
