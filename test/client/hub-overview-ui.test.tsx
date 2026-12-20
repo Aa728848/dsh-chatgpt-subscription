@@ -264,6 +264,35 @@ describe('HubOverview (Magpie-style)', () => {
     expect(cards('[data-group="disabled"] .dsh-hub-card').map((c) => c.dataset.id)).toEqual(['command-code', 'glm-coding-plan'])
   })
 
+  it('hides enabled and configured lines across reloads and restores them without changing their settings', async () => {
+    const calls = mockFetch({ providers: [
+      summary('chatgpt', { accountCount: 2, authenticated: true }),
+      summary('kimi-code'),
+      summary('command-code', { enabled: false, accountCount: 1 }),
+    ] })
+    await render()
+    const clickTool = async (label: string) => {
+      const button = [...container.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')]
+        .find((btn) => btn.textContent === label)!
+      await act(async () => button.click())
+    }
+    await act(async () => container.querySelector<HTMLButtonElement>('.dsh-hub-fold')!.click())
+    await clickTool(zh.hubSelectMode)
+    await clickTool(zh.hubSelectAll)
+    await clickTool(zh.hubBatchHide)
+    expect(cards()).toHaveLength(0)
+    expect(container.querySelector('.dsh-hub-fold')).toBeNull()
+
+    await act(async () => root.render(null))
+    await render()
+    expect(cards()).toHaveLength(0)
+    expect(container.querySelector('.dsh-hub-fold')).toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-pick="chatgpt"]')!.click())
+    expect(cards().map((card) => card.dataset.id)).toEqual(['chatgpt'])
+    expect(cards()[0]!.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
+    expect(calls.filter((call) => call.body !== undefined)).toEqual([])
+  })
+
   it('auto-opens the add sheet when no providers are enabled or configured yet', async () => {
     mockFetch({ providers: [summary('chatgpt', { enabled: false, accountCount: 0 })] })
     await render()

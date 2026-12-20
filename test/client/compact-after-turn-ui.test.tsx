@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { CompactAfterTurnToggle, compactAfterTurnApi, type CompactAfterTurnApi } from '../../src/client/features/compact-after-turn/CompactAfterTurnToggle.tsx'
+import { COMPACT_AFTER_TURN_POLL_MS, CompactAfterTurnToggle, compactAfterTurnApi, type CompactAfterTurnApi } from '../../src/client/features/compact-after-turn/CompactAfterTurnToggle.tsx'
 import { zh, type CompactAfterTurnLocaleKey } from '../../src/client/features/compact-after-turn/locales.ts'
 import type { CompactAfterTurnPhase, CompactAfterTurnStateDto } from '../../src/shared/compact-after-turn.ts'
 
@@ -28,7 +28,7 @@ describe('CompactAfterTurnToggle', () => {
     container.remove()
   })
 
-  async function mount(api: CompactAfterTurnApi, overrides: { locked?: boolean; reportFailure?: (message: string) => void } = {}) {
+  async function mount(api: CompactAfterTurnApi, overrides: { sessionId?: string; locked?: boolean; reportFailure?: (message: string) => void } = {}) {
     await act(async () => root.render(createElement(CompactAfterTurnToggle, {
       sessionId: 's1', locked: false, reportFailure: overrides.reportFailure ?? (() => undefined), t, api, ...overrides,
     })))
@@ -67,7 +67,24 @@ describe('CompactAfterTurnToggle', () => {
     }
   })
 
-  it('renders nothing until the Host answers, and nothing on a Host without the route', async () => {
+  it('shows the switch immediately but waits for the session state before allowing changes', async () => {
+    const initial = Promise.withResolvers<CompactAfterTurnStateDto>()
+    const write = vi.fn()
+    const button = (await mount({ read: () => initial.promise, write }))!
+    expect(container.querySelector('.dshcat-name')?.textContent).toBe(zh.label)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.disabled).toBe(true)
+    await act(async () => button.click())
+    expect(write).not.toHaveBeenCalled()
+
+    await act(async () => initial.resolve(state('armed')))
+    expect(container.querySelector('[role="switch"]')).toBe(button)
+    expect(button.hasAttribute('aria-busy')).toBe(false)
+    expect(button.getAttribute('aria-checked')).toBe('true')
+    expect(button.disabled).toBe(false)
+  })
+
+  it('hides the switch on a Host without the route', async () => {
     const api: CompactAfterTurnApi = { read: vi.fn(async () => { throw new Error('404') }), write: vi.fn() }
     expect(await mount(api)).toBeNull()
     expect(api.read).toHaveBeenCalledWith('s1', expect.any(AbortSignal))
@@ -84,13 +101,46 @@ describe('CompactAfterTurnToggle', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
       expect(read).toHaveBeenCalledTimes(1)
       const signal = read.mock.calls[0]![1]!
-      await act(async () => root.render(createElement(CompactAfterTurnToggle, {
-        api, sessionId: 's2', locked: false, reportFailure: vi.fn(), t,
-      })))
+      await mount(api, { sessionId: 's2' })
       expect(signal.aborted).toBe(true)
       await act(async () => old.resolve(state('off')))
       expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
     } finally { vi.useRealTimers() }
+  })
+
+  it('keeps the confirmed switch in place during a failed poll and recovers on the next poll', async () => {
+    vi.useFakeTimers()
+    try {
+      const read = vi.fn<CompactAfterTurnApi['read']>()
+        .mockResolvedValueOnce(state('armed'))
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(state('off'))
+      const button = (await mount({ read, write: vi.fn() }))!
+      await act(async () => { await vi.advanceTimersByTimeAsync(COMPACT_AFTER_TURN_POLL_MS) })
+      expect(container.querySelector('[role="switch"]')).toBe(button)
+      expect(button.getAttribute('aria-checked')).toBe('true')
+      await act(async () => { await vi.advanceTimersByTimeAsync(COMPACT_AFTER_TURN_POLL_MS) })
+      expect(button.getAttribute('aria-checked')).toBe('false')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not reuse an armed state or a pending write in another session', async () => {
+    const write = Promise.withResolvers<CompactAfterTurnStateDto>()
+    const next = Promise.withResolvers<CompactAfterTurnStateDto>()
+    const api: CompactAfterTurnApi = {
+      read: async (id) => id === 's1' ? state('armed') : next.promise,
+      write: () => write.promise,
+    }
+    const first = (await mount(api))!
+    await act(async () => first.click())
+    const second = (await mount(api, { sessionId: 's2' }))!
+    expect(second.getAttribute('aria-busy')).toBe('true')
+    expect(second.getAttribute('aria-checked')).toBe('false')
+    await act(async () => next.resolve(state('armed', { sessionId: 's2' })))
+    expect(second.disabled).toBe(false)
+    await act(async () => write.resolve(state('off')))
+    expect(container.querySelector('[role="switch"]')).toBe(second)
+    expect(second.getAttribute('aria-checked')).toBe('true')
   })
 
   it('arms the session and shows that it is pending', async () => {
