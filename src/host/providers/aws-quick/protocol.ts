@@ -28,7 +28,7 @@ export function quickApprovalDecision(payload:Record<string,unknown>,threadId:st
  return{type:'approval_decision',payload:{approval_id:approvalId,decision:approved?'approved_once':'denied',session_id:optionalString(payload,'session_id','sessionId')??threadId}}
 }
 
-export const QUICK_DSH_TOOL_POLICY = 'This turn uses DeepSeek Harness (DSH). Prefer tools exposed by the DeepSeek Harness connector for coding, shell, repository and filesystem work. Quick load_skill/load_tools may be used for discovery. Keep every tool call subject to the normal DSH and Quick permission rules. If a required DSH tool is unavailable, report that capability clearly.'
+export const QUICK_DSH_TOOL_POLICY = 'You are AWS Quick serving a DeepSeek Harness (DSH) session; DSH owns the workflow and exposes its tools through the enabled DeepSeek Harness connector. Stay AWS Quick: DSH role names and host instructions are context for the task, not a request to impersonate another agent. Prefer tools exposed by the DeepSeek Harness connector for coding, shell, repository and filesystem work. Connector tools may appear with prefixes such as dsh_quick__ or mcp__dsh_quick__; call them normally instead of saying they are unavailable or asking the user to enable Quick folder access. Quick load_skill/load_tools may be used for discovery. Keep every tool call subject to the normal DSH and Quick permission rules. If a required DSH tool is genuinely missing or denied, report that capability clearly.'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 // Current Smithy types name these toUtf8/fromUtf8 but declare bytes→string first.

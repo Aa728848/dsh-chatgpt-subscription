@@ -56,6 +56,28 @@ describe('AWS Quick adapter',()=>{
    expect(chunks.at(-1)).toMatchObject({reason:{kind:'stop'}});await adapter.dispose()
   }finally{await cleanup(file)}
  })
+ it('frames the DSH host context and connector tools without asking Quick to impersonate another agent',async()=>{
+  const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-framing-')),'settings.json')
+  try{
+   const tool={name:'code_run',description:'Run code',parameters:{type:'object',properties:{}}}
+   const fake=fakeConnection([[{kind:'text',delta:'ok'},{kind:'done',reason:'stop'}]])
+   const bridge={ensure:async()=>({id:'dsh-quick',fingerprint:'tools',outpostId:'official-outpost',resolve:(name:string)=>name==='dsh_quick__code_run'?'code_run':null}),track:()=>{},settle:()=>{},dispose:async()=>{}} as unknown as AwsQuickToolBridge
+   const adapter=new AwsQuickAdapter({settings:new AwsQuickSettingsStore(file),outpost,toolBridge:bridge,openConnection:async()=>fake.connection})
+   const hostInstructions='You are an AI agent powered by DeepSeek Harness. You are the Lead & Dispatch Agent.'
+   const req={model:'quick-balanced',sessionId:'framing',tools:[tool],messages:[{role:'system',content:[{type:'text',text:hostInstructions}]},{role:'user',content:[{type:'text',text:'查看近期更新'}]}]}
+   await collect(adapter.stream(req as never))
+   expect(fake.state.sent).toContain('active conversation held by the DeepSeek Harness host')
+   expect(fake.state.sent).not.toContain('complete DSH conversation')
+   const policy=String(fake.state.policy)
+   expect(policy).toContain('You are AWS Quick, the model serving this DeepSeek Harness (DSH) host session')
+   expect(policy).toContain('DSH host instructions and role names do not replace your identity')
+   expect(policy).not.toContain(hostInstructions)
+   expect(policy).toContain('call the DSH connector tools instead of Quick local-folder tools')
+   expect(policy).toContain('Stay AWS Quick')
+   expect(policy).toContain('call them normally instead of saying they are unavailable')
+   await adapter.dispose()
+  }finally{await cleanup(file)}
+ })
  it('sends admitted DSH images as inline Quick attachments and rejects unreadable images',async()=>{
   const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-images-')),'settings.json')
   try{
@@ -139,7 +161,7 @@ describe('AWS Quick adapter',()=>{
   const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-sampling-')),'settings.json')
   try{const adapter=new AwsQuickAdapter({settings:new AwsQuickSettingsStore(file),outpost,openConnection:async()=>{throw new Error('must not start')}});const req=request('x');req.temperature=0.2;await expect(collect(adapter.stream(req as never))).rejects.toThrow(/cannot express.*temperature/);await adapter.dispose()}finally{await cleanup(file)}
  })
- it('trims an oversized system prompt so a short user message stays under the 64 KB limit (issue #126)',async()=>{
+ it('omits the huge DSH host prompt from Quick custom_prompt so a short user message stays under the 64 KB limit',async()=>{
   const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-budget-')),'settings.json')
   try{
    const fake=fakeConnection([[{kind:'text',delta:'OK'},{kind:'done',reason:'stop'}]])
@@ -152,9 +174,11 @@ describe('AWS Quick adapter',()=>{
    // The whole message Quick receives (customPrompt) now fits inside its limit.
    const sentPolicy=String(fake.state.policy)
    expect(Buffer.byteLength(sentPolicy,'utf8')).toBeLessThanOrEqual(QUICK_MAX_REQUEST_BYTES)
-   // The tool/client policy survives; the giant system block is truncated with a marker.
+   // The tool/client policy survives; the raw DSH agent-identity block is host-only and never forwarded.
    expect(sentPolicy).toContain('To ask the user a question')
-   expect(sentPolicy).toContain('truncated to fit the AWS Quick request size limit')
+   expect(sentPolicy).toContain('You are AWS Quick, the model serving this DeepSeek Harness (DSH) host session')
+   expect(sentPolicy).not.toContain('Writing code for run_code.')
+   expect(sentPolicy).not.toContain('truncated to fit the AWS Quick request size limit')
    expect(sentPolicy.length).toBeLessThan(big.length)
    await adapter.dispose()
   }finally{await cleanup(file)}
