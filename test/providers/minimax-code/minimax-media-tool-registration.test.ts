@@ -243,11 +243,9 @@ describe('media tools follow the line switches', () => {
 
     const tools = await mountPlugin({}, {}, {}, { settingsRegistered: false })
     // Codex also registers through an asynchronous gate; once its tool appears,
-    // the file reads that started before it have settled as well.
-    for (let attempt = 0; attempt < 50 && !tools.includes('codex_image_generate'); attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 5))
-    }
-    expect(tools).toContain('codex_image_generate')
+    // the file reads that started before it have settled as well. Use the same
+    // CI-safe wait budget as every other asynchronous registration assertion.
+    await expectRegistered(tools, ['codex_image_generate'])
     expect(tools).not.toContain('kimi_attach_video')
     for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).not.toContain(name)
   })
