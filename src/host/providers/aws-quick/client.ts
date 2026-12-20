@@ -14,7 +14,7 @@ export type QuickRawObserver=(event:QuickWireEvent)=>void
 export type QuickApprovalResolver=(request:{toolName?:string;actionId?:string;connectorId?:string})=>boolean
 export interface QuickToolCall{id:string;name:string;argumentsText:string;timeoutMs?:number}
 export type QuickTurnUsage=TokenUsage & {diagnostic:AwsQuickUsageDto}
-export type QuickStreamEvent={kind:'text'|'reasoning';delta:string}|{kind:'tool-call';call:QuickToolCall}|{kind:'usage';usage:QuickTurnUsage}|{kind:'done';reason:'stop'|'cancelled';text?:string}
+export type QuickStreamEvent={kind:'text'|'reasoning';delta:string}|{kind:'tool-announce';id:string;name?:string}|{kind:'tool-call';call:QuickToolCall}|{kind:'generation-done';usage?:QuickTurnUsage}|{kind:'done';reason:'stop'|'cancelled';text?:string}
 interface Pending<T>{resolve(value:T):void;reject(error:Error):void}
 class EventQueue implements AsyncIterable<QuickStreamEvent>{
  private values:QuickStreamEvent[]=[];private waiting:Pending<IteratorResult<QuickStreamEvent>>|null=null;private failure:Error|null=null;private closed=false
@@ -30,14 +30,14 @@ export class QuickConnection{
  private queue=new EventQueue();private assistantMessageId:string|undefined;private finalText:string|undefined;private done=false;private closed=false;private transportClosed=false;private signal:AbortSignal|undefined;private activity:{pulse():void}|undefined;private approvalResolver:QuickApprovalResolver|undefined
  private connectedResolve:()=>void=()=>{};private readonly connected=new Promise<void>((resolve)=>{this.connectedResolve=resolve})
  private readonly keepalive:ReturnType<typeof setInterval>;private readonly refresh:ReturnType<typeof setInterval>
- private constructor(private readonly socket:WebSocket,private readonly outpost:AwsQuickOutpost,private readonly threadId:string,private readonly preApprovedTools?:string[],private readonly invokingOutpostId?:string,private readonly appVersion?:string,private readonly rawObserver?:QuickRawObserver){
+ private constructor(private readonly socket:WebSocket,private readonly outpost:AwsQuickOutpost,private readonly threadId:string,private readonly preApprovedTools?:string[],private readonly invokingOutpostId?:string,private readonly appVersion?:string,private readonly rawObserver?:QuickRawObserver,private readonly preloadSkills?:string[]){
   this.keepalive=setInterval(()=>this.send({type:'ping',payload:{timestamp:Date.now()}}),25_000)
   this.refresh=setInterval(()=>{void this.outpost.session(true).then((fresh)=>this.send({type:'token_refresh',token:fresh.jwt})).catch(()=>undefined)},60_000)
   socket.onerror=()=>{if(!this.done){this.transportClosed=true;this.queue.fail(new LlmError('AWS Quick WebSocket transport failed.','TRANSPORT'))}}
   socket.onclose=(event)=>{this.transportClosed=true;if(!this.done&&!this.closed)this.queue.fail(new LlmError(`AWS Quick WebSocket closed before completion (code ${event.code}).`,'STREAM_CLOSED'))}
   socket.onmessage=(message)=>{void this.receive(message.data).catch((error)=>this.queue.fail(error instanceof LlmError?error:new LlmError('AWS Quick returned an unreadable stream event: '+(error instanceof Error?error.message:String(error)),'INVALID_RESPONSE',{cause:error})))}
  }
- static async open(input:{outpost:AwsQuickOutpost;threadId:string;outpostId?:string;workingSessionId?:string;preApprovedTools?:string[];signal?:AbortSignal;activity?:{pulse():void};onRawEvent?:QuickRawObserver}):Promise<QuickConnection>{
+ static async open(input:{outpost:AwsQuickOutpost;threadId:string;outpostId?:string;workingSessionId?:string;preApprovedTools?:string[];signal?:AbortSignal;activity?:{pulse():void};onRawEvent?:QuickRawObserver;preloadSkills?:string[];skipCapabilities?:boolean}):Promise<QuickConnection>{
   if(input.signal?.aborted)throw new LlmError('AWS Quick turn was cancelled before connecting.','ABORTED')
   const session=await input.outpost.session(true)
   if(!isQuickChatHost(session.wsHost))throw new Error(`Refusing untrusted AWS Quick WebSocket host: ${session.wsHost}`)
@@ -45,10 +45,10 @@ export class QuickConnection{
   const outpostId=input.outpostId??randomUUID();const workingSessionId=input.workingSessionId??randomUUID()
   const url=new URL(`wss://${session.wsHost}${session.wsPath||QUICK_CHAT_WS_PATH}`);url.searchParams.set('surfaceType',session.surface);url.searchParams.set('outpostId',outpostId);url.searchParams.set('workingSessionId',workingSessionId);url.searchParams.set('channel','prod');if(session.provider!=='enterprise')url.searchParams.set('token',session.jwt)
   const socket=new WebSocket(url,{headers:{Authorization:`Bearer ${session.jwt}`,'X-Surface-Type':session.surface,'X-Agent-Service-Type':'UNIFIED_QUICK','X-Outpost-Id':outpostId,'X-Working-Session-Id':workingSessionId,'X-Channel':'prod'}});socket.binaryType='arraybuffer'
-  const connection=new QuickConnection(socket,input.outpost,input.threadId,input.preApprovedTools,outpostId,session.appVersion,input.onRawEvent);connection.setSignal(input.signal);connection.activity=input.activity
+  const connection=new QuickConnection(socket,input.outpost,input.threadId,input.preApprovedTools,outpostId,session.appVersion,input.onRawEvent,input.preloadSkills);connection.setSignal(input.signal);connection.activity=input.activity
   await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>{reject(new LlmError('AWS Quick WebSocket connection timed out.','TIMEOUT'));connection.close()},30_000);socket.onopen=()=>{clearTimeout(timer);connection.send(quickSessionConnect(session.actorArn,outpostId,session.appVersion));resolve()};socket.onerror=()=>{clearTimeout(timer);reject(new LlmError('AWS Quick WebSocket failed during connection.','TRANSPORT'))}})
   await Promise.race([connection.connected,new Promise<never>((_,reject)=>{const timer=setTimeout(()=>{connection.close();reject(new LlmError('AWS Quick did not confirm the connected session.','TIMEOUT'))},30_000);void connection.connected.finally(()=>clearTimeout(timer)).catch(()=>undefined)})])
-  if(input.outpostId)await input.outpost.invokeAgentCapabilities(session,workingSessionId,outpostId)
+  if(input.outpostId&&!input.skipCapabilities)await input.outpost.invokeAgentCapabilities(session,workingSessionId,outpostId)
   return connection
  }
  reusable():boolean{return !this.closed&&!this.transportClosed&&this.done&&this.socket.readyState===WebSocket.OPEN}
@@ -59,7 +59,7 @@ export class QuickConnection{
  private approves(request:{toolName?:string;actionId?:string;connectorId?:string}):boolean{try{return this.approvalResolver?.(request)===true}catch{return false}}
  private readonly onAbort=()=>{if(this.assistantMessageId)this.send(quickStopGeneration(this.threadId,this.assistantMessageId));this.finish('cancelled');this.close()}
  private send(value:unknown):void{if(this.socket.readyState===WebSocket.OPEN)this.socket.send(encodeQuickInput(value))}
- sendUser(text:string,mode:AwsQuickMode,effort?:AwsQuickEffort,attachments?:QuickAttachment[],customPrompt?:string):void{if(this.done||this.closed)throw new LlmError('Quick connection is closed.','STREAM_CLOSED');this.send(quickUserMessage({text,threadId:this.threadId,mode,effort,preApprovedTools:this.preApprovedTools,invokingOutpostId:this.invokingOutpostId,appVersion:this.appVersion,attachments,customPrompt,userLocale:Intl.DateTimeFormat().resolvedOptions().locale,userTimezone:Intl.DateTimeFormat().resolvedOptions().timeZone}))}
+ sendUser(text:string,mode:AwsQuickMode,effort?:AwsQuickEffort,attachments?:QuickAttachment[],customPrompt?:string):void{if(this.done||this.closed)throw new LlmError('Quick connection is closed.','STREAM_CLOSED');this.send(quickUserMessage({text,threadId:this.threadId,mode,effort,preApprovedTools:this.preApprovedTools,invokingOutpostId:this.invokingOutpostId,appVersion:this.appVersion,attachments,customPrompt,preloadSkills:this.preloadSkills,userLocale:Intl.DateTimeFormat().resolvedOptions().locale,userTimezone:Intl.DateTimeFormat().resolvedOptions().timeZone}))}
  answerTool(call:QuickToolCall,result:string|QuickResultContent[],isError=false):void{if(this.done||this.closed||this.socket.readyState!==WebSocket.OPEN)throw new LlmError('Quick tool result cannot be sent because the connection is closed.','STREAM_CLOSED');const content=typeof result==='string'?[{type:'text' as const,text:result}]:result;this.send({type:'tool_result',payload:{tool_call_id:call.id,result:{content},error:isError?(typeof result==='string'?result:'Tool execution failed.'):null}})}
  /** Forward a Quick-owned tool call to the local outpost and return its structured result. */
  async answerOutpostTool(call:QuickToolCall):Promise<void>{
@@ -93,16 +93,27 @@ export class QuickConnection{
   if(type==='message_start')this.assistantMessageId=textField(event,'message_id')??event.message_id??this.assistantMessageId
   if(type==='text_delta'||type==='thinking_delta'){const delta=textField(event,'delta');if(delta)this.queue.push({kind:type==='text_delta'?'text':'reasoning',delta});return}
   if(type==='text_complete'){this.finalText=textField(event,'text')??this.finalText;return}
+  if(type==='tool_start'||type==='tool_arguments'){
+   // Quick announces every native call before dispatching it. The adapter needs these ids
+   // to wait for a parallel step instead of returning to DSH on its first tool_call.
+   const name=textField(event,'tool_name')??textField(event,'toolName')??textField(event,'name');const id=textField(event,'tool_id')??textField(event,'toolId')??textField(event,'tool_use_id')??(type==='tool_start'?name:textField(event,'id'))
+   if(id)this.queue.push({kind:'tool-announce',id,...(name?{name}:{})});return
+  }
   if(type==='tool_call'||type==='outpost_tool_call'){
    const p=payload(event);const id=textField(event,'tool_call_id')??textField(event,'id');const name=textField(event,'tool_name')??textField(event,'name')
+   // One outpost can serve several pooled accounts. Never execute a native call whose
+   // payload names another outpost, even if it arrives on this authenticated socket.
+   const owner=textField(event,'outpost_id')??textField(event,'outpostId');if(owner&&this.invokingOutpostId&&owner!==this.invokingOutpostId){this.queue.fail(new LlmError('AWS Quick rejected a tool call addressed to a different outpost.','INVALID_RESPONSE'));return}
    if(id&&name){const args=p.arguments??p.input??{};const timeout=typeof p.timeout_ms==='number'&&Number.isFinite(p.timeout_ms)&&p.timeout_ms>0?p.timeout_ms:undefined;this.queue.push({kind:'tool-call',call:{id,name,argumentsText:unwrapQuickToolArguments(args),...(timeout===undefined?{}:{timeoutMs:timeout})}})}return
   }
   if(type==='turn_aborted'){this.finish('cancelled');return}
   if(type==='turn_usage'){
    const p=payload(event);const number=(...keys:string[])=>{for(const key of keys){const value=p[key];if(typeof value==='number'&&Number.isFinite(value)&&value>=0)return value}return undefined}
-   const total=number('input_tokens','inputTokens');const output=number('output_tokens','outputTokens')
-   if(total!==undefined&&output!==undefined){const read=number('cache_read_input_tokens','cacheReadTokens');const write=number('cache_write_input_tokens','cacheWriteTokens');const model=textField(event,'model');const resolved=textField(event,'resolved_model_id');const cost=number('cost_usd');const window=number('context_window');const diagnostic:AwsQuickUsageDto={inputTokens:Math.max(0,total-(read??0)-(write??0)),outputTokens:output,...(read===undefined?{}:{cacheReadTokens:read}),...(write===undefined?{}:{cacheWriteTokens:write}),...(model?{model}:{}),...(resolved?{resolvedModelId:resolved}:{}),...(cost===undefined?{}:{costUsd:cost}),...(window===undefined?{}:{contextWindow:window}),recordedAt:Date.now()};this.queue.push({kind:'usage',usage:{inputTokens:diagnostic.inputTokens,outputTokens:diagnostic.outputTokens,...(read===undefined?{}:{cacheReadTokens:read}),...(write===undefined?{}:{cacheWriteTokens:write}),diagnostic}})}
-   return
+   const total=number('input_tokens','inputTokens');const output=number('output_tokens','outputTokens');let usage:QuickTurnUsage|undefined
+   if(total!==undefined&&output!==undefined){const read=number('cache_read_input_tokens','cacheReadTokens');const write=number('cache_write_input_tokens','cacheWriteTokens');const model=textField(event,'model');const resolved=textField(event,'resolved_model_id');const cost=number('cost_usd');const window=number('context_window');const diagnostic:AwsQuickUsageDto={inputTokens:Math.max(0,total-(read??0)-(write??0)),outputTokens:output,...(read===undefined?{}:{cacheReadTokens:read}),...(write===undefined?{}:{cacheWriteTokens:write}),...(model?{model}:{}),...(resolved?{resolvedModelId:resolved}:{}),...(cost===undefined?{}:{costUsd:cost}),...(window===undefined?{}:{contextWindow:window}),recordedAt:Date.now()};usage={inputTokens:diagnostic.inputTokens,outputTokens:diagnostic.outputTokens,...(read===undefined?{}:{cacheReadTokens:read}),...(write===undefined?{}:{cacheWriteTokens:write}),diagnostic}}
+   // Generation can finish before its native calls are dispatched; emit this even when
+   // optional usage fields are absent so the adapter never waits on missing metadata.
+   this.queue.push({kind:'generation-done',...(usage?{usage}:{})});return
   }
   if(type==='message_complete'||type==='stream_ended'){this.finish('stop',textField(event,'text')??this.finalText);return}
   if(type==='error'||type==='guardrail_blocked'){const message=textField(event,'message')??textField(event,'error')??'AWS Quick returned an error.';const oversize=/over the \d+ ?KB size limit|size limit/i.test(message);this.queue.fail(new LlmError(message,type==='guardrail_blocked'||oversize?'INVALID_REQUEST':'SERVER'))}

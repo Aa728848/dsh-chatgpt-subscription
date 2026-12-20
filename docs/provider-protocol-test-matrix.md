@@ -2,6 +2,10 @@
 
 本表记录新线路接入时的协议与验收证据；既有线路保持原有记录，新增行只追加。
 
+AWS Quick 虚拟 outpost 与额度调度（2026-12-20）：离线模拟 QBS `putOutpost`／`unregisterOutpost` 请求、租户主机校验、`mcp__client_tools` 能力与 `preload_skills`、工具别名解析和外部账号承载工具，并验证并行调用、同连接回传、去重及归属拒绝。账号池验证 `profile/usage` 数值归一化、额度耗尽冷却到重置、百分比展示与额度接口失败不影响健康线路。未用真实账号验证虚拟设备注册、预加载事件、工具执行或额度接口兼容性。
+
+AWS Quick 原生工具并行步（2026-12-20）：离线模拟 `tool_start`／`tool_arguments` 公告、`turn_usage` 生成结束与多个 `tool_call`，验证 DSH 只收到一次 `tool-calls` 结束、重复调用 ID 被忽略、多个结果按 ID 回传到原连接，以及声明其他 `outpost_id` 的调用被拒绝。账号池离线验证 HTTP 429 与 `RATE_LIMIT` 冷却，普通 400 不冷却。以上为聊天事件级模拟，未验证真实 Quick 账号的并行工具执行、实际限流返回形态或上游版本兼容性。
+
 Codex 订阅：离线验证未设置偏好时自动请求推理摘要，保留已保存的跟随服务商、关闭、简洁与详细选项；标准 Responses 与 Lite 分别校验请求字段。
 
 GPT-6.3 Astra「持续」模式：离线覆盖 Codex 订阅和 ChatGPT API 的请求映射，以及 Command Code、Sub2API（Chat / Responses）的目录与旧会话隔离；不代表在线长任务验证。

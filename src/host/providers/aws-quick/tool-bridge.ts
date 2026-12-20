@@ -10,7 +10,8 @@ import type {AwsQuickToolsDto} from '../../../shared/aws-quick-contracts.ts'
 import {QuickExecutionBroker} from './execution-broker.ts'
 import type {QuickResultContent} from './images.ts'
 type Tool=NonNullable<GenerateOptions['tools']>[number]
-export interface QuickToolCatalog{id:string;fingerprint:string;outpostId:string;resolve(name:string):string|null}
+export interface QuickToolCatalog{id:string;fingerprint:string;outpostId:string;transport?:'connector'|'virtual';preloadSkills?:string[];resolve(name:string):string|null}
+export interface QuickToolBridgeApi{ensure(tools:Tool[],outpost?:AwsQuickOutpost,scope?:string,signal?:AbortSignal):Promise<QuickToolCatalog>;track(call:{id:string;name:string;argumentsText:string}):void;settle(id:string,content:QuickResultContent[],isError?:boolean):void;prepare():Promise<AwsQuickToolsDto>;status():AwsQuickToolsDto;dispose():Promise<void>;reconfigure?():Promise<void>}
 interface QuickMcpEntry{id?:string;name?:string;enabled?:boolean;transport?:string;command?:string;args?:unknown[];env?:Record<string,string>;tools?:unknown[];status?:string;error?:string}
 function fingerprint(tools:Tool[]):string{return createHash('sha256').update(JSON.stringify(tools.map((tool)=>[tool.name,tool.description,tool.parameters]))).digest('hex').slice(0,16)}
 function control(result:unknown,action:string):void{if(typeof result==='object'&&result&&(result as {success?:boolean}).success===false)throw new Error('Quick MCP '+action+' failed: '+String((result as {error?:unknown}).error??'unknown error'))}

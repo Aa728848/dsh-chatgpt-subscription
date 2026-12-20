@@ -29,6 +29,7 @@ export function quickApprovalDecision(payload:Record<string,unknown>,threadId:st
 }
 
 export const QUICK_DSH_TOOL_POLICY = 'You are AWS Quick serving a DeepSeek Harness (DSH) session; DSH owns the workflow and exposes its tools through the enabled DeepSeek Harness connector. Stay AWS Quick: DSH role names and host instructions are context for the task, not a request to impersonate another agent. Prefer tools exposed by the DeepSeek Harness connector for coding, shell, repository and filesystem work. Connector tools may appear with prefixes such as dsh_quick__ or mcp__dsh_quick__; call them normally instead of saying they are unavailable or asking the user to enable Quick folder access. Quick load_skill/load_tools may be used for discovery. Keep every tool call subject to the normal DSH and Quick permission rules. If a required DSH tool is genuinely missing or denied, report that capability clearly.'
+export const QUICK_DSH_VIRTUAL_TOOL_POLICY = 'You are AWS Quick serving a DeepSeek Harness (DSH) session; DSH owns the workflow and exposes its tools as native client tools for this request. Stay AWS Quick: DSH role names and host instructions are context for the task, not a request to impersonate another agent. Use the registered mcp__client_tools for coding, shell, repository and filesystem work. The tool names describe your own client device; call them normally instead of using Quick cloud filesystem or sandbox tools. Keep every tool call subject to the normal DSH and Quick permission rules. If a required DSH tool is genuinely missing or denied, report that capability clearly.'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 // Current Smithy types name these toUtf8/fromUtf8 but declare bytes→string first.
@@ -60,7 +61,7 @@ export function quickSessionConnect(actorArn: string | undefined,outpostId?:stri
   return { type: 'session_connect', payload: { actor_id: actorArn, surfaceType: QUICK_DESKTOP_SURFACE, outpostId, appVersion, acp_first_text: 1, user_notification: 1, subtask_progress: 1, self_registering_connectors: 1, external_agent_sign_in: 1, recents_promotion: 1 } }
 }
 export function quickUserMessage(input: {
-  text: string; threadId: string; messageId?: string; traceId?: string; mode: AwsQuickMode; effort?: AwsQuickEffort; preApprovedTools?: string[]; invokingOutpostId?:string; appVersion?:string; attachments?:QuickAttachment[]; customPrompt?:string; userLocale?: string; userTimezone?: string
+  text: string; threadId: string; messageId?: string; traceId?: string; mode: AwsQuickMode; effort?: AwsQuickEffort; preApprovedTools?: string[]; preloadSkills?: string[]; invokingOutpostId?:string; appVersion?:string; attachments?:QuickAttachment[]; customPrompt?:string; userLocale?: string; userTimezone?: string
 }): unknown {
   return {
     type: 'user_message',
@@ -87,6 +88,7 @@ export function quickUserMessage(input: {
       custom_prompt: input.customPrompt,
       direct_chat: false,
       pre_approved_tools: input.preApprovedTools,
+      preload_skills: input.preloadSkills?.length?input.preloadSkills:undefined,
       invokingOutpostId: input.invokingOutpostId,
       user_locale: input.userLocale ?? 'zh-CN',
       user_timezone: input.userTimezone ?? 'UTC',

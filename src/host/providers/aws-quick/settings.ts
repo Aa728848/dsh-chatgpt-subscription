@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
-import type { AwsQuickAccountProvider, AwsQuickDeliveryDto, AwsQuickEffort, AwsQuickMode, AwsQuickUsageDto } from '../../../shared/aws-quick-contracts.ts'
+import type { AwsQuickAccountProvider, AwsQuickDeliveryDto, AwsQuickEffort, AwsQuickMode, AwsQuickToolTransport, AwsQuickUsageDto } from '../../../shared/aws-quick-contracts.ts'
 import { AWS_QUICK_EFFORTS, AWS_QUICK_MODES } from '../../../shared/aws-quick-contracts.ts'
 
 export const SETTINGS_VERSION = 1
@@ -16,6 +16,7 @@ export interface AwsQuickSettings {
   lastTurnAt?: number
   cloudAttachments: boolean
   maxConcurrentTurns: number
+  toolTransport: AwsQuickToolTransport
   lastUsage?: AwsQuickUsageDto
   lastDelivery?: AwsQuickDeliveryDto
 }
@@ -23,7 +24,7 @@ export function awsQuickSettingsPath(): string {
   return path.join(dshHomeDir(), 'storages', 'aws-quick-settings.json')
 }
 export function defaultAwsQuickSettings(): AwsQuickSettings {
-  return { enabled: true, enabledModelIds: null, binaryPath: null, accountProvider: 'social', region: null, defaultMode: 'balanced', defaultReasoningEffort: null, cloudAttachments: true, maxConcurrentTurns: 4 }
+  return { enabled: true, enabledModelIds: null, binaryPath: null, accountProvider: 'social', region: null, defaultMode: 'balanced', defaultReasoningEffort: null, cloudAttachments: true, maxConcurrentTurns: 4, toolTransport: process.env.DSH_AWS_QUICK_TOOL_TRANSPORT === 'connector' ? 'connector' : 'virtual' }
 }
 export function parseAwsQuickSettings(value: unknown): AwsQuickSettings {
   const defaults = defaultAwsQuickSettings()
@@ -39,6 +40,7 @@ export function parseAwsQuickSettings(value: unknown): AwsQuickSettings {
     defaultReasoningEffort: AWS_QUICK_EFFORTS.includes(r.defaultReasoningEffort as AwsQuickEffort) ? r.defaultReasoningEffort as AwsQuickEffort : null,
     cloudAttachments: r.cloudAttachments !== false,
     maxConcurrentTurns: typeof r.maxConcurrentTurns === 'number' && Number.isSafeInteger(r.maxConcurrentTurns) && r.maxConcurrentTurns >= 1 && r.maxConcurrentTurns <= 32 ? r.maxConcurrentTurns : defaults.maxConcurrentTurns,
+    toolTransport: r.toolTransport === 'connector' || r.toolTransport === 'virtual' ? r.toolTransport : defaults.toolTransport,
     ...(typeof r.lastTurnAt === 'number' && Number.isFinite(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : {}),
     ...(validUsage(r.lastUsage) ? { lastUsage: validUsage(r.lastUsage)! } : {}),
     ...(validDelivery(r.lastDelivery) ? { lastDelivery: validDelivery(r.lastDelivery)! } : {}),

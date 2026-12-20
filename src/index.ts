@@ -126,7 +126,7 @@ import { AwsQuickSettingsStore } from './host/providers/aws-quick/settings.ts'
 import { AwsQuickOutpost } from './host/providers/aws-quick/outpost.ts'
 import { AwsQuickAccountStore } from './host/providers/aws-quick/accounts.ts'
 import { AwsQuickPool } from './host/providers/aws-quick/pool.ts'
-import { AwsQuickToolBridge } from './host/providers/aws-quick/tool-bridge.ts'
+import { AwsQuickToolTransportRouter } from './host/providers/aws-quick/tool-transport.ts'
 import { registerAwsQuickRoutes } from './host/providers/aws-quick/routes.ts'
 import { PROVIDER_ID as AWS_QUICK_PROVIDER_ID, PROVIDER_NAME as AWS_QUICK_PROVIDER_NAME, QUICK_MODELS } from './host/providers/aws-quick/types.ts'
 import { OpenCodeGoAdapter } from './host/providers/opencode-go/adapter.ts'
@@ -2736,13 +2736,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void warmChatGptApiCatalogOnStartup(chatgptApiCatalog).catch(() => undefined)
 
-    // AWS Quick: the managed desktop lane owns DSH tools; external outposts join the
-    // same-account pool for tool-free turns, with their bearer tokens stored encrypted.
+    // AWS Quick: each pooled account can carry DSH tools. The persisted toolTransport
+    // setting selects temporary virtual outposts (default) or the legacy persistent connector.
     const awsQuickSettings = new AwsQuickSettingsStore()
     const awsQuickOutpost = new AwsQuickOutpost(awsQuickSettings)
     const awsQuickAccounts = new AwsQuickAccountStore()
-    const awsQuickPool = new AwsQuickPool(awsQuickSettings, awsQuickOutpost, awsQuickAccounts)
-    const awsQuickToolBridge = new AwsQuickToolBridge(awsQuickOutpost)
+    const awsQuickToolBridge = new AwsQuickToolTransportRouter(awsQuickSettings, awsQuickOutpost)
+    const awsQuickPool = new AwsQuickPool(awsQuickSettings, awsQuickOutpost, awsQuickAccounts, { onLaneRemoved: (outpost) => awsQuickToolBridge.forgetLane(outpost) })
     const awsQuickAdapter = new AwsQuickAdapter({ settings: awsQuickSettings, outpost: awsQuickOutpost, toolBridge: awsQuickToolBridge, attachments: ctx.attachments, pool: awsQuickPool })
     const awsQuickClaim = claimProviderRoute(ctx, {
       providerId: AWS_QUICK_PROVIDER_ID, label: AWS_QUICK_PROVIDER_NAME, adapter: awsQuickAdapter,

@@ -23,6 +23,8 @@ export interface QuickSession {
   usableUntil?: number
   appVersion?: string
 }
+export interface QuickQuotaBucket { used: number; limit: number; resetsAt?: number; resumeInMinutes?: number }
+export interface QuickQuotaSnapshot { session?: QuickQuotaBucket; monthly?: QuickQuotaBucket }
 export interface AwsQuickOutpostOptions { outpostUrl: string; outpostToken: string }
 interface QuickAgentProcess {
   child?: ChildProcess
@@ -185,15 +187,40 @@ export class AwsQuickOutpost {
     const read=action==='list'||action==='known-sources'
     return this.request<T>(agent,`/local/mcp/${action}`,{method:read?'GET':'POST',...(read?{}:{body:JSON.stringify(body)})})
   }
+  private async qbsEvent<T=Record<string,unknown>>(session:QuickSession,eventType:string,eventBody:Record<string,unknown>,options:{signal?:AbortSignal;timeoutMs?:number}={}):Promise<T>{
+   const base=new URL(session.tenantUrl)
+   if(base.protocol!=='https:'||!isQuickChatHost(base.hostname))throw new Error('Refusing untrusted AWS Quick tenant host.')
+   const response=await fetch(new URL('/integration/quick-work/qbs-event',base),{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.jwt}`,'x-amzn-qs-internal-trace-id':crypto.randomUUID()},body:JSON.stringify({eventType,eventBody:{[eventType]:eventBody}}),signal:options.signal??AbortSignal.timeout(options.timeoutMs??30_000)})
+   const text=await response.text();let raw:Record<string,unknown>={};try{raw=text.trim()?JSON.parse(text) as Record<string,unknown>:{}}catch{throw new Error(`AWS Quick ${eventType} returned malformed JSON.`)}
+   if(!response.ok){const failure=Object.assign(new Error(`AWS Quick ${eventType} failed (HTTP ${response.status}).`),{status:response.status,code:eventType});throw failure}
+   const envelope=raw.eventResponse&&typeof raw.eventResponse==='object'?raw.eventResponse as Record<string,unknown>:undefined
+   let parsed:unknown=envelope?.[`${eventType}Response`]??raw[`${eventType}Response`]??envelope??raw
+   if(typeof parsed==='string'){try{parsed=parsed.trim()?JSON.parse(parsed) as unknown:{}}catch{throw new Error(`AWS Quick ${eventType} returned malformed response payload.`)}}
+   if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)){const record=parsed as Record<string,unknown>;const status=typeof record.status==='number'?record.status:typeof record.statusCode==='number'?record.statusCode:undefined;if(record.errorMessage||(typeof status==='number'&&status>=400)){const failure=Object.assign(new Error(`AWS Quick ${eventType} failed${status?` (status ${status})`:''}: ${String(record.errorMessage??record.error??record.message??'unknown error').slice(0,240)}`),{status:status??502,code:eventType});throw failure}return record as T}
+   return parsed as T
+  }
+  /** Read the official outpost's own usage report; numbers are never synthesized when fields are absent. */
+  async profileUsage():Promise<QuickQuotaSnapshot>{
+   const session=await this.fetchSession(false);const outpostId=await this.outpostId()
+   const raw=await this.qbsEvent<Record<string,unknown>>(session,'invokeAgent',{path:'profile/usage',queryParams:{surfaceType:session.surface,appVersion:session.appVersion??'1.2.4760',_method:'GET'},body:{},outpostId})
+   let inv:unknown=raw.invokeAgentResponse??raw;if(typeof inv==='string'){try{inv=JSON.parse(inv) as unknown}catch{return {}}}
+   if(!inv||typeof inv!=='object'||Array.isArray(inv))return {}
+   let body:unknown=(inv as Record<string,unknown>).body??inv;if(typeof body==='string'){try{body=JSON.parse(body) as unknown}catch{return {}}}
+   if(!body||typeof body!=='object'||Array.isArray(body))return {}
+   const record=body as Record<string,unknown>;const bucket=(value:unknown):QuickQuotaBucket|undefined=>{if(!value||typeof value!=='object'||Array.isArray(value))return undefined;const item=value as Record<string,unknown>;const used=item.used,limit=item.limit;if(typeof used!=='number'||!Number.isFinite(used)||typeof limit!=='number'||!Number.isFinite(limit)||used<0||limit<=0)return undefined;const resetsAt=typeof item.resets_at==='number'&&Number.isFinite(item.resets_at)&&item.resets_at>0?item.resets_at:undefined;const resume=typeof item.resume_in_minutes==='number'&&Number.isFinite(item.resume_in_minutes)&&item.resume_in_minutes>0?item.resume_in_minutes:undefined;return {used,limit,...(resetsAt===undefined?{}:{resetsAt}),...(resume===undefined?{}:{resumeInMinutes:resume})}}
+   const sessionBucket=bucket(record.session),monthly=bucket(record.monthly);return {...(sessionBucket?{session:sessionBucket}:{}),...(monthly?{monthly}:{})}
+  }
   async invokeAgentCapabilities(session:QuickSession,workingSessionId:string,outpostId:string):Promise<void>{
-    const base=new URL(session.tenantUrl)
-    if(base.protocol!=='https:'||!isQuickChatHost(base.hostname))throw new Error('Refusing untrusted AWS Quick tenant host.')
-    const response=await fetch(new URL('/integration/quick-work/qbs-event',base),{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.jwt}`,'x-amzn-qs-internal-trace-id':crypto.randomUUID()},body:JSON.stringify({eventType:'invokeAgent',eventBody:{invokeAgent:{path:'api/capabilities',queryParams:{_method:'GET'},body:{},workingSessionId,outpostId}}}),signal:AbortSignal.timeout(30_000)})
-    if(!response.ok)throw new Error(`AWS Quick capabilities initialization failed (HTTP ${response.status}).`)
-    const raw=await response.json() as Record<string,unknown>
-    const envelope=raw.eventResponse&&typeof raw.eventResponse==='object'?(raw.eventResponse as Record<string,unknown>).invokeAgentResponse:raw
-    const parsed=typeof envelope==='string'?JSON.parse(envelope) as Record<string,unknown>:envelope as Record<string,unknown>
-    if(parsed?.type==='api_response'&&typeof parsed.status==='number'&&(parsed.status<200||parsed.status>=300))throw new Error(`AWS Quick capabilities initialization failed (status ${parsed.status}).`)
+   const parsed=await this.qbsEvent<Record<string,unknown>>(session,'invokeAgent',{path:'api/capabilities',queryParams:{_method:'GET'},body:{},workingSessionId,outpostId})
+   if(parsed?.type==='api_response'&&typeof parsed.status==='number'&&(parsed.status<200||parsed.status>=300))throw new Error(`AWS Quick capabilities initialization failed (status ${parsed.status}).`)
+  }
+  /** Register a temporary outpost whose tools are implemented by the connected client. */
+  async putVirtualOutpost(session:QuickSession,outpostId:string,name:string,capabilities:unknown[],signal?:AbortSignal):Promise<void>{
+   await this.qbsEvent(session,'putOutpost',{outpostId,name,outpostType:'DESKTOP',capabilities,status:'ONLINE'},{...(signal?{signal}:{}),timeoutMs:30_000})
+  }
+  /** Best-effort removal of a virtual outpost; an already absent registration is success. */
+  async unregisterVirtualOutpost(session:QuickSession,outpostId:string):Promise<void>{
+   try{await this.qbsEvent(session,'unregisterOutpost',{outpostId},{timeoutMs:15_000})}catch(error){const status=(error as {status?:unknown}).status;if(status===404||/404|nots*found/i.test(error instanceof Error?error.message:String(error)))return;throw error}
   }
   async deviceTools():Promise<Record<string,unknown>>{
     const agent=await this.ensureStarted()

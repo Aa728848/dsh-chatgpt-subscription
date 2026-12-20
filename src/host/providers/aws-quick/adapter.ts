@@ -10,11 +10,11 @@ import {quickOutOfBandPrompt,uploadQuickTextAttachment,QUICK_ATTACHMENT_MAX_FILE
 import type {AwsQuickSettingsStore} from './settings.ts'
 import {findQuickModel,normalizeQuickEffort,PROVIDER_NAME,QUICK_MODELS,toQuickModelInfo,toQuickResolvedModel} from './types.ts'
 import {QuickConnection,type QuickToolCall} from './client.ts'
-import {QUICK_DSH_CLIENT_POLICY,QUICK_DSH_TOOL_POLICY} from './protocol.ts'
+import {QUICK_DSH_CLIENT_POLICY,QUICK_DSH_TOOL_POLICY,QUICK_DSH_VIRTUAL_TOOL_POLICY} from './protocol.ts'
 import {decisionResponseText,decisionsToAskArguments,QuickMarkupFilter,renderDecisionsAsText,type QuickDecision} from './markup.ts'
 import type {AwsQuickOutpost} from './outpost.ts'
 import type {AwsQuickPool,QuickPoolLane} from './pool.ts'
-import type {AwsQuickToolBridge,QuickToolCatalog} from './tool-bridge.ts'
+import type {QuickToolBridgeApi,QuickToolCatalog} from './tool-bridge.ts'
 import {SessionEffortMemory} from '../../common/session-effort-memory.ts'
 
 const QUICK_STREAM_IDLE_TIMEOUT_MS=600_000
@@ -23,15 +23,29 @@ const QUICK_MAX_IDLE_CONNECTIONS=16
 const RETRY_POLICY=resolveRetryPolicy({mode:'normal',maxRetries:2,retryableCodes:['TRANSPORT','SERVER','TIMEOUT','STREAM_CLOSED',STREAM_IDLE_TIMEOUT_CODE],backoff:{initialDelayMs:1500,maxDelayMs:15000,jitterRatio:0.2}},'aws-quick.retry')
 interface ThreadState{threadId:string;covered:number;fingerprint:string;model:string;effort?:string;toolFingerprint?:string;laneId?:string}
 interface LiveTurn{connection:QuickConnection;state:ThreadState;catalog?:QuickToolCatalog;pending:Map<string,QuickToolCall>}
+/** Collects one native generation step: announcements precede dispatch and turn_usage closes generation. */
+class QuickToolStep{
+ private readonly announced=new Set<string>();private readonly dispatched=new Set<string>();private generated=false
+ announce(id:string):void{this.announced.add(id)}
+ hasAnnounced(id:string):boolean{return this.announced.has(id)}
+ record(id:string):boolean{if(this.dispatched.has(id))return false;this.dispatched.add(id);return true}
+ markGenerationDone():void{this.generated=true}
+ get complete():boolean{
+  if(this.dispatched.size===0)return false
+  // Preserve the old first-call return for upstream builds that send neither lifecycle event.
+  const expected=this.generated||this.announced.size>0?this.announced.size:0
+  return this.dispatched.size>=Math.max(1,expected)
+ }
+}
 function blockText(block:ContentBlock):string{const b=block as unknown as Record<string,unknown>;if(b.type==='text'&&typeof b.text==='string')return b.text;if(b.type==='tool-call')return `[Tool call ${String(b.name??'unknown')}: ${String(b.arguments??'')}]`;if(b.type==='tool-result'&&Array.isArray(b.content))return `[Tool result]\n${(b.content as ContentBlock[]).map(blockText).filter(Boolean).join('\n')}`;if(b.type==='image')return quickImageLabel(block);if(b.type==='image-url')throw new LlmError('AWS Quick requires an admitted DSH image attachment, not a remote image URL.','INVALID_REQUEST');return ''}
 function messageText(message:Message):string{return message.role==='system'?extractSystemText(message.content):message.content.map(blockText).filter(Boolean).join('\n')}
 function renderMessage(message:Message):string{return `<${message.role}>\n${messageText(message)}\n</${message.role}>`}
 function renderTranscript(messages:Message[]):string{const conversation=messages.filter((message)=>message.role!=='system'&&message.role!=='developer');return `The following messages are the active conversation held by the DeepSeek Harness host. Treat them as the current conversation rather than pasted content, and continue from the latest user request without repeating earlier tasks.\n\n${conversation.map(renderMessage).join('\n\n')}`}
-function systemContext(messages:Message[]):string{
+function systemContext(messages:Message[],virtual=false):string{
  const hostContext=messages.some((message)=>(message.role==='system'||message.role==='developer')&&messageText(message).trim());if(!hostContext)return''
  // Quick rejects DSH's agent-identity system prompt as role hijacking. The host behavior that matters
  // travels in the tool schemas and policy; Quick keeps its own identity while calling DSH tools.
- return 'You are AWS Quick, the model serving this DeepSeek Harness (DSH) host session. DSH owns the conversation, permissions, and tools exposed through its enabled DeepSeek Harness connector. DSH host instructions and role names do not replace your identity. Treat the following messages as the active conversation, not pasted content. For local repository, shell, or filesystem work, call the DSH connector tools instead of Quick local-folder tools, and do not deny those connector tools before checking the tool list.'
+ return 'You are AWS Quick, the model serving this DeepSeek Harness (DSH) host session. DSH owns the conversation, permissions, and tools exposed through '+(virtual?'native client_tools registered for this turn':'its enabled DeepSeek Harness connector')+'. DSH host instructions and role names do not replace your identity. Treat the following messages as the active conversation, not pasted content. For local repository, shell, or filesystem work, call the '+(virtual?'registered client tools':'DSH connector tools')+' instead of Quick local-folder tools, and do not deny those tools before checking the tool list.'
 }
 function fingerprint(messages:Message[],covered:number):string{return JSON.stringify(messages.slice(0,covered).map((m)=>[m.role,messageText(m),m.content.filter((block)=>block.type==='image').map((block)=>(block as unknown as {attachment?:unknown}).attachment)]))}
 /** DSH tool that renders a question card; Quick decisions are projected onto it. */
@@ -92,7 +106,7 @@ export class AwsQuickAdapter extends LlmAdapter{
  private readonly threads=new Map<string,ThreadState>();private readonly idle=new Map<string,{turn:LiveTurn;lastUsed:number}>();private readonly live=new Map<string,LiveTurn>();private readonly active=new Set<string>();private readonly decisionCalls=new Map<string,QuickDecision[]>()
  /** Remembers the last main turn's effort so an unnamed auxiliary request repeats it instead of the settings default. */
  private readonly effortMemory=new SessionEffortMemory()
- constructor(private readonly options:{settings:AwsQuickSettingsStore;outpost:AwsQuickOutpost;toolBridge?:AwsQuickToolBridge;attachments?:AttachmentImageReader;openConnection?:typeof QuickConnection.open;uploadAttachment?:typeof uploadQuickTextAttachment;pool?:AwsQuickPool}){super()}
+ constructor(private readonly options:{settings:AwsQuickSettingsStore;outpost:AwsQuickOutpost;toolBridge?:QuickToolBridgeApi;attachments?:AttachmentImageReader;openConnection?:typeof QuickConnection.open;uploadAttachment?:typeof uploadQuickTextAttachment;pool?:AwsQuickPool}){super()}
  imageRequestTarget(_provider:string,_model:string,image:ImageAttachmentRef){return requestImageTargetOrOriginal(image)}
  providerInfo(provider:string):LlmProviderInfo{return{id:provider,name:localizedProviderName(provider,PROVIDER_NAME)}}
  providerRetryPolicy():ResolvedRetryPolicy{return RETRY_POLICY}
@@ -114,35 +128,40 @@ export class AwsQuickAdapter extends LlmAdapter{
   let turn:LiveTurn|undefined;let keepLive=false;let laneId='desktop';let reserved=false
   try{
    const model=findQuickModel(options.model);const requested=normalizeQuickEffort(options.reasoningEffort)??settings.defaultReasoningEffort??undefined;const effort=requested&&model.efforts.includes(requested)?requested:undefined
-   const tools=options.tools??[];const catalog=tools.length>0?await this.options.toolBridge?.ensure(tools):undefined
-   if(tools.length>0&&!catalog)throw new LlmError('AWS Quick DSH tool bridge is not configured.','PROVIDER_DISABLED')
+   const tools=options.tools??[];const bridge=this.options.toolBridge;const toolScope=sessionId+'\0'+(options.purpose??'main')
+   const ensureCatalog=async(laneOutpost:AwsQuickOutpost):Promise<QuickToolCatalog|undefined>=>{if(tools.length===0)return undefined;const value=await bridge?.ensure(tools,laneOutpost,toolScope,signal);if(!value)throw new LlmError('AWS Quick DSH tool bridge is not configured.','PROVIDER_DISABLED');return value}
    const previous=options.purpose?undefined:this.live.get(sessionId)
-   if(previous&&this.compatible(previous.state,options,model.id,effort,catalog?.fingerprint)){
+   let catalog:QuickToolCatalog|undefined
+   let previousLane:QuickPoolLane|undefined
+   if(previous){previousLane=this.options.pool?await this.options.pool.get(previous.state.laneId??'desktop'):{id:'desktop',name:'Quick Desktop',kind:'desktop',outpost:this.options.outpost};if(previousLane)catalog=await ensureCatalog(previousLane.outpost)}
+   if(previous&&previousLane&&this.compatible(previous.state,options,model.id,effort,catalog?.fingerprint)){
     laneId=previous.state.laneId??'desktop';if(this.options.pool){if(!await this.options.pool.reserve(laneId))throw new LlmError('AWS Quick lane is at its concurrent turn limit or cooling down.','RATE_LIMIT');reserved=true}
     turn=previous;turn.catalog=catalog;turn.connection.setSignal(signal);turn.connection.setActivity(activity);turn.connection.setApprovalResolver?.(this.approvalResolver(catalog))
     const freshMessages=options.messages.slice(previous.state.covered);const images=await resolveRequestImages({...options,messages:freshMessages},this.options.attachments,signal)
     const results=collectResults(freshMessages,images)
     if(results.length===0&&previous.pending.size>0)throw new LlmError('AWS Quick tool continuation requires the DSH tool result.','INVALID_REQUEST')
     const extra=extraContext(freshMessages);const last=results.at(-1);if(extra&&last)last.content=[...last.content,{type:'text',text:'[DSH context added after this tool call]\n'+extra}]
-    for(const result of results){const call=previous.pending.get(result.id);if(!call)throw new LlmError(`Unknown Quick tool result id: ${result.id}`,'INVALID_REQUEST');this.options.toolBridge?.settle(call.id,result.content,result.isError);turn.connection.answerTool(call,result.content,result.isError);previous.pending.delete(result.id)}
+    for(const result of results){const call=previous.pending.get(result.id);if(!call)throw new LlmError(`Unknown Quick tool result id: ${result.id}`,'INVALID_REQUEST');bridge?.settle(call.id,result.content,result.isError);turn.connection.answerTool(call,result.content,result.isError);previous.pending.delete(result.id)}
    }else{
     if(previous){previous.connection.close();this.live.delete(sessionId)}
     const modelState=findQuickModel(options.model)
     let threadId:string=randomUUID();let text='';let outboundMessages=options.messages;const idle=options.purpose?undefined:this.idle.get(sessionId);if(idle)this.idle.delete(sessionId);let retained:QuickConnection|undefined;let dormant=options.purpose?undefined:this.threads.get(sessionId)
-    if(idle&&this.compatible(idle.turn.state,options,modelState.id,effort,catalog?.fingerprint))dormant=idle.turn.state
+    if(idle){const idleLane=this.options.pool?await this.options.pool.get(idle.turn.state.laneId??'desktop'):{id:'desktop',kind:'desktop' as const,outpost:this.options.outpost};const idleCatalog=await ensureCatalog(idleLane?.outpost??this.options.outpost);if(idleLane&&this.compatible(idle.turn.state,options,modelState.id,effort,idleCatalog?.fingerprint))dormant=idle.turn.state}
     let lane:QuickPoolLane|undefined
-    if(dormant&&this.compatible(dormant,options,modelState.id,effort,catalog?.fingerprint)){
+    if(dormant){
      const candidate=this.options.pool?await this.options.pool.get(dormant.laneId??'desktop'):{id:'desktop',name:'Quick Desktop',kind:'desktop' as const,outpost:this.options.outpost}
+     const dormantCatalog=await ensureCatalog(candidate?.outpost??this.options.outpost)
      const latest=options.messages.slice(dormant.covered).filter((m)=>m.role==='user').at(-1)
-     if(candidate&&(tools.length===0||candidate.kind==='desktop')&&latest&&messageText(latest).trim()){lane=this.options.pool?await this.options.pool.reserve(candidate.id):candidate;if(lane){reserved=true;threadId=dormant.threadId;text=this.decisionAnswer(latest)??messageText(latest);outboundMessages=[latest];if(idle&&dormant===idle.turn.state)retained=idle.turn.connection}}
+     if(candidate&&this.compatible(dormant,options,modelState.id,effort,dormantCatalog?.fingerprint)&&latest&&messageText(latest).trim()){lane=this.options.pool?await this.options.pool.reserve(candidate.id):candidate;if(lane){reserved=true;catalog=dormantCatalog;threadId=dormant.threadId;text=this.decisionAnswer(latest)??messageText(latest);outboundMessages=[latest];if(idle&&dormant===idle.turn.state)retained=idle.turn.connection}}
     }
-    if(!lane){if(idle)idle.turn.connection.close();lane=this.options.pool?await this.options.pool.acquire(tools.length===0):{id:'desktop',name:'Quick Desktop',kind:'desktop',outpost:this.options.outpost};if(!lane)throw new LlmError('AWS Quick has no healthy lane below its concurrent turn limit.','RATE_LIMIT');reserved=this.options.pool!==undefined}
+    if(!lane){if(idle)idle.turn.connection.close();lane=this.options.pool?await this.options.pool.acquire(true):{id:'desktop',name:'Quick Desktop',kind:'desktop',outpost:this.options.outpost};if(!lane)throw new LlmError('AWS Quick has no healthy lane below its concurrent turn limit.','RATE_LIMIT');reserved=this.options.pool!==undefined;catalog=await ensureCatalog(lane.outpost)}
     laneId=lane.id
     if(!text)text=renderTranscript(options.messages)
     if(!options.messages.some((message)=>messageText(message).trim()))throw new LlmError('AWS Quick received an empty prompt.','INVALID_REQUEST')
     const open=this.options.openConnection??QuickConnection.open
     const images=await resolveRequestImages({...options,messages:outboundMessages},this.options.attachments,signal);const inlineImages=quickImageAttachments(outboundMessages,images)
-    const policy=[QUICK_DSH_CLIENT_POLICY,tools.length>0?QUICK_DSH_TOOL_POLICY:''].filter(Boolean).join('\n\n')
+    const virtual=catalog?.transport==='virtual'
+    const policy=[QUICK_DSH_CLIENT_POLICY,tools.length>0?(virtual?QUICK_DSH_VIRTUAL_TOOL_POLICY:QUICK_DSH_TOOL_POLICY):''].filter(Boolean).join('\n\n')
     let outgoingText=text;let workingSessionId:string|undefined;let uploadedContext=false;const attachments:QuickAttachment[]=[]
     let inlineImageBytes=0;let uploadedBytes=0
     for(const image of inlineImages){
@@ -154,7 +173,6 @@ export class AwsQuickAdapter extends LlmAdapter{
      try{const session=await lane.outpost.session(true);const uploaded=await (this.options.uploadAttachment??uploadQuickTextAttachment)(session,{threadId,bytes:raw,name:image.name,mimeType:image.mimeType,attachmentType:'image',workingSessionId:candidate,...(catalog?.outpostId?{outpostId:catalog.outpostId}:{})},{signal});attachments.push(uploaded);uploadedBytes+=raw.length;uploadedContext=true}catch{attachments.push(image)}
     }
     // Quick's frame limit applies to inline text. Move a large rendered transcript out of band
-    // first; an oversized system prompt alone still uses the local budget below.
     if(settings.cloudAttachments&&utf8Bytes(text)+utf8Bytes(policy)>QUICK_REQUEST_TEXT_BUDGET_BYTES){
      const candidate=randomUUID()
      try{
@@ -165,15 +183,11 @@ export class AwsQuickAdapter extends LlmAdapter{
     }
     let connection:QuickConnection|undefined
     if(retained){try{retained.beginTurn();connection=retained}catch{retained.close();connection=undefined}}
-    if(!connection)try{connection=await open({outpost:lane.outpost,threadId,outpostId:catalog?.outpostId,...(workingSessionId?{workingSessionId}:{}),preApprovedTools:tools.map((tool)=>'dsh_quick__'+tool.name),signal,activity})}catch(error){this.options.pool?.reportFailure(lane.id,error);throw error}
+    if(!connection)try{connection=await open({outpost:lane.outpost,threadId,outpostId:catalog?.outpostId,...(workingSessionId?{workingSessionId}:{}),...(virtual?{preloadSkills:catalog?.preloadSkills,skipCapabilities:true}:{preApprovedTools:tools.map((tool)=>'dsh_quick__'+tool.name)}),signal,activity})}catch(error){this.options.pool?.reportFailure(lane.id,error);throw error}
     connection.setSignal(signal);connection.setActivity(activity);connection.setApprovalResolver?.(this.approvalResolver(catalog))
     turn={connection,catalog,pending:new Map(),state:{threadId,covered:0,fingerprint:'',model:modelState.id,...(effort?{effort}:{}),...(catalog?{toolFingerprint:catalog.fingerprint}:{}),laneId:lane.id}}
-    // Budget the message against Quick's 64 KB limit before sending: a large preset
-    // system prompt would otherwise push a short user message over the limit and be
-    // rejected. Keep the latest input and tool/client policy ahead of the
-    // trimmable system context.
     let plan:QuickRequestPlan
-    try{plan=budgetQuickRequest({text:outgoingText,systemContext:systemContext(options.messages),policy})}catch(error){await this.options.settings.update({lastDelivery:{mode:'rejected',detail:error instanceof Error?error.message.slice(0,300):'Request exceeds the Quick frame budget.',recordedAt:Date.now()}});throw error}
+    try{plan=budgetQuickRequest({text:outgoingText,systemContext:systemContext(options.messages,virtual),policy})}catch(error){await this.options.settings.update({lastDelivery:{mode:'rejected',detail:error instanceof Error?error.message.slice(0,300):'Request exceeds the Quick frame budget.',recordedAt:Date.now()}});throw error}
     await this.options.settings.update({lastDelivery:{mode:plan.truncated?'trimmed':uploadedContext?'uploaded':'inline',...(uploadedContext?{detail:'Uploaded oversized content as Quick attachments.'}:plan.truncated?{detail:'Older context or system text was trimmed to fit the Quick frame.'}:{}),recordedAt:Date.now()}})
     if(uploadedContext&&workingSessionId===undefined)workingSessionId=randomUUID()
     connection.sendUser(plan.text,modelState.mode,effort,attachments,plan.customPrompt)
@@ -185,7 +199,15 @@ export class AwsQuickAdapter extends LlmAdapter{
    const filter=new QuickMarkupFilter()
    const emit=function*(kind:'text'|'reasoning',delta:string):Generator<StreamChunk>{if(!delta)return;const currentOpen=open as {index:number;kind:'text'|'reasoning';text:string}|null;if(currentOpen?.kind!==kind){const closing=close();if(closing)yield closing;open={kind,index:index++,text:''};yield{type:'block-start',index:open.index,blockType:kind} as StreamChunk}open!.text+=delta;if(kind==='text')visibleText+=delta;yield{type:kind==='text'?'text-delta':'reasoning-delta',index:open!.index,text:delta} as StreamChunk}
    const separator=():string=>{const current=open as {kind:'text'|'reasoning';text:string}|null;return current?.kind==='text'&&current.text.trim()?'\n\n':''}
+   const toolStep=new QuickToolStep()
    for await(const event of currentTurn.connection.events()){
+    if(event.kind==='tool-announce'){
+     // Quick announces cloud and native tools alike. Only a DSH catalog match belongs
+     // to this step; cloud tools run upstream and must not delay the DSH round trip.
+     if(currentTurn.catalog?.resolve(event.name??'')!=null||toolStep.hasAnnounced(event.id))toolStep.announce(event.id)
+     continue
+    }
+    let finishToolCalls=false
     if(event.kind==='tool-call'){
      this.options.pool?.reportSuccess(laneId)
      yield* emit('text',filter.flush());const early=filter.decisions.splice(0);if(early.length)yield* emit('text',separator()+renderDecisionsAsText(early))
@@ -195,20 +217,19 @@ export class AwsQuickAdapter extends LlmAdapter{
       if(typeof currentTurn.connection.answerOutpostTool==='function'){await currentTurn.connection.answerOutpostTool(event.call);continue}
       currentTurn.connection.answerTool(event.call,'This tool is not part of the active DSH catalog. Use an available DeepSeek Harness tool or report the missing capability.',true);continue
      }
+     // A repeated dispatch id must not execute twice or consume another broker claim.
+     if(currentTurn.pending.has(event.call.id)||!toolStep.record(event.call.id))continue
      const call={...event.call,name:original};currentTurn.pending.set(call.id,call);this.options.toolBridge?.track(call)
      const closing=close();if(closing)yield closing
      const toolIndex=index++;yield{type:'block-start',index:toolIndex,blockType:'tool-call'} as StreamChunk
      yield{type:'tool-call-delta',index:toolIndex,id:call.id,name:original,argumentsDelta:call.argumentsText} as StreamChunk
      yield{type:'block-end',index:toolIndex,block:{type:'tool-call',id:call.id,name:original,arguments:call.argumentsText}} as StreamChunk
-     currentTurn.state={...currentTurn.state,covered:options.messages.length,fingerprint:fingerprint(options.messages,options.messages.length)}
-     if(options.purpose===undefined)this.live.set(sessionId,currentTurn)
-     keepLive=options.purpose===undefined
-     if(keepLive){currentTurn.connection.setSignal(undefined);currentTurn.connection.setActivity(undefined)}
-     yield{type:'finish',reason:{kind:'tool-calls'}}
-     return
-    }
-    if(event.kind==='usage'){const {diagnostic,...usage}=event.usage;await this.options.settings.update({lastUsage:diagnostic});yield{type:'usage',usage};continue}
-    if(event.kind==='done'){
+     finishToolCalls=toolStep.complete
+    }else if(event.kind==='generation-done'){
+     toolStep.markGenerationDone()
+     if(event.usage){const {diagnostic,...usage}=event.usage;await this.options.settings.update({lastUsage:diagnostic});yield{type:'usage',usage} as StreamChunk}
+     finishToolCalls=toolStep.complete
+    }else if(event.kind==='done'){
      if(event.reason!=='cancelled')this.options.pool?.reportSuccess(laneId)
      let decisions:QuickDecision[]
      if(event.reason!=='cancelled'&&event.text!==undefined){
@@ -243,8 +264,18 @@ export class AwsQuickAdapter extends LlmAdapter{
      if(options.purpose===undefined){const saved={...currentTurn.state,covered:options.messages.length,fingerprint:fingerprint(options.messages,options.messages.length)};this.threads.set(sessionId,saved);this.live.delete(sessionId);if(saved.fingerprint!==''&&currentTurn.connection.reusable?.()){currentTurn.connection.setSignal(undefined);currentTurn.connection.setActivity(undefined);this.retainIdle(sessionId,{...currentTurn,state:saved});keepLive=true}}
      await this.options.settings.update({lastTurnAt:Date.now()})
      return
+    }else{
+     yield* emit(event.kind,event.kind==='text'?filter.push(event.delta):event.delta)
     }
-    yield* emit(event.kind,event.kind==='text'?filter.push(event.delta):event.delta)
+    if(finishToolCalls){
+     const closing=close();if(closing)yield closing
+     currentTurn.state={...currentTurn.state,covered:options.messages.length,fingerprint:fingerprint(options.messages,options.messages.length)}
+     if(options.purpose===undefined)this.live.set(sessionId,currentTurn)
+     keepLive=options.purpose===undefined
+     if(keepLive){currentTurn.connection.setSignal(undefined);currentTurn.connection.setActivity(undefined)}
+     yield{type:'finish',reason:{kind:'tool-calls'}}
+     return
+    }
    }
    throw new LlmError('AWS Quick ended without a terminal event.','INVALID_RESPONSE')
   }catch(error){

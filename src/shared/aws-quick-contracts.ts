@@ -59,6 +59,8 @@ export interface AwsQuickDeliveryDto {
   recordedAt: number
 }
 
+export interface AwsQuickQuotaBucketDto { used: number; limit: number; remainingPercent: number | null; resetsAt?: number; resumeInMinutes?: number }
+export interface AwsQuickQuotaDto { session?: AwsQuickQuotaBucketDto; monthly?: AwsQuickQuotaBucketDto }
 export interface AwsQuickAccountStatusDto {
   id: string
   name: string
@@ -71,8 +73,11 @@ export interface AwsQuickAccountStatusDto {
   lastCheckedAt?: number
   authenticated?: boolean
   accountName?: string
+  quota?: AwsQuickQuotaDto
+  quotaCheckedAt?: number
 }
 
+export type AwsQuickToolTransport = 'virtual' | 'connector'
 export interface AwsQuickStatusDto {
   enabled: boolean
   agent: AwsQuickAgentDto
@@ -85,6 +90,7 @@ export interface AwsQuickStatusDto {
   defaultReasoningEffort: AwsQuickEffort | null
   cloudAttachments?: boolean
   maxConcurrentTurns?: number
+  toolTransport?: AwsQuickToolTransport
   lastUsage?: AwsQuickUsageDto
   lastDelivery?: AwsQuickDeliveryDto
   login: AwsQuickLoginDto
@@ -103,6 +109,7 @@ export interface AwsQuickSettingsUpdateDto {
   defaultReasoningEffort?: AwsQuickEffort | null
   cloudAttachments?: boolean
   maxConcurrentTurns?: number
+  toolTransport?: AwsQuickToolTransport
 }
 
 export interface AwsQuickAccountAddDto {

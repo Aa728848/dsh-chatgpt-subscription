@@ -20,6 +20,10 @@ describe('AWS Quick AIDP wire protocol',()=>{
   const value=quickUserMessage({text:'run',threadId:'thread',mode:'balanced',invokingOutpostId:'outpost-1',appVersion:'1.2.4660',customPrompt:'Use DSH tools'})
   expect(value).toMatchObject({type:'user_message',payload:{outpostId:'outpost-1',invokingOutpostId:'outpost-1',surfaceType:QUICK_DESKTOP_SURFACE,appVersion:'1.2.4660',custom_prompt:'Use DSH tools',self_registering_connectors:1,external_agent_sign_in:1,recents_promotion:1}})
  })
+ it('requests native client_tools preload on virtual outposts without pre-approving connector tools',()=>{
+  const value=quickUserMessage({text:'run',threadId:'thread',mode:'balanced',invokingOutpostId:'virtual-1',preloadSkills:['client_tools']})
+  expect(value).toMatchObject({payload:{outpostId:'virtual-1',preload_skills:['client_tools']}});expect((value as {payload:Record<string,unknown>}).payload.pre_approved_tools).toBeUndefined()
+ })
  it('serializes admitted image attachments without dropping their bytes',()=>{
   const attachments=[{type:'image' as const,name:'pixel.png',size:4,mimeType:'image/png',data:'data:image/png;base64,AQIDBA=='}]
   const value=quickUserMessage({text:'describe',threadId:'thread',mode:'balanced',attachments})

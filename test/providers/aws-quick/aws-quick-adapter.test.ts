@@ -8,12 +8,13 @@ import {AwsQuickSettingsStore} from '../../../src/host/providers/aws-quick/setti
 import type {AwsQuickOutpost} from '../../../src/host/providers/aws-quick/outpost.ts'
 import type {QuickConnection,QuickStreamEvent} from '../../../src/host/providers/aws-quick/client.ts'
 import type {AwsQuickToolBridge} from '../../../src/host/providers/aws-quick/tool-bridge.ts'
+import {AwsQuickVirtualToolBridge,virtualToolAlias} from '../../../src/host/providers/aws-quick/virtual-tool-bridge.ts'
 async function collect(stream:AsyncIterable<StreamChunk>):Promise<StreamChunk[]>{const out:StreamChunk[]=[];for await(const chunk of stream)out.push(chunk);return out}
 function request(text:string,tools:unknown[]=[],sessionId='s'):Record<string,unknown>{return{model:'quick-balanced',sessionId,messages:[{role:'user',content:[{type:'text',text}]}],tools}}
 function fakeConnection(batches:QuickStreamEvent[][]){
- const state={closed:false,answers:[] as {result:unknown;isError:boolean}[],outpostCalls:[] as {name:string;argumentsText:string;timeoutMs?:number}[],sent:'',attachments:undefined as unknown,policy:undefined as unknown};let subscribed:AbortSignal|undefined;let onAbort:()=>void
+ const state={closed:false,answers:[] as {result:unknown;isError:boolean}[],answerIds:[] as string[],outpostCalls:[] as {name:string;argumentsText:string;timeoutMs?:number}[],sent:'',attachments:undefined as unknown,policy:undefined as unknown};let subscribed:AbortSignal|undefined;let onAbort:()=>void
  const setSignal=(signal:AbortSignal|undefined)=>{if(subscribed&&onAbort)subscribed.removeEventListener('abort',onAbort);subscribed=signal;onAbort=()=>{state.closed=true};if(signal?.aborted)onAbort();else signal?.addEventListener('abort',onAbort,{once:true})}
- return{state,connection:{sendUser:(text:string,_mode:unknown,_effort:unknown,attachments:unknown,policy:unknown)=>{state.sent=text;state.attachments=attachments;state.policy=policy},setSignal,setActivity:()=>{},events:async function*(){const events=batches.shift()??[];for(const event of events)yield event},answerTool:(_call:unknown,result:unknown,isError=false)=>{state.answers.push({result,isError})},answerOutpostTool:async(call:{name:string;argumentsText:string;timeoutMs?:number})=>{state.outpostCalls.push(call)},close:()=>{state.closed=true}} as unknown as QuickConnection}
+ return{state,connection:{sendUser:(text:string,_mode:unknown,_effort:unknown,attachments:unknown,policy:unknown)=>{state.sent=text;state.attachments=attachments;state.policy=policy},setSignal,setActivity:()=>{},events:async function*(){const events=batches.shift()??[];for(const event of events)yield event},answerTool:(_call:{id:string},result:unknown,isError=false)=>{state.answers.push({result,isError});state.answerIds.push(_call.id)},answerOutpostTool:async(call:{name:string;argumentsText:string;timeoutMs?:number})=>{state.outpostCalls.push(call)},close:()=>{state.closed=true}} as unknown as QuickConnection}
 }
 const outpost={dispose:async()=>{}} as unknown as AwsQuickOutpost
 async function cleanup(file:string){await fs.unlink(file).catch(()=>undefined);await fs.rmdir(path.dirname(file)).catch(()=>undefined)}
@@ -204,5 +205,52 @@ describe('AWS Quick adapter',()=>{
   expect(Buffer.byteLength(tail.text,'utf8')+(tail.customPrompt?Buffer.byteLength(tail.customPrompt,'utf8'):0)).toBeLessThanOrEqual(QUICK_MAX_REQUEST_BYTES-4096)
   // Nothing can fit: a non-retryable, actionable error rather than a doomed send.
   expect(()=>budgetQuickRequest({text:'x'.repeat(100),systemContext:'y'.repeat(100),policy:'z'.repeat(100)},10)).toThrow(/byte limit/)
+ })
+
+ it('collects every announced native call before returning one parallel tool-calls finish and resumes all results on the same connection',async()=>{
+  const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-parallel-')),'settings.json')
+  try{
+   const tool={name:'read',description:'Read file',parameters:{type:'object',properties:{path:{type:'string'}}}}
+   const catalog={id:'dsh-quick',fingerprint:'tools',outpostId:'official-outpost',resolve:(name:string)=>name.includes('dsh_quick__')||name.includes('dsh-quick__')||name==='read'?'read':null}
+   const tracked:string[]=[];const settled:string[]=[];const bridge={ensure:async()=>catalog,track:(call:{id:string})=>tracked.push(call.id),settle:(id:string)=>settled.push(id),dispose:async()=>{}} as unknown as AwsQuickToolBridge
+   const usage={inputTokens:12,outputTokens:3,diagnostic:{inputTokens:12,outputTokens:3,recordedAt:1}}
+   const first=fakeConnection([[
+    {kind:'tool-announce',id:'call-1',name:'mcp__dsh_quick__read'},
+    {kind:'tool-announce',id:'cloud-1',name:'web_search'},
+    {kind:'tool-announce',id:'call-2',name:'mcp__dsh_quick__read'},
+    {kind:'generation-done',usage:usage as never},
+    {kind:'tool-call',call:{id:'call-1',name:'mcp__dsh_quick__read',argumentsText:'{"path":"a.ts"}'}},
+    {kind:'tool-call',call:{id:'call-1',name:'mcp__dsh_quick__read',argumentsText:'{"path":"a.ts"}'}},
+    {kind:'tool-call',call:{id:'call-2',name:'mcp__dsh_quick__read',argumentsText:'{"path":"b.ts"}'}},
+   ],[{kind:'text',delta:'both done'},{kind:'done',reason:'stop'}]])
+   let opens=0
+   const adapter=new AwsQuickAdapter({settings:new AwsQuickSettingsStore(file),outpost,toolBridge:bridge,openConnection:async()=>{opens++;return first.connection}})
+   const initial=await collect(adapter.stream(request('read both',[tool]) as never))
+   expect(initial.filter((chunk)=>chunk.type==='tool-call-delta').map((chunk)=>({id:chunk.id,name:chunk.name}))).toEqual([{id:'call-1',name:'read'},{id:'call-2',name:'read'}])
+   expect(initial.filter((chunk)=>chunk.type==='finish')).toEqual([{type:'finish',reason:{kind:'tool-calls'}}])
+   expect(initial.filter((chunk)=>chunk.type==='usage')).toHaveLength(1)
+   expect(first.state.closed).toBe(false);expect(first.state.answers).toEqual([]);expect(tracked).toEqual(['call-1','call-2'])
+   const next=request('unused',[tool]) as {messages:Record<string,unknown>[]};next.messages=[{role:'user',content:[{type:'text',text:'read both'}]},{role:'assistant',content:[{type:'tool-call',id:'call-1',name:'read',arguments:'{"path":"a.ts"}'},{type:'tool-call',id:'call-2',name:'read',arguments:'{"path":"b.ts"}'}]},{role:'user',content:[{type:'tool-result',toolCallId:'call-1',content:[{type:'text',text:'A'}]},{type:'tool-result',toolCallId:'call-2',content:[{type:'text',text:'B'}]}]}]
+   const final=await collect(adapter.stream(next as never))
+   expect(opens).toBe(1);expect(first.state.answerIds).toEqual(['call-1','call-2']);expect(first.state.answers).toEqual([{result:[{type:'text',text:'A'}],isError:false},{result:[{type:'text',text:'B'}],isError:false}]);expect(settled).toEqual(['call-1','call-2'])
+   expect(final.filter((chunk)=>chunk.type==='text-delta').map((chunk)=>chunk.text).join('')).toBe('both done')
+   expect(final.at(-1)).toMatchObject({reason:{kind:'stop'}});expect(first.state.closed).toBe(true);await adapter.dispose()
+  }finally{await cleanup(file)}
+ })
+ it('uses a virtual outpost on a pooled external account without connector approval and resumes its results',async()=>{
+  const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-virtual-adapter-')),'settings.json')
+  try{
+   const tool={name:'read',description:'Read file',parameters:{type:'object',properties:{path:{type:'string'}}}}
+   const wire='mcp__client_tools__'+virtualToolAlias('read');const batches:QuickStreamEvent[][]=[[{kind:'tool-announce',id:'call-v',name:wire},{kind:'generation-done'},{kind:'tool-call',call:{id:'call-v',name:wire,argumentsText:'{"path":"x.ts"}'}}],[{kind:'text',delta:'virtual complete'},{kind:'done',reason:'stop'}]]
+   const first=fakeConnection(batches);let opens=0,seenAllowExternal=false;let opened:Record<string,unknown>|undefined
+   const registrations:{outpostId:string;name:string;capabilities:any[]}[]=[];const unregistered:string[]=[]
+   const externalOutpost={session:async()=>({tenantUrl:'https://cell.enterprise.quick.aws.com'}),putVirtualOutpost:async(_session:unknown,outpostId:string,name:string,capabilities:any[])=>{registrations.push({outpostId,name,capabilities})},unregisterVirtualOutpost:async(_session:unknown,id:string)=>{unregistered.push(id)},dispose:async()=>{}} as unknown as AwsQuickOutpost
+   const lane={id:'account-a',name:'Account A',kind:'external' as const,outpost:externalOutpost};const pool={get:async(id:string)=>id==='account-a'?lane:undefined,reserve:async(id:string)=>id==='account-a'?lane:undefined,acquire:async(flag:boolean)=>{seenAllowExternal=flag;return lane},release:()=>{},reportSuccess:()=>{},reportFailure:()=>{},dispose:async()=>{}} as unknown as import('../../../src/host/providers/aws-quick/pool.ts').AwsQuickPool
+   const bridge=new AwsQuickVirtualToolBridge({dispose:async()=>{}} as unknown as AwsQuickOutpost)
+   const adapter=new AwsQuickAdapter({settings:new AwsQuickSettingsStore(file),outpost:{dispose:async()=>{}} as unknown as AwsQuickOutpost,toolBridge:bridge,pool,openConnection:async(input)=>{opens++;opened=input as unknown as Record<string,unknown>;return first.connection}})
+   const initial=await collect(adapter.stream(request('read x.ts',[tool],'virtual-session') as never));expect(seenAllowExternal).toBe(true);expect(registrations).toHaveLength(1);expect(opened?.outpostId).toBe(registrations[0].outpostId);expect(opened?.preloadSkills).toEqual(['client_tools']);expect(opened?.skipCapabilities).toBe(true);expect(opened?.preApprovedTools).toBeUndefined();expect(first.state.policy).toContain('mcp__client_tools');expect(first.state.policy).not.toContain('enabled DeepSeek Harness connector');expect(initial.find((chunk)=>chunk.type==='tool-call-delta')).toMatchObject({name:'read'});expect(initial.at(-1)).toMatchObject({reason:{kind:'tool-calls'}})
+   const next=request('unused',[tool],'virtual-session') as {messages:Record<string,unknown>[]};next.messages=[{role:'user',content:[{type:'text',text:'read x.ts'}]},{role:'assistant',content:[{type:'tool-call',id:'call-v',name:'read',arguments:'{"path":"x.ts"}'}]},{role:'user',content:[{type:'tool-result',toolCallId:'call-v',content:[{type:'text',text:'virtual file'}]}]}]
+   const final=await collect(adapter.stream(next as never));expect(opens).toBe(1);expect(first.state.answers).toEqual([{result:[{type:'text',text:'virtual file'}],isError:false}]);expect(final.at(-1)).toMatchObject({reason:{kind:'stop'}});await adapter.dispose();expect(unregistered).toEqual([registrations[0].outpostId])
+  }finally{await cleanup(file)}
  })
 })

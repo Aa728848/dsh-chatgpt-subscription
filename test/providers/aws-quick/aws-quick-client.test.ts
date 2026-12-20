@@ -12,7 +12,7 @@ vi.mock('undici',()=>({WebSocket:class{
 }}))
 import {QuickConnection} from '../../../src/host/providers/aws-quick/client.ts'
 const outpost={session:async()=>({wsHost:'cell.dp.appintegrations.us-east-1.prod.plato.ai.aws.dev',wsPath:'/streaming/quickwork-chat-bidirectional-stream',provider:'social',actorArn:'actor',jwt:'token',surface:'QUICK_WORK_DESKTOP_WINDOWS',appVersion:'1.2.4660'})} as unknown as AwsQuickOutpost
-async function flush():Promise<void>{await Promise.resolve();await Promise.resolve()}
+async function flush():Promise<void>{await new Promise((resolve)=>setTimeout(resolve,0))}
 describe('AWS Quick connection final text',()=>{
  it('carries text_complete through message_complete even when deltas omit decision markup',async()=>{
   const opening=QuickConnection.open({outpost,threadId:'thread-1'})
@@ -42,6 +42,37 @@ describe('AWS Quick connection final text',()=>{
   const sentToolResult=()=>sockets[1].sent.map((data)=>{const outer=JSON.parse(Buffer.from(data as Uint8Array).toString('utf8'));return JSON.parse(Buffer.from(outer.payload.payload,'base64').toString('utf8'))}).find((message)=>message.type==='tool_result')
   await vi.waitFor(()=>expect(sentToolResult()).toEqual({type:'tool_result',payload:{tool_call_id:'schema-1',result:schema,error:null}}))
   expect(invokeTool).toHaveBeenCalledWith('fetch_tool_schemas',{connector_ids:['mcp__dsh_quick']},{toolCallId:'schema-1',timeoutMs:30000})
+  connection.close()
+ })
+
+ it('surfaces native announcements and generation completion before parallel dispatches',async()=>{
+  const index=sockets.length;const opening=QuickConnection.open({outpost,threadId:'thread-parallel'})
+  await vi.waitFor(()=>expect(sockets[index]?.readyState).toBe(1));await flush()
+  sockets[index].emit({type:'connected',payload:{user:{}}});const connection=await opening
+  const received=connection.events()[Symbol.asyncIterator]();const socket=sockets[index]
+  socket.emit({type:'tool_start',payload:{tool_id:'call-1',tool_name:'mcp__dsh_quick__read'}});await flush()
+  socket.emit({type:'tool_arguments',payload:{tool_id:'call-1',arguments:{path:'a.ts'}}});await flush()
+  socket.emit({type:'tool_start',payload:{tool_id:'call-2',tool_name:'mcp__dsh_quick__glob'}});await flush()
+  socket.emit({type:'turn_usage',payload:{input_tokens:20,output_tokens:2,cache_read_input_tokens:4,cache_write_input_tokens:1,resolved_model_id:'us.anthropic.test'}});await flush()
+  socket.emit({type:'tool_call',payload:{tool_call_id:'call-1',tool_name:'mcp__dsh_quick__read',arguments:{path:'a.ts'}}});await flush()
+  socket.emit({type:'tool_call',payload:{tool_call_id:'call-2',tool_name:'mcp__dsh_quick__glob',arguments:{pattern:'*.ts'}}});await flush()
+  const first=await received.next();expect(first.value).toEqual({kind:'tool-announce',id:'call-1',name:'mcp__dsh_quick__read'})
+  expect((await received.next()).value).toEqual({kind:'tool-announce',id:'call-1'})
+  expect((await received.next()).value).toEqual({kind:'tool-announce',id:'call-2',name:'mcp__dsh_quick__glob'})
+  const generation=await received.next();expect(generation.value).toMatchObject({kind:'generation-done',usage:{inputTokens:15,outputTokens:2,cacheReadTokens:4,cacheWriteTokens:1,diagnostic:{resolvedModelId:'us.anthropic.test'}}})
+  expect((await received.next()).value).toMatchObject({kind:'tool-call',call:{id:'call-1'}})
+  expect((await received.next()).value).toMatchObject({kind:'tool-call',call:{id:'call-2'}})
+  connection.close()
+ })
+ it('rejects a native tool call addressed to another outpost',async()=>{
+  const index=sockets.length;const invokeAgentCapabilities=vi.fn(async()=>{});const localOutpost={...outpost,invokeAgentCapabilities} as unknown as AwsQuickOutpost
+  const opening=QuickConnection.open({outpost:localOutpost,threadId:'thread-owned',outpostId:'outpost-a'})
+  await vi.waitFor(()=>expect(sockets[index]?.readyState).toBe(1));await flush()
+  sockets[index].emit({type:'connected',payload:{user:{}}});const connection=await opening
+  expect(invokeAgentCapabilities).toHaveBeenCalledWith(expect.anything(),expect.any(String),'outpost-a')
+  const next=connection.events()[Symbol.asyncIterator]().next()
+  sockets[index].emit({type:'tool_call',payload:{tool_call_id:'foreign-1',tool_name:'dsh_quick__read',arguments:{},outpost_id:'outpost-b'}})
+  await expect(next).rejects.toThrow(/different outpost/)
   connection.close()
  })
 })
