@@ -1,4 +1,4 @@
-import type { IdleWarmupReason } from '../../../shared/kimi-code-idle.ts'
+import type { IdleWarmupReason, IdleWarmupSuccess } from '../../../shared/kimi-code-idle.ts'
 import type { CacheWaitSession, CacheWaitTimer, CacheWaitWorkReader, CacheWaitAgents } from './cache-wait.ts'
 import { cacheWaitDecisionMs } from './cache-wait.ts'
 
@@ -30,7 +30,8 @@ interface Revision {
 
 interface IdleOptions {
   policy(): IdleWarmupPolicy
-  report(id: string, reason: IdleWarmupReason): void
+  report(id: string, reason: IdleWarmupReason, nextAt?: number): void
+  onWarmed(id: string, accountId: string, success: IdleWarmupSuccess): void
   timer: CacheWaitTimer
   now?: () => number
   agents?: CacheWaitAgents
@@ -114,7 +115,7 @@ export class KimiIdleWarmup {
         if (this.revisions.get(id) === rev) this.cancel(id, 'failed')
       })
     }, Math.max(0, at - this.now()))
-    this.options.report(id, rev.count ? 'warmed' : 'scheduled')
+    this.options.report(id, rev.count ? 'warmed' : 'scheduled', at)
   }
 
   private async fire(session: CacheWaitSession, rev: Revision): Promise<void> {
@@ -132,11 +133,14 @@ export class KimiIdleWarmup {
     if (!children?.complete || children.active.length || children.unknown.length || work?.jobs?.length !== 0) {
       return this.cancel(id, 'work')
     }
-    const result = await this.options.send(rev.prefix!, rev.abort.signal, valid)
+    const prefix = rev.prefix!
+    const result = await this.options.send(prefix, rev.abort.signal, valid)
     if (this.revisions.get(id) !== rev) return
     if (result !== 'warmed') return this.cancel(id, result)
+    if (!valid()) return
     rev.count++
     rev.last = this.now()
+    this.options.onWarmed(id, prefix.accountId, { at: rev.last, count: rev.count })
     if (rev.count >= this.options.policy().maxCount) return this.cancel(id, 'warmed')
     this.schedule(session, rev)
   }

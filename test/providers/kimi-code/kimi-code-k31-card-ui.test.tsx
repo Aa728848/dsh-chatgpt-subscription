@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { KimiCodeModelOption, KimiCodeRequestDiagnostic, KimiCodeWebStatus } from '../../../src/shared/kimi-code-contracts.ts'
 import { KimiCodeSection } from '../../../src/client/providers/kimi-code/KimiCodeSection.tsx'
 import { zh } from '../../../src/client/providers/kimi-code/locales.ts'
+import { formatDate } from '../../../src/client/common/format.ts'
 
 function model(overrides: Partial<KimiCodeModelOption> = {}): KimiCodeModelOption {
   return {
@@ -353,6 +354,18 @@ describe('kimi-code K3.1 Pro card', () => {
         .replace('{fresh}', (324).toLocaleString())
         .replace('{ratio}', `${((700 / 768) * 100).toFixed(1)}%`),
     )
+  })
+
+  it('shows confirmed idle renewals separately from the next scheduled check', async () => {
+    const at = 1_700_000_000_000
+    const nextAt = at + 20 * 60_000
+    const node = await mount(status({ cache: {
+      requests: 1, cachedTokens: 50_000, freshTokens: 100, outputTokens: 10, hitRatio: 0.998,
+      cacheWriteTokens: null, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0,
+      idleWarmup: 'warmed', idleWarmupSuccess: { at, count: 2 }, idleWarmupNextAt: nextAt,
+    } }))
+    expect(node.textContent).toContain(zh.idleSuccess.replace('{count}', '2').replace('{time}', formatDate(at)))
+    expect(node.textContent).toContain(zh.idleNext.replace('{time}', formatDate(nextAt)))
   })
 
   it('breaks down the latest request cost and attributes a reasoning-heavy spike', async () => {

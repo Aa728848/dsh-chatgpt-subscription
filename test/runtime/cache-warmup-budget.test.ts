@@ -270,6 +270,22 @@ describe('cacheWarmupBudget 预热期判定', () => {
     expect(cold.consecutiveHits).toBe(0)
   })
 
+  it('续热只延长当前缓存预算，不增加命中次数或覆盖切换模型后的冷启动', () => {
+    const at = 1_000_000
+    const sessionId = 'idle-renewed'
+    const provider = 'kimi-code'
+    for (const time of [at - 1, at]) {
+      recordCacheWarmupUsage({ ...usage({ sessionId, provider, cached: 50_000, at: time }), model: 'k3' })
+    }
+    const lastWarmedAt = at + 20 * 60_000
+    const now = at + 30 * 60_000
+    const hint = { lastWarmedAt }
+    expect(cacheWarmupBudget(sessionId, now, hint, provider, 'k3')).toMatchObject({ warmup: false, consecutiveHits: 2 })
+    expect(cacheWarmupBudget(sessionId, now, hint, provider, 'k3.1-pro').warmup).toBe(true)
+    expect(cacheWarmupBudget(sessionId, lastWarmedAt + CACHE_WARMUP_DEFAULTS.cacheTtlMs + 1, hint).warmup).toBe(true)
+    expect(cacheWarmupUsageReports(sessionId)).toHaveLength(2)
+  })
+
   it('进程重启后内存无报告时，可从持久化 durable 摘要恢复稳态（未超时）或在超时后保持预热', () => {
     const now = 5_000_000
     const settled = cacheWarmupBudget('s-restarted', now, {

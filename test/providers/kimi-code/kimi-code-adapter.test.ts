@@ -18,6 +18,7 @@ import {
 import { normalizeGenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import type { KimiIdleWarmup } from '../../../src/host/providers/kimi-code/idle-warmup.ts'
 import { sessionCacheState } from '../../../src/host/providers/kimi-code/session-cache-state.ts'
+import { getKimiCodeWebStatus } from '../../../src/host/providers/kimi-code/routes.ts'
 import {
   buildRequest,
   getLastDriftCause,
@@ -1577,6 +1578,34 @@ describe('KimiCodeAdapter cache affinity', () => {
       }] as never,
     })))
     expect(tokens[2]).toContain('at-acc-2')
+  })
+
+  it.each([30, 46])('uses the renewed clock for affinity and expiry hints at minute %i', async minute => {
+    const id = `kc-idle-affinity-${minute}`
+    const start = Date.now()
+    let now = start
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const { pool, setDefault, selections } = fakePool({ ids: ['acc-1', 'acc-2'], defaultId: 'acc-1' })
+    const { adapter, store, modelSettings } = await buildAdapter({ pool, fetchFn: async () => sseResponse([
+      { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 120_000, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 119_900 } } },
+    ]) })
+    const options = generateOptions('k3', { sessionId: id as never, system: id })
+    await drain(adapter.stream(options))
+    const at = start + 20 * 60_000
+    sessionCacheState.noteIdleWarmupSuccess(id, 'acc-1', { at, count: 1 })
+    sessionCacheState.noteIdleWarmupStatus(id, 'warmed', at + 20 * 60_000)
+    now = start + minute * 60_000
+    const status = await getKimiCodeWebStatus(store, modelSettings, undefined, {
+      sessionId: id, fetchFn: async () => Response.json({ data: [] }),
+    })
+    expect(status.cache?.idleWarmupSuccess).toEqual({ at, count: 1 })
+    expect(status.cache?.idleWarmupNextAt).toBe(minute === 30 ? at + 20 * 60_000 : undefined)
+    expect(status.cacheHint !== null).toBe(minute === 46)
+    setDefault('acc-2')
+    await drain(adapter.stream(options))
+    expect(selections.at(-1)?.[0]).toBe(minute === 30 ? 'acc-1' : undefined)
+    expect(sessionCacheState.read(id)?.idleWarmupSuccess).toBeUndefined()
   })
 
   it('replays only the successful cached wire request and never rotates an idle request', async () => {

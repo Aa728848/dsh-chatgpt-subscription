@@ -450,7 +450,7 @@ import {
   installDeferredBatchPruner,
   type DeferredBatchPrunerContext,
 } from './host/runtime/cache-warmup/deferred-batch-pruner.ts'
-import { sessionCacheState } from './host/providers/kimi-code/session-cache-state.ts'
+import { cacheActivityAt, kimiWarmupHint, sessionCacheState } from './host/providers/kimi-code/session-cache-state.ts'
 import { KimiIdleWarmup } from './host/providers/kimi-code/idle-warmup.ts'
 import { IDLE_WARMUP_DEFAULTS } from './shared/kimi-code-idle.ts'
 import {
@@ -1069,7 +1069,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return resolved.ttlMs !== undefined && resolved.ttlMs > 0 ? resolved.ttlMs : undefined
   }
 
-  /** 主对话上次请求的规模、活跃时间与缓存档，取自该线路活动记录。 */
+  /** 主请求规模与缓存活动时间分开计算：续热只延长后者。 */
   const sessionActivity = (
     provider: string,
     sessionId: string | undefined,
@@ -1081,7 +1081,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       const record = sessionCacheState.read(sessionId)
       return record === undefined
         ? {}
-        : { totalTokens: record.totalTokens, lastActiveAt: record.lastActiveAt }
+        : { totalTokens: record.totalTokens, lastActiveAt: cacheActivityAt(record) }
     }
     const activity = promptCacheActivityStore(provider).read(sessionId)
     return activity === undefined
@@ -1687,13 +1687,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     durableHint: (sessionId, provider) => {
       if (provider !== undefined && provider !== KIMI_CODE_PROVIDER_ID) return undefined
       const record = sessionCacheState.read(sessionId)
-      if (record === undefined) return undefined
-      const total = record.cachedTokens + record.freshTokens
-      return {
-        lastActiveAt: record.lastActiveAt,
-        consecutiveHits: record.warmupConsecutiveHits ?? 0,
-        hitRatio: total > 0 ? record.cachedTokens / total : 0,
-      }
+      return record && kimiWarmupHint(record)
     },
   }), 'dsh-chatgpt-subscription: cache warmup')
 
@@ -1778,7 +1772,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         maxMinutes: pluginConfig.idleCacheWarmupMaxMinutes?.get() ?? IDLE_WARMUP_DEFAULTS.idleCacheWarmupMaxMinutes,
         minTokens: pluginConfig.idleCacheWarmupMinTokens?.get() ?? IDLE_WARMUP_DEFAULTS.idleCacheWarmupMinTokens,
       }),
-      report: (id, reason) => { sessionCacheState.update(id, state => ({ ...state, idleWarmup: reason })) },
+      report: (id, reason, nextAt) => sessionCacheState.noteIdleWarmupStatus(id, reason, nextAt),
+      onWarmed: (id, accountId, success) => sessionCacheState.noteIdleWarmupSuccess(id, accountId, success),
       send: async (...args) => await idleAdapter?.sendIdleWarmup(...args) ?? 'failed',
     })
     const dispose = installKimiCacheWait(host, {

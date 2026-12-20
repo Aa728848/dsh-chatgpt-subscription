@@ -2,7 +2,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/mes
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import type { KimiIdleWarmup } from './idle-warmup.ts'
 import { CACHE_TTL_MS, sessionLastActiveAt } from './cache-hint.ts'
-import { sessionCacheState } from './session-cache-state.ts'
+import { cacheActivityAt, sessionCacheState } from './session-cache-state.ts'
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { promptCachePolicyKey, promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 
@@ -309,7 +309,8 @@ export function defaultTimer(): CacheWaitTimer {
 function defaultActivity(sessionId: string, provider: string = 'kimi-code'): CacheWaitActivity | undefined {
   if (provider !== 'kimi-code') return promptCacheActivityStore(provider).read(sessionId)
   const durable = sessionCacheState.read(sessionId)
-  const lastActiveAt = sessionLastActiveAt(sessionId) ?? durable?.lastActiveAt
+  const memory = sessionLastActiveAt(sessionId)
+  const lastActiveAt = durable ? cacheActivityAt(durable, memory) : memory
   if (lastActiveAt === undefined) return undefined
   return { lastActiveAt, totalTokens: durable?.totalTokens }
 }

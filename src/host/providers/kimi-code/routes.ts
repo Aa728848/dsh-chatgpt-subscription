@@ -56,7 +56,7 @@ import {
   preserveThinkingEnabled,
 } from './mapper.ts'
 import { beginWebLogin, getWebLoginStatus, isRefreshTokenRejected, resetWebLogin } from './oauth.ts'
-import { resolveSessionCacheView, sessionCacheState } from './session-cache-state.ts'
+import { kimiWarmupHint, resolveSessionCacheView, sessionCacheState } from './session-cache-state.ts'
 import {
   FileCredentialStore,
   FileModelSettingsStore,
@@ -182,15 +182,7 @@ export async function getKimiCodeWebStatus(
 function warmupStatusOf(sessionId?: string): KimiCodeCacheStatsDto['warmup'] {
   const targetSession = sessionId?.trim() || cacheWarmupUsageSessions()[0]?.sessionId
   const durable = sessionCacheState.read(targetSession)
-  const hint = durable === undefined
-    ? undefined
-    : {
-        lastActiveAt: durable.lastActiveAt,
-        consecutiveHits: durable.warmupConsecutiveHits ?? 0,
-        hitRatio: (durable.cachedTokens + durable.freshTokens) > 0
-          ? durable.cachedTokens / (durable.cachedTokens + durable.freshTokens)
-          : 0,
-      }
+  const hint = durable && kimiWarmupHint(durable)
   if (targetSession === undefined && hint === undefined) return undefined
   const budget = cacheWarmupBudget(targetSession ?? 'durable-latest', Date.now(), hint)
   return {
@@ -243,6 +235,9 @@ function sessionCacheDiagnostics(
   const auxiliaryRequests = record?.auxiliaryRequests
   return {
     ...(record?.idleWarmup === undefined ? {} : { idleWarmup: record.idleWarmup }),
+    ...(record?.idleWarmupSuccess === undefined ? {} : { idleWarmupSuccess: record.idleWarmupSuccess }),
+    ...(record?.idleWarmupNextAt !== undefined && record.idleWarmupNextAt > Date.now()
+      ? { idleWarmupNextAt: record.idleWarmupNextAt } : {}),
     ...(auxiliaryRequests === undefined ? {} : { auxiliaryRequests }),
     ...(lastDrift === undefined ? {} : { lastDrift }),
     ...(warmup === undefined ? {} : { warmup }),

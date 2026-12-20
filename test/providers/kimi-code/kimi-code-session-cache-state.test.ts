@@ -4,6 +4,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   SessionCacheStateStore,
+  cacheActivityAt,
+  kimiWarmupHint,
   resolveSessionCacheView,
   type KimiCodeSessionCacheRecord,
 } from '../../../src/host/providers/kimi-code/session-cache-state.ts'
@@ -216,6 +218,32 @@ describe('SessionCacheStateStore', () => {
     expect(store.read('broken')?.lastRequestCachedTokens).toBeUndefined()
     expect(store.read('broken')?.lastRequestFreshTokens).toBeUndefined()
     expect(store.read('broken')?.previousRequestPromptTokens).toBeUndefined()
+  })
+
+  it('renews the original account and cache clock without rewriting primary usage or restoring timers', () => {
+    const store = new SessionCacheStateStore(file)
+    const at = NOW + 20 * 60_000
+    const main = record({ lastAccountId: 'a', lastAccountAt: NOW, warmupConsecutiveHits: 3 })
+    store.write('s', main)
+    store.noteIdleWarmupSuccess('s', 'different', { at, count: 1 })
+    expect(store.read('s')).toEqual(main)
+    store.noteIdleWarmupSuccess('s', 'a', { at, count: 1 })
+    store.noteIdleWarmupStatus('s', 'warmed', at + 20 * 60_000)
+    store.write('pending', main)
+    store.noteIdleWarmupStatus('pending', 'scheduled', at)
+    store.flush()
+    const reopened = new SessionCacheStateStore(file)
+    expect(reopened.read('pending')).toEqual(main)
+    const saved = reopened.read('s')!
+    expect(saved).toEqual({
+      ...main, lastAccountAt: at, idleWarmup: 'warmed', idleWarmupSuccess: { at, count: 1 },
+    })
+    expect(cacheActivityAt(saved)).toBe(at)
+    expect(kimiWarmupHint(saved)).toMatchObject({ lastActiveAt: at, lastWarmedAt: at, consecutiveHits: 3 })
+    expect(resolveSessionCacheView('s', { memoryLastActiveAt: NOW, memoryTotalTokens: 0 }, saved))
+      .toEqual({ lastActiveAt: at, totalTokens: main.totalTokens })
+    expect(resolveSessionCacheView(undefined, { memoryTotalTokens: 0 }, saved).lastActiveAt).toBe(at)
+    expect(cacheActivityAt(saved, at + 1000)).toBe(at + 1000)
   })
 
   it('persists and clears warmupConsecutiveHits via noteWarmupStreak without an extra write()', () => {
