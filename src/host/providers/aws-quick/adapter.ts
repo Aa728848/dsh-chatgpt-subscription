@@ -185,7 +185,11 @@ export class AwsQuickAdapter extends LlmAdapter{
      this.options.pool?.reportSuccess(laneId)
      yield* emit('text',filter.flush());const early=filter.decisions.splice(0);if(early.length)yield* emit('text',separator()+renderDecisionsAsText(early))
      const original=currentTurn.catalog?.resolve(event.call.name)??null
-     if(!original){currentTurn.connection.answerTool(event.call,'This tool is not part of the active DSH catalog. Use an available DeepSeek Harness tool or report the missing capability.',true);continue}
+     if(!original){
+      // Quick runtime tools (such as fetch_tool_schemas) execute on its outpost; DSH tools continue through its own approval loop.
+      if(typeof currentTurn.connection.answerOutpostTool==='function'){await currentTurn.connection.answerOutpostTool(event.call);continue}
+      currentTurn.connection.answerTool(event.call,'This tool is not part of the active DSH catalog. Use an available DeepSeek Harness tool or report the missing capability.',true);continue
+     }
      const call={...event.call,name:original};currentTurn.pending.set(call.id,call);this.options.toolBridge?.track(call)
      const closing=close();if(closing)yield closing
      const toolIndex=index++;yield{type:'block-start',index:toolIndex,blockType:'tool-call'} as StreamChunk

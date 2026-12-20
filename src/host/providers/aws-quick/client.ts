@@ -12,7 +12,7 @@ import type {QuickResultContent} from './images.ts'
 export type QuickRawObserver=(event:QuickWireEvent)=>void
 /** Decides whether a Quick-side approval request concerns a tool DSH owns (and will permission itself). */
 export type QuickApprovalResolver=(request:{toolName?:string;actionId?:string;connectorId?:string})=>boolean
-export interface QuickToolCall{id:string;name:string;argumentsText:string}
+export interface QuickToolCall{id:string;name:string;argumentsText:string;timeoutMs?:number}
 export type QuickTurnUsage=TokenUsage & {diagnostic:AwsQuickUsageDto}
 export type QuickStreamEvent={kind:'text'|'reasoning';delta:string}|{kind:'tool-call';call:QuickToolCall}|{kind:'usage';usage:QuickTurnUsage}|{kind:'done';reason:'stop'|'cancelled';text?:string}
 interface Pending<T>{resolve(value:T):void;reject(error:Error):void}
@@ -61,6 +61,15 @@ export class QuickConnection{
  private send(value:unknown):void{if(this.socket.readyState===WebSocket.OPEN)this.socket.send(encodeQuickInput(value))}
  sendUser(text:string,mode:AwsQuickMode,effort?:AwsQuickEffort,attachments?:QuickAttachment[],customPrompt?:string):void{if(this.done||this.closed)throw new LlmError('Quick connection is closed.','STREAM_CLOSED');this.send(quickUserMessage({text,threadId:this.threadId,mode,effort,preApprovedTools:this.preApprovedTools,invokingOutpostId:this.invokingOutpostId,appVersion:this.appVersion,attachments,customPrompt,userLocale:Intl.DateTimeFormat().resolvedOptions().locale,userTimezone:Intl.DateTimeFormat().resolvedOptions().timeZone}))}
  answerTool(call:QuickToolCall,result:string|QuickResultContent[],isError=false):void{if(this.done||this.closed||this.socket.readyState!==WebSocket.OPEN)throw new LlmError('Quick tool result cannot be sent because the connection is closed.','STREAM_CLOSED');const content=typeof result==='string'?[{type:'text' as const,text:result}]:result;this.send({type:'tool_result',payload:{tool_call_id:call.id,result:{content},error:isError?(typeof result==='string'?result:'Tool execution failed.'):null}})}
+ /** Forward a Quick-owned tool call to the local outpost and return its structured result. */
+ async answerOutpostTool(call:QuickToolCall):Promise<void>{
+  if(this.done||this.closed||this.socket.readyState!==WebSocket.OPEN)throw new LlmError('Quick tool result cannot be sent because the connection is closed.','STREAM_CLOSED')
+  const reply=(result:unknown,error:string|null):void=>{if(!this.closed&&!this.done&&this.socket.readyState===WebSocket.OPEN)this.send({type:'tool_result',payload:{tool_call_id:call.id,result,error}})}
+  let args:unknown
+  try{args=call.argumentsText?JSON.parse(call.argumentsText):{}}catch{reply(null,'Quick tool arguments are not valid JSON.');return}
+  try{const result=await this.outpost.invokeTool(call.name,args,{toolCallId:call.id,...(call.timeoutMs===undefined?{}:{timeoutMs:call.timeoutMs})});reply(result,null)}
+  catch(error){reply(null,(error instanceof Error?error.message:String(error)).slice(0,2000))}
+ }
  events():AsyncIterable<QuickStreamEvent>{return this.queue}
  private finish(reason:'stop'|'cancelled',text?:string):void{if(this.done)return;this.done=true;this.queue.push({kind:'done',reason,...(text?{text}:{})});this.queue.close()}
  private async receive(data:unknown):Promise<void>{
@@ -86,7 +95,7 @@ export class QuickConnection{
   if(type==='text_complete'){this.finalText=textField(event,'text')??this.finalText;return}
   if(type==='tool_call'||type==='outpost_tool_call'){
    const p=payload(event);const id=textField(event,'tool_call_id')??textField(event,'id');const name=textField(event,'tool_name')??textField(event,'name')
-   if(id&&name){const args=p.arguments??p.input??{};this.queue.push({kind:'tool-call',call:{id,name,argumentsText:unwrapQuickToolArguments(args)}})}return
+   if(id&&name){const args=p.arguments??p.input??{};const timeout=typeof p.timeout_ms==='number'&&Number.isFinite(p.timeout_ms)&&p.timeout_ms>0?p.timeout_ms:undefined;this.queue.push({kind:'tool-call',call:{id,name,argumentsText:unwrapQuickToolArguments(args),...(timeout===undefined?{}:{timeoutMs:timeout})}})}return
   }
   if(type==='turn_aborted'){this.finish('cancelled');return}
   if(type==='turn_usage'){

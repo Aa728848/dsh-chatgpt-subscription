@@ -203,6 +203,12 @@ export class AwsQuickOutpost {
     const agent=await this.ensureStarted()
     return this.request<Record<string,unknown>>(agent,'/local/list_tools')
   }
+  /** Run a Quick runtime tool (for example schema discovery) on this outpost instead of DSH. */
+  async invokeTool(toolName:string,args:unknown,options:{toolCallId?:string;timeoutMs?:number}={}):Promise<unknown>{
+    const agent=await this.ensureStarted()
+    const requested=options.timeoutMs;const timeout=typeof requested==='number'&&Number.isFinite(requested)&&requested>0?Math.min(Math.floor(requested),600_000):300_000
+    return this.request(agent,'/local/invoke_tool',{method:'POST',body:JSON.stringify({tool_name:toolName,arguments:args??{},wire_paths:true,...(options.toolCallId?{tool_call_id:options.toolCallId}:{}),request_timeout_ms:timeout}),signal:AbortSignal.timeout(timeout)})
+  }
   async outpostId():Promise<string>{
     const agent=await this.ensureStarted()
     const body=await this.request<Record<string,unknown>>(agent,'/local/outpost-id')

@@ -11,9 +11,9 @@ import type {AwsQuickToolBridge} from '../../../src/host/providers/aws-quick/too
 async function collect(stream:AsyncIterable<StreamChunk>):Promise<StreamChunk[]>{const out:StreamChunk[]=[];for await(const chunk of stream)out.push(chunk);return out}
 function request(text:string,tools:unknown[]=[],sessionId='s'):Record<string,unknown>{return{model:'quick-balanced',sessionId,messages:[{role:'user',content:[{type:'text',text}]}],tools}}
 function fakeConnection(batches:QuickStreamEvent[][]){
- const state={closed:false,answers:[] as {result:unknown;isError:boolean}[],sent:'',attachments:undefined as unknown,policy:undefined as unknown};let subscribed:AbortSignal|undefined;let onAbort:()=>void
+ const state={closed:false,answers:[] as {result:unknown;isError:boolean}[],outpostCalls:[] as {name:string;argumentsText:string;timeoutMs?:number}[],sent:'',attachments:undefined as unknown,policy:undefined as unknown};let subscribed:AbortSignal|undefined;let onAbort:()=>void
  const setSignal=(signal:AbortSignal|undefined)=>{if(subscribed&&onAbort)subscribed.removeEventListener('abort',onAbort);subscribed=signal;onAbort=()=>{state.closed=true};if(signal?.aborted)onAbort();else signal?.addEventListener('abort',onAbort,{once:true})}
- return{state,connection:{sendUser:(text:string,_mode:unknown,_effort:unknown,attachments:unknown,policy:unknown)=>{state.sent=text;state.attachments=attachments;state.policy=policy},setSignal,setActivity:()=>{},events:async function*(){const events=batches.shift()??[];for(const event of events)yield event},answerTool:(_call:unknown,result:unknown,isError=false)=>{state.answers.push({result,isError})},close:()=>{state.closed=true}} as unknown as QuickConnection}
+ return{state,connection:{sendUser:(text:string,_mode:unknown,_effort:unknown,attachments:unknown,policy:unknown)=>{state.sent=text;state.attachments=attachments;state.policy=policy},setSignal,setActivity:()=>{},events:async function*(){const events=batches.shift()??[];for(const event of events)yield event},answerTool:(_call:unknown,result:unknown,isError=false)=>{state.answers.push({result,isError})},answerOutpostTool:async(call:{name:string;argumentsText:string;timeoutMs?:number})=>{state.outpostCalls.push(call)},close:()=>{state.closed=true}} as unknown as QuickConnection}
 }
 const outpost={dispose:async()=>{}} as unknown as AwsQuickOutpost
 async function cleanup(file:string){await fs.unlink(file).catch(()=>undefined);await fs.rmdir(path.dirname(file)).catch(()=>undefined)}
@@ -39,6 +39,21 @@ describe('AWS Quick adapter',()=>{
    const initial=await collect(adapter.stream(request('read a.ts',[tool]) as never));expect(initial.map((x)=>x.type)).toEqual(['block-start','tool-call-delta','block-end','finish']);expect(initial.at(-1)).toMatchObject({reason:{kind:'tool-calls'}});expect(first.state.closed).toBe(false);expect(first.state.policy).toContain('Prefer tools exposed by the DeepSeek Harness connector')
    const next=request('unused',[tool]) as {messages:Record<string,unknown>[]};next.messages=[{role:'user',content:[{type:'text',text:'read a.ts'}]},{role:'assistant',content:[{type:'tool-call',id:'call-1',name:'read',arguments:'{"path":"a.ts"}'}]},{role:'user',content:[{type:'tool-result',toolCallId:'call-1',content:[{type:'text',text:'file body'},{type:'image',attachment:imageRef}]}]}]
    const final=await collect(adapter.stream(next as never));expect(opens).toBe(1);expect(first.state.answers).toEqual([{result:[{type:'text',text:'file body'},{type:'image',data:'AQIDBA==',mimeType:'image/png'}],isError:false}]);expect(final.map((x)=>x.type)).toEqual(['block-start','text-delta','block-end','finish']);expect(first.state.closed).toBe(true);await adapter.dispose()
+  }finally{await cleanup(file)}
+ })
+ it('forwards Quick schema discovery to its outpost instead of treating it as a DSH tool call',async()=>{
+  const file=path.join(await fs.mkdtemp(path.join(os.tmpdir(),'dsh-aws-quick-schema-')),'settings.json')
+  try{
+   const tool={name:'read',description:'Read file',parameters:{type:'object',properties:{}}}
+   const schemaCall={kind:'tool-call' as const,call:{id:'schema-1',name:'fetch_tool_schemas',argumentsText:'{\"connector_ids\":[\"mcp__dsh_quick\"]}',timeoutMs:30000}}
+   const fake=fakeConnection([[schemaCall,{kind:'text',delta:'工具已就绪'},{kind:'done',reason:'stop'}]])
+   const bridge={ensure:async()=>({id:'dsh-quick',fingerprint:'tools',outpostId:'official-outpost',resolve:(name:string)=>name==='mcp__dsh_quick__read'?'read':null}),track:()=>{},settle:()=>{},dispose:async()=>{}} as unknown as AwsQuickToolBridge
+   const adapter=new AwsQuickAdapter({settings:new AwsQuickSettingsStore(file),outpost,toolBridge:bridge,openConnection:async()=>fake.connection})
+   const chunks=await collect(adapter.stream(request('查看', [tool]) as never))
+   expect(fake.state.outpostCalls).toEqual([schemaCall.call]);expect(fake.state.answers).toEqual([])
+   expect(chunks.some((chunk)=>chunk.type==='tool-call-delta')).toBe(false)
+   expect(chunks.filter((chunk)=>chunk.type==='text-delta').map((chunk)=>(chunk as {text:string}).text).join('')).toBe('工具已就绪')
+   expect(chunks.at(-1)).toMatchObject({reason:{kind:'stop'}});await adapter.dispose()
   }finally{await cleanup(file)}
  })
  it('sends admitted DSH images as inline Quick attachments and rejects unreadable images',async()=>{
