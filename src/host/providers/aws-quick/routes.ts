@@ -8,7 +8,7 @@ import type { QuickToolBridgeApi } from './tool-bridge.ts'
 import { normalizeQuickOutpostUrl, type AwsQuickAccountStore } from './accounts.ts'
 import type { AwsQuickPool } from './pool.ts'
 import { resolveQuickAgent } from './binary.ts'
-import { QUICK_MODELS } from './types.ts'
+import { quickModelsWithContext } from './types.ts'
 
 interface RouteOptions { settings:AwsQuickSettingsStore;outpost:AwsQuickOutpost;tools?:QuickToolBridgeApi;accounts?:AwsQuickAccountStore;pool?:AwsQuickPool;conflict():string|null }
 async function bodyJson(request:IncomingMessage):Promise<Record<string,unknown>> {
@@ -38,7 +38,7 @@ export async function readAwsQuickStatus(options:RouteOptions,force=false):Promi
   const auth=settings.enabled&&agent.path?await options.outpost.auth(force):{authenticated:false}
   const conflict=options.conflict()
   return {
-    enabled:settings.enabled,agent,auth,models:settings.enabled?QUICK_MODELS:[],enabledModelIds:settings.enabledModelIds,
+    enabled:settings.enabled,agent,auth,models:settings.enabled?quickModelsWithContext(settings.observedContextWindows):[],enabledModelIds:settings.enabledModelIds,
     accountProvider:settings.accountProvider,region:settings.region,defaultMode:settings.defaultMode,defaultReasoningEffort:settings.defaultReasoningEffort,
     login:options.outpost.loginStatus(),...(options.pool?{accounts:await options.pool.statuses()}:{}),...(options.tools?{tools:options.tools.status()}:{}),...(conflict?{routeConflict:conflict}:{}),cloudAttachments:settings.cloudAttachments,maxConcurrentTurns:settings.maxConcurrentTurns,toolTransport:settings.toolTransport,...(settings.lastUsage?{lastUsage:settings.lastUsage}:{}),...(settings.lastDelivery?{lastDelivery:settings.lastDelivery}:{}),
   }

@@ -2743,7 +2743,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const awsQuickAccounts = new AwsQuickAccountStore()
     const awsQuickToolBridge = new AwsQuickToolTransportRouter(awsQuickSettings, awsQuickOutpost)
     const awsQuickPool = new AwsQuickPool(awsQuickSettings, awsQuickOutpost, awsQuickAccounts, { onLaneRemoved: (outpost) => awsQuickToolBridge.forgetLane(outpost) })
-    const awsQuickAdapter = new AwsQuickAdapter({ settings: awsQuickSettings, outpost: awsQuickOutpost, toolBridge: awsQuickToolBridge, attachments: ctx.attachments, pool: awsQuickPool })
+    const awsQuickAdapter = new AwsQuickAdapter({ settings: awsQuickSettings, outpost: awsQuickOutpost, toolBridge: awsQuickToolBridge, attachments: ctx.attachments, pool: awsQuickPool, onModelsUpdated: () => ctx.emit('llm/models-updated', AWS_QUICK_PROVIDER_ID) })
     const awsQuickClaim = claimProviderRoute(ctx, {
       providerId: AWS_QUICK_PROVIDER_ID, label: AWS_QUICK_PROVIDER_NAME, adapter: awsQuickAdapter,
     })

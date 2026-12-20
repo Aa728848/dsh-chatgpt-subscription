@@ -8,7 +8,7 @@ import {requestImageTargetOrOriginal,resolveRequestImages,type AttachmentImageRe
 import {quickImageAttachments,quickImageLabel,quickToolResultContent,type QuickResultContent} from './images.ts'
 import {quickOutOfBandPrompt,uploadQuickTextAttachment,QUICK_ATTACHMENT_MAX_FILE_BYTES,QUICK_ATTACHMENT_MAX_REQUEST_BYTES,QUICK_INLINE_IMAGE_BUDGET_BYTES,type QuickAttachment} from './attachments.ts'
 import type {AwsQuickSettingsStore} from './settings.ts'
-import {findQuickModel,normalizeQuickEffort,PROVIDER_NAME,QUICK_MODELS,toQuickModelInfo,toQuickResolvedModel} from './types.ts'
+import {findQuickModel,normalizeQuickEffort,PROVIDER_NAME,quickModelsWithContext,toQuickModelInfo,toQuickResolvedModel} from './types.ts'
 import {QuickConnection,type QuickToolCall} from './client.ts'
 import {QUICK_DSH_CLIENT_POLICY,QUICK_DSH_TOOL_POLICY,QUICK_DSH_VIRTUAL_TOOL_POLICY} from './protocol.ts'
 import {decisionResponseText,decisionsToAskArguments,QuickMarkupFilter,renderDecisionsAsText,type QuickDecision} from './markup.ts'
@@ -106,12 +106,12 @@ export class AwsQuickAdapter extends LlmAdapter{
  private readonly threads=new Map<string,ThreadState>();private readonly idle=new Map<string,{turn:LiveTurn;lastUsed:number}>();private readonly live=new Map<string,LiveTurn>();private readonly active=new Set<string>();private readonly decisionCalls=new Map<string,QuickDecision[]>()
  /** Remembers the last main turn's effort so an unnamed auxiliary request repeats it instead of the settings default. */
  private readonly effortMemory=new SessionEffortMemory()
- constructor(private readonly options:{settings:AwsQuickSettingsStore;outpost:AwsQuickOutpost;toolBridge?:QuickToolBridgeApi;attachments?:AttachmentImageReader;openConnection?:typeof QuickConnection.open;uploadAttachment?:typeof uploadQuickTextAttachment;pool?:AwsQuickPool}){super()}
+ constructor(private readonly options:{settings:AwsQuickSettingsStore;outpost:AwsQuickOutpost;toolBridge?:QuickToolBridgeApi;attachments?:AttachmentImageReader;openConnection?:typeof QuickConnection.open;uploadAttachment?:typeof uploadQuickTextAttachment;pool?:AwsQuickPool;onModelsUpdated?:()=>void}){super()}
  imageRequestTarget(_provider:string,_model:string,image:ImageAttachmentRef){return requestImageTargetOrOriginal(image)}
  providerInfo(provider:string):LlmProviderInfo{return{id:provider,name:localizedProviderName(provider,PROVIDER_NAME)}}
  providerRetryPolicy():ResolvedRetryPolicy{return RETRY_POLICY}
- async listModels(provider:string):Promise<readonly LlmModelInfo[]>{const settings=await this.options.settings.read();if(!settings.enabled)return[];const enabled=settings.enabledModelIds;return QUICK_MODELS.filter((m)=>enabled===null||enabled.includes(m.id)).map((m)=>toQuickModelInfo(provider,m))}
- async resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{return toQuickResolvedModel(provider,findQuickModel(model))}
+ async listModels(provider:string):Promise<readonly LlmModelInfo[]>{const settings=await this.options.settings.read();if(!settings.enabled)return[];const enabled=settings.enabledModelIds;return quickModelsWithContext(settings.observedContextWindows).filter((m)=>enabled===null||enabled.includes(m.id)).map((m)=>toQuickModelInfo(provider,m))}
+ async resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{const settings=await this.options.settings.read();return toQuickResolvedModel(provider,findQuickModel(model,settings.observedContextWindows))}
  async prepareCall(provider:string,model:string):Promise<PreparedAdapterCall>{return{model:await this.resolveModel(provider,model),stream:(options)=>this.stream(options)}}
  stream(options:HarnessGenerateOptions):AsyncIterable<StreamChunk>{return wrapStreamWithWatchdog((signal,activity)=>this.run(options,signal,activity),options.signal,QUICK_STREAM_IDLE_TIMEOUT_MS,STREAM_IDLE_TIMEOUT_CODE,PROVIDER_NAME,QUICK_STREAM_IDLE_TIMEOUT_MS)}
  private retainIdle(sessionId:string,turn:LiveTurn):void{const now=Date.now();for(const [id,entry] of this.idle)if(now-entry.lastUsed>=QUICK_IDLE_TTL_MS){entry.turn.connection.close();this.idle.delete(id)}this.idle.delete(sessionId);this.idle.set(sessionId,{turn,lastUsed:now});while(this.idle.size>QUICK_MAX_IDLE_CONNECTIONS){const oldest=this.idle.keys().next().value;if(oldest===undefined)break;this.idle.get(oldest)?.turn.connection.close();this.idle.delete(oldest)}}
@@ -227,7 +227,13 @@ export class AwsQuickAdapter extends LlmAdapter{
      finishToolCalls=toolStep.complete
     }else if(event.kind==='generation-done'){
      toolStep.markGenerationDone()
-     if(event.usage){const {diagnostic,...usage}=event.usage;await this.options.settings.update({lastUsage:diagnostic});yield{type:'usage',usage} as StreamChunk}
+     if(event.usage){
+      const {diagnostic,...usage}=event.usage
+      const previousWindow=(await this.options.settings.read()).observedContextWindows[model.mode]?.contextWindow
+      const nextSettings=await this.options.settings.recordUsage(model.mode,diagnostic)
+      if(nextSettings.observedContextWindows[model.mode]?.contextWindow!==undefined&&nextSettings.observedContextWindows[model.mode]?.contextWindow!==previousWindow)this.options.onModelsUpdated?.()
+      yield{type:'usage',usage} as StreamChunk
+     }
      finishToolCalls=toolStep.complete
     }else if(event.kind==='done'){
      if(event.reason!=='cancelled')this.options.pool?.reportSuccess(laneId)
