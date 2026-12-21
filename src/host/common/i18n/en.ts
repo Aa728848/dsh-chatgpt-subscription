@@ -201,4 +201,5 @@ export const en: Record<HostLocaleKey, string> = {
   'copilot.authFailedOne': 'The signed-in GitHub account no longer authenticates. Sign in again.',
   'copilot.authFailedAll': 'None of the {count} GitHub accounts still authenticates. Sign in again.',
   'copilot.nothingToSend': 'There is nothing to send to {provider}.',
+  'provider.composio': 'Composio Sandbox (experimental)',
 }

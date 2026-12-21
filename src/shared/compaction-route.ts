@@ -9,13 +9,13 @@ export interface CompactionRouteTarget {
   readonly model: string
 }
 
-/** Only local summary sources opt in. Native compaction and third-party lines never inherit a target. */
+/** Only lines routed through this plugin's local text summarization opt in. Native compaction lines never inherit a target. */
 export const LOCAL_COMPACTION_PROVIDERS = [
   'kimi-code', 'claude-subscription', 'minimax-code', 'command-code', 'ollama', 'glm-coding-plan',
   'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp',
   'qianwen-token-plan', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan',
   'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts',
-  'vercel-token-pass',
+  'vercel-token-pass', 'composio',
 ] as const
 
 export type LocalCompactionProvider = typeof LOCAL_COMPACTION_PROVIDERS[number]

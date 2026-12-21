@@ -268,3 +268,8 @@ npm pack --dry-run
 ### MOSBRIDGE（`relayone`）动态目录
 
 `src/host/providers/relayone/catalog-manager.ts` 将本地快照恢复与网络刷新分离。快照名含 Key 的 SHA-256 指纹；`model-catalog.ts` 合并 live 可用性和公开协议/分组元数据，并把媒体模型从对话目录分离。adapter 在 `prepareCall` 绑定同一次目录解析出的模型与协议，避免选择器和请求使用不同目录。
+
+
+### Composio Arena（`composio`）多模型桥接
+
+`src/host/providers/composio/` 直接继承 `LlmAdapter`。主机通过单密钥存储/设置和通用路由表接线；`arena-client.ts` 用加密保存的 Dashboard 会话调用 `/api/arena`，解析 SSE 文本与 usage，按 DSH 不重叠语义归一化；`mapper.ts` 做确定性文本投影、1.1 倍码点估算与本地预留预算（最小上下文 4,416），`adapter.ts` 只合成 text/usage/finish 块且不广告 `defaultMaxTokens`。`model-catalog.ts` 声明 Dashboard 当前可用的 13 个 Arena 模型及各自推理档位；`model-facts-data.ts` 的 unknown 行保留合成 id 但不继承全局 tier。Composio 主包字典仅 zh/en，俄语由独立语言包注册一次；客户端复用共享 API-key 卡片和 Hub 描述表。

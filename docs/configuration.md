@@ -467,3 +467,8 @@ Claude API 在设置卡管理加密账号池，每个账号独立填写 API Key 
 ## Codex 订阅
 
 Codex 订阅的客户端版本默认是经官方 rust-v0.177.4 源码核验的 `0.177.4`，用于请求 `user-agent` 与模型列表的 `client_version`。后台每日读取 `@openai/codex` 的 npm latest，只把已登记为已核验的版本当候选；有活动时先显示为待切换，线路空闲 5 分钟后才切换。`DSH_CODEX_CLIENT_VERSION` 可显式固定，缓存位于 `$DSH_HOME/storages/codex-client-version.json`。
+
+
+## Composio Arena（实验）
+
+`composio` 使用 Composio Dashboard 登录会话（`orgSlug` + `wos-session`，作为 JSON 保存）而非项目 API Key；会话保存在主机加密凭据存储中，设置位于 `$DSH_HOME/storages/composio-settings.json`。默认上下文 32,000 与输出预留 4,096 是本地保守预算，不是上游额度；覆盖上下文最小 4,416。Cookie 仅在主机侧发往 Dashboard，不能放进聊天、预设或客户端配置。详见 [Composio 实验线路](composio-line-plan.md)。

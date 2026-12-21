@@ -82,6 +82,8 @@ import { dictionaries as codeartsDicts, NS_CODEARTS } from '../../src/client/pro
 import { dictionary as codeartsRu } from '../../src/client/locales-ru/codearts.ts'
 import { dictionaries as vercelTokenPassDicts, NS_VERCEL_TOKEN_PASS } from '../../src/client/providers/vercel-token-pass/locales.ts'
 import { dictionary as vercelTokenPassRu } from '../../src/client/locales-ru/vercel-token-pass.ts'
+import { dictionaries as composioDicts, NS_COMPOSIO } from '../../src/client/providers/composio/locales.ts'
+import { dictionary as composioRu } from '../../src/client/locales-ru/composio.ts'
 
 const NAMESPACES = [
   { ns: NS, zh: hubDicts.zh as Record<string, string>, en: hubDicts.en as Record<string, string>, ru: hubRu },
@@ -121,6 +123,7 @@ const NAMESPACES = [
   { ns: NS_SUB2API, zh: sub2ApiDicts.zh as Record<string, string>, en: sub2ApiDicts.en as Record<string, string>, ru: sub2ApiRu },
   { ns: NS_CODEARTS, zh: codeartsDicts.zh as Record<string, string>, en: codeartsDicts.en as Record<string, string>, ru: codeartsRu },
   { ns: NS_VERCEL_TOKEN_PASS, zh: vercelTokenPassDicts.zh as Record<string, string>, en: vercelTokenPassDicts.en as Record<string, string>, ru: vercelTokenPassRu },
+  { ns: NS_COMPOSIO, zh: composioDicts.zh as Record<string, string>, en: composioDicts.en as Record<string, string>, ru: composioRu },
 ]
 
 function placeholders(template: string): string[] {
@@ -220,6 +223,26 @@ describe('Russian language pack', () => {
     // Even if one namespace throws, the remaining namespaces must still register.
     expect(dictionaries).toHaveLength(NAMESPACES.length - 1)
     expect(dictionaries).not.toContain(NS)
+  })
+
+  it('keeps ru out of the main Composio dictionaries and registers it exactly once through the Russian pack', () => {
+    expect(Object.keys(composioDicts)).toEqual(['zh', 'en'])
+    expect(Object.hasOwn(composioDicts, 'ru')).toBe(false)
+    const ruRegistrations: Array<[string, string, Record<string, string>]> = []
+    const ctx = {
+      effect(factory: () => () => void) { factory() },
+      locale: {
+        addLanguage() { return () => undefined },
+        register(ns: string, locale: string, dict: Record<string, string>) {
+          if (ns === NS_COMPOSIO && locale === RU_LOCALE) ruRegistrations.push([ns, locale, dict])
+          return () => undefined
+        },
+      },
+    }
+    for (const [locale, dict] of Object.entries(composioDicts)) ctx.locale.register(NS_COMPOSIO, locale, dict)
+    expect(ruRegistrations).toHaveLength(0)
+    installRussianLocale(ctx as never)
+    expect(ruRegistrations).toEqual([[NS_COMPOSIO, RU_LOCALE, composioRu]])
   })
 })
 

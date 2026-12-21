@@ -202,4 +202,5 @@ export const ru: Record<HostLocaleKey, string> = {
   'copilot.authFailedOne': 'Аккаунт GitHub больше не проходит проверку подлинности. Войдите снова.',
   'copilot.authFailedAll': 'Ни один из аккаунтов GitHub ({count}) больше не проходит проверку подлинности. Войдите снова.',
   'copilot.nothingToSend': 'Нечего отправить в {provider}.',
+  'provider.composio': 'Composio Sandbox (экспериментально)',
 }

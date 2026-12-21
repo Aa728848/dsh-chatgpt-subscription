@@ -140,6 +140,9 @@ import { SUB2API_IMAGE_TOOL_NAME } from '../shared/sub2api-contracts.ts'
 import { VercelTokenPassComposerQuota } from './providers/vercel-token-pass/VercelTokenPassComposerQuota.tsx'
 import { dictionaries as vercelTokenPassDicts, NS_VERCEL_TOKEN_PASS, type VercelTokenPassLocaleKey } from './providers/vercel-token-pass/locales.ts'
 import { installVercelTokenPassStyles } from './providers/vercel-token-pass/styles.ts'
+import { ComposioSection } from './providers/composio/ComposioSection.tsx'
+import { dictionaries as composioDicts, NS_COMPOSIO, type ComposioLocaleKey } from './providers/composio/locales.ts'
+import { installComposioStyles } from './providers/composio/styles.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   /** Every registered namespace, typed by its own dictionary, so a renamed key is a compile error instead of rendering the key name. */
@@ -181,7 +184,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-compact-after-turn': CompactAfterTurnLocaleKey
     'dsh-session-quota': SessionQuotaLocaleKey
     'dsh-model-checklist': ModelChecklistLocaleKey
-    'dsh-vercel-token-pass': VercelTokenPassLocaleKey
+  'dsh-vercel-token-pass': VercelTokenPassLocaleKey
+  'dsh-composio': ComposioLocaleKey
   }
 }
 
@@ -323,6 +327,8 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installZenStyles(); return () => {} }, 'dsh-opencode-zen: styles')
   ctx.effect(() => ctx.locale.register(NS_VERCEL_TOKEN_PASS, vercelTokenPassDicts), 'dsh-vercel-token-pass: dictionaries')
   ctx.effect(() => { installVercelTokenPassStyles(); return () => {} }, 'dsh-vercel-token-pass: styles')
+  ctx.effect(() => ctx.locale.register(NS_COMPOSIO, composioDicts), 'dsh-composio: dictionaries')
+  ctx.effect(() => { installComposioStyles(); return () => {} }, 'dsh-composio: styles')
   // Subagent card: same id and lower priority shadow the host card; the plugin keeps its own global-plus-per-primary-model lists.
   ctx.effect(() => ctx.locale.register(NS_SUBAGENT, subagentDicts), 'dsh-subagent-settings: dictionaries')
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')

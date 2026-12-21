@@ -62,6 +62,8 @@ import { GrokSection } from '../providers/grok/GrokSection.tsx'
 import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contracts.ts'
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
 import { VercelTokenPassSection } from '../providers/vercel-token-pass/VercelTokenPassSection.tsx'
+import { ComposioSection } from '../providers/composio/ComposioSection.tsx'
+import { COMPOSIO_PROVIDER_NAME, COMPOSIO_ROUTE_PREFIX } from '../../shared/composio-contracts.ts'
 import { VERCEL_TOKEN_PASS_PROVIDER_NAME, VERCEL_TOKEN_PASS_ROUTE_PREFIX } from '../../shared/vercel-token-pass-contracts.ts'
 import type { HubProviderId } from './brand-icons.tsx'
 
@@ -365,6 +367,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(VERCEL_TOKEN_PASS_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <VercelTokenPassSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'composio',
+    proxyLine: 'composio',
+    name: COMPOSIO_PROVIDER_NAME,
+    category: 'api-key',
+    setEnabled: (enabled) => postLineSettings(COMPOSIO_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <ComposioSection onModelChange={onModelChange} />,
   },
 ]
 

@@ -1,0 +1,64 @@
+import { describe, expect, it, vi } from 'vitest'
+import { parseComposioArenaCredentials, runComposioArena, testComposioArenaConnection } from '../../../src/host/providers/composio/arena-client.ts'
+
+const raw = JSON.stringify({ orgSlug: 'demo-workspace', cookie: 'wos-session=very-secret-session-token' })
+const sse = (events: unknown[]) => events.map(event => 'data: ' + JSON.stringify(event)).join('\n\n') + '\n\ndata: [DONE]\n\n'
+function reply(events: unknown[], status = 200, headers: Record<string, string> = {}) {
+  return vi.fn(async () => new Response(sse(events), { status, headers: { 'content-type': 'text/event-stream', ...headers } }))
+}
+
+describe('Composio Arena transport', () => {
+  it('parses the encrypted-slot JSON and accepts a bare wos-session value', () => {
+    expect(parseComposioArenaCredentials(raw)).toEqual({ orgSlug: 'demo-workspace', cookie: 'wos-session=very-secret-session-token' })
+    expect(parseComposioArenaCredentials(JSON.stringify({ orgSlug: 'team_1', cookie: 'abc' })).cookie).toBe('wos-session=abc')
+    expect(() => parseComposioArenaCredentials('ak_legacy')).toThrow(/missing/)
+    expect(() => parseComposioArenaCredentials(JSON.stringify({ orgSlug: '../bad', cookie: 'x' }))).toThrow(/slug/)
+  })
+
+  it('posts one new Arena conversation with model, effort and prompt', async () => {
+    const fetchFn = reply([
+      { type: 'text-delta', delta: 'O' }, { type: 'text-delta', delta: 'K' },
+      { type: 'finish', finishReason: 'stop', messageMetadata: { usage: { input_tokens: 12, output_tokens: 2, cached_input_tokens: 3, reasoning_tokens: 1 } } },
+    ], 200, { 'x-conversation-id': 'arc_1' })
+    const result = await runComposioArena(fetchFn as unknown as typeof fetch, raw, 'anthropic/claude-opus-5.5', 'hello', 'high')
+    expect(result).toMatchObject({ text: 'OK', finishReason: 'stop', conversationId: 'arc_1', usage: { inputTokens: 9, outputTokens: 2, totalTokens: 14, cacheReadTokens: 3, reasoningTokens: 1 } })
+    const [url, init] = (fetchFn as any).mock.calls[0]!
+    expect(url).toBe('https://dashboard.composio.dev/api/arena')
+    expect(init?.method).toBe('POST')
+    expect(init?.headers).toMatchObject({ 'x-org-slug': 'demo-workspace', cookie: 'wos-session=very-secret-session-token' })
+    const body = JSON.parse(String(init?.body))
+    expect(body).toMatchObject({ orgSlug: 'demo-workspace', conversationId: null, model: 'anthropic/claude-opus-5.5', reasoningEffort: 'high', toolChoice: 'none', message: { role: 'user', parts: [{ type: 'text', text: 'hello' }] } })
+  })
+
+  it('surfaces terms refusal and redacts a reflected session token', async () => {
+    const fetchFn = vi.fn(async () => new Response('denied very-secret-session-token; Accept the Bench terms', { status: 403 }))
+    const error = await runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'hi').catch((e: unknown) => e) as { code: string; message: string }
+    expect(error.code).toBe('INVALID_CREDENTIAL')
+    expect(error.message).toContain('Bench terms')
+    expect(error.message).not.toContain('very-secret-session-token')
+  })
+
+  it('rejects an incomplete stream and maps length to max-tokens', async () => {
+    const incomplete = vi.fn(async () => new Response(sse([{ type: 'text-delta', delta: 'partial' }]), { status: 200 }))
+    await expect(runComposioArena(incomplete as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'hi')).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
+    const long = reply([{ type: 'text-delta', delta: 'cut' }, { type: 'finish', finishReason: 'length' }])
+    await expect(runComposioArena(long as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'hi')).resolves.toMatchObject({ text: 'cut', finishReason: 'max-tokens' })
+  })
+
+  it('rejects server-side tool events instead of executing them through DSH', async () => {
+    const fetchFn = reply([
+      { type: 'tool-input-start', toolCallId: 'remote_1', toolName: 'COMPOSIO_SEARCH_TOOLS' },
+      { type: 'finish', finishReason: 'tool-calls' },
+    ])
+    await expect(runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'hi')).rejects.toThrow(/server-side tool/)
+  })
+  it('reports connection success and keeps the credential out of status errors', async () => {
+    const store = { read: async () => ({ apiKey: raw }) }
+    const ok = await testComposioArenaConnection(store, reply([{ type: 'text-delta', delta: 'OK' }, { type: 'finish', finishReason: 'stop' }]) as unknown as typeof fetch)
+    expect(ok).toMatchObject({ connected: true, model: 'openai/gpt-6.1-sol' })
+    const denied = vi.fn(async () => new Response('bad very-secret-session-token', { status: 401 }))
+    const failed = await testComposioArenaConnection(store, denied as unknown as typeof fetch)
+    expect(failed.connected).toBe(false)
+    expect(failed.error).not.toContain('very-secret-session-token')
+  })
+})

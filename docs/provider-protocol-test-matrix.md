@@ -61,3 +61,6 @@ Responses：离线覆盖 Sub2API、MOSBRIDGE、OpenCode Go / Zen、Command Code 
 | `vercel-token-pass` | 单一 AI Gateway Key，Host 加密 | 公开 `/v1/models` 仅收 8 个精选 ID + 快照 + 随包表 | OpenAI Chat SSE；`delta.reasoning`、工具与同模型回放 | `reasoning.effort`、自动缓存标记、散列会话亲和、缓存读写分计；401/403/429 分态；无额度接口与非精选计费拒绝 | 目录 codec、请求/流式/存储/路由/UI/身份离线覆盖；公开目录已在线读取，未用真实 Key 验证生成、扣费、窗口或缓存命中 |
 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。
+
+
+| `composio` | Dashboard 登录会话（`orgSlug` + `wos-session`），Host 加密 | Dashboard Arena 13 个模型及各模型推理档位；本地预算仅估算 | `/api/arena` 单文本消息 → AI SDK UI SSE → 文本/usage/finish 合成；不映射上游工具事件 | 仅文本输出；本地 32,000 上下文 / 4,096 输出预留，最小覆盖 4,416；不广告 defaultMaxTokens；不声称图片、原生 DSH 工具或缓存指标 | 聚焦测试覆盖 Arena 凭据解析、SSE、usage、错误分类与脱敏、适配器模型/推理、预算、设置迁移、语言包与旧传输；2026-12-21 以真实 Dashboard 会话验证 GPT-6.1 Sol、Claude Opus 5.5、Gemma 4 31B 返回正常 |

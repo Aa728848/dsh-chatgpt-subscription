@@ -168,6 +168,8 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   'vercel-token-pass': policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
+  // Experimental raw remote-sandbox bridge exposes no cache contract; declare none honestly.
+  composio: policy({ ...DISABLED, mode: 'none', scope: 'unknown' }),
 })
 
 const OVERRIDE_KEYS = new Set([

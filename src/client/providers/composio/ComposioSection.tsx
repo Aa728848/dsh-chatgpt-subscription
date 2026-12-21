@@ -1,0 +1,34 @@
+import React from 'react'
+import { ApiKeyLineSection } from '../../common/ApiKeyLineSection.tsx'
+import { useLineDict } from '../../common/line-locale.ts'
+import type { ComposioReasoningEffort } from '../../../shared/composio-contracts.ts'
+import { NS_COMPOSIO, zh, type ComposioLocaleKey } from './locales.ts'
+import { useComposioSection, type ComposioSectionProps } from './useComposioSection.ts'
+
+const EFFORT_KEYS: Record<ComposioReasoningEffort, ComposioLocaleKey> = {
+  none: 'effortNone', minimal: 'effortMinimal', low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax',
+}
+
+export function ComposioSection(props: ComposioSectionProps = {}): React.JSX.Element {
+  const t = useLineDict(NS_COMPOSIO, zh)
+  const view = useComposioSection(props)
+  return (
+    <ApiKeyLineSection
+      provider="composio"
+      prefix="dshcso"
+      labels={t}
+      view={view}
+      sectionOrder="models-first"
+      afterAccount={
+        <section className="dsha-group dshcso-limits-group">
+          <div className="dsha-grouphead"><h3>{t.limitsSection}</h3></div>
+          <p className="dsha-muted">{t.limitsText}</p>
+        </section>
+      }
+      thinking={{
+        options: (Object.keys(EFFORT_KEYS) as Array<keyof typeof EFFORT_KEYS>).map(value => ({ value, label: t[EFFORT_KEYS[value]] })),
+        onChange: value => { if (value in EFFORT_KEYS) void view.setDefaultEffort(value as keyof typeof EFFORT_KEYS).catch(() => undefined) },
+      }}
+    />
+  )
+}

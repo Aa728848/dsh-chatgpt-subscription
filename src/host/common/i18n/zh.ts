@@ -205,6 +205,7 @@ export const zh = {
   'copilot.authFailedOne': '已登录的 GitHub 账号已无法通过认证，请重新登录。',
   'copilot.authFailedAll': '{count} 个 GitHub 账号都已无法通过认证，请重新登录。',
   'copilot.nothingToSend': '没有可发送给 {provider} 的内容。',
+  'provider.composio': 'Composio Sandbox（实验）',
 } as const
 
 export type HostLocaleKey = keyof typeof zh

@@ -936,6 +936,18 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     fields: record.fields,
   })),
 
+  // Synthetic unscoped route marker; concrete Arena ids stay route-scoped through the provider catalog.
+  defineModelFactsRecord({
+    id: 'composio/remote-sandbox',
+    provider: 'composio',
+    wireId: 'openai/gpt-6.1-sol',
+    identity: 'unknown',
+    canonicalId: null,
+    resolvedVersion: null,
+    asOf: '2026-12-21',
+    fields: {},
+  }),
+
 ]
 
 export default MODEL_FACT_RECORDS

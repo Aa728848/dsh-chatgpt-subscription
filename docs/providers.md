@@ -667,3 +667,13 @@
 - **额度**：没有公开可用推理 Key 读取的 Token Pass 额度接口，卡片链接控制台且不画 0% 条。连接测试不证明实际由 Token Pass 结算；应检查 Observability 的最终提供方。
 - **路由**：`GET status`、`PUT/POST/DELETE credentials`、`POST settings`、`POST connection`、`POST cache/reset`、`POST catalog/refresh`；写操作全部执行同源校验。
 - **验证边界**：官方文档与公开目录已核对，协议、存储、UI 和身份测试均离线完成；未用真实 Token Pass Key 验证生成、扣费、额度窗口或缓存命中。详见 [线路设计与证据](vercel-token-pass-line-plan.md)。
+
+
+## Composio Arena（`composio`，实验）
+
+- **认证与调用**：使用 Composio Dashboard 的已登录会话（加密保存 `orgSlug` 与 `wos-session`），每轮以单条文本消息 POST `/api/arena` 创建临时会话并解析 AI SDK UI SSE。客户端自定义的 `tools` 定义会被忽略，因此 DSH 工具通过受控文本协议桥接，而不是伪装成原生工具。项目 `ak_` Key 属于 Tool Router，不能访问这组 Dashboard Arena 模型。
+- **模型**：13 个当前页面可用模型：GPT-6.1 Sol、GPT-6.2 Sol、GPT-6.2 Astra、GPT-6.3 Astra、Claude Opus 5.5、Gemini 4 Argon/Carbon/Hydrogen/Neon、Muse Wonder、Kimi K3.1 Pro、DeepSeek V4 Pro、Gemma 4 31B；不暴露页面中已排除的 Claude Fable 5.2。各模型按自身支持列表提供 `none/minimal/low/medium/high/xhigh/max` 的适用子集。
+- **窗口与能力**：从 Vercel AI Gateway 公开模型目录核对 2026-12-21 的真实上下文与最大输出：GPT-6.1/6.2 Sol、6.2/6.3 Astra 为 1,050,000 / 128,000；Claude Opus 5.5 为 1,000,000 / 128,000；Gemini 4 Argon/Carbon/Hydrogen/Neon 为 1,000,000 / 1,000,000；Muse Wonder 为 1,048,576 / 1,048,576；Kimi K3.1 Pro 为 1,000,000 / 262,144；DeepSeek V4 Pro 为 1,048,600 / 1,048,600；Gemma 4 31B 为 256,000 / 131,072。输出上限极大时，DSH 默认请求预算采用不挤占输入的保守值（当前为 131,072），仍允许在预算内显式请求更高输出。上下文覆盖最小 4,416。输入仍只投影文本；usage 按 DSH 不重叠计数映射。
+- **本地工具桥接**：模型可请求调用 DSH 提供的本地工具。插件发送完整工具名、说明与 JSON Schema，并只解析符合 `<dsh_local_tool_call>` 协议的文本为 DSH `tool-call` 块；未声明的工具、畸形参数或原生服务端工具事件直接报错。调用由 DSH 在本机按原有权限与审批流程执行，工具结果和失败状态进入下一轮文本。下游只能取得实际执行后回传的结果，不能直接访问文件系统或自行执行命令。
+- **路由与存储**：`/composio/api` 提供 status、credentials、settings、connection；复用单 Key 加密存储。会话与 Cookie 仅保存在主机，不能进入聊天或客户端配置。
+- **路由与存储**：`/composio/api` 下的 status、credentials PUT/POST/DELETE、settings POST、connection POST、cache/reset no-op，全部写操作同源校验。复用单 Key 凭据/设置存储和共享 API-key 卡片，Hub 使用官方 SVG 图标。完整证据、响应形状、错误分类、图标哈希与未验证边界见 [线路设计与证据](composio-line-plan.md)。

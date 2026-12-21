@@ -138,3 +138,10 @@ Kimi 的 `/compact` 即使紧接上一轮，也可能产生新的输入费用。
 | **Git Bash Shell 已加载，但会话里没有它注入的 `bash`** | `dsh-gitbash-shell` 0.59.0 及更早只接受唯一的 `run_code` 根工具，因此不识别 `code_run` 加 native 白名单的工具面 | 升级到 **0.59.1 或更高版本**；该版本会识别 `code_run` 并读取预设组成，无需修改预设或插件设置 |
 | **`win_bash` 已加载，但 `pwsh` 仍被保留，或没有形成 `win_bash` 优先** | `dsh-win-bash` 0.4.26 及更早版本只用 `tools.get('run_code')` 判断是否处于 PTC 根；本插件的自定义根工具名是 `code_run`。该项目的源码已加入 `code_run` 识别，但需等新版本发布并升级后才会在运行环境生效 | 升级到包含该修复的 `dsh-win-bash` 版本；在此之前，在 `code_run` 程序内直接调用 `await tools.win_bash({...})`。普通轮次不显示 `run_code` 别名，只有 LiveShare 访客轮次才提供它；该访客轮次中的 Shell 调用本来就会被共享白名单拒绝，不影响宿主的 Shell 选择 |
 | **自研 PTC 插件或预设无法识别本插件四个预设** | 只匹配唯一的 `run_code`，或把 native 白名单中的其他工具误判成非 PTC 根 | 用 `getAll(agent)` / `get(name, agent)` 检查工具面中是否存在 `run_code` 或 `code_run`；发现已有 `bash` / `pwsh` / `win_bash` 等原生 Shell 时不要重复注入 |
+
+
+## Composio 实验线路
+
+- **Dashboard 会话失效（401）或未接受 Bench terms（403）**：解锁 Dashboard 并确认已在聊天页同意 Bench terms，然后重新保存有效会话。会话会过期，不是项目 API Key 问题；连接测试会发起一次真实极小请求。
+- **模型或推理档位不可用**：模型列表来自 Dashboard Arena；Gemma 不提供推理档位，各模型支持的档位不同。页面中已排除的模型不会出现在目录；不要将 `ak_` 项目 Key 当作 Dashboard 会话。
+- **上下文超出本地预算**：默认 32,000 上下文与 4,096 输出预留是本地估算，不是上游窗口；最小覆盖 4,416，过小设置被拒绝，历史不会静默裁剪。只输出文本；原始非文本内容与无法识别的结束原因会明确报错。详见 [设计与边界](composio-line-plan.md)。
