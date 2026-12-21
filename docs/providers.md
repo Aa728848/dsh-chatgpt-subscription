@@ -649,15 +649,16 @@
 
 - **登录**：设置页发起 OAuth2 授权，PKCE verifier 与 DPoP P-256 私钥只留在宿主；回调由宿主本地回环服务接收，卡片只轮询流程状态。refresh token 与 DPoP 私钥绑定，两者一起加密存储。
 - **请求**：聊天走 CodeArts 的 OpenAI 兼容端点，但必须用 STS 临时 AK/SK 做华为云 `SDK-HMAC-SHA256` 签名，并附 `x-auth-token`；`Chat-Id` / `Session-Id` 在签名后追加，用于上游会话计数与缓存亲和。
-- **目录**：登录后读取账号的 `/v1/model/builtin`，并可合并 agent-center 与福利目录；条目按上游字段生成能力，缺失的窗口/输出预算只作保守兜底。目录持久化到本机快照，离线冷启动仍有模型可选。
+- **目录**：登录后读取账号的 `/v1/model/builtin`，并可合并 agent-center 与福利目录；条目按上游字段生成能力，缺失的窗口/输出预算只作保守兜底。目录持久化到本机快照，离线冷启动仍有模型可选；设置页支持模型勾选与上下文窗口覆盖。
+- **思考**：默认对 `deepseek-v4.1-flash` 启用「精简思考示范」，显式关闭思考时不注入，且不限制思考档位；其他 CodeArts 模型可在设置中选中并回放同线路、同模型自身的历史思考。
 - **额度**：读取 `/snap-manager/v1/statistics/plugin` 的积分指标；总量未知或为 0 时显示未知，不画 0% 进度条。额度读取失败不会阻断聊天。
 - **账号池**：复用共享 `AccountPoolCore`，支持主账号、顺序/轮询/粘性、429 冷却、失效重登、删除和单账号额度。
-- **验证边界**：登录/签名/聊天端点来自 `dsh-codearts` 1.4.18 与 CodeArts2API 的公开实现；本环境没有华为云账号，未做真实登录和聊天外网验收，详见 [线路设计与证据](codearts-line-plan.md)。
+- **验证边界**：登录/签名/聊天端点来自 `dsh-codearts` 1.4.18 与 CodeArts2API 的公开实现；本环境没有华为云账号，未做真实登录和聊天外网验收，详见 [线路设计与证据](codearts-line-plan.md)。OAuth 与模型网关来自客户端协议而非公开 API，上游变更时可能需要重新登录或等待线路适配。
 
 ## 33. Vercel Token Pass：`vercel-token-pass`
 
-- **认证**：设置页保存一个 Vercel AI Gateway API Key，聊天发往 `https://ai-gateway.vercel.sh/v1/chat/completions`。支持普通 Key 与 Token Pass-scoped Key；后者才能严格禁止回退到 AI Gateway credits。
-- **目录**：公开 `/v1/models` 只保留官方 8 个精选 ID；实时目录、快照与随包表不会自动加入其它按量模型。无 Key 也可刷新，冷启动先读本地快照。
+- **认证**：设置页保存一个 Vercel AI Gateway API Key，聊天发往 `https://ai-gateway.vercel.sh/v1/chat/completions`。支持普通 Key 与 Token Pass-scoped Key；普通 Key 在套餐额度耗尽或上游故障时可能改用 AI Gateway 余额扣费，需要严格限制在 Token Pass 时应使用 Token Pass-scoped Key。额度请在 Vercel 控制台查看。
+- **目录**：公开 `/v1/models` 只保留官方 8 个精选 ID：Kimi K3、Kimi K3.1 Pro、GLM 5.3、GLM 5.3 Flash、DeepSeek V4.1 Flash、DeepSeek V4.1 Flash 1017、DeepSeek V4.1 Flash 1214 与 Amazon Ergo 1.0；实时目录、快照与随包表不会自动加入其它按量模型。无 Key 也可刷新，冷启动先读本地快照。
 - **协议**：OpenAI Chat SSE，按目录发送 `reasoning.effort`，支持 `delta.reasoning`、工具增量与同模型 `reasoning_content` 回放；图片按目录声明内联，视频/PDF 尚未桥接。
 - **缓存**：可选 Gateway 自动缓存标记，隐式缓存可能始终发生；发送散列会话亲和头，缓存读写分开统计，写入不算命中。实际上游 TTL 未公开，不作留存保证。
 - **额度**：没有公开可用推理 Key 读取的 Token Pass 额度接口，卡片链接控制台且不画 0% 条。连接测试不证明实际由 Token Pass 结算；应检查 Observability 的最终提供方。

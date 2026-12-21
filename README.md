@@ -48,6 +48,8 @@
 | 华为云 CodeArts（码道） | `codearts` | 浏览器 OAuth（PKCE + DPoP）/ 多账号池；自动续期、积分模型目录与额度 |
 | Vercel Token Pass | `vercel-token-pass` | Vercel AI Gateway API Key；8 个精选模型、实时目录与缓存统计 |
 
+> 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
+
 ## 主要能力
 
 - GPT-6.3 Astra 的「持续」模式仅在 Codex 订阅和 ChatGPT API 线路提供。
