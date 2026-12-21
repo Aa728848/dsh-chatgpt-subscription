@@ -3,7 +3,7 @@
 import type { ReactElement } from 'react'
 import { NS, type LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
 import {
-  extractRunningToolActivities,
+  readSessionRunningToolActivities,
   type PluginIslandActivity,
   type SessionsServiceLike,
 } from '../codemode/sub-call-activity.ts'
@@ -56,8 +56,7 @@ function observeToolSet(
           return cached
         }
         const running = binding.session?.getSnapshot?.().running !== false
-        const entries = binding.eventSource?.getSnapshot?.().entries
-        const next = extractRunningToolActivities(entries, toolNames, running)
+        const next = readSessionRunningToolActivities(binding.eventSource, toolNames, running)
         if (sameActivities(cached, next)) return cached
         cached = next.length === 0 ? EMPTY_ACTIVITIES : next
         return cached

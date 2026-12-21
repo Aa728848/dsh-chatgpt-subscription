@@ -1,6 +1,6 @@
 /** `code_run` 子调用活动概括与客户端会话事件读取，对齐 DSH `ui-tool` 的 `sub-call-activity`。 */
 
-import { useCallback, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
 
 export type CodeRunSubCallActivity =
@@ -200,8 +200,19 @@ export interface ClientEventEntryLike {
   }
 }
 
+export interface SessionEventChangeLike {
+  readonly kind?: unknown
+  readonly entries?: readonly ClientEventEntryLike[]
+}
+
+export interface SessionEventWindowLike {
+  readonly entries?: readonly ClientEventEntryLike[]
+  readonly revision?: number
+  readonly change?: SessionEventChangeLike
+}
+
 export interface SessionEventSourceLike {
-  getSnapshot(): { readonly entries?: readonly ClientEventEntryLike[] }
+  getSnapshot(): SessionEventWindowLike
   subscribe(listener: () => void): () => void
 }
 
@@ -226,6 +237,29 @@ function unwrapEvent(entry: ClientEventEntryLike): { readonly type?: unknown; re
   return undefined
 }
 
+interface DirectSubCallFact {
+  readonly parentCallId: string
+  readonly subCallId: string
+  readonly name: string
+}
+
+function directSubCallFact(event: { readonly type?: unknown; readonly data?: unknown }): DirectSubCallFact | undefined {
+  if (event.type !== 'tool/ptc-dispatch-start' && event.type !== 'tool/ptc-dispatch') return undefined
+  const data = event.data as {
+    readonly parentCallId?: unknown
+    readonly subCallId?: unknown
+    readonly name?: unknown
+  } | undefined
+  if (data === undefined || data === null || typeof data !== 'object') return undefined
+  const name = typeof data.name === 'string' ? data.name : ''
+  if (name.length === 0) return undefined
+  return {
+    parentCallId: typeof data.parentCallId === 'string' ? data.parentCallId : '',
+    subCallId: typeof data.subCallId === 'string' ? data.subCallId : '',
+    name,
+  }
+}
+
 export function extractDirectSubCallNames(
   entries: readonly ClientEventEntryLike[] | undefined,
   parentCallId: string,
@@ -236,21 +270,13 @@ export function extractDirectSubCallNames(
   for (const entry of entries) {
     const event = unwrapEvent(entry)
     if (event === undefined) continue
-    if (event.type !== 'tool/ptc-dispatch-start' && event.type !== 'tool/ptc-dispatch') continue
-    const data = event.data as {
-      readonly parentCallId?: unknown
-      readonly subCallId?: unknown
-      readonly name?: unknown
-    } | undefined
-    if (data?.parentCallId !== parentCallId) continue
-    const subId = typeof data.subCallId === 'string' ? data.subCallId : ''
-    const name = typeof data.name === 'string' ? data.name : ''
-    if (name.length === 0) continue
-    if (subId.length > 0) {
-      if (seen.has(subId)) continue
-      seen.add(subId)
+    const fact = directSubCallFact(event)
+    if (fact === undefined || fact.parentCallId !== parentCallId) continue
+    if (fact.subCallId.length > 0) {
+      if (seen.has(fact.subCallId)) continue
+      seen.add(fact.subCallId)
     }
-    names.push(name)
+    names.push(fact.name)
   }
   return names.length === 0 ? EMPTY_NAMES : names
 }
@@ -265,12 +291,6 @@ export function createUseCodeRunSubCalls(
   sessionId: unknown,
 ): (callId: string | undefined) => readonly string[] {
   return function useCodeRunSubCalls(callId: string | undefined): readonly string[] {
-    const cacheRef = useRef<{
-      entries: readonly ClientEventEntryLike[] | undefined
-      callId: string | undefined
-      names: readonly string[]
-    }>({ entries: undefined, callId: undefined, names: EMPTY_NAMES })
-
     const subscribe = useCallback((listener: () => void) => {
       try {
         const source = sessions?.binding?.(sessionId)?.eventSource
@@ -282,18 +302,11 @@ export function createUseCodeRunSubCalls(
 
     const getSnapshot = useCallback((): readonly string[] => {
       if (callId === undefined || callId.length === 0) return EMPTY_NAMES
-      let entries: readonly ClientEventEntryLike[] | undefined
       try {
-        entries = sessions?.binding?.(sessionId)?.eventSource?.getSnapshot()?.entries
+        return readSessionDirectSubCallNames(sessions?.binding?.(sessionId)?.eventSource, callId)
       } catch {
-        entries = undefined
+        return EMPTY_NAMES
       }
-      const prev = cacheRef.current
-      if (prev.entries === entries && prev.callId === callId) return prev.names
-      const next = extractDirectSubCallNames(entries, callId)
-      const stable = sameStringList(prev.names, next) ? prev.names : next
-      cacheRef.current = { entries, callId, names: stable }
-      return stable
     }, [callId])
 
     return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
@@ -343,40 +356,268 @@ export function extractRunningToolActivities(
   toolNames: ReadonlySet<string>,
   sessionRunning: boolean,
 ): readonly PluginIslandActivity[] {
-  if (!sessionRunning || !Array.isArray(entries) || entries.length === 0) return []
-  const started = new Map<string, string>()
-  const settled = new Set<string>()
+  if (!sessionRunning || !Array.isArray(entries) || entries.length === 0) return EMPTY_RUNNING_ACTIVITIES
+  return activeRunningTools(buildRunningToolIndex(entries, toolNames))
+}
+
+const EMPTY_RUNNING_ACTIVITIES: readonly PluginIslandActivity[] = Object.freeze([])
+
+interface SubCallIndexState {
+  names: readonly string[]
+  readonly subIds: Set<string>
+}
+
+interface RunningToolIndexState {
+  readonly toolNames: ReadonlySet<string>
+  readonly started: Map<string, string>
+  readonly settled: Set<string>
+  active: readonly PluginIslandActivity[] | undefined
+}
+
+interface SessionEventIndexState {
+  window: SessionEventWindowLike | undefined
+  entriesSource: SessionEventWindowLike | undefined
+  entriesRef: readonly ClientEventEntryLike[] | undefined
+  direct: Map<string, SubCallIndexState>
+  readonly running: Map<ReadonlySet<string>, RunningToolIndexState>
+}
+
+const EVENT_INDEXES = new WeakMap<SessionEventSourceLike, SessionEventIndexState>()
+
+function buildDirectIndex(
+  entries: readonly ClientEventEntryLike[] | undefined,
+  previous: Map<string, SubCallIndexState>,
+): Map<string, SubCallIndexState> {
+  const building = new Map<string, { names: string[]; subIds: Set<string> }>()
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      const event = unwrapEvent(entry)
+      if (event === undefined) continue
+      const fact = directSubCallFact(event)
+      if (fact === undefined || fact.parentCallId.length === 0) continue
+      let state = building.get(fact.parentCallId)
+      if (state === undefined) {
+        state = { names: [], subIds: new Set<string>() }
+        building.set(fact.parentCallId, state)
+      }
+      if (fact.subCallId.length > 0) {
+        if (state.subIds.has(fact.subCallId)) continue
+        state.subIds.add(fact.subCallId)
+      }
+      state.names.push(fact.name)
+    }
+  }
+  const committed = new Map<string, SubCallIndexState>()
+  for (const [parentCallId, state] of building) {
+    const prior = previous.get(parentCallId)
+    const names = prior !== undefined && sameStringList(prior.names, state.names) ? prior.names : state.names
+    committed.set(parentCallId, { names, subIds: state.subIds })
+  }
+  return committed
+}
+
+function appendDirectEntries(index: SessionEventIndexState, entries: readonly ClientEventEntryLike[]): void {
+  const pending = new Map<string, string[]>()
   for (const entry of entries) {
     const event = unwrapEvent(entry)
     if (event === undefined) continue
-    const data = event.data as Record<string, unknown> | undefined
-    if (data === undefined || data === null) continue
-    if (event.type === 'tool/call') {
-      const id = typeof data['callId'] === 'string' ? data['callId'] : ''
-      const name = typeof data['name'] === 'string' ? data['name'] : ''
-      if (id.length > 0 && toolNames.has(name)) started.set(id, name)
-    } else if (event.type === 'tool/result') {
-      const msg = data['message'] as { readonly toolCallId?: unknown } | undefined
-      const id = typeof data['callId'] === 'string'
-        ? data['callId']
-        : (typeof msg?.toolCallId === 'string' ? msg.toolCallId : '')
-      if (id.length > 0) settled.add(id)
-    } else if (event.type === 'tool/ptc-dispatch-start') {
-      const id = typeof data['subCallId'] === 'string' ? data['subCallId'] : ''
-      const name = typeof data['name'] === 'string' ? data['name'] : ''
-      if (id.length > 0 && toolNames.has(name)) started.set(id, name)
-    } else if (event.type === 'tool/ptc-dispatch') {
-      const id = typeof data['subCallId'] === 'string' ? data['subCallId'] : ''
-      if (id.length > 0) settled.add(id)
-    } else if (event.type === 'turn/end') {
-      // 回合结束时兜底清空残留未结算条目，避免中止/断连后的幽灵指示。
-      started.clear()
-      settled.clear()
+    const fact = directSubCallFact(event)
+    if (fact === undefined || fact.parentCallId.length === 0) continue
+    let state = index.direct.get(fact.parentCallId)
+    if (state === undefined) {
+      state = { names: EMPTY_NAMES, subIds: new Set<string>() }
+      index.direct.set(fact.parentCallId, state)
+    }
+    if (fact.subCallId.length > 0) {
+      if (state.subIds.has(fact.subCallId)) continue
+      state.subIds.add(fact.subCallId)
+    }
+    let names = pending.get(fact.parentCallId)
+    if (names === undefined) {
+      names = [...state.names]
+      pending.set(fact.parentCallId, names)
+    }
+    names.push(fact.name)
+  }
+  for (const [parentCallId, names] of pending) {
+    const state = index.direct.get(parentCallId)
+    if (state !== undefined) state.names = names
+  }
+}
+
+function createRunningToolIndex(toolNames: ReadonlySet<string>): RunningToolIndexState {
+  return {
+    toolNames,
+    started: new Map<string, string>(),
+    settled: new Set<string>(),
+    active: EMPTY_RUNNING_ACTIVITIES,
+  }
+}
+
+function applyRunningEvent(state: RunningToolIndexState, event: { readonly type?: unknown; readonly data?: unknown }): void {
+  const raw = event.data
+  if (typeof raw !== 'object' || raw === null) return
+  const data = raw as Record<string, unknown>
+  if (event.type === 'tool/call') {
+    const id = typeof data['callId'] === 'string' ? data['callId'] : ''
+    const name = typeof data['name'] === 'string' ? data['name'] : ''
+    if (id.length > 0 && state.toolNames.has(name)) {
+      state.started.set(id, name)
+      state.active = undefined
+    }
+  } else if (event.type === 'tool/result') {
+    const msg = data['message'] as { readonly toolCallId?: unknown } | undefined
+    const id = typeof data['callId'] === 'string'
+      ? data['callId']
+      : (typeof msg?.toolCallId === 'string' ? msg.toolCallId : '')
+    if (id.length > 0) {
+      if (state.started.has(id) && !state.settled.has(id)) state.active = undefined
+      state.settled.add(id)
+    }
+  } else if (event.type === 'tool/ptc-dispatch-start') {
+    const id = typeof data['subCallId'] === 'string' ? data['subCallId'] : ''
+    const name = typeof data['name'] === 'string' ? data['name'] : ''
+    if (id.length > 0 && state.toolNames.has(name)) {
+      state.started.set(id, name)
+      state.active = undefined
+    }
+  } else if (event.type === 'tool/ptc-dispatch') {
+    const id = typeof data['subCallId'] === 'string' ? data['subCallId'] : ''
+    if (id.length > 0) {
+      if (state.started.has(id) && !state.settled.has(id)) state.active = undefined
+      state.settled.add(id)
+    }
+  } else if (event.type === 'turn/end') {
+    // 回合结束时兜底清空残留未结算条目，避免中止/断连后的幽灵指示。
+    if (state.started.size > 0 || state.settled.size > 0) state.active = EMPTY_RUNNING_ACTIVITIES
+    state.started.clear()
+    state.settled.clear()
+  }
+}
+
+function buildRunningToolIndex(
+  entries: readonly ClientEventEntryLike[] | undefined,
+  toolNames: ReadonlySet<string>,
+): RunningToolIndexState {
+  const state = createRunningToolIndex(toolNames)
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      const event = unwrapEvent(entry)
+      if (event !== undefined) applyRunningEvent(state, event)
     }
   }
+  return state
+}
+
+function activeRunningTools(state: RunningToolIndexState): readonly PluginIslandActivity[] {
+  if (state.active !== undefined) return state.active
   const active: PluginIslandActivity[] = []
-  for (const id of started.keys()) {
-    if (!settled.has(id)) active.push({ id, status: 'running' })
+  for (const id of state.started.keys()) {
+    if (!state.settled.has(id)) active.push({ id, status: 'running' })
   }
-  return active
+  state.active = active.length === 0 ? EMPTY_RUNNING_ACTIVITIES : active
+  return state.active
+}
+
+function rebuildEventIndex(index: SessionEventIndexState, snapshot: SessionEventWindowLike, entries: readonly ClientEventEntryLike[] | undefined): void {
+  index.direct = buildDirectIndex(entries, index.direct)
+  for (const [toolNames, previous] of index.running) {
+    const next = buildRunningToolIndex(entries, toolNames)
+    if (previous.active !== undefined && sameRunningActivities(previous.active, activeRunningTools(next))) {
+      next.active = previous.active
+    }
+    index.running.set(toolNames, next)
+  }
+  index.entriesSource = snapshot
+  index.entriesRef = entries
+}
+
+function sameRunningActivities(left: readonly PluginIslandActivity[], right: readonly PluginIslandActivity[]): boolean {
+  return left.length === right.length
+    && left.every((item, index) => item.id === right[index]?.id && item.status === right[index]?.status)
+}
+
+function eventIndexOf(source: SessionEventSourceLike, snapshot: SessionEventWindowLike): SessionEventIndexState {
+  const existing = EVENT_INDEXES.get(source)
+  if (existing === undefined) {
+    const created: SessionEventIndexState = {
+      window: undefined,
+      entriesSource: undefined,
+      entriesRef: undefined,
+      direct: new Map<string, SubCallIndexState>(),
+      running: new Map<ReadonlySet<string>, RunningToolIndexState>(),
+    }
+    rebuildEventIndex(created, snapshot, snapshot.entries)
+    created.window = snapshot
+    EVENT_INDEXES.set(source, created)
+    return created
+  }
+  if (existing.window === snapshot) return existing
+  const previous = existing.window
+  if (previous !== undefined && typeof previous.revision === 'number' && typeof snapshot.revision === 'number') {
+    if (snapshot.revision === previous.revision) {
+      existing.window = snapshot
+      return existing
+    }
+    const change = snapshot.change
+    if (snapshot.revision === previous.revision + 1 && change?.kind === 'append' && Array.isArray(change.entries)) {
+      appendDirectEntries(existing, change.entries)
+      for (const entry of change.entries) {
+        const event = unwrapEvent(entry)
+        if (event === undefined) continue
+        for (const running of existing.running.values()) applyRunningEvent(running, event)
+      }
+      existing.window = snapshot
+      return existing
+    }
+  } else if (previous !== undefined && previous.revision === undefined && snapshot.revision === undefined && snapshot.change === undefined) {
+    const entries = snapshot.entries
+    if (entries === existing.entriesRef) {
+      existing.entriesSource = snapshot
+      existing.window = snapshot
+      return existing
+    }
+    rebuildEventIndex(existing, snapshot, entries)
+    existing.window = snapshot
+    return existing
+  }
+  rebuildEventIndex(existing, snapshot, snapshot.entries)
+  existing.window = snapshot
+  return existing
+}
+
+export function readSessionDirectSubCallNames(
+  source: SessionEventSourceLike | undefined,
+  parentCallId: string,
+): readonly string[] {
+  if (source === undefined || parentCallId.length === 0) return EMPTY_NAMES
+  try {
+    const snapshot = source.getSnapshot()
+    if (snapshot === null || typeof snapshot !== 'object') return EMPTY_NAMES
+    return eventIndexOf(source, snapshot).direct.get(parentCallId)?.names ?? EMPTY_NAMES
+  } catch {
+    return EMPTY_NAMES
+  }
+}
+
+export function readSessionRunningToolActivities(
+  source: SessionEventSourceLike | undefined,
+  toolNames: ReadonlySet<string>,
+  sessionRunning: boolean,
+): readonly PluginIslandActivity[] {
+  if (!sessionRunning || source === undefined) return EMPTY_RUNNING_ACTIVITIES
+  try {
+    const snapshot = source.getSnapshot()
+    if (snapshot === null || typeof snapshot !== 'object') return EMPTY_RUNNING_ACTIVITIES
+    const index = eventIndexOf(source, snapshot)
+    let state = index.running.get(toolNames)
+    if (state === undefined) {
+      const entries = index.entriesSource === snapshot ? index.entriesRef : snapshot.entries
+      state = buildRunningToolIndex(entries, toolNames)
+      index.running.set(toolNames, state)
+    }
+    return activeRunningTools(state)
+  } catch {
+    return EMPTY_RUNNING_ACTIVITIES
+  }
 }
