@@ -351,6 +351,7 @@ describe('client registration', () => {
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
+      'conversation.input.right',
       'tool.call.toolview',
       'tool.call.toolview',
       'tool.call.toolview',
@@ -412,6 +413,7 @@ describe('client registration', () => {
       expect.objectContaining({ name: 'conversation.input.right', id: 'grok-quota', order: 62 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'codearts-quota', order: 63 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'vercel-token-pass-quota', order: 64 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'dia-quota', order: 65, locale: 'dsh-dia' }),
     ])
     expect(registrations.filter((registration) => registration.name === 'conversation.input.model.options')).toEqual([
       expect.objectContaining({ name: 'conversation.input.model.options', id: 'compact-after-turn', locale: 'dsh-compact-after-turn' }),
@@ -444,7 +446,7 @@ describe('client registration', () => {
   })
 
   it('hosts every subscription provider behind an overview hub in one settings page', async () => {
-    const TAB_IDS = ['chatgpt', 'command-code', 'kimi-code', 'minimax-code', 'glm-coding-plan', 'claude', 'claude-api', 'ollama', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'chatgpt-api', 'codearts', 'vercel-token-pass'] as const
+    const TAB_IDS = ['chatgpt', 'command-code', 'kimi-code', 'minimax-code', 'glm-coding-plan', 'claude', 'claude-api', 'ollama', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'chatgpt-api', 'codearts', 'vercel-token-pass', 'dia'] as const
     const originalActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
     const originalFetch = globalThis.fetch
@@ -602,18 +604,18 @@ describe('client registration', () => {
 
       // The opening screen is the overview: one card per provider in registry order, with no section underneath.
       const cards = [...container.querySelectorAll<HTMLElement>('.dsh-hub-card')]
-      expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'MOSBRIDGE', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'Grok（SuperGrok / API Key）', 'OpenCode Zen', 'ChatGPT API', '华为云 CodeArts（码道）', 'Vercel Token Pass'])
+      expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'MOSBRIDGE', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'Grok（SuperGrok / API Key）', 'OpenCode Zen', 'ChatGPT API', '华为云 CodeArts（码道）', 'Vercel Token Pass', 'Dia'])
       // New cards carry the vendor's own artwork, not a monogram: a letter beside real marks reads as unfinished.
-      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts', 'vercel-token-pass'] as const) {
+      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts', 'vercel-token-pass', 'dia'] as const) {
         expect(PROVIDER_BRANDS[id].image?.src.startsWith('data:image/svg+xml;base64,') || PROVIDER_BRANDS[id].image?.src.startsWith('data:image/x-icon;base64,')).toBe(true)
       }
-      for (const id of ['copilot', 'volcengine-ark'] as const) {
+      for (const id of ['copilot', 'volcengine-ark', 'dia'] as const) {
         expect((PROVIDER_BRANDS[id] as { monogram?: string }).monogram).toBeUndefined()
       }
       expect(container.querySelector('.dsh-hub-detail')).toBeNull()
       expect(container.querySelector('#dsh-codex-title')).toBeNull()
       // Every toggleable line renders a switch; Ollama has no host switch, while Step Code posts enabled to its own /settings.
-      expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(29)
+      expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(30)
       const ollamaCard = cards.find((card) => card.textContent?.includes('Ollama'))!
       expect(ollamaCard.querySelector('[role="switch"]')).toBeNull()
       // Annotations carry the account count from the aggregated overview.

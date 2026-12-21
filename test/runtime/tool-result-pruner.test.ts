@@ -222,6 +222,7 @@ describe('修剪配置', () => {
       'qoder',
       'chatgpt-api',
       'vercel-token-pass',
+      'dia',
       'anthropic',
       'openai',
       'deepseek',
@@ -862,6 +863,7 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
       'chatgpt-api',
       'codearts',
       'vercel-token-pass',
+      'dia',
     ])
     expect(Object.isFrozen(DEFAULT_PTC_SDK_CACHE_PROVIDERS)).toBe(true)
   })

@@ -7,6 +7,7 @@ import {
   notApplicableFact,
   notDisclosedFact,
 } from './model-facts.ts'
+import { DIA_MODELS } from '../../shared/dia-contracts.ts'
 
 const GROK_MODEL_DOC = 'https://docs.grok.com/developers/grok-4-7.md'
 const GROK_RESPONSES_DOC = 'https://docs.grok.com/developers/responses.md'
@@ -48,6 +49,7 @@ const SAKANA_FUGU_DOC = 'https://sakana.ai'
 const VERCEL_TOKEN_PASS_MODEL_DOC = 'https://vercel.com/docs/ai-gateway/token-pass'
 const VERCEL_AI_GATEWAY_MODEL_CATALOG = 'https://ai-gateway.vercel.sh/v1/models'
 const VERCEL_AI_GATEWAY_CACHE_DOC = 'https://vercel.com/docs/ai-gateway/models-and-providers/automatic-caching'
+const DIA_REFERENCE_CONSTANTS = 'https://github.com/Zey0829/magpie-dia/blob/326302454d200151783b81197190334bd65f01e5/src/constants.mjs'
 
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
@@ -56,6 +58,7 @@ const AS_OF_QODER_SOTA = '2026-12-07'
 const AS_OF_OPEN_MODELS = '2026-12-08'
 const AS_OF_QODER_QCS = '2026-12-10'
 const AS_OF_VERCEL_TOKEN_PASS = '2026-12-17'
+const AS_OF_DIA = '2026-12-17'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -934,6 +937,29 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     resolvedVersion: record.resolvedVersion,
     asOf: AS_OF_VERCEL_TOKEN_PASS,
     fields: record.fields,
+  })),
+
+  ...DIA_MODELS.map(entry => defineModelFactsRecord({
+    id: entry.id,
+    provider: 'dia',
+    wireId: entry.id,
+    identity: 'exact' as const,
+    canonicalId: entry.id,
+    resolvedVersion: entry.name,
+    asOf: AS_OF_DIA,
+    fields: {
+      architecture: notDisclosedFact<string>(DIA_REFERENCE_CONSTANTS, 'The static Dia catalog does not describe model architecture.'),
+      contextWindowTokens: confirmedFact(entry.context, DIA_REFERENCE_CONSTANTS, 'Static fallback catalog value; live account entitlement is unverified.'),
+      maxOutputTokens: confirmedFact(entry.output, DIA_REFERENCE_CONSTANTS, 'Static fallback catalog output ceiling.'),
+      defaultMaxOutputTokens: notDisclosedFact<number>(DIA_REFERENCE_CONSTANTS, 'The route publishes no default output reservation.'),
+      reasoningEfforts: notDisclosedFact<readonly string[]>(DIA_REFERENCE_CONSTANTS, 'The static catalog only flags whether reasoning is used; it publishes no effort ladder.'),
+      defaultReasoningEffort: notDisclosedFact<string>(DIA_REFERENCE_CONSTANTS, 'A reference-client default is not a vendor-disclosed model effort contract.'),
+      inputModalities: notDisclosedFact<readonly ModelInputModality[]>(DIA_REFERENCE_CONSTANTS),
+      openWeights: notDisclosedFact<boolean>(DIA_REFERENCE_CONSTANTS, 'The hosted subscription route provides no weight-release evidence.'),
+      structuredOutput: notDisclosedFact<boolean>(DIA_REFERENCE_CONSTANTS),
+      automaticPromptCaching: notDisclosedFact<boolean>(DIA_REFERENCE_CONSTANTS, 'Prompt caching is not documented for the private Dia transport.'),
+      explicitCacheControl: notDisclosedFact<boolean>(DIA_REFERENCE_CONSTANTS, 'Explicit cache markers are not documented for the private Dia transport.'),
+    },
   })),
 ]
 

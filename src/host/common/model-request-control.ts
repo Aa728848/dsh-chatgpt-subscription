@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { ConcurrencyGate } from './concurrency-gate.ts'
 
-export const CONTROLLED_PROVIDERS = ['codex-chatgpt', 'claude', 'kimi-code', 'minimax-code', 'command-code', 'ollama', 'glm-coding-plan', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'claude-api', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'sub2api', 'chatgpt-api', 'codearts', 'vercel-token-pass'] as const
+export const CONTROLLED_PROVIDERS = ['codex-chatgpt', 'claude', 'kimi-code', 'minimax-code', 'command-code', 'ollama', 'glm-coding-plan', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'claude-api', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'sub2api', 'chatgpt-api', 'codearts', 'vercel-token-pass', 'dia'] as const
 export type ControlledProvider = typeof CONTROLLED_PROVIDERS[number]
-/** Registered DSH route ids for the 31 plugin lines (`claude` registers as `claude-subscription`). */
+/** Registered DSH route ids for the 32 plugin lines (`claude` registers as `claude-subscription`). */
 export const CONTROLLED_ROUTE_PROVIDERS: readonly string[] = Object.freeze(
   CONTROLLED_PROVIDERS.map(provider => (provider === 'claude' ? 'claude-subscription' : provider)),
 )
@@ -17,7 +17,7 @@ export function normalizeControlledProvider(provider: string): string {
   return provider === 'claude-subscription' ? 'claude' : provider
 }
 
-/** True when `provider` matches any of the 31 plugin lines (accepting both `claude` and `claude-subscription`). */
+/** True when `provider` matches any of the 32 plugin lines (accepting both `claude` and `claude-subscription`). */
 export function isControlledProvider(provider: string): boolean {
   return CONTROLLED_PROVIDER_SET.has(provider)
 }

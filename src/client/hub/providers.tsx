@@ -63,6 +63,8 @@ import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contrac
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
 import { VercelTokenPassSection } from '../providers/vercel-token-pass/VercelTokenPassSection.tsx'
 import { VERCEL_TOKEN_PASS_PROVIDER_NAME, VERCEL_TOKEN_PASS_ROUTE_PREFIX } from '../../shared/vercel-token-pass-contracts.ts'
+import { DiaSection } from '../providers/dia/DiaSection.tsx'
+import { DIA_PROVIDER_NAME, DIA_ROUTE_PREFIX } from '../../shared/dia-contracts.ts'
 import type { HubProviderId } from './brand-icons.tsx'
 
 export interface HubDetailRenderProps {
@@ -365,6 +367,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(VERCEL_TOKEN_PASS_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <VercelTokenPassSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'dia',
+    proxyLine: 'dia',
+    name: DIA_PROVIDER_NAME,
+    category: 'subscription',
+    setEnabled: (enabled) => postLineSettings(DIA_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <DiaSection onModelChange={onModelChange} />,
   },
 ]
 

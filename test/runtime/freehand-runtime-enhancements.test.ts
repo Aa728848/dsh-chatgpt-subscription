@@ -896,6 +896,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(isThinkingSignatureProtectedProvider('claude-subscription')).toBe(true)
     expect(isThinkingSignatureProtectedProvider('claude-api')).toBe(true)
     expect(isThinkingSignatureProtectedProvider('anthropic')).toBe(true)
+    expect(isThinkingSignatureProtectedProvider('dia')).toBe(true)
     expect(isThinkingSignatureProtectedProvider('kimi-code')).toBe(false)
 
     expect(evaluateDeferredBatchWindow({ enabled: true, provider: 'claude-subscription', cacheWarm: false })).toEqual({

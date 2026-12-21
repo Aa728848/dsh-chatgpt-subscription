@@ -4,6 +4,7 @@ import {
   alibabaTokenPlanToSnapshot,
   arkToSnapshot,
   copilotToSnapshot,
+  diaToSnapshot,
   longcatToSnapshot,
   openCodeZenToSnapshot,
   qianfanTokenPlanToSnapshot,
@@ -128,9 +129,37 @@ describe('lines with no quota interface report cache traffic only', () => {
   }
 })
 
+describe('dia maps measured quota windows without inventing zero', () => {
+  it('converts used/limit windows into remaining shares and carries the plan', () => {
+    const snapshot = diaToSnapshot({
+      quota: {
+        plan: 'Pro',
+        fetchedAt: 0,
+        windows: [
+          { name: 'messages', used: 40, limit: 200, unit: 'requests', display: '40 used' },
+          { name: 'empty', used: 0, limit: 100 },
+        ],
+      },
+    } as never, undefined, zh, 0)
+    expect(snapshot?.providerId).toBe('dia')
+    expect(snapshot?.planBadge).toBe('Pro')
+    expect(snapshot?.bars.map(bar => [bar.label, bar.remainingPercent, bar.detailText])).toEqual([
+      ['messages', 80, '40 / 200 requests · 40 used'],
+      ['empty', 100, '0 / 100'],
+    ])
+    expect(snapshot?.summaryPercent).toBe(80)
+  })
+
+  it('returns null when there is no measured window or the quota read failed', () => {
+    expect(diaToSnapshot({ quota: null } as never, undefined, zh)).toBeNull()
+    expect(diaToSnapshot({ quota: { fetchedAt: 0, windows: [], error: 'unavailable' } } as never, undefined, zh)).toBeNull()
+    expect(diaToSnapshot({ quota: { fetchedAt: 0, windows: [{ name: 'bad', used: 1, limit: 0 }] } } as never, undefined, zh)).toBeNull()
+  })
+})
+
 describe('the registry carries one entry per new line', () => {
   it('has all nine', () => {
-    for (const id of ['volcengine-ark', 'copilot', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'vercel-token-pass']) {
+    for (const id of ['volcengine-ark', 'copilot', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'vercel-token-pass', 'dia']) {
       expect(SESSION_QUOTA_ADAPTERS.get(id)?.providerId).toBe(id)
     }
   })

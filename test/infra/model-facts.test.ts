@@ -5,6 +5,7 @@ import {
   resolveModelFacts,
 } from '../../src/host/common/model-facts.ts'
 import { MODEL_FACT_RECORDS } from '../../src/host/common/model-facts-data.ts'
+import { DIA_MODELS } from '../../src/shared/dia-contracts.ts'
 
 function requireRecord(provider: string, wireId: string): ModelFactsRecord {
   const record = resolveModelFacts(provider, wireId)
@@ -269,5 +270,21 @@ describe('model fact records', () => {
     expect(confirmedValue(requireRecord('codearts', 'OpenPangu-2.0-Flash').fields.contextWindowTokens)).toBe(524_288)
     expect(confirmedValue(requireRecord('codearts', 'Qwen3-VL-235B').fields.architecture)).toContain('GQA')
     expect(resolveModelFacts('opendesign', 'mistral/mistral-large-4')).toBeUndefined()
+  })
+
+  it('records Dia fallback catalog budgets while leaving undisclosed capabilities unknown', () => {
+    for (const model of DIA_MODELS) {
+      const record = requireRecord('dia', model.id)
+      expect(record.provider).toBe('dia')
+      expect(record.identity).toBe('exact')
+      expect(record.asOf).toBe('2026-12-17')
+      expect(confirmedValue(record.fields.contextWindowTokens)).toBe(model.context)
+      expect(confirmedValue(record.fields.maxOutputTokens)).toBe(model.output)
+      for (const field of ['reasoningEfforts', 'defaultReasoningEffort', 'automaticPromptCaching', 'explicitCacheControl'] as const) {
+        expect(record.fields[field]?.status).toBe('not-disclosed')
+        expect(record.fields[field]?.value).toBeNull()
+      }
+    }
+    expect(resolveModelFacts('dia', 'claude-opus-5-5-20260101')).toBeUndefined()
   })
 })

@@ -28,6 +28,7 @@ export const THINKING_SIGNATURE_PROTECTED_PROVIDERS: ReadonlySet<string> = new S
   'claude-subscription',
   'claude-api',
   'anthropic',
+  'dia',
 ])
 
 export const DEFAULT_PRESERVE_RECENT_TOOL_RESULTS = 2

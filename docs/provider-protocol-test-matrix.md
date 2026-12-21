@@ -59,5 +59,6 @@ Responses：离线覆盖 Sub2API、MOSBRIDGE、OpenCode Go / Zen、Command Code 
 | `qianwen-token-plan`（媒体增量） | 单一 Token Plan API Key，Host 加密 | 既有 23 个聊天模型不变，媒体模型独立于聊天目录 | Chat SSE 不变；新增原生同步生图与异步视频提交/查询 | `qwen_generate_image` / `qwen_generate_video`；附件与工作区保存、参考素材约束、失败不重提、本地超时、密钥脱敏、生图开关与全局门禁 | 离线 mock 覆盖请求形态、下载、持久化、设置页默认媒体模型选择与注册矩阵；未使用真实套餐 Key 实测媒体生成 |
 
 | `vercel-token-pass` | 单一 AI Gateway Key，Host 加密 | 公开 `/v1/models` 仅收 8 个精选 ID + 快照 + 随包表 | OpenAI Chat SSE；`delta.reasoning`、工具与同模型回放 | `reasoning.effort`、自动缓存标记、散列会话亲和、缓存读写分计；401/403/429 分态；无额度接口与非精选计费拒绝 | 目录 codec、请求/流式/存储/路由/UI/身份离线覆盖；公开目录已在线读取，未用真实 Key 验证生成、扣费、窗口或缓存命中 |
+| `dia` | 邮箱 SSO；访问/刷新令牌与稳定设备身份仅留宿主 | 随包 7 个 Claude 模型静态兜底，不宣称实时可用集合 | Anthropic 私有加密 Messages/SSE（Watchtower），参考默认 adaptive thinking | 模型事实逐 wireId，未知档位/缓存不确认；额度 `used/limit` 缺量不画 0%；真实 Chromium 最后一跳、403/470 不重试并内存冷却 | 离线覆盖共享注册/事实、额度映射与 UI、守卫和 provider 单测；未做真实账号在线验证 |
 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。

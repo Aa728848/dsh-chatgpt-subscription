@@ -61,6 +61,7 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   'qoder',
   'chatgpt-api',
   'vercel-token-pass',
+  'dia',
   // Built-in DSH official prefix-cache providers: rewriting history mid-session invalidates
   // their server-side prefix cache (and breaks Anthropic thinking signatures).
   'anthropic',

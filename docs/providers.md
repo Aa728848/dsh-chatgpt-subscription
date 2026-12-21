@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **31 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **32 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -45,6 +45,7 @@
 31. [ChatGPT API：`chatgpt-api`](#31-chatgpt-apichatgpt-api)
 32. [华为云 CodeArts（码道）：`codearts`](#32-华为云-codearts码道codearts)
 33. [Vercel Token Pass：`vercel-token-pass`](#33-vercel-token-passvercel-token-pass)
+34. [Dia：`dia`](#34-diadia)
 
 ---
 
@@ -85,6 +86,7 @@
 | `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（默认按模型自动选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 | `codearts` | 华为云 CodeArts（码道） | OpenAI Chat Completions（华为云签名） | OAuth2（PKCE + DPoP）换取临时 STS AK/SK；加密账号池与自动续期 | 实时 `/v1/model/builtin` 等发现 + 落盘快照 + 随包保守参数表 | `/codearts/api` |
 | `vercel-token-pass` | Vercel Token Pass | OpenAI Chat Completions | 单一 Vercel AI Gateway API Key，Host 加密 | 公开 `/v1/models` 精选 ID 过滤 + 落盘快照 + 随包表 | `/vercel-token-pass/api` |
+| `dia` | Dia | Anthropic 私有加密 Messages/SSE | 邮箱 SSO 登录；宿主保管访问/刷新令牌与设备身份 | 随包静态目录（7 个 Claude 模型）；不宣称实时可用集合 | `/dia/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -162,7 +164,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/status` | 账号（脱敏）、连接状态、额度、抓取后端状态及本机 Codex CLI 文件存在性 |
-| `GET` | `/hub/overview` | 订阅中心首页 31 条线路的聚合只读摘要 |
+| `GET` | `/hub/overview` | 订阅中心首页 32 条线路的聚合只读摘要 |
 | `GET` / `POST` | `/update`（检测 / 应用） | 检查 npm 新版本并在支持的部署上一键升级插件 |
 | `POST` | `/i18n/locale` | 客户端向宿主同步当前界面语言（`zh` / `en` / `ru`） |
 | `POST` | `/login/start` | 启动浏览器回调 OAuth 登录 |
@@ -667,3 +669,12 @@
 - **额度**：没有公开可用推理 Key 读取的 Token Pass 额度接口，卡片链接控制台且不画 0% 条。连接测试不证明实际由 Token Pass 结算；应检查 Observability 的最终提供方。
 - **路由**：`GET status`、`PUT/POST/DELETE credentials`、`POST settings`、`POST connection`、`POST cache/reset`、`POST catalog/refresh`；写操作全部执行同源校验。
 - **验证边界**：官方文档与公开目录已核对，协议、存储、UI 和身份测试均离线完成；未用真实 Token Pass Key 验证生成、扣费、额度窗口或缓存命中。详见 [线路设计与证据](vercel-token-pass-line-plan.md)。
+
+## 34. Dia：`dia`
+
+- **现状**：已接入共享注册、模型事实、设置卡、额度展示与离线测试；这是对官方桌面客户端私有协议的独立适配，不是 Dia 官方 API。真实账号的登录、聊天、工具调用与额度仍需在线验收。
+- **端点与协议**：账号域为 `account.diabrowser.engineering`（`/signin/method`、`/signin/initialAuth`、`/signin/refreshToken`、`/signin/logout`）；聊天走 `ai-service.diabrowser.engineering/claude/messages`，先经 `/key-exchange` 协商会话密钥，再用 Watchtower 加密请求与流事件。模型目录是随包静态兜底，不代表当前账号实际获准使用全部模型；参考客户端默认发送自适应思考与 `medium` effort，但厂商未公开各模型的档位表。
+- **认证与存储**：邮箱两步 SSO 登录，宿主保存访问/刷新令牌及稳定设备身份；刷新必须携带设备签名。凭据、设备和设置分别保存在 `<DSH_HOME>/storages/dia-credentials.json`、`dia-device.json`、`dia-settings.json`；凭据与设备密钥只留宿主，设备记录损坏时拒绝静默换新身份。
+- **额度**：读取账号域 `/subscription/v2/usage` 的试用/会话用量窗口，将 `used` / `limit` 映射为剩余百分比并保留重置时间；缺失、失败或无有效窗口时返回空态而非 0%。额度快照只在宿主内存缓存 60 秒，不写回账号。
+- **缓存与防封**：私有传输没有公开的提示词缓存或思考档位契约，模型事实与缓存策略不把未知写成已确认；仍保守避开会改写历史工具结果、冻结时间线的缓存守卫，并保护可能被上游校验的思考上下文。最后一跳由本机真实 Chrome/Edge 发起，仅连接回环 CDP 并关闭自有实例，找不到浏览器时拒绝退回裸 Node；403/470 不自动重试，按拦截类型在内存冷却（180/600/3600 秒），冷却期间不发请求。
+- **验证边界**：离线覆盖模型事实、共享注册、额度解析/UI 与守卫；不得把静态字符串或参考实现当作在线行为证明。未验证邮箱登录与续期、密钥交换、聊天加解密、SSE/工具桥接、真实模型开放集合、额度口径和 Chromium 最后一跳。协议底层源自 MIT 许可的 `magpie-dia` 固定提交，详见 [线路设计与证据](dia-line-plan.md)。
