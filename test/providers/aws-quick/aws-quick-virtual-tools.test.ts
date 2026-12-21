@@ -17,6 +17,20 @@ describe('AWS Quick virtual outpost tool bridge',()=>{
   bridge.track({id:'call-1',name:'read',argumentsText:'{}'});bridge.settle('call-1',[]);
   await bridge.dispose();expect(primary.state.unregistered).toEqual([first.outpostId]);expect(lane.state.unregistered).toEqual([external.outpostId]);expect(bridge.status().state).toBe('not_initialized')
  })
+ it('keeps write/edit/apply_patch in the advertised catalog when more than 128 tools are available',async()=>{
+  const primary=outpost();const bridge=new AwsQuickVirtualToolBridge(primary.outpost)
+  const filler=Array.from({length:128},(_,i)=>({name:`mcp_extra_${i}`,description:'Extra tool',parameters:{type:'object',properties:{}}}))
+  const writers=['write','edit','apply_patch'].map((name)=>({name,description:`Use ${name}`,parameters:{type:'object',properties:{}}}))
+  const catalog=await bridge.ensure([...filler,...writers] as never,primary.outpost)
+  const advertised=primary.state.registered[0].capabilities[0].tools.map((tool:{name:string})=>tool.name)
+  for(const name of ['write','edit','apply_patch'])expect(advertised).toContain(virtualToolAlias(name))
+  const device=primary.state.registered[0].name.replace(/ /g,'_')
+  expect(catalog.resolve('mcp__client_tools__'+virtualToolAlias('write'))).toBe('write')
+  expect(catalog.resolve(device+'_'+virtualToolAlias('apply_patch'))).toBe('apply_patch')
+  expect(catalog.resolve('mcp__client_tools__'+virtualToolAlias('mcp_extra_124'))).toBe('mcp_extra_124')
+  expect(catalog.resolve('mcp__client_tools__'+virtualToolAlias('mcp_extra_127'))).toBeNull()
+  await bridge.dispose()
+ })
  it('changes virtual registration when schemas change and retries after a failed registration',async()=>{
   const primary=outpost();const bridge=new AwsQuickVirtualToolBridge(primary.outpost);const a=await bridge.ensure([tools[0]] as never,primary.outpost);const b=await bridge.ensure([{...tools[0],description:'Changed'} ] as never,primary.outpost);expect(a.outpostId).not.toBe(b.outpostId);expect(primary.state.registered).toHaveLength(2);await bridge.dispose();expect(primary.state.unregistered.sort()).toEqual([a.outpostId,b.outpostId].sort())
   const failing={...primary.outpost,putVirtualOutpost:async()=>{throw Object.assign(new Error('denied'),{status:403})}} as unknown as AwsQuickOutpost
