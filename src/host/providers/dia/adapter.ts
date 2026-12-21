@@ -22,6 +22,7 @@ import { parseDiaQuota } from './quota.ts'
 import { newContext, generateClientKeyPair, sealBody, openErrorBody, parseContextHeader } from './vendor/watchtower.mjs'
 import { createSseDecryptor, chatHeaders } from './vendor/client.mjs'
 import { createBridgeRewriter } from './vendor/bridge-stream.mjs'
+import { createDiaPrintedCallNormalizer, DiaReasoningDisplayFilter } from './printed-calls.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import { clearDiaCooldowns, diaAccountKey as accountKey, diaCooldownRemaining, setDiaCooldown } from './cooldown.ts'
 
@@ -207,18 +208,31 @@ export class DiaAdapter extends LlmAdapter {
     // The pre-request guard already removed any expired cooldown; a live entry blocks every account request.
     const state = createClaudeApiStreamState(entry.id)
     let lineBuffer = ''
-    const feed = (text: string): StreamChunk[] => {
+    const display = new DiaReasoningDisplayFilter()
+    const feedRaw = (text: string): StreamChunk[] => {
       lineBuffer += text; const chunks: StreamChunk[] = []
       for (;;) { const index = lineBuffer.indexOf('\n'); if (index < 0) break; const line = lineBuffer.slice(0, index); lineBuffer = lineBuffer.slice(index + 1); chunks.push(...processClaudeApiLine(line, state)); if (state.finished) return chunks }
       return chunks
     }
+    const feed = (text: string): StreamChunk[] => display.filter(feedRaw(text))
     const rewriter = built.bridged ? createBridgeRewriter({ fallbackModel: entry.id }) : null
+    const printed = rewriter !== null ? createDiaPrintedCallNormalizer(built.toolAliases) : null
+    const normalizePrintedFrame = (frame: { event: string; json: string }): { event: string; json: string } => {
+      if (printed === null || frame.event !== 'content_block_delta') return frame
+      try {
+        const data = JSON.parse(frame.json) as { index?: number; delta?: { type?: string; text?: string } }
+        if (data.delta?.type !== 'text_delta' || typeof data.delta.text !== 'string') return frame
+        const text = printed.push(data.delta.text)
+        return text === data.delta.text ? frame : { event: frame.event, json: JSON.stringify({ ...data, delta: { ...data.delta, text } }) }
+      } catch { return frame }
+    }
     const consume = (frames: Array<{ event: string; json: string }>): StreamChunk[] => {
       const out: StreamChunk[] = []
       for (const rawFrame of frames) {
         const frame = rewriteDiaToolFrame(rawFrame, built.toolAliases)
-        if (rewriter !== null) { for (const piece of rewriter.push(frame)) out.push(...feed(piece)) }
-        else out.push(...feed(sseRaw(frame.event, frame.json)))
+        const normalized = normalizePrintedFrame(frame)
+        if (rewriter !== null) { for (const piece of rewriter.push(normalized)) out.push(...feed(piece)) }
+        else out.push(...feed(sseRaw(normalized.event, normalized.json)))
       }
       return out
     }
@@ -238,13 +252,14 @@ export class DiaAdapter extends LlmAdapter {
           for (const chunk of consume(decryptor.push(decoder.decode(value, { stream: true })))) yield chunk
         }
         for (const chunk of consume(decryptor.push(decoder.decode()))) yield chunk
+        if (printed !== null) { const rest = printed.finish(); if (rest !== '') { const frame = { event: 'content_block_delta', json: JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: rest } }) }; for (const piece of rewriter!.push(frame)) for (const chunk of feed(piece)) yield chunk } }
         if (rewriter !== null) for (const piece of rewriter.finish()) for (const chunk of feed(piece)) yield chunk
       }
       if (lineBuffer.trim() !== '') for (const chunk of feed('\n')) yield chunk
       if (!state.finished) {
         const empty = state.sawMessageStart && state.blocks.length === 0 && state.openText.size === 0 && state.tools.size === 0 && state.thinking.size === 0
-        if (empty) for (const chunk of feedClaudeApiPayload(state, { type: 'message_stop' })) yield chunk
-        else { assertClaudeApiStreamComplete(state); for (const chunk of feedClaudeApiPayload(state, { type: 'message_stop' })) yield chunk }
+        if (empty) for (const chunk of display.filter(feedClaudeApiPayload(state, { type: 'message_stop' }))) yield chunk
+        else { assertClaudeApiStreamComplete(state); for (const chunk of display.filter(feedClaudeApiPayload(state, { type: 'message_stop' }))) yield chunk }
       }
     } catch (error) {
       if (error instanceof LlmError) throw error

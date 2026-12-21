@@ -132,6 +132,54 @@ describe('DiaAdapter offline transport', () => {
     expect(chunks.find(chunk => chunk.type === 'finish')?.reason).toEqual({ kind: 'tool-calls' })
   })
 
+  it('recovers printed invoke XML, collapses duplicates, and hides markup only in displayed reasoning', async () => {
+    const server = createECDH('prime256v1'); server.generateKeys()
+    let negotiated: Buffer | null = null
+    const raw = '<invoke name="code_run"><parameter name="code">1+2</parameter></invoke>'
+    const adapter = makeAdapter(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith(KEY_PATH)) {
+        const payload = JSON.parse(String(init?.body)) as { clientPublicKey: string }
+        negotiated = createHash('sha256').update(server.computeSecret(Buffer.from(payload.clientPublicKey, 'base64'))).digest()
+        return new Response(JSON.stringify({ serverEphemeralPublicKey: server.getPublicKey().subarray(1).toString('base64'), encryptedSharedSecret: 'kms-printed' }), { status: 200 })
+      }
+      if (url.endsWith(CHAT_PATH)) {
+        const context = parseContextHeader((init?.headers as Record<string, string>)['x-bcny-encryption-context'])!
+        const events: Array<[string, Record<string, unknown>]> = [
+          ['message_start', { type: 'message_start', message: { id: 'msg_printed', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 4, output_tokens: 0 } } }],
+          ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Checking. ' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: raw } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: raw } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'signed-original' } }],
+          ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+          ['content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Reading. ' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: raw } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: raw } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: ' Done.' } }],
+          ['content_block_stop', { type: 'content_block_stop', index: 1 }],
+          ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } }],
+          ['message_stop', { type: 'message_stop' }],
+        ]
+        return new Response(encryptedSse(negotiated as unknown as Buffer, context, events), { status: 200, headers: { 'x-response-encrypted': 'true' } })
+      }
+      throw new Error('unexpected URL')
+    }, 'printed@example.test')
+    const chunks: any[] = []
+    const options = { ...chatOptions, tools: [{ name: 'code_run', description: 'Run code', parameters: { type: 'object', properties: {} } }] }
+    for await (const chunk of adapter.stream(options)) chunks.push(chunk)
+    expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')).toBe('Reading.  Done.')
+    expect(chunks.filter(chunk => chunk.type === 'reasoning-delta').map(chunk => chunk.text).join('')).toBe('Checking. ')
+    expect(chunks.filter(chunk => chunk.type === 'tool-call-delta' && (chunk.argumentsDelta ?? '').includes('1+2'))).toHaveLength(1)
+    expect(chunks.filter(chunk => chunk.type === 'tool-call-delta').map(chunk => chunk.argumentsDelta).join('')).toBe('{"code":"1+2"}')
+    expect(chunks.find(chunk => chunk.type === 'finish')?.reason).toEqual({ kind: 'tool-calls' })
+    const finishText = JSON.stringify(chunks.find(chunk => chunk.type === 'finish')?.replayState)
+    expect(finishText).toContain('signed-original')
+    expect(finishText).toContain('invoke name')
+    expect(JSON.stringify(chunks.filter(chunk => chunk.type === 'block-end' || chunk.type === 'reasoning-delta'))).not.toContain('<invoke')
+  })
+
   it.each([403, 470])('sends HTTP %i once, maps it safely, and blocks retries during cooldown', async status => {
     let calls = 0
     let chatCalls = 0
