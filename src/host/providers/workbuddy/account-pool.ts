@@ -943,8 +943,12 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     const ruleAllowed = model === undefined ? regionAllowed : this.withModelRulesExcluded(regionAllowed, model, data)
     if (model !== undefined && ruleAllowed !== regionAllowed) {
       const now = Date.now()
-      const hadEligible = data.accounts.some((account) => this.isEligible(account, now, regionAllowed))
-      const stillEligible = data.accounts.some((account) => this.isEligible(account, now, ruleAllowed))
+      // Request exclusions (tried accounts and guardrail blocks) must not turn an
+      // exhausted rotation into a rule refusal. Only rules may explain this 400.
+      const baseRegionAllowed = this.withOffRegionExcluded(undefined, model, data)
+      const baseRuleAllowed = this.withModelRulesExcluded(baseRegionAllowed, model, data)
+      const hadEligible = data.accounts.some((account) => this.isEligible(account, now, baseRegionAllowed))
+      const stillEligible = data.accounts.some((account) => this.isEligible(account, now, baseRuleAllowed))
       if (hadEligible && !stillEligible) {
         throw new LlmError(t('wb.pool.modelRulesBlocked', { model }), 'PROVIDER_ERROR', { status: 400 })
       }

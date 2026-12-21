@@ -834,7 +834,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
                   'INVALID_CREDENTIAL',
                   { cause: error },
                 )
-            if (pool !== null && await pool.hasAnotherAvailableAccount(tried)) continue rotation
+            if (pool !== null && await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue rotation
             throw verdict
           }
           // A successful renewal buys exactly one replay of the same body.
@@ -874,7 +874,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
         if (isCreditExhausted(refusedStatus, refusedDetail)) {
           await pool.markCooldown(accountId, failure.failure.providerRetryAfterMs ?? POOL_COOLDOWN_MS, `${PROVIDER_NAME} credits exhausted`)
             .catch(() => undefined)
-          if (await pool.hasAnotherAvailableAccount(tried)) continue
+          if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
           throw finalFailure
         }
         // 11158: this account's TYPE may not use the model, while another account
@@ -901,18 +901,18 @@ export class WorkBuddyAdapter extends LlmAdapter {
           } else {
             await pool.markCooldown(accountId, after ?? POOL_COOLDOWN_MS, `${PROVIDER_NAME} 429`)
               .catch(() => undefined)
-            if (await pool.hasAnotherAvailableAccount(tried)) continue
+            if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
           }
         } else if (failure.code === 'PROVIDER_ERROR' && refusedStatus === 401) {
           // Renewal and replay already failed; leave the sign-in status alone but let
           // another account try. Park this one only if the replacement succeeds.
           refusedBare401Accounts.push(accountId)
-          if (await pool.hasAnotherAvailableAccount(tried)) continue
+          if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
         } else if (failure.code === 'INVALID_CREDENTIAL') {
           // Nothing is written to the pool from here. The renewal above is what separates a stale token from a
           // dead sign-in, and a refused renewal is what writes the marker. Rotating stays right — this account
           // cannot serve THIS request — so the next account gets the same body.
-          if (await pool.hasAnotherAvailableAccount(tried)) continue
+          if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
         }
       }
 

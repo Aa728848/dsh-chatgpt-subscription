@@ -524,6 +524,33 @@ describe('WorkBuddy pool scheduling', () => {
     await expect(pool.getEffectiveCredential(new Set(), fetch, 'model-a')).rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { status: 429 } })
   })
 
+  it('does not report a rule block after every permitted account was already tried', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const rules: WorkBuddyModelRule[] = [{ id: 'deny-u3', name: 'Deny u3', mode: 'deny', modelIds: ['model-a'], accountIds: ['cn:u3'] }]
+    const { pool } = makePool(store, {
+      selection: () => ({ selectedAccountId: null, hiddenAccountIds: [], modelRules: rules, preferExpiringCredits: false }),
+    })
+    for (const n of [1, 2, 3]) await pool.addAccount(credential(n))
+
+    await expect(pool.getEffectiveCredential(new Set(['cn:u1', 'cn:u2']), fetch, 'model-a'))
+      .rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { status: 429 } })
+  })
+
+  it('does not report a rule block when the only permitted account is excluded by a guardrail', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const rules: WorkBuddyModelRule[] = [{ id: 'deny-rest', name: 'Deny rest', mode: 'deny', modelIds: ['model-a'], accountIds: ['cn:u2', 'cn:u3'] }]
+    const { pool } = makePool(store, {
+      selection: () => ({ selectedAccountId: null, hiddenAccountIds: [], modelRules: rules, preferExpiringCredits: false }),
+    })
+    for (const n of [1, 2, 3]) await pool.addAccount(credential(n))
+
+    // The adapter preloads guardrail-blocked accounts into the tried set.
+    await expect(pool.getEffectiveCredential(new Set(['cn:u1']), fetch, 'model-a'))
+      .rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { status: 429 } })
+  })
+
   it('keeps today-expiring preference inside existing eligibility and international-first routing', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-01T04:00:00Z'))
@@ -1095,6 +1122,35 @@ describe('WorkBuddy adapter over an account pool', () => {
     expect(tokens).toEqual(['Bearer at-1', 'Bearer at-2'])
     expect(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')).toBe('ok')
     expect((await pool.listAccounts()).find((account) => account.id === 'cn:u1')?.cooldownUntil).toBeGreaterThan(Date.now())
+  })
+
+  it('does not retry after permitted accounts are exhausted while only a rule-denied account remains', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const rules: WorkBuddyModelRule[] = [{
+      id: 'deny-third', name: 'Deny third', mode: 'deny', modelIds: ['deepseek-v4.1-flash'], accountIds: ['cn:u3'],
+    }]
+    const { pool } = makePool(store, {
+      selection: () => ({ selectedAccountId: null, hiddenAccountIds: [], modelRules: rules, preferExpiringCredits: false }),
+    })
+    for (const n of [1, 2, 3]) {
+      await pool.addAccount({
+        accessToken: `at-${n}`, refreshToken: `rt-${n}`, expiresAt: Date.now() + 3_600_000, region: 'cn',
+        domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: `u${n}`,
+        sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+      })
+    }
+    const triedTokens: string[] = []
+    const fetchFn = (async (_url: string, init: any) => {
+      triedTokens.push(String(init.headers.authorization))
+      return new Response('upstream rate limited', { status: 429 })
+    }) as unknown as typeof fetch
+    let failure: unknown
+    try {
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
+    } catch (error) { failure = error }
+    expect(triedTokens).toEqual(['Bearer at-1', 'Bearer at-2'])
+    expect(failure).toMatchObject({ code: 'RATE_LIMIT', failure: { status: 429 } })
   })
 
   it('renews a refused token once and finishes the same turn on the renewed credential', async () => {

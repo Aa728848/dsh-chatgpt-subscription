@@ -124,6 +124,33 @@ describe('WorkBuddy account operations UI', () => {
     expect(details.textContent).toContain('12 credits')
   })
 
+  it('drops expired credit batches and refreshes the day totals when the next expiry arrives', async () => {
+    await render({ accounts: [{ ...ACCOUNT, creditExpiries: [
+      { expiresAt: NOW - 1, remainingCredits: 50 },
+      { expiresAt: NOW + 60_000, remainingCredits: 5 },
+      { expiresAt: NOW + 24 * 60 * 60 * 1000, remainingCredits: 7 },
+    ] }] })
+    const details = await openDetails('workbuddy-credit-expiries')
+    expect(details.textContent).not.toContain('50 credits')
+    expect(details.textContent).toContain(zh.creditExpiryToday.replace('{credits}', '5'))
+    expect(details.textContent).toContain(zh.creditExpiryNext7.replace('{credits}', '12'))
+
+    await act(async () => { vi.advanceTimersByTime(120_000) })
+    expect(details.textContent).not.toContain('5 credits')
+    expect(details.textContent).toContain(zh.creditExpiryToday.replace('{credits}', '0'))
+    expect(details.textContent).toContain(zh.creditExpiryNext7.replace('{credits}', '7'))
+  })
+
+  it('includes batches entering the seven-day window at UTC+8 midnight', async () => {
+    const expiry = NOW + 6 * 24 * 60 * 60 * 1000 + 13 * 60 * 60 * 1000
+    await render({ accounts: [{ ...ACCOUNT, creditExpiries: [{ expiresAt: expiry, remainingCredits: 7 }] }] })
+    const details = await openDetails('workbuddy-credit-expiries')
+    expect(details.textContent).toContain(zh.creditExpiryNext7.replace('{credits}', '0'))
+
+    await act(async () => { vi.advanceTimersByTime(12 * 60 * 60 * 1000 + 1_000) })
+    expect(details.textContent).toContain(zh.creditExpiryNext7.replace('{credits}', '7'))
+  })
+
   it('creates and deletes static account model rules through the settings route', async () => {
     await render()
     const details = await openDetails('workbuddy-model-rules')
