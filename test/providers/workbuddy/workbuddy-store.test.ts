@@ -444,6 +444,8 @@ describe('WorkBuddy model settings store', () => {
     expect(settings.enabled).toBe(true)
     expect(settings.defaultReasoningEffort).toBeNull()
     expect(settings.selectedAccountId).toBeNull()
+    expect(settings.modelRules).toEqual([])
+    expect(settings.preferExpiringCredits).toBe(false)
     expect(settings.enabledModelIds.length).toBeGreaterThan(0)
   })
 
@@ -469,6 +471,15 @@ describe('WorkBuddy model settings store', () => {
     const file = path.join(dir, 'models.json')
     await fs.writeFile(file, JSON.stringify({ defaultReasoningEffort: 'nonsense' }), 'utf8')
     expect((await new FileModelSettingsStore(file).read()).defaultReasoningEffort).toBeNull()
+  })
+
+  it('round-trips model rules and the expiring-credit preference', async () => {
+    const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'wb-set-')), 'models.json')
+    const store = new FileModelSettingsStore(file)
+    const rule = { id: 'rule-1', name: 'Expensive', mode: 'deny' as const, modelIds: ['model-a'], accountIds: ['cn:u1'] }
+    await store.updateSettings({ modelRules: [rule], preferExpiringCredits: true })
+    expect((await new FileModelSettingsStore(file).read()).modelRules).toEqual([rule])
+    expect((await new FileModelSettingsStore(file).read()).preferExpiringCredits).toBe(true)
   })
 })
 
@@ -862,6 +873,19 @@ describe('WorkBuddy register-backed preference migration', () => {
     const updated = await store.update({ features: { activityReport: false } })
     expect(updated.features).toMatchObject({ activityReport: false, webActivity: true })
     expect(seam.stored().features).toMatchObject({ activityReport: false, webActivity: true })
+  })
+
+  it('round-trips model rules and the expiring-credit preference through the register seam', async () => {
+    const seam = fakeRegisterSeam()
+    const store = registerWorkBuddyPreferenceStore(seam.service, await fallbackStore())
+    expect(store.status().modelRules).toEqual([])
+    expect(store.status().preferExpiringCredits).toBe(false)
+    const rule = { id: 'rule-1', name: 'Expensive', mode: 'deny' as const, modelIds: ['model-a'], accountIds: ['cn:u1'] }
+    const updated = await store.update({ modelRules: [rule], preferExpiringCredits: true })
+    expect(updated.modelRules).toEqual([rule])
+    expect(updated.preferExpiringCredits).toBe(true)
+    expect(seam.stored().modelRules).toEqual([rule])
+    expect(seam.stored().preferExpiringCredits).toBe(true)
   })
 })
 

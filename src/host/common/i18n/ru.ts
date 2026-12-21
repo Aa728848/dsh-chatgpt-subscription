@@ -36,6 +36,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'wb.pool.notAccountScoped': '{provider}: получен код ошибки {code}, не относящийся к аккаунту (ожидались {expected}).',
   'wb.pool.upstreamRefused': 'Сервис отказал {count} разным аккаунтам с кодом {code} за {minutes} мин',
   'wb.pool.desktopAccountUndeletable': 'Настольный аккаунт принадлежит клиенту CodeBuddy: его можно скрыть, но нельзя удалить.',
+  'wb.pool.modelRulesBlocked': 'Правила моделей не разрешают ни одному подходящему аккаунту использовать {model}; измените правила или выберите другую модель.',
   'qo.modelResolveAborted': '{provider}: разрешение модели отменено',
   'qo.requestAborted': '{provider}: запрос отменён',
   'qo.requestFailed': '{provider}: запрос не выполнен: {detail}',

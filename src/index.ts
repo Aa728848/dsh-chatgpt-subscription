@@ -1577,6 +1577,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       return {
         selectedAccountId: current.selectedAccountId,
         hiddenAccountIds: current.hiddenAccountIds,
+        modelRules: current.modelRules,
+        preferExpiringCredits: current.preferExpiringCredits,
       }
     },
   })

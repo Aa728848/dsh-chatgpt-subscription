@@ -10,6 +10,7 @@ import {
   WORKBUDDY_POOL_PAUSED_CODE,
   WORKBUDDY_RESTRICTION_ESCALATION_WINDOW_MS,
   WorkBuddyAccountPool,
+  type WorkBuddyAccountPoolOptions,
   WorkBuddyPoolPausedError,
   parseWorkBuddyPoolData,
   parseWorkBuddyPoolState,
@@ -22,7 +23,8 @@ import {
   type WorkBuddyCredentials,
 } from '../../../src/host/providers/workbuddy/token-store.ts'
 import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
-import { clearCachedCatalog, clearCachedQuota, refreshCredentials } from '../../../src/host/providers/workbuddy/client.ts'
+import type { WorkBuddyModelRule } from '../../../src/shared/workbuddy-contracts.ts'
+import { clearCachedCatalog, clearCachedQuota, fetchAccountQuota, refreshCredentials } from '../../../src/host/providers/workbuddy/client.ts'
 
 const temporaryDirs: string[] = []
 
@@ -89,7 +91,7 @@ async function makeAuthDir(files: Record<string, unknown>): Promise<string> {
   return dir
 }
 
-function makePool(store: FileCredentialStore, extra: { selection?: () => { selectedAccountId: string | null; hiddenAccountIds: readonly string[] } } = {}) {
+function makePool(store: FileCredentialStore, extra: { selection?: WorkBuddyAccountPoolOptions['selection'] } = {}) {
   const backend = new PoolBackend(parseWorkBuddyPoolData)
   const pool = new WorkBuddyAccountPool({
     store,
@@ -473,6 +475,93 @@ describe('WorkBuddy pool scheduling', () => {
       uid: `u${n}`, sourceFile: '', sourceMtimeMs: 0, source: 'managed',
     }
   }
+
+  async function primeExpiry(store: FileCredentialStore, accountId: string, batches: { expiresAt: number; remainingCredits: number }[]) {
+    await fetchAccountQuota(store, (async () => Response.json({
+      code: 0,
+      data: { Response: { Data: { Accounts: batches.map((batch) => ({
+        Status: 0,
+        CycleCapacityRemainPrecise: batch.remainingCredits,
+        DeductionEndTime: batch.expiresAt,
+      })) } } },
+    })) as unknown as typeof fetch, true, accountId)
+  }
+
+  it('applies deny and allow model rules during real selection and reports a full rule block', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const rules: WorkBuddyModelRule[] = [{ id: 'expensive', name: 'Expensive', mode: 'deny', modelIds: ['model-a'], accountIds: ['cn:u1'] }]
+    const { pool } = makePool(store, {
+      selection: () => ({ selectedAccountId: null, hiddenAccountIds: [], modelRules: rules, preferExpiringCredits: false }),
+    })
+    await pool.addAccount(credential(1))
+    await pool.addAccount(credential(2))
+
+    expect((await pool.getEffectiveCredential(new Set(), fetch, 'model-a')).account.id).toBe('cn:u2')
+    expect((await pool.getEffectiveCredential(new Set(), fetch, 'model-b')).account.id).toBe('cn:u1')
+    expect(await pool.hasAnotherAvailableAccountFor(new Set(), 'model-a')).toBe(true)
+
+    rules.splice(0, 1, { id: 'only', name: 'Only', mode: 'allow', modelIds: ['model-b'], accountIds: ['cn:u2'] })
+    expect((await pool.getEffectiveCredential(new Set(), fetch, 'model-a')).account.id).toBe('cn:u1')
+    rules.push({ id: 'deny-c', name: 'Deny C', mode: 'deny', modelIds: ['model-c'], accountIds: ['cn:u1', 'cn:u2'] })
+    await expect(pool.getEffectiveCredential(new Set(), fetch, 'model-c')).rejects.toMatchObject({ code: 'PROVIDER_ERROR', failure: { status: 400 } })
+    expect(await pool.hasAnotherAvailableAccountFor(new Set(), 'model-c')).toBe(false)
+  })
+
+  it('does not bypass model rules for a pinned account or when every account is cooling', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const rules = [{ id: 'deny', name: 'Deny', mode: 'deny' as const, modelIds: ['model-a'], accountIds: ['cn:u1', 'cn:u2'] }]
+    const { pool } = makePool(store, {
+      selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [], modelRules: rules, preferExpiringCredits: false }),
+    })
+    await pool.addAccount(credential(1))
+    await pool.addAccount(credential(2))
+    await expect(pool.getEffectiveCredential(new Set(), fetch, 'model-a')).rejects.toMatchObject({ failure: { status: 400 } })
+
+    await pool.markCooldown('cn:u1', 60_000, '429')
+    await pool.markCooldown('cn:u2', 60_000, '429')
+    await expect(pool.getEffectiveCredential(new Set(), fetch, 'model-a')).rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { status: 429 } })
+  })
+
+  it('keeps today-expiring preference inside existing eligibility and international-first routing', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T04:00:00Z'))
+    try {
+    const dir = await makeAuthDir({
+      'u1.info': desktopFile({ uid: 'u1' }),
+      'u2.info': desktopFile({ uid: 'u2' }),
+    })
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store, {
+      selection: () => ({ selectedAccountId: null, hiddenAccountIds: [], modelRules: [], preferExpiringCredits: true }),
+    })
+    await pool.syncDesktopAccounts()
+    const now = Date.now()
+    await primeExpiry(store, 'cn:u1', [{ expiresAt: now + 30 * 86_400_000, remainingCredits: 10 }])
+    await primeExpiry(store, 'cn:u2', [
+      { expiresAt: now - 1_000, remainingCredits: 50 },
+      { expiresAt: now + 60_000, remainingCredits: 20 },
+    ])
+
+    expect((await pool.getEffectiveCredential(new Set(), fetch, 'model-a')).account.id).toBe('cn:u2')
+    expect((await pool.getEffectiveCredential(new Set(['cn:u2']), fetch, 'model-a')).account.id).toBe('cn:u1')
+
+    const mixedDir = await makeAuthDir({
+      'u1.info': desktopFile({ uid: 'u1' }),
+      'u3.info': desktopFile({ uid: 'u3', domain: 'www.codebuddy.ai' }),
+    })
+    const mixedStore = createWorkBuddyStore(mixedDir)
+    const mixed = makePool(mixedStore, {
+      selection: () => ({ selectedAccountId: null, hiddenAccountIds: [], modelRules: [], preferExpiringCredits: true }),
+    }).pool
+    await mixed.syncDesktopAccounts()
+    await primeExpiry(mixedStore, 'cn:u1', [{ expiresAt: now + 60_000, remainingCredits: 20 }])
+    expect((await mixed.getEffectiveCredential(new Set(), fetch, 'model-a')).account.id).toBe('intl:u3')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('honors a pinned account while it is eligible', async () => {
     const dir = await makeAuthDir({})

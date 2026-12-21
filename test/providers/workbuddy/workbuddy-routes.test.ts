@@ -511,6 +511,11 @@ describe('WorkBuddy billing parsing', () => {
       expiresAt: new Date('2026-09-15T08:00:00').getTime(),
       remainingCredits: 11.5,
     })
+    expect(parsed.creditExpiries).toEqual([
+      { expiresAt: new Date('2026-09-15T08:00:00').getTime(), remainingCredits: 11.5 },
+      { expiresAt: new Date('2026-10-01T08:00:00').getTime(), remainingCredits: 120 },
+      { expiresAt: new Date('2026-10-04T08:00:00').getTime(), remainingCredits: 20 },
+    ])
 
     const daily = parseBilling({
       data: { Response: { Data: { Accounts: [{
@@ -872,6 +877,49 @@ describe('WorkBuddy routes', () => {
     const res = makeResponse()
     await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', {}, 'https://evil.example'), res)
     expect(res.captured.status).toBe(403)
+  })
+
+  it('persists valid model rules and serves cached or refreshed task snapshots', async () => {
+    const dir = await makeAuthDir()
+    const handlers: any[] = []
+    const settings = await makeSettings()
+    const taskSnapshot = { fetchedAt: 1, accounts: [{ accountId: 'cn:uid-1', fetchedAt: 1, tasks: [] }] }
+    const tasks = vi.fn(async () => taskSnapshot)
+    registerWorkBuddyRoutes(makeContext(handlers), createWorkBuddyStore(dir), settings, undefined, {
+      fetchFn: (async () => new Response(JSON.stringify(CONFIG), { status: 200 })) as unknown as typeof fetch,
+      automation: {
+        tick: async () => undefined,
+        summary: async () => ({ enabled: false, totalAccounts: 1, doneToday: 0, failedToday: 0, skippedToday: 0, lastRunAt: null }),
+        tasks,
+      },
+    })
+    const origin = 'http://127.0.0.1:43120'
+    const rule = { id: 'rule-1', name: 'Expensive', mode: 'deny', modelIds: ['model-a'], accountIds: ['cn:uid-1'] }
+
+    const patched = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', { modelRules: [rule], preferExpiringCredits: true }, origin), patched)
+    expect(patched.captured.status).toBe(200)
+    expect((await settings.read()).modelRules).toEqual([rule])
+    expect((await settings.read()).preferExpiringCredits).toBe(true)
+
+    const invalid = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/settings', { modelRules: [{ ...rule, modelIds: [] }] }, origin), invalid)
+    expect(invalid.captured.status).toBe(400)
+    expect((await settings.read()).modelRules).toEqual([rule])
+
+    const cached = makeResponse()
+    await handlers[0]!.handler(makeRequest('GET', '/workbuddy/api/automation/tasks'), cached)
+    expect(cached.captured.status).toBe(200)
+    expect(JSON.parse(cached.captured.body).value).toEqual(taskSnapshot)
+    expect(tasks).toHaveBeenLastCalledWith(false)
+
+    const denied = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/automation/tasks/refresh', {}, 'https://evil.example'), denied)
+    expect(denied.captured.status).toBe(403)
+    const refreshed = makeResponse()
+    await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/automation/tasks/refresh', {}, origin), refreshed)
+    expect(refreshed.captured.status).toBe(200)
+    expect(tasks).toHaveBeenLastCalledWith(true)
   })
   it('rejects a cross-origin quota refresh but still serves a same-origin one', async () => {
     const dir = await makeAuthDir()
