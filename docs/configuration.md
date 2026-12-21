@@ -471,4 +471,4 @@ Codex 订阅的客户端版本默认是经官方 rust-v0.177.4 源码核验的 `
 
 ## Composio Arena（实验）
 
-`composio` 使用 Composio Dashboard 登录会话（`orgSlug` + `wos-session`，作为 JSON 保存）而非项目 API Key；会话保存在主机加密凭据存储中，设置位于 `$DSH_HOME/storages/composio-settings.json`。默认上下文 32,000 与输出预留 4,096 是本地保守预算，不是上游额度；覆盖上下文最小 4,416。Cookie 仅在主机侧发往 Dashboard，不能放进聊天、预设或客户端配置。详见 [Composio 实验线路](composio-line-plan.md)。
+`composio` 使用 Composio Dashboard 登录会话（`orgSlug` + `wos-session`，作为 JSON 保存）而非项目 API Key；会话保存在主机加密凭据存储中，设置位于 `$DSH_HOME/storages/composio-settings.json`。各模型使用真实上下文与安全的默认输出预算；本地估算按文本长度及每张图片 1,600 tokens 预留，覆盖上下文最小 4,416。12 个视觉模型可接收 PNG、JPEG、GIF 或 WebP 图片，DeepSeek V4 Pro 仅接受文本；Cookie 仅在主机侧发往 Dashboard，不能放进聊天、预设或客户端配置。详见 [Composio 实验线路](composio-line-plan.md)。

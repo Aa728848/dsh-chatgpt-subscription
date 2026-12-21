@@ -63,4 +63,4 @@ Responses：离线覆盖 Sub2API、MOSBRIDGE、OpenCode Go / Zen、Command Code 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。
 
 
-| `composio` | Dashboard 登录会话（`orgSlug` + `wos-session`），Host 加密 | Dashboard Arena 13 个模型及各模型推理档位；本地预算仅估算 | `/api/arena` 单文本消息 → AI SDK UI SSE → 文本/usage/finish 合成；不映射上游工具事件 | 仅文本输出；本地 32,000 上下文 / 4,096 输出预留，最小覆盖 4,416；不广告 defaultMaxTokens；不声称图片、原生 DSH 工具或缓存指标 | 聚焦测试覆盖 Arena 凭据解析、SSE、usage、错误分类与脱敏、适配器模型/推理、预算、设置迁移、语言包与旧传输；2026-12-21 以真实 Dashboard 会话验证 GPT-6.1 Sol、Claude Opus 5.5、Gemma 4 31B 返回正常 |
+| `composio` | Dashboard 登录会话（`orgSlug` + `wos-session`），Host 加密 | Dashboard Arena 13 个模型、各模型推理档位与图片输入声明；本地预算仅估算 | `/api/arena` 文本与 AI SDK `file` 图片部件 → AI SDK UI SSE → 文本/usage/finish 合成；不映射上游工具事件 | 12 个视觉模型支持 PNG/JPEG/GIF/WebP 输入，DeepSeek V4 Pro 纯文本；仅文本输出；本地位图含每图 1,600 tokens 保守预留，最小上下文 4,416；不广告 defaultMaxTokens；不声称原生 DSH 工具或缓存指标 | 离线覆盖图片解析/编号/续聊/重建/错误、单协议会话复用、未声明工具同会话有界自纠与用量合并、重试映射、SSE、脱敏、预算与语言包；真实会话验证 GPT-6.1 Sol 的 `file` 请求及 Gemma 4 31B 经完整适配器均能读回合成标注图片，并保留既有 GPT-6.1 Sol、Claude Opus 5.5、Gemma 4 31B 文本探测 |

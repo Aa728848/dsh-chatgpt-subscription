@@ -20,6 +20,8 @@ export const COMPOSIO_LOCAL_CONTEXT_WINDOW = 32_000
 export const COMPOSIO_LOCAL_OUTPUT_RESERVATION_TOKENS = 4_096
 /** Margin for role markers and rough tokenizer differences in the local input estimate. */
 export const COMPOSIO_INPUT_ESTIMATE_MARGIN_TOKENS = 256
+/** Conservative local allowance per attached image, matching the host context meter's fallback. */
+export const COMPOSIO_IMAGE_INPUT_ESTIMATE_TOKENS = 1_600
 /** Minimum room left for user text after reserving output and margins. */
 export const COMPOSIO_MIN_INPUT_ESTIMATE_TOKENS = 64
 export const COMPOSIO_MIN_CONTEXT_WINDOW = COMPOSIO_LOCAL_OUTPUT_RESERVATION_TOKENS + COMPOSIO_INPUT_ESTIMATE_MARGIN_TOKENS + COMPOSIO_MIN_INPUT_ESTIMATE_TOKENS

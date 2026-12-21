@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions as PromptOptions } from '../../../src/host/common/llm-compat.ts'
 import {
+  COMPOSIO_IMAGE_INPUT_ESTIMATE_TOKENS,
   COMPOSIO_LOCAL_OUTPUT_RESERVATION_TOKENS,
   COMPOSIO_MIN_CONTEXT_WINDOW,
   COMPOSIO_MODEL_ID,
@@ -12,7 +13,7 @@ import {
 import { ComposioAdapter } from '../../../src/host/providers/composio/adapter.ts'
 import { ComposioConversationStore } from '../../../src/host/providers/composio/conversation-store.ts'
 import { buildComposioRpcSource, runComposioSandbox, testComposioConnection } from '../../../src/host/providers/composio/client.ts'
-import { assertComposioInputBudget, buildComposioPrompt, estimateInputTokens, parseComposioLocalToolCalls, resolveOutputReservation } from '../../../src/host/providers/composio/mapper.ts'
+import { assertComposioInputBudget, buildComposioPrompt, buildComposioPromptPayload, canonicalComposioTools, estimateInputTokens, parseComposioLocalToolCalls, resolveOutputReservation } from '../../../src/host/providers/composio/mapper.ts'
 import { COMPOSIO_MODEL_CATALOG, catalogModelOptions, effectiveContextWindow, resolveComposioModel } from '../../../src/host/providers/composio/model-catalog.ts'
 import { getComposioWebStatus, parseComposioSettingsPatch } from '../../../src/host/providers/composio/routes.ts'
 import { ComposioCredentialStore, ComposioSettingsStore, defaultComposioSettings, parseComposioSettings } from '../../../src/host/providers/composio/token-store.ts'
@@ -230,9 +231,30 @@ describe('Composio normalization, budgets, and identity', () => {
     const prompt = buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, system: 'Rules', messages: [{ role: 'user', content: [{ type: 'text', text: 'Question' }] }, { role: 'assistant', content: 'Answer' }] } as unknown as PromptOptions)
     expect(prompt).toBe('[system]\nRules\n\n[user]\nQuestion\n\n[assistant]\nAnswer')
   })
-  it('rejects non-text user parts and tool calls outside assistant history', () => {
-    expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'tool-call', id: 'x', name: 'x', arguments: '{}' }] }] } as unknown as PromptOptions)).toThrow(/only text and local tool history/)
-    expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'image', text: 'x' }] }] } as unknown as PromptOptions)).toThrow(/only text and local tool history/)
+  it('rejects misplaced tool calls and images when the selected route is text-only', () => {
+    expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'tool-call', id: 'x', name: 'x', arguments: '{}' }] }] } as unknown as PromptOptions)).toThrow(/only text, images, and local tool history/)
+    expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'image', text: 'x' }] }] } as unknown as PromptOptions)).toThrow(/does not accept image input/)
+  })
+  it('projects resolved attachments into ordered image files without putting base64 into prompt text', () => {
+    const resolved = new Map([['img-1', { kind: 'inline' as const, mediaType: 'IMAGE/PNG', data: 'AQID' }], ['img-2', { kind: 'inline' as const, mediaType: 'image/jpeg', data: 'BAUG' }]])
+    const first = { role: 'user', content: [{ type: 'text', text: 'Look ' }, { type: 'image', attachment: { attachmentId: 'img-1' } }, { type: 'text', text: ' please' }] }
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [first] } as unknown as PromptOptions, { images: resolved, acceptsImages: true })
+    expect(payload.text).toBe('[user]\nLook [image 1 attached below] please')
+    expect(payload.images).toEqual([{ mediaType: 'image/png', data: 'AQID', filename: 'image-1.png' }])
+    expect(payload.text).not.toContain('AQID')
+    const next = { role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'img-2' } }] }
+    const continued = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [first, { role: 'assistant', content: [{ type: 'text', text: 'seen' }] }, next] } as unknown as PromptOptions, { from: 2, images: resolved, acceptsImages: true })
+    expect(continued.text).toBe('[user]\n[image 2 attached below]')
+    expect(continued.images).toEqual([{ mediaType: 'image/jpeg', data: 'BAUG', filename: 'image-2.jpg' }])
+    const toolImage = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'tool', toolCallId: 'shot', content: [{ type: 'text', text: 'captured ' }, { type: 'image', attachment: { attachmentId: 'img-1' } }] }] } as unknown as PromptOptions, { images: resolved, acceptsImages: true })
+    expect(toolImage.text).toContain('[local tool result id="shot" error="false"]\ncaptured [image 1 attached below]')
+    expect(toolImage.images).toHaveLength(1)
+  })
+  it('fails clearly for unavailable, unsupported, or malformed image input', () => {
+    const message = (block: unknown) => ({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [block] }] } as unknown as PromptOptions)
+    expect(() => buildComposioPromptPayload(message({ type: 'image', attachment: { attachmentId: 'missing' } }), { acceptsImages: true })).toThrow(/unavailable/)
+    expect(() => buildComposioPromptPayload(message({ type: 'image', mimeType: 'image/svg+xml', data: 'AQID' }), { acceptsImages: true })).toThrow(/PNG, JPEG, GIF, or WebP/)
+    expect(() => buildComposioPromptPayload(message({ type: 'image', mimeType: 'image/png', data: 'not base64!' }), { acceptsImages: true })).toThrow(/valid base64/)
   })
   it('parses only declared local tool tags and round-trips tool history', () => {
     const tools = [{ name: 'local_echo', description: 'Echo local text', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }]
@@ -263,6 +285,8 @@ describe('Composio normalization, budgets, and identity', () => {
   })
   it('estimates with a 10% margin and enforces the local budget boundary without silent truncation', () => {
     expect(estimateInputTokens('a')).toBe(2)
+    expect(estimateInputTokens('a', 2)).toBe(2 + 2 * COMPOSIO_IMAGE_INPUT_ESTIMATE_TOKENS)
+    expect(() => assertComposioInputBudget('a', 4_416, 4_096, undefined, 1)).toThrow(/estimated input does not fit/)
     expect(estimateInputTokens('a'.repeat(10))).toBe(11)
     expect(() => assertComposioInputBudget('x'.repeat(30_000), 32_000, 4096)).toThrow(/estimated input does not fit/)
     expect(() => assertComposioInputBudget('x'.repeat(25_134), 32_000, 4096)).not.toThrow()
@@ -289,13 +313,14 @@ describe('Composio normalization, budgets, and identity', () => {
     const models = catalogModelOptions()
     const model = models[0]!
     expect(model).toMatchObject({
-      id: 'openai/gpt-6.1-sol', name: expect.stringContaining('GPT-6.1 Sol'), supportsImages: false, supportsTools: true,
+      id: 'openai/gpt-6.1-sol', name: expect.stringContaining('GPT-6.1 Sol'), supportsImages: true, supportsTools: true,
       reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultContextWindow: 1_050_000, defaultMaxTokens: 128_000, maxOutputTokens: 128_000, localOutputReservationTokens: 128_000,
       fixedWireModel: 'openai/gpt-6.1-sol', localBudgetOnly: false, experimental: true,
     })
     expect(model.description).toContain('openai/gpt-6.1-sol')
     expect(model.description).toContain('1,050,000 上下文 / 128,000 最大输出')
     expect(models.find(item => item.id === 'google/gemma-4-31b-it')?.reasoningEfforts).toEqual([])
+    expect(models.filter(item => !item.supportsImages).map(item => item.id)).toEqual(['deepseek/deepseek-v4-pro'])
     expect(models.some(item => item.id === 'anthropic/claude-fable-5.2')).toBe(false)
     const unknown = resolveComposioModel('not/a-model')
     expect(unknown.fixedWireModel).toBe('openai/gpt-6.1-sol')
@@ -347,12 +372,12 @@ describe('Composio adapter and host state', () => {
   }
   const options = { provider: 'composio', model: COMPOSIO_MODEL_ID, maxTokens: 512, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] } as GenerateOptions
   async function collect(iter: AsyncIterable<unknown>) { const out: unknown[] = []; for await (const item of iter) out.push(item); return out }
-  function sequenceFetch(responses: Array<{ text?: string; conversationId?: string; status?: number }>) {
+  function sequenceFetch(responses: Array<{ text?: string; conversationId?: string; status?: number; usage?: Record<string, unknown> }>) {
     let index = 0
     return vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
       const item = responses[index++] ?? { status: 500 }
       if (item.status !== undefined && item.status !== 200) return new Response('gone', { status: item.status })
-      const events = [{ type: 'text-delta', delta: item.text ?? '' }, { type: 'finish', finishReason: 'stop' }]
+      const events = [{ type: 'text-delta', delta: item.text ?? '' }, { type: 'finish', finishReason: 'stop', ...(item.usage === undefined ? {} : { messageMetadata: { usage: item.usage } }) }]
       const body = events.map((event: unknown) => 'data: ' + JSON.stringify(event)).join('\n\n') + '\n\ndata: [DONE]\n\n'
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream', ...(item.conversationId ? { 'x-conversation-id': item.conversationId } : {}) } })
     })
@@ -384,7 +409,8 @@ describe('Composio adapter and host state', () => {
     expect(resolved.defaultMaxTokens).toBe(128_000)
     expect(resolved.reasoning).toEqual({ efforts: ['low', 'medium', 'high', 'xhigh', 'max'].map(name => ({ id: name, name })) })
     expect(resolved.name).toContain('openai/gpt-6.1-sol')
-    expect(resolved.inputModalities).toEqual(['text'])
+    expect(resolved.inputModalities).toEqual(['text', 'image'])
+    expect((await adapter.resolveModel('composio', 'deepseek/deepseek-v4-pro')).inputModalities).toEqual(['text'])
     const minAdapter = adapterWith(completion, { ...defaultComposioSettings(), contextWindowOverrides: { [COMPOSIO_MODEL_ID]: COMPOSIO_MIN_CONTEXT_WINDOW } })
     const minResolved = await minAdapter.resolveModel('composio', COMPOSIO_MODEL_ID)
     expect(minResolved.context).toEqual({ contextWindow: 4416 })
@@ -418,6 +444,55 @@ describe('Composio adapter and host state', () => {
     const events = [{ type: 'text-delta', delta: '<dsh_local_tool_call>{"name":"shell","arguments":{"cmd":"whoami"}}</dsh_local_tool_call>' }, { type: 'finish', finishReason: 'stop' }]
     await expect(collect(adapterWith({ events }).stream({ ...options, tools: [{ name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }] } as GenerateOptions))).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
   })
+  it('corrects an undeclared apply_patch attempt inside the same conversation without executing it', async () => {
+    const path = join(tmpdir(), 'dsh-composio-correction-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([
+      { text: '<dsh_local_tool_call>{"name":"apply_patch","arguments":{"input":"*** Begin Patch"}}</dsh_local_tool_call>', conversationId: 'arc_recover', usage: { input_tokens: 10, output_tokens: 4 } },
+      { text: '<dsh_local_tool_call>{"name":"local_echo","arguments":{"text":"RECOVERED"}}</dsh_local_tool_call>', conversationId: 'arc_recover', usage: { input_tokens: 20, output_tokens: 3, cached_input_tokens: 5 } },
+      { text: 'The local tool ran.', conversationId: 'arc_recover' },
+    ])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const tool = { name: 'local_echo', description: 'Echo local text', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }
+    const initial: any[] = [{ role: 'user', content: [{ type: 'text', text: 'Patch the file' }] }]
+    const chunks = await collect(adapter.stream({ ...options, sessionId: 'local-session-correction', messages: initial, tools: [tool] } as unknown as GenerateOptions))
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    const first = requestBody(fetchFn, 0)
+    const correction = requestBody(fetchFn, 1)
+    expect(first.conversationId).toBeNull()
+    expect(first.message.parts[0].text).toContain('[local_tool_protocol]')
+    expect(first.message.parts[0].text).not.toContain('"name":"apply_patch"')
+    expect(correction.conversationId).toBe('arc_recover')
+    expect(correction.message.parts[0].text).toMatch(/^\[local_tool_correction\]/)
+    expect(correction.message.parts[0].text).toContain('requested undeclared local tool "apply_patch"')
+    expect(correction.message.parts[0].text).toContain('["local_echo"]')
+    expect(correction.message.parts[0].text).not.toContain('[local_tool_protocol]')
+    expect(correction.message.parts).toHaveLength(1)
+    expect(chunks).toContainEqual({ type: 'block-end', index: 0, block: { type: 'tool-call', id: expect.stringMatching(/^call_/), name: 'local_echo', arguments: '{"text":"RECOVERED"}' } })
+    expect(chunks).toContainEqual({ type: 'usage', usage: { inputTokens: 25, outputTokens: 7, totalTokens: 37, cacheReadTokens: 5 } })
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+    expect(JSON.stringify(chunks)).not.toContain('apply_patch')
+    const withResult: any[] = [...initial, { role: 'assistant', content: [{ type: 'tool-call', id: 'call_recovered', name: 'local_echo', arguments: '{"text":"RECOVERED"}' }] }, { role: 'tool', toolCallId: 'call_recovered', isError: false, content: [{ type: 'text', text: 'RECOVERED' }] }]
+    const after = await collect(adapter.stream({ ...options, sessionId: 'local-session-correction', messages: withResult, tools: [tool] } as unknown as GenerateOptions))
+    const continued = requestBody(fetchFn, 2)
+    expect(continued.conversationId).toBe('arc_recover')
+    expect(continued.message.parts[0].text).toBe('[local tool result id="call_recovered" error="false"]\nRECOVERED')
+    expect(after).toContainEqual({ type: 'text-delta', index: 0, text: 'The local tool ran.' })
+  })
+  it('bounds repeated invalid tool replies without forwarding any tool call', async () => {
+    const path = join(tmpdir(), 'dsh-composio-correction-limit-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const invalid = '<dsh_local_tool_call>{"name":"apply_patch","arguments":{"input":"*** Begin Patch"}}</dsh_local_tool_call>'
+    const fetchFn = sequenceFetch([{ text: invalid, conversationId: 'arc_invalid' }, { text: invalid, conversationId: 'arc_invalid' }, { text: invalid, conversationId: 'arc_invalid' }])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const tool = { name: 'code_run', description: 'Run code', parameters: { type: 'object' } }
+    const error = await collect(adapter.stream({ ...options, sessionId: 'local-session-correction-limit', messages: [{ role: 'user', content: [{ type: 'text', text: 'Patch it' }] }], tools: [tool] } as unknown as GenerateOptions)).catch((failure: any) => failure)
+    expect(error).toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(error.message).toContain('requested undeclared local tool "apply_patch"')
+    expect(fetchFn).toHaveBeenCalledTimes(3)
+    expect([0, 1, 2].map(index => requestBody(fetchFn, index).conversationId)).toEqual([null, 'arc_invalid', 'arc_invalid'])
+    expect([1, 2].every(index => requestBody(fetchFn, index).message.parts[0].text.startsWith('[local_tool_correction]'))).toBe(true)
+    expect([1, 2].every(index => !requestBody(fetchFn, index).message.parts[0].text.includes('[local_tool_protocol]'))).toBe(true)
+  })
+
   it('continues the same remote conversation with only new local messages and persists the mapping', async () => {
     const path = join(tmpdir(), 'dsh-composio-cont-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
     const fetchFn = sequenceFetch([{ text: 'A1', conversationId: 'arc_same' }, { text: 'A2', conversationId: 'arc_same' }])
@@ -461,6 +536,117 @@ describe('Composio adapter and host state', () => {
     expect(continued.message.parts[0].text).toBe('[local tool result id="call_local_1" error="false"]\nLOCAL_RESULT_OK')
     expect(second).toContainEqual({ type: 'text-delta', index: 0, text: 'The local value is PING-7429.' })
   })
+  it('sends attached images as file parts only on new turns and keeps DeepSeek text-only', async () => {
+    const path = join(tmpdir(), 'dsh-composio-image-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([
+      { text: 'K7Q2', conversationId: 'arc_image' },
+      { text: 'Second seen', conversationId: 'arc_image' },
+      { text: 'Text only', conversationId: 'arc_image' },
+    ])
+    const readImage = vi.fn(async (ref: any) => ({ ref, data: Uint8Array.from([1, 2, 3]), width: 16, height: 16, mediaType: 'image/png' }))
+    const attachments = { readImage } as any
+    const store = { read: async () => ({ apiKey: arenaCredential, authenticatedAt: 1 }) } as unknown as ComposioCredentialStore
+    const settingsStore = { read: async () => defaultComposioSettings() } as unknown as ComposioSettingsStore
+    const adapter = new ComposioAdapter(store, settingsStore, { fetchFn, attachments, conversationStore: new ComposioConversationStore(path) })
+    const firstMessages: any[] = [{ role: 'user', content: [{ type: 'text', text: 'Read this.' }, { type: 'image', attachment: { attachmentId: 'img-1', mediaType: 'image/png', bytes: 3, width: 16, height: 16 } }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-image', messages: firstMessages } as unknown as GenerateOptions))
+    const first = requestBody(fetchFn, 0)
+    expect(first.conversationId).toBeNull()
+    expect(first.message.parts[0].text).toContain('Read this.[image 1 attached below]')
+    expect(first.message.parts.slice(1)).toEqual([{ type: 'file', mediaType: 'image/png', filename: 'image-1.png', url: 'data:image/png;base64,AQID' }])
+    expect(first.message.parts[0].text).not.toContain('AQID')
+    const secondMessages: any[] = [
+      ...firstMessages,
+      { role: 'assistant', content: [{ type: 'text', text: 'K7Q2' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Now this.' }, { type: 'image', attachment: { attachmentId: 'img-2', mediaType: 'image/png', bytes: 3, width: 16, height: 16 } }] },
+    ]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-image', messages: secondMessages } as unknown as GenerateOptions))
+    const second = requestBody(fetchFn, 1)
+    expect(second.conversationId).toBe('arc_image')
+    expect(second.message.parts[0].text).toContain('Now this.[image 2 attached below]')
+    expect(second.message.parts[0].text).not.toContain('Read this.')
+    expect(second.message.parts.slice(1)).toEqual([{ type: 'file', mediaType: 'image/png', filename: 'image-2.png', url: 'data:image/png;base64,AQID' }])
+    const thirdMessages: any[] = [...secondMessages, { role: 'assistant', content: [{ type: 'text', text: 'Second seen' }] }, { role: 'user', content: [{ type: 'text', text: 'Just text.' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-image', messages: thirdMessages } as unknown as GenerateOptions))
+    const third = requestBody(fetchFn, 2)
+    expect(third.conversationId).toBe('arc_image')
+    expect(third.message.parts).toEqual([{ type: 'text', text: '[user]\nJust text.' }])
+    const blockedFetch = vi.fn()
+    const deepSeek = new ComposioAdapter(store, settingsStore, { fetchFn: blockedFetch as unknown as typeof fetch, attachments })
+    const rejected = await collect(deepSeek.stream({ ...options, model: 'deepseek/deepseek-v4-pro', sessionId: 'local-session-deepseek', messages: firstMessages } as unknown as GenerateOptions)).catch((error: any) => error)
+    expect(rejected).toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(rejected.message).toMatch(/does not accept image input/)
+    expect(blockedFetch).not.toHaveBeenCalled()
+  })
+  it('keeps the full local-tool protocol once per remote conversation while tool updates stay in that conversation', async () => {
+    const path = join(tmpdir(), 'dsh-composio-protocol-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([
+      { text: '<dsh_local_tool_call>{"name":"local_echo","arguments":{"text":"PING"}}</dsh_local_tool_call>', conversationId: 'arc_protocol' },
+      { text: 'Done.', conversationId: 'arc_protocol' },
+      { text: 'Again.', conversationId: 'arc_protocol' },
+    ])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const echo = { name: 'local_echo', description: 'Echo local text', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }, deferLoading: true }
+    const clock = { name: 'local_time', description: 'Read local time', parameters: { type: 'object' } }
+    const initial: any[] = [{ role: 'user', content: [{ type: 'text', text: 'Use the local tool' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-protocol', messages: initial, tools: [echo] } as unknown as GenerateOptions))
+    const withResult: any[] = [...initial, { role: 'assistant', content: [{ type: 'tool-call', id: 'call_local_1', name: 'local_echo', arguments: '{"text":"PING"}' }] }, { role: 'tool', toolCallId: 'call_local_1', isError: false, content: [{ type: 'text', text: 'LOCAL_RESULT_OK' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-protocol', messages: withResult, tools: [{ ...echo, deferLoading: false, transientMetadata: 'ignored' }] } as unknown as GenerateOptions))
+    const nextMessages: any[] = [...withResult, { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }, { role: 'user', content: [{ type: 'text', text: 'Another.' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-protocol', messages: nextMessages, tools: [echo, clock] } as unknown as GenerateOptions))
+    const bodies = [0, 1, 2].map(index => requestBody(fetchFn, index))
+    expect(bodies.slice(1).map(body => body.conversationId)).toEqual(['arc_protocol', 'arc_protocol'])
+    const count = (text: string, marker: string) => text.split(marker).length - 1
+    expect(count(bodies[0].message.parts[0].text, '[local_tool_protocol]')).toBe(1)
+    expect(bodies[1].message.parts[0].text).toBe('[local tool result id="call_local_1" error="false"]\nLOCAL_RESULT_OK')
+    expect(bodies[2].message.parts[0].text).toContain('[user]\nAnother.')
+    expect(bodies[2].message.parts[0].text).toContain('[local_tool_update]')
+    expect(bodies[2].message.parts[0].text).toContain('"name":"local_time"')
+    expect(count(bodies[2].message.parts[0].text, '[local_tool_protocol]')).toBe(0)
+  })
+  it('injects the full protocol when tools first become available and keeps the same conversation', async () => {
+    const path = join(tmpdir(), 'dsh-composio-first-tools-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([{ text: 'Plain answer', conversationId: 'arc_first_tools' }, { text: 'Tool answer', conversationId: 'arc_first_tools' }])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const initial: any[] = [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-first-tools', messages: initial } as unknown as GenerateOptions))
+    const withTools: any[] = [...initial, { role: 'assistant', content: [{ type: 'text', text: 'Plain answer' }] }, { role: 'user', content: [{ type: 'text', text: 'Now use a tool' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-first-tools', messages: withTools, tools: [{ name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }] } as unknown as GenerateOptions))
+    const second = requestBody(fetchFn, 1)
+    expect(second.conversationId).toBe('arc_first_tools')
+    expect(second.message.parts[0].text).toContain('[local_tool_protocol]')
+    expect(second.message.parts[0].text).toContain('"name":"local_echo"')
+  })
+  it('reinjects the full protocol when a rebuilt conversation had no tools and tools return later', async () => {
+    const path = join(tmpdir(), 'dsh-composio-rebuild-tools-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([{ text: 'Plain', conversationId: 'arc_old_tools' }, { status: 404 }, { text: 'Rebuilt', conversationId: 'arc_new_tools' }, { text: 'OK', conversationId: 'arc_new_tools' }])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const tool = { name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }
+    const first: any[] = [{ role: 'user', content: [{ type: 'text', text: 'Use a tool' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-rebuild-tools', messages: first, tools: [tool] } as unknown as GenerateOptions))
+    const withoutTools: any[] = [...first, { role: 'assistant', content: [{ type: 'text', text: 'Plain' }] }, { role: 'user', content: [{ type: 'text', text: 'No tools now' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-rebuild-tools', messages: withoutTools } as unknown as GenerateOptions))
+    const withTools: any[] = [...withoutTools, { role: 'assistant', content: [{ type: 'text', text: 'Rebuilt' }] }, { role: 'user', content: [{ type: 'text', text: 'Use a tool again' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-rebuild-tools', messages: withTools, tools: [tool] } as unknown as GenerateOptions))
+    expect([0, 1, 2, 3].map(index => requestBody(fetchFn, index).conversationId)).toEqual([null, 'arc_old_tools', null, 'arc_new_tools'])
+    expect(requestBody(fetchFn, 2).message.parts[0].text).not.toContain('[local_tool_protocol]')
+    expect(requestBody(fetchFn, 3).message.parts[0].text).toContain('[local_tool_protocol]')
+    expect(requestBody(fetchFn, 3).message.parts[0].text).toContain('"name":"local_echo"')
+  })
+
+  it('keeps the continuation mapping after a non-404 error so retries do not create new remote conversations', async () => {
+    const path = join(tmpdir(), 'dsh-composio-retry-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([{ text: 'A1', conversationId: 'arc_keep' }, { status: 500 }, { text: 'A2', conversationId: 'arc_keep' }])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const first: any[] = [{ role: 'system', content: [{ type: 'text', text: 'Rules' }] }, { role: 'user', content: [{ type: 'text', text: 'First question' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-retry', messages: first } as unknown as GenerateOptions))
+    const second: any[] = [...first, { role: 'assistant', content: [{ type: 'text', text: 'A1' }] }, { role: 'user', content: [{ type: 'text', text: 'Second question' }] }]
+    await expect(collect(adapter.stream({ ...options, sessionId: 'local-session-retry', messages: second } as unknown as GenerateOptions))).rejects.toMatchObject({ code: 'SERVER' })
+    await expect(collect(adapter.stream({ ...options, sessionId: 'local-session-retry', messages: second } as unknown as GenerateOptions))).resolves.toContainEqual({ type: 'text-delta', index: 0, text: 'A2' })
+    expect([0, 1, 2].map(index => requestBody(fetchFn, index).conversationId)).toEqual([null, 'arc_keep', 'arc_keep'])
+    expect(requestBody(fetchFn, 2).message.parts[0].text).toBe('[user]\nSecond question')
+  })
+
   it('recreates the remote conversation with full context if continuation returns 404, then resumes the replacement', async () => {
     const path = join(tmpdir(), 'dsh-composio-fallback-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
     const fetchFn = sequenceFetch([

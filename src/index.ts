@@ -2947,7 +2947,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void vercelTokenPassCatalog.restore().catch(() => undefined)
 
-    // Composio: experimental text-only bridge through a remote Tool Router sandbox helper.
+    // Composio: experimental Arena bridge with per-model image input and a local-tool text protocol.
     const { store: composioStore, settings: composioSettings, claim: composioClaim, disposeRoutes: disposeComposioRoutes } = mountSingleKeyLine(
       COMPOSIO_PROVIDER_ID, COMPOSIO_PROVIDER_NAME, ComposioCredentialStore, ComposioSettingsStore, ComposioAdapter, registerComposioRoutes,
     )

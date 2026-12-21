@@ -272,4 +272,4 @@ npm pack --dry-run
 
 ### Composio Arena（`composio`）多模型桥接
 
-`src/host/providers/composio/` 直接继承 `LlmAdapter`。主机通过单密钥存储/设置和通用路由表接线；`arena-client.ts` 用加密保存的 Dashboard 会话调用 `/api/arena`，解析 SSE 文本与 usage，按 DSH 不重叠语义归一化；`mapper.ts` 做确定性文本投影、1.1 倍码点估算与本地预留预算（最小上下文 4,416），`adapter.ts` 只合成 text/usage/finish 块且不广告 `defaultMaxTokens`。`model-catalog.ts` 声明 Dashboard 当前可用的 13 个 Arena 模型及各自推理档位；`model-facts-data.ts` 的 unknown 行保留合成 id 但不继承全局 tier。Composio 主包字典仅 zh/en，俄语由独立语言包注册一次；客户端复用共享 API-key 卡片和 Hub 描述表。
+`src/host/providers/composio/` 直接继承 `LlmAdapter`。主机通过单密钥存储/设置和通用路由表接线；`arena-client.ts` 用加密保存的 Dashboard 会话调用 `/api/arena`，解析 SSE 文本与 usage，按 DSH 不重叠语义归一化；`mapper.ts` 做确定性文本/图片投影（图片位置标记、按序文件、1.1 倍码点加每图 1,600 tokens 的本地估算与最小 4,416 上下文），`adapter.ts` 解析 DSH 图片附件、只发送新增内容、持久化完整协议是否已注入，对未声明或畸形工具回复在同一会话内有界纠正并合并拒绝轮次用量，且只合成 text/usage/finish 输出块、不广告 `defaultMaxTokens`。`model-catalog.ts` 声明 Dashboard 当前可用的 13 个 Arena 模型、各自推理档位与逐模型图片能力（仅 DeepSeek V4 Pro 为纯文本）；`model-facts-data.ts` 的 unknown 行保留合成 id 但不继承全局 tier。Composio 主包字典仅 zh/en，俄语由独立语言包注册一次；客户端复用共享 API-key 卡片和 Hub 描述表。

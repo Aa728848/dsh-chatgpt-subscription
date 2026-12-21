@@ -30,6 +30,26 @@ describe('Composio Arena transport', () => {
     expect(body).toMatchObject({ orgSlug: 'demo-workspace', conversationId: null, model: 'anthropic/claude-opus-5.5', reasoningEffort: 'high', toolChoice: 'none', message: { role: 'user', parts: [{ type: 'text', text: 'hello' }] } })
   })
 
+  it('forwards validated images as AI SDK file parts after the prompt and rejects invalid image data before fetch', async () => {
+    const fetchFn = reply([{ type: 'text-delta', delta: 'K7Q2' }, { type: 'finish', finishReason: 'stop' }], 200, { 'x-conversation-id': 'arc_image' })
+    const result = await runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'Read it', undefined, undefined, 'arc_prev', [
+      { mediaType: 'IMAGE/PNG', data: 'AQID', filename: 'image-1.png' },
+      { mediaType: 'image/jpeg', data: 'BAUG' },
+    ])
+    expect(result).toMatchObject({ text: 'K7Q2', conversationId: 'arc_image' })
+    const body = JSON.parse(String((fetchFn as any).mock.calls[0]?.[1]?.body))
+    expect(body.conversationId).toBe('arc_prev')
+    expect(body.message.parts).toEqual([
+      { type: 'text', text: 'Read it' },
+      { type: 'file', mediaType: 'image/png', filename: 'image-1.png', url: 'data:image/png;base64,AQID' },
+      { type: 'file', mediaType: 'image/jpeg', filename: 'image.jpg', url: 'data:image/jpeg;base64,BAUG' },
+    ])
+    const invalid = vi.fn()
+    await expect(runComposioArena(invalid as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'Read it', undefined, undefined, undefined, [{ mediaType: 'image/svg+xml', data: 'AQID' }])).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    await expect(runComposioArena(invalid as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'Read it', undefined, undefined, undefined, [{ mediaType: 'image/png', data: 'not-base64!' }])).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(invalid).not.toHaveBeenCalled()
+  })
+
   it('continues an existing conversation and maps missing conversations to NOT_FOUND', async () => {
     const fetchFn = reply([{ type: 'text-delta', delta: 'next' }, { type: 'finish', finishReason: 'stop' }], 200, { 'x-conversation-id': 'arc_existing' })
     const result = await runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'follow up', undefined, undefined, 'arc_existing')

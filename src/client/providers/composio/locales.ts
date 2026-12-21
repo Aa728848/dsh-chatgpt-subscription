@@ -17,7 +17,7 @@ export const zh = {
   selectionHint: '关闭后不显示此模型。', contextSection: '上下文与输出预算',
   contextHint: '使用各模型的真实上下文与默认输出预算；上下文可覆盖，最小 4,416。', tokens: 'tokens',
   save: '保存', saving: '保存中…', reset: '重置', resetAll: '全部重置', contextEmpty: '请先启用模型。',
-  limitsSection: '限制', limitsText: '仅输出文本；不支持图片或原生 DSH 工具调用。',
+  limitsSection: '限制', limitsText: '支持图片输入（DeepSeek V4 Pro 仅接受文本）；仅输出文本，不支持原生 DSH 工具调用。',
 } as const
 export type ComposioLocaleKey = keyof typeof zh
 
@@ -38,7 +38,7 @@ export const en: Record<ComposioLocaleKey, string> = {
   selectionHint: 'Hide this model when off.', contextSection: 'Context and output budget',
   contextHint: 'Real per-model limits with a safe default output budget; context override minimum 4,416.', tokens: 'tokens',
   save: 'Save', saving: 'Saving…', reset: 'Reset', resetAll: 'Reset all', contextEmpty: 'Enable the model first.',
-  limitsSection: 'Limits', limitsText: 'Text output only; no images or native DSH tool calls.',
+  limitsSection: 'Limits', limitsText: 'Image input is supported (DeepSeek V4 Pro accepts text only); output is text only, with no native DSH tool calls.',
 }
 
 export const ru: Record<ComposioLocaleKey, string> = {
@@ -58,7 +58,7 @@ export const ru: Record<ComposioLocaleKey, string> = {
   selectionHint: 'Скрыть модель, если выключено.', contextSection: 'Контекст и бюджет вывода',
   contextHint: 'Реальные лимиты каждой модели и безопасный бюджет вывода; минимум контекста 4 416.', tokens: 'токенов',
   save: 'Сохранить', saving: 'Сохранение…', reset: 'Сбросить', resetAll: 'Сбросить все', contextEmpty: 'Сначала включите модель.',
-  limitsSection: 'Ограничения', limitsText: 'Только текст; без изображений и нативных вызовов инструментов DSH.',
+  limitsSection: 'Ограничения', limitsText: 'Поддерживается ввод изображений (DeepSeek V4 Pro принимает только текст); вывод только текстовый, без нативных вызовов инструментов DSH.',
 }
 
 // Runtime dictionaries intentionally omit ru; the separate Russian pack registers that dictionary once.

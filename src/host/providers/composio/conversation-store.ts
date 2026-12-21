@@ -14,6 +14,8 @@ export interface ComposioConversationState {
   knownInputCount: number
   knownInputHash: string
   toolsFingerprint: string
+  /** Whether the full local-tool protocol was already injected into this remote conversation. */
+  protocolSent?: boolean
 }
 interface SavedConversation extends ComposioConversationState { updatedAt: number }
 const MAX_CONVERSATIONS = 256
@@ -34,8 +36,9 @@ function parseState(value: unknown): SavedConversation | undefined {
   if (typeof value.knownInputCount !== 'number' || !Number.isSafeInteger(value.knownInputCount) || value.knownInputCount < 0) return undefined
   if (typeof value.knownInputHash !== 'string' || !SHA256_HEX.test(value.knownInputHash)) return undefined
   if (typeof value.toolsFingerprint !== 'string' || !SHA256_HEX.test(value.toolsFingerprint)) return undefined
+  if (value.protocolSent !== undefined && typeof value.protocolSent !== 'boolean') return undefined
   if (typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt)) return undefined
-  return { conversationId: value.conversationId, model: value.model, reasoningEffort: value.reasoningEffort, scope: value.scope, knownInputCount: value.knownInputCount, knownInputHash: value.knownInputHash, toolsFingerprint: value.toolsFingerprint, updatedAt: value.updatedAt }
+  return { conversationId: value.conversationId, model: value.model, reasoningEffort: value.reasoningEffort, scope: value.scope, knownInputCount: value.knownInputCount, knownInputHash: value.knownInputHash, toolsFingerprint: value.toolsFingerprint, ...(typeof value.protocolSent === 'boolean' ? { protocolSent: value.protocolSent } : {}), updatedAt: value.updatedAt }
 }
 
 /** Host-only continuation index. Corrupt or unavailable state falls back to a fresh conversation. */

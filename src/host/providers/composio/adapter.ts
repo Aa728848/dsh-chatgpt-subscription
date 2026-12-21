@@ -7,22 +7,26 @@ import {
   type LlmResolvedModelInfo,
   type PreparedAdapterCall,
   type StreamChunk,
+  type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
+import { resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
 import { COMPOSIO_MODEL_ID, type ComposioReasoningEffort } from '../../../shared/composio-contracts.ts'
-import { runComposioArena } from './arena-client.ts'
+import { runComposioArena, type ComposioRunResult } from './arena-client.ts'
 import { ComposioConversationStore, type ComposioConversationState } from './conversation-store.ts'
-import { assertComposioInputBudget, buildComposioPrompt, parseComposioLocalToolCalls, resolveOutputReservation } from './mapper.ts'
+import { assertComposioInputBudget, buildComposioLocalToolCorrection, buildComposioPromptPayload, canonicalComposioTools, inspectComposioLocalToolCalls, resolveOutputReservation } from './mapper.ts'
 import { catalogModelOptions, effectiveContextWindow, resolveComposioModel, resolvedDefaultMaxTokens } from './model-catalog.ts'
 import { ComposioCredentialStore, ComposioSettingsStore } from './token-store.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 
 const REMOTE_CONVERSATION_ID = /^[A-Za-z0-9_-]{1,200}$/
+const MAX_LOCAL_TOOL_CORRECTIONS = 2
 
 export interface ComposioAdapterOptions {
   fetchFn?: typeof fetch
+  attachments?: AttachmentImageReader
   conversationStore?: ComposioConversationStore
 }
 
@@ -32,6 +36,28 @@ function digest(value: unknown): string {
 
 function isMissingConversation(error: unknown): boolean {
   return error instanceof LlmError && error.code === 'NOT_FOUND'
+}
+
+function sumOptional(left: number | undefined, right: number | undefined): number | undefined {
+  return left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0)
+}
+
+/** Include discarded invalid replies in usage because upstream billed every turn in the same conversation. */
+function addTokenUsage(total: TokenUsage | undefined, next: TokenUsage | undefined): TokenUsage | undefined {
+  if (next === undefined) return total
+  if (total === undefined) return { ...next }
+  const totalTokens = total.totalTokens !== undefined && next.totalTokens !== undefined ? total.totalTokens + next.totalTokens : undefined
+  const cacheReadTokens = sumOptional(total.cacheReadTokens, next.cacheReadTokens)
+  const cacheWriteTokens = sumOptional(total.cacheWriteTokens, next.cacheWriteTokens)
+  const reasoningTokens = sumOptional(total.reasoningTokens, next.reasoningTokens)
+  return {
+    inputTokens: total.inputTokens + next.inputTokens,
+    outputTokens: total.outputTokens + next.outputTokens,
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+  }
 }
 
 export class ComposioAdapter extends LlmAdapter {
@@ -65,7 +91,7 @@ export class ComposioAdapter extends LlmAdapter {
       provider: provider || PROVIDER_ID,
       id: model.id,
       name: model.name,
-      inputModalities: ['text'] as const,
+      inputModalities: model.supportsImages ? ['text', 'image'] as const : ['text'] as const,
     }))
   }
 
@@ -81,7 +107,7 @@ export class ComposioAdapter extends LlmAdapter {
       id: model,
       name: entry.name,
       description: entry.description ?? undefined,
-      inputModalities: ['text'],
+      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
       context: { contextWindow },
       ...(defaultMaxTokens > 0 ? { defaultMaxTokens } : {}),
       ...(entry.reasoningEfforts.length === 0 ? {} : { reasoning: {
@@ -107,8 +133,9 @@ export class ComposioAdapter extends LlmAdapter {
     const entry = resolveComposioModel(normalized.model || COMPOSIO_MODEL_ID)
     const outputReservation = resolveOutputReservation(normalized)
     const contextWindow = effectiveContextWindow(entry, settings.contextWindowOverrides)
-    const fullPrompt = buildComposioPrompt(normalized)
-    assertComposioInputBudget(fullPrompt, contextWindow, outputReservation)
+    const resolvedImages = await resolveRequestImages(normalized, this.options.attachments, normalized.signal)
+    const fullPrompt = buildComposioPromptPayload(normalized, { images: resolvedImages, acceptsImages: entry.supportsImages })
+    assertComposioInputBudget(fullPrompt.text, contextWindow, outputReservation, undefined, fullPrompt.images.length)
     const requested = typeof normalized.reasoningEffort === 'string' && normalized.reasoningEffort !== '' ? normalized.reasoningEffort as ComposioReasoningEffort : undefined
     if (requested !== undefined && !entry.reasoningEfforts.includes(requested)) {
       throw new LlmError(PROVIDER_NAME + ' model ' + entry.fixedWireModel + ' does not support reasoning effort "' + requested + '".', 'INVALID_REQUEST')
@@ -120,7 +147,9 @@ export class ComposioAdapter extends LlmAdapter {
     const effort = requested ?? configured
     const rawSessionId = normalized.purpose === undefined && normalized.sessionId !== undefined ? String(normalized.sessionId) : ''
     const sessionKey = rawSessionId.trim() === '' ? undefined : rawSessionId
-    const toolsFingerprint = digest(normalized.tools ?? [])
+    const hasTools = Array.isArray(normalized.tools) && normalized.tools.length > 0
+    const toolsFingerprint = digest(canonicalComposioTools(normalized.tools))
+    const emptyToolsFingerprint = digest([])
     const scope = digest(credentials.apiKey)
     let continuation: ComposioConversationState | undefined
     if (sessionKey !== undefined) {
@@ -134,38 +163,70 @@ export class ComposioAdapter extends LlmAdapter {
       }
     }
     let prompt = fullPrompt
+    let protocolSent = hasTools
+    let protocolInLastPrompt = hasTools
     if (continuation !== undefined) {
       const from = continuation.knownInputCount + 1
       const toolsChanged = continuation.toolsFingerprint !== toolsFingerprint
-      const hasTools = Array.isArray(normalized.tools) && normalized.tools.length > 0
-      prompt = buildComposioPrompt(normalized, { from, includeProtocol: toolsChanged && hasTools, includeReminder: toolsChanged && hasTools, toolsDisabled: toolsChanged && !hasTools })
-      assertComposioInputBudget(prompt, contextWindow, outputReservation)
+      const protocolAlreadySent = continuation.protocolSent ?? (continuation.toolsFingerprint !== emptyToolsFingerprint)
+      const includeProtocol = hasTools && !protocolAlreadySent
+      prompt = buildComposioPromptPayload(normalized, {
+        from,
+        images: resolvedImages,
+        acceptsImages: entry.supportsImages,
+        includeProtocol,
+        includeReminder: includeProtocol,
+        toolsUpdated: toolsChanged && hasTools && protocolAlreadySent,
+        toolsDisabled: toolsChanged && !hasTools,
+      })
+      assertComposioInputBudget(prompt.text, contextWindow, outputReservation, undefined, prompt.images.length)
+      protocolInLastPrompt = includeProtocol
+      protocolSent = protocolAlreadySent || includeProtocol
     }
     const fetchFn = this.options.fetchFn ?? fetch
-    let result
+    let result: ComposioRunResult
     if (continuation !== undefined) {
       try {
-        result = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, prompt, effort, normalized.signal, continuation.conversationId)
+        result = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, prompt.text, effort, normalized.signal, continuation.conversationId, prompt.images)
       } catch (error) {
-        if (sessionKey !== undefined) await this.conversations.delete(sessionKey).catch(() => undefined)
         if (!isMissingConversation(error)) throw error
-        result = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, fullPrompt, effort, normalized.signal)
+        if (sessionKey !== undefined) await this.conversations.delete(sessionKey).catch(() => undefined)
+        result = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, fullPrompt.text, effort, normalized.signal, undefined, fullPrompt.images)
+        protocolSent = hasTools
+        protocolInLastPrompt = hasTools
       }
     } else {
-      result = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, fullPrompt, effort, normalized.signal)
+      result = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, fullPrompt.text, effort, normalized.signal, undefined, fullPrompt.images)
     }
-    if (sessionKey !== undefined) {
-      if (result.conversationId !== undefined && REMOTE_CONVERSATION_ID.test(result.conversationId)) {
+    const saveConversation = async (snapshot: ComposioRunResult): Promise<void> => {
+      if (sessionKey === undefined) return
+      if (snapshot.conversationId !== undefined && REMOTE_CONVERSATION_ID.test(snapshot.conversationId)) {
+        if (continuation !== undefined && snapshot.conversationId !== continuation.conversationId) protocolSent = protocolInLastPrompt
         await this.conversations.set(sessionKey, {
-          conversationId: result.conversationId, model: entry.fixedWireModel, reasoningEffort: effort ?? null, scope,
-          knownInputCount: normalized.messages.length, knownInputHash: digest(normalized.messages), toolsFingerprint,
+          conversationId: snapshot.conversationId, model: entry.fixedWireModel, reasoningEffort: effort ?? null, scope,
+          knownInputCount: normalized.messages.length, knownInputHash: digest(normalized.messages), toolsFingerprint, protocolSent,
         }).catch(() => undefined)
       } else {
         await this.conversations.delete(sessionKey).catch(() => undefined)
       }
     }
+    await saveConversation(result)
     const allowed = new Set((normalized.tools ?? []).map(tool => tool.name))
-    const parsed = parseComposioLocalToolCalls(result.text, allowed)
+    let parsed = inspectComposioLocalToolCalls(result.text, allowed)
+    let totalUsage = result.usage
+    for (let attempt = 0; !parsed.ok && attempt < MAX_LOCAL_TOOL_CORRECTIONS; attempt += 1) {
+      const activeConversationId: string | undefined = result.conversationId ?? continuation?.conversationId
+      if (activeConversationId === undefined || !REMOTE_CONVERSATION_ID.test(activeConversationId)) break
+      const correction = buildComposioLocalToolCorrection(parsed.error, allowed)
+      const corrected = await runComposioArena(fetchFn, credentials.apiKey, entry.fixedWireModel, correction, effort, normalized.signal, activeConversationId)
+      totalUsage = addTokenUsage(totalUsage, corrected.usage)
+      const conversationId: string = corrected.conversationId !== undefined && REMOTE_CONVERSATION_ID.test(corrected.conversationId) ? corrected.conversationId : activeConversationId
+      result = { ...corrected, conversationId, ...(totalUsage === undefined ? {} : { usage: totalUsage }) }
+      parsed = inspectComposioLocalToolCalls(result.text, allowed)
+      if (corrected.conversationId !== undefined) await saveConversation(result)
+    }
+    if (!parsed.ok) throw new LlmError(PROVIDER_NAME + ' ' + parsed.error, 'PROVIDER_ERROR')
+    if (totalUsage !== undefined) result = { ...result, usage: totalUsage }
     let index = 0
     if (parsed.text !== '' || parsed.calls.length === 0) {
       yield { type: 'block-start', index, blockType: 'text' }

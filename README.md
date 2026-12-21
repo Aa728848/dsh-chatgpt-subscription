@@ -47,7 +47,7 @@
 | Grok | `grok` | SuperGrok / X Premium+ 订阅 OAuth / 导入 Grok Build / xAI API Key；多账号池、Responses、Imagine 图片/视频 |
 | 华为云 CodeArts（码道） | `codearts` | 浏览器 OAuth（PKCE + DPoP）/ 多账号池；自动续期、积分模型目录与额度 |
 | Vercel Token Pass | `vercel-token-pass` | Vercel AI Gateway API Key；8 个精选模型、实时目录与缓存统计 |
-| Composio Arena（实验） | `composio` | Composio Dashboard 登录会话；13 个 Arena 模型可切换，逐模型显示真实上下文与输出上限，并支持各自的思考档位；同一会话自动续用远端会话，只发送新增消息；可经本地工具桥调用 DSH 工具；[设计与边界](docs/composio-line-plan.md) |
+| Composio Arena（实验） | `composio` | Composio Dashboard 登录会话；13 个 Arena 模型可切换，逐模型显示真实上下文、输出上限与图片能力（DeepSeek V4 Pro 仅文本），支持各自的思考档位；同一会话自动续用远端会话，只发送新增消息；可经本地工具桥调用 DSH 工具；[设计与边界](docs/composio-line-plan.md) |
 
 > 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
 
