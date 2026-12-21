@@ -5,10 +5,12 @@ import type {
   WorkBuddyAccount,
   WorkBuddyAccountQuota,
   WorkBuddyAccountSummaryDto,
+  WorkBuddyAutomationTaskSnapshot,
   WorkBuddyCheckinSettings,
   WorkBuddyFeatureSettings,
   WorkBuddyGuardrailsDto,
   WorkBuddyModelOption,
+  WorkBuddyModelRule,
   WorkBuddyModelProtocol,
   WorkBuddyOutboundSetting,
   WorkBuddyReasoningEffort,
@@ -118,6 +120,9 @@ export interface WorkBuddySectionView {
     loginProgress: string | null
     contextDrafts: Record<string, string>
     savingModel: string | null
+    taskSnapshot: WorkBuddyAutomationTaskSnapshot | null
+    taskError: string | null
+    taskLoading: boolean
   }
   derived: {
     poolAccounts: WorkBuddyAccountSummaryDto[]
@@ -171,6 +176,10 @@ export interface WorkBuddySectionView {
     updateFeatures(features: Partial<WorkBuddyFeatureSettings>): Promise<void>
     /** Run today's reward automations for every account, now. */
     runAutomation(): Promise<void>
+    loadTasks(force?: boolean): Promise<void>
+    saveModelRule(rule: WorkBuddyModelRule): Promise<boolean>
+    deleteModelRule(ruleId: string): Promise<void>
+    updatePreferExpiringCredits(enabled: boolean): Promise<void>
     /** Store the desktop client's at-rest key so sealed credentials can be read. */
     saveAtRestKey(key: string): Promise<void>
     /** Forget that key; sealed accounts become unreadable again. */
@@ -194,6 +203,9 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
   const { status, setBusy, setError, reportError, loadStatus, notifyChange, mutateStatus } = base
 
   const [loginProgress, setLoginProgress] = useState<string | null>(null)
+  const [taskSnapshot, setTaskSnapshot] = useState<WorkBuddyAutomationTaskSnapshot | null>(null)
+  const [taskError, setTaskError] = useState<string | null>(null)
+  const [taskLoading, setTaskLoading] = useState(false)
   const loginIntervalRef = useRef<number | null>(null)
   const loginTimeoutRef = useRef<number | null>(null)
 
@@ -222,6 +234,26 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
     [status?.accounts],
   )
   const strayEffort = unsupportedReasoningEffort(status?.defaultReasoningEffort, allModels)
+
+  useEffect(() => {
+    if (status?.automation?.tasks !== undefined) setTaskSnapshot(status.automation.tasks)
+  }, [status?.automation?.tasks])
+
+  const loadTasks = useCallback(async (force = false) => {
+    setTaskLoading(true)
+    setTaskError(null)
+    try {
+      const value = await api.request<WorkBuddyAutomationTaskSnapshot>(
+        force ? '/automation/tasks/refresh' : '/automation/tasks',
+        force ? { method: 'POST' } : undefined,
+      )
+      setTaskSnapshot(value)
+    } catch (error) {
+      setTaskError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTaskLoading(false)
+    }
+  }, [])
 
   const login = async (region: 'cn' | 'intl') => {
     try {
@@ -290,6 +322,9 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
       loginProgress,
       contextDrafts: base.contextDrafts,
       savingModel: base.savingModel,
+      taskSnapshot,
+      taskError,
+      taskLoading,
     },
     derived: {
       poolAccounts,
@@ -348,6 +383,20 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
         await mutateStatus('/settings', { busy: 'features', body: { features } })
       },
       runAutomation: async () => { await mutateStatus('/automation/now', { busy: 'automation' }) },
+      loadTasks,
+      saveModelRule: async (rule) => {
+        const current = status?.modelRules ?? []
+        const modelRules = [...current.filter((candidate) => candidate.id !== rule.id), rule]
+        const updated = await mutateStatus('/settings', { busy: 'model-rules', body: { modelRules } })
+        return updated !== null
+      },
+      deleteModelRule: async (ruleId) => {
+        const modelRules = (status?.modelRules ?? []).filter((candidate) => candidate.id !== ruleId)
+        await mutateStatus('/settings', { busy: 'model-rules', body: { modelRules } })
+      },
+      updatePreferExpiringCredits: async (preferExpiringCredits) => {
+        await mutateStatus('/settings', { busy: 'expiring-credits', body: { preferExpiringCredits } })
+      },
       saveAtRestKey: async (key) => {
         await mutateStatus('/at-rest-key', { busy: 'atrest', body: { key } })
       },

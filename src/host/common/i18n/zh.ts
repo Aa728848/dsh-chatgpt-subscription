@@ -39,6 +39,7 @@ export const zh = {
   'wb.pool.notAccountScoped': '{provider} 收到非账号级错误码 {code}（预期为账号级限制 {expected}）。',
   'wb.pool.upstreamRefused': '上游以 {code} 在 {minutes} 分钟内拒绝了 {count} 个不同账号',
   'wb.pool.desktopAccountUndeletable': '桌面账号由 CodeBuddy 客户端所有，只能隐藏，不能删除。',
+  'wb.pool.modelRulesBlocked': '账号模型规则不允许任何合格账号使用模型 {model}；请调整规则或更换模型。',
   'qo.modelResolveAborted': '{provider} 模型解析已取消',
   'qo.requestAborted': '{provider} 请求已取消',
   'qo.requestFailed': '{provider} 请求失败：{detail}',

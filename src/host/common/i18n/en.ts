@@ -35,6 +35,7 @@ export const en: Record<HostLocaleKey, string> = {
   'wb.pool.notAccountScoped': '{provider} received non-account-scoped error code {code} (expected {expected}).',
   'wb.pool.upstreamRefused': 'Upstream refused {count} different accounts with {code} within {minutes} minutes',
   'wb.pool.desktopAccountUndeletable': 'A desktop account belongs to the CodeBuddy client: it can be hidden, never deleted.',
+  'wb.pool.modelRulesBlocked': 'Account model rules allow no eligible account to use {model}; adjust the rules or choose another model.',
   'qo.modelResolveAborted': '{provider} model resolution was cancelled',
   'qo.requestAborted': '{provider} request was cancelled',
   'qo.requestFailed': '{provider} request failed: {detail}',

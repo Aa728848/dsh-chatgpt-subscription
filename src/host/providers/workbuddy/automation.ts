@@ -6,8 +6,16 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs/promises'
 import { isRecord } from '../../common/json-utils.ts'
-import type { WorkBuddyAutomationSummary, WorkBuddyFeatureSettings } from '../../../shared/workbuddy-contracts.ts'
+import type {
+  WorkBuddyAutomationAccountTasksDto,
+  WorkBuddyAutomationSummary,
+  WorkBuddyAutomationTaskSnapshot,
+  WorkBuddyFeatureSettings,
+  WorkBuddyGrowthTaskDto,
+  WorkBuddyTaskClaimState,
+} from '../../../shared/workbuddy-contracts.ts'
 import {
   DailyCheckinScheduler,
   dailyCheckinStatePath,
@@ -28,6 +36,7 @@ import {
   type WorkBuddyEnvelope,
 } from './growth.ts'
 import { workBuddyAccountId, type FileCredentialStore, type WorkBuddyCredentials } from './token-store.ts'
+import { serializePathOperation, writeAtomicPrivateFile } from '../../infra/storage/platform-token-store.ts'
 
 export const STREAK_PATH = '/activity/growth/streak'
 export const STREAK_REDEEM_PATH = '/activity/growth/redeem'
@@ -55,6 +64,7 @@ const STREAK_TIERS = ['7d', '14d', '28d'] as const
 const MAKEUP_FLOOR = '2026-06-17'
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const AUTOMATION_TIMEOUT_MS = 20_000
+export const WORKBUDDY_TASK_SNAPSHOT_TTL_MS = 60_000
 
 /** Whether any daily task switch is on; the tool switches do not run passes. */
 export function automationEnabled(features: WorkBuddyFeatureSettings): boolean {
@@ -102,13 +112,20 @@ export interface WorkBuddyAutomationOptions extends Omit<DailyCheckinBaseOptions
   /** Live switches, re-read on every pass. */
   features: () => WorkBuddyFeatureSettings
   pause?: (ms: number) => Promise<void>
+  /** Testable snapshot location; production keeps it beside the automation state. */
+  taskSnapshotPath?: string
 }
 
 /** A task as the list reports it; both the CN and international spellings are read. */
-interface GrowthTask {
+export interface GrowthTask {
   code: string
+  name: string | null
+  current: number | null
+  target: number | null
   acceptStatus: string
   claimable: boolean
+  claimState?: WorkBuddyTaskClaimState
+  claimError?: string
 }
 
 function readNumber(value: unknown): number | undefined {
@@ -129,13 +146,58 @@ export function parseGrowthTasks(data: unknown): GrowthTask[] {
     const progress = isRecord(raw.progress) ? raw.progress : raw
     const current = readNumber(progress.current)
     const target = readNumber(progress.target)
-    const acceptStatus = typeof raw.accept_status === 'string' ? raw.accept_status : ''
+    const acceptStatus = typeof raw.accept_status === 'string'
+      ? raw.accept_status
+      : (typeof raw.acceptStatus === 'string' ? raw.acceptStatus : '')
     // Claimable only on reported progress: a task that names no progress is never guessed complete.
     const claimable = acceptStatus !== 'claimed' && raw.locked !== true
       && current !== undefined && target !== undefined && target > 0 && current >= target
-    out.push({ code, acceptStatus, claimable })
+    const name = [raw.task_name, raw.taskName, raw.name, raw.title]
+      .find((value): value is string => typeof value === 'string' && value.trim() !== '') ?? null
+    out.push({
+      code,
+      name,
+      current: current ?? null,
+      target: target ?? null,
+      acceptStatus,
+      claimable,
+    })
   }
   return out
+}
+
+function parseTaskSnapshot(value: unknown): WorkBuddyAutomationTaskSnapshot {
+  const root = isRecord(value) ? value : {}
+  const accounts = Array.isArray(root.accounts) ? root.accounts : []
+  const parsedAccounts: WorkBuddyAutomationAccountTasksDto[] = []
+  for (const rawAccount of accounts) {
+    if (!isRecord(rawAccount) || typeof rawAccount.accountId !== 'string' || rawAccount.accountId === '') continue
+    const fetchedAt = readNumber(rawAccount.fetchedAt)
+    if (fetchedAt === undefined || fetchedAt < 0) continue
+    const tasks = parseGrowthTasks({ tasks: rawAccount.tasks }).map((task): WorkBuddyGrowthTaskDto => {
+      const raw = (Array.isArray(rawAccount.tasks) ? rawAccount.tasks : []).find((entry) => (
+        isRecord(entry) && (entry.task_code === task.code || entry.code === task.code)
+      ))
+      const claimState = isRecord(raw) && (raw.claimState === 'confirmed' || raw.claimState === 'failed' || raw.claimState === 'unconfirmed')
+        ? raw.claimState
+        : undefined
+      const claimError = isRecord(raw) && typeof raw.claimError === 'string' ? raw.claimError : undefined
+      return {
+        ...task,
+        ...(claimState === undefined ? {} : { claimState }),
+        ...(claimError === undefined ? {} : { claimError }),
+      }
+    })
+    parsedAccounts.push({
+      accountId: rawAccount.accountId,
+      fetchedAt,
+      tasks,
+      ...(typeof rawAccount.error === 'string' ? { error: rawAccount.error } : {}),
+      ...(rawAccount.stale === true ? { stale: true } : {}),
+    })
+  }
+  const fetchedAt = readNumber(root.fetchedAt) ?? 0
+  return { fetchedAt, accounts: parsedAccounts }
 }
 
 export class WorkBuddyAutomationService extends DailyCheckinScheduler<
@@ -146,6 +208,12 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
   private readonly store: FileCredentialStore
   private readonly features: () => WorkBuddyFeatureSettings
   private readonly pause: (ms: number) => Promise<void>
+  private readonly nowMs: () => number
+  private readonly taskSnapshotPath: string
+  private taskSnapshot: WorkBuddyAutomationTaskSnapshot = { fetchedAt: 0, accounts: [] }
+  private readonly taskSnapshotReady: Promise<void>
+  private taskSnapshotInFlight: Promise<WorkBuddyAutomationTaskSnapshot> | null = null
+  private readonly taskVersions = new Map<string, number>()
 
   constructor(store: FileCredentialStore, options: WorkBuddyAutomationOptions) {
     super({ ...options, settings: () => ({ enabled: automationEnabled(options.features()) }) }, {
@@ -156,6 +224,100 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
     this.store = store
     this.features = options.features
     this.pause = options.pause ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms) }))
+    this.nowMs = options.now ?? (() => Date.now())
+    this.taskSnapshotPath = options.taskSnapshotPath ?? dailyCheckinStatePath('workbuddy-tasks.json')
+    this.taskSnapshotReady = this.restoreTaskSnapshot()
+  }
+
+  private async restoreTaskSnapshot(): Promise<void> {
+    try {
+      this.taskSnapshot = parseTaskSnapshot(JSON.parse(await fs.readFile(this.taskSnapshotPath, 'utf8')))
+    } catch {
+      this.taskSnapshot = { fetchedAt: 0, accounts: [] }
+    }
+  }
+
+  private async persistTaskSnapshot(): Promise<void> {
+    const document = { version: 1, ...this.taskSnapshot }
+    await serializePathOperation(this.taskSnapshotPath, async () => {
+      await writeAtomicPrivateFile(this.taskSnapshotPath, JSON.stringify(document, null, 2) + '\n')
+    }).catch(() => undefined)
+  }
+
+  private beginTaskOperation(accountId: string): number {
+    const version = (this.taskVersions.get(accountId) ?? 0) + 1
+    this.taskVersions.set(accountId, version)
+    return version
+  }
+
+  private commitTaskAccount(accountId: string, version: number, value: WorkBuddyAutomationAccountTasksDto): boolean {
+    if (this.taskVersions.get(accountId) !== version) return false
+    const accounts = this.taskSnapshot.accounts.filter((account) => account.accountId !== accountId)
+    accounts.push(value)
+    accounts.sort((a, b) => a.accountId.localeCompare(b.accountId))
+    this.taskSnapshot = { fetchedAt: this.nowMs(), accounts }
+    return true
+  }
+
+  private async visibleTaskSnapshot(): Promise<WorkBuddyAutomationTaskSnapshot> {
+    await this.taskSnapshotReady
+    const accounts = await this.store.list().catch(() => [])
+    const visible = new Set(accounts.map((account) => workBuddyAccountId(account)))
+    return {
+      fetchedAt: this.taskSnapshot.fetchedAt,
+      accounts: this.taskSnapshot.accounts.filter((account) => visible.has(account.accountId)),
+    }
+  }
+
+  override async summary(): Promise<WorkBuddyAutomationSummary> {
+    const summary = await super.summary()
+    const tasks = await this.visibleTaskSnapshot()
+    return tasks.fetchedAt > 0 || tasks.accounts.length > 0 ? { ...summary, tasks } : summary
+  }
+
+  /** Read-only task scan, cached briefly and shared by concurrent card views. */
+  async tasks(force = false): Promise<WorkBuddyAutomationTaskSnapshot> {
+    await this.taskSnapshotReady
+    if (!force && this.nowMs() - this.taskSnapshot.fetchedAt < WORKBUDDY_TASK_SNAPSHOT_TTL_MS) {
+      return this.visibleTaskSnapshot()
+    }
+    if (this.taskSnapshotInFlight !== null) return this.taskSnapshotInFlight
+    const scanning = this.scanTasks()
+    this.taskSnapshotInFlight = scanning
+    try {
+      return await scanning
+    } finally {
+      if (this.taskSnapshotInFlight === scanning) this.taskSnapshotInFlight = null
+    }
+  }
+
+  private async scanTasks(): Promise<WorkBuddyAutomationTaskSnapshot> {
+    const accounts = await this.store.list()
+    let changed = false
+    for (const credentials of accounts) {
+      const accountId = workBuddyAccountId(credentials)
+      const version = this.beginTaskOperation(accountId)
+      try {
+        const fresh = await this.store.ensureFresh(credentials, (current) => refreshCredentials(current, { fetchFn: this.fetchFn }))
+        const tasks = await this.readGrowthTasks(fresh)
+        changed = this.commitTaskAccount(accountId, version, {
+          accountId,
+          fetchedAt: this.nowMs(),
+          tasks,
+        }) || changed
+      } catch (error) {
+        const previous = this.taskSnapshot.accounts.find((account) => account.accountId === accountId)
+        changed = this.commitTaskAccount(accountId, version, {
+          accountId,
+          fetchedAt: previous?.fetchedAt ?? this.nowMs(),
+          tasks: previous?.tasks ?? [],
+          error: errorMessage(error),
+          stale: previous !== undefined,
+        }) || changed
+      }
+    }
+    if (changed) await this.persistTaskSnapshot()
+    return this.visibleTaskSnapshot()
   }
 
   protected async listAccounts(): Promise<WorkBuddyCredentials[]> {
@@ -326,24 +488,78 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
     }
   }
 
+  private async readGrowthTasks(credentials: WorkBuddyCredentials): Promise<GrowthTask[]> {
+    const listed = await this.call(credentials, 'GET', workBuddyGrowthBase(credentials) + TASKS_PATH)
+    this.failIfServer(listed, credentials)
+    if (!envelopeOk(listed)) throw new Error(envelopeError(listed, credentials.accessToken))
+    return parseGrowthTasks(listed.data)
+  }
+
   private async taskRewards(credentials: WorkBuddyCredentials, id: string): Promise<void> {
     const base = workBuddyGrowthBase(credentials)
-    const listed = await this.call(credentials, 'GET', base + TASKS_PATH)
-    this.failIfServer(listed, credentials)
-    if (!envelopeOk(listed)) return
-    const tasks = parseGrowthTasks(listed.data)
-    // Accepting is enrolment only; progress still comes from real use.
-    const pending = tasks.filter((task) => task.acceptStatus === 'not_accepted').map((task) => task.code)
-    if (pending.length > 0) {
-      const accepted = await this.call(credentials, 'POST', base + TASKS_ACCEPT_PATH, { task_codes: pending })
-      this.failIfServer(accepted, credentials)
-    }
-    // Rewards are claimed on the web growth centre, the only surface that pays them out.
-    const web = { 'x-client-platform': 'web', origin: base, referer: `${base}/profile/growth-center` }
-    for (const task of tasks.filter((candidate) => candidate.claimable)) {
-      const claimed = await this.call(credentials, 'POST', `${base}/activity/growth/tasks/${encodeURIComponent(task.code)}/claim`, undefined, web)
-      this.failIfServer(claimed, credentials)
-      if (envelopeOk(claimed)) this.logger?.info(`[workbuddy-automation] ${id} claimed the reward of task ${task.code}`)
+    const version = this.beginTaskOperation(id)
+    const problems: string[] = []
+    let snapshot: GrowthTask[] = []
+    let committed = false
+    try {
+      let tasks = await this.readGrowthTasks(credentials)
+      // Accepting is enrolment only; progress still comes from real use.
+      const pending = tasks.filter((task) => task.acceptStatus === 'not_accepted').map((task) => task.code)
+      if (pending.length > 0) {
+        const accepted = await this.call(credentials, 'POST', base + TASKS_ACCEPT_PATH, { task_codes: pending })
+        this.failIfServer(accepted, credentials)
+        if (!envelopeOk(accepted)) problems.push(`accept: ${envelopeError(accepted, credentials.accessToken)}`)
+        // A successful accept response is not proof of enrolment; refresh the source of truth.
+        tasks = await this.readGrowthTasks(credentials)
+      }
+
+      const attempted = new Map<string, { responseOk: boolean; error?: string }>()
+      // Rewards are claimed on the web growth centre, the only surface that pays them out.
+      const web = { 'x-client-platform': 'web', origin: base, referer: `${base}/profile/growth-center` }
+      for (const task of tasks.filter((candidate) => candidate.claimable)) {
+        const claimed = await this.call(credentials, 'POST', `${base}/activity/growth/tasks/${encodeURIComponent(task.code)}/claim`, undefined, web)
+        this.failIfServer(claimed, credentials)
+        if (envelopeOk(claimed)) attempted.set(task.code, { responseOk: true })
+        else attempted.set(task.code, { responseOk: false, error: envelopeError(claimed, credentials.accessToken) })
+      }
+      if (attempted.size > 0) tasks = await this.readGrowthTasks(credentials)
+
+      snapshot = tasks.map((task) => {
+        const result = attempted.get(task.code)
+        if (result === undefined) return task
+        if (!result.responseOk) {
+          problems.push(`${task.code}: ${result.error ?? 'claim failed'}`)
+          return { ...task, claimState: 'failed' as const, ...(result.error === undefined ? {} : { claimError: result.error }) }
+        }
+        if (task.acceptStatus === 'claimed') {
+          this.logger?.info(`[workbuddy-automation] ${id} confirmed the reward of task ${task.code}`)
+          return { ...task, claimState: 'confirmed' as const }
+        }
+        const message = 'Claim returned success, but the task list did not confirm it.'
+        problems.push(`${task.code}: ${message}`)
+        return { ...task, claimState: 'unconfirmed' as const, claimError: message }
+      })
+      const attemptedCodes = new Set(attempted.keys())
+      for (const code of attemptedCodes) {
+        if (!snapshot.some((task) => task.code === code)) problems.push(`${code}: claim could not be confirmed from the refreshed task list`)
+      }
+      this.commitTaskAccount(id, version, { accountId: id, fetchedAt: this.nowMs(), tasks: snapshot })
+      await this.persistTaskSnapshot()
+      committed = true
+      if (problems.length > 0) throw new Error(problems.join('; '))
+    } catch (error) {
+      if (!committed) {
+        const previous = this.taskSnapshot.accounts.find((account) => account.accountId === id)
+        this.commitTaskAccount(id, version, {
+          accountId: id,
+          fetchedAt: previous?.fetchedAt ?? this.nowMs(),
+          tasks: previous?.tasks ?? [],
+          error: errorMessage(error),
+          stale: previous !== undefined,
+        })
+        await this.persistTaskSnapshot()
+      }
+      throw error
     }
   }
 }

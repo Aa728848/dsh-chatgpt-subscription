@@ -39,9 +39,12 @@ import {
   type WorkBuddyAccountSummaryDto,
   type WorkBuddyMeter,
   type WorkBuddyModelCooldownDto,
+  type WorkBuddyModelRule,
   type WorkBuddyPoolStateDto,
   type WorkBuddyRegion,
 } from '../../../shared/workbuddy-contracts.ts'
+import { workBuddyTodayCreditExpiry } from '../../../shared/workbuddy-credit-expiry.ts'
+import { workBuddyModelRuleBlockedIds } from './model-rules.ts'
 
 /** One pooled WorkBuddy account: the credential plus the facts the card renders. */
 export interface WorkBuddyPoolAccount extends PoolAccountShape<WorkBuddyCredentials> {
@@ -425,7 +428,12 @@ export interface WorkBuddyAccountPoolOptions {
    * Read on every pick rather than captured once, because both change from the
    * settings card while the adapter is serving requests.
    */
-  selection?: () => { selectedAccountId: string | null; hiddenAccountIds: readonly string[] }
+  selection?: () => {
+    selectedAccountId: string | null
+    hiddenAccountIds: readonly string[]
+    modelRules?: readonly WorkBuddyModelRule[]
+    preferExpiringCredits?: boolean
+  }
 }
 
 /**
@@ -539,6 +547,7 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
           return {
             ...(quota === undefined ? {} : { quota }),
             ...(snapshot.nextCreditExpiry == null ? {} : { nextCreditExpiry: snapshot.nextCreditExpiry }),
+            ...(snapshot.creditExpiries === undefined ? {} : { creditExpiries: snapshot.creditExpiries }),
           }
         })(),
         // The models this account is parked on, with the instant each park
@@ -861,6 +870,46 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     return await super.listAccounts()
   }
 
+  private ruleAccounts(data: PoolData<WorkBuddyPoolAccount>) {
+    return data.accounts.map((account) => ({
+      id: account.id,
+      aliases: [account.id, ...workBuddyAccountIdAliases(account.credentials)],
+    }))
+  }
+
+  private withModelRulesExcluded(
+    excluded: ReadonlySet<string> | undefined,
+    model: string,
+    data: PoolData<WorkBuddyPoolAccount>,
+  ): ReadonlySet<string> | undefined {
+    const blocked = workBuddyModelRuleBlockedIds(this.selection().modelRules, this.ruleAccounts(data), model)
+    if (blocked.size === 0) return excluded
+    return new Set<string>([...(excluded ?? []), ...blocked])
+  }
+
+  private withExpiringCreditPreference(
+    excluded: ReadonlySet<string> | undefined,
+    data: PoolData<WorkBuddyPoolAccount>,
+    selection: AccountSelectionHint | undefined,
+    now: number,
+  ): AccountSelectionHint | undefined {
+    if (!this.selection().preferExpiringCredits) return selection
+    const expiring: { id: string; expiresAt: number }[] = []
+    for (const account of data.accounts) {
+      if (!this.isEligible(account, now, excluded)) continue
+      const quota = getCachedQuotaFor(account.id)
+      const batches = quota?.creditExpiries ?? (quota?.nextCreditExpiry ? [quota.nextCreditExpiry] : [])
+      const expiry = workBuddyTodayCreditExpiry(batches, now)
+      if (expiry !== undefined) expiring.push({ id: account.id, expiresAt: expiry.expiresAt })
+    }
+    if (expiring.length === 0) return selection
+    expiring.sort((a, b) => a.expiresAt - b.expiresAt)
+    return {
+      ...selection,
+      preferAccountIds: [...expiring.map((entry) => entry.id), ...(selection?.preferAccountIds ?? [])],
+    }
+  }
+
   /**
    * Pick an account, healing a stale marker first.
    *
@@ -891,8 +940,18 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
       if (healed) data = await this.read()
     }
     const regionAllowed = model === undefined ? excludeIds : this.withOffRegionExcluded(excludeIds, model, data)
-    const preferred = model === undefined ? regionAllowed : this.withInternationalFirstExcluded(regionAllowed, data)
-    return await super.getEffectiveAccount(preferred, fetchFn, forceRefresh, options, selection, data)
+    const ruleAllowed = model === undefined ? regionAllowed : this.withModelRulesExcluded(regionAllowed, model, data)
+    if (model !== undefined && ruleAllowed !== regionAllowed) {
+      const now = Date.now()
+      const hadEligible = data.accounts.some((account) => this.isEligible(account, now, regionAllowed))
+      const stillEligible = data.accounts.some((account) => this.isEligible(account, now, ruleAllowed))
+      if (hadEligible && !stillEligible) {
+        throw new LlmError(t('wb.pool.modelRulesBlocked', { model }), 'PROVIDER_ERROR', { status: 400 })
+      }
+    }
+    const preferred = model === undefined ? ruleAllowed : this.withInternationalFirstExcluded(ruleAllowed, data)
+    const withExpiry = this.withExpiringCreditPreference(preferred, data, selection, Date.now())
+    return await super.getEffectiveAccount(preferred, fetchFn, forceRefresh, options, withExpiry, data)
   }
 
   /**
@@ -1065,9 +1124,12 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     // take over, and answering "yes" would send a rotation loop straight back
     // into a refusal.
     if (this.activePause() !== undefined) return false
+    const data = await this.read()
     const parked = this.parkedAccountIds(model)
-    if (parked.size === 0) return this.hasAnotherAvailableAccount(triedAccountIds)
-    return this.hasAnotherAvailableAccount(new Set<string>([...triedAccountIds, ...parked]))
+    const ruled = workBuddyModelRuleBlockedIds(this.selection().modelRules, this.ruleAccounts(data), model)
+    const excluded = new Set<string>([...triedAccountIds, ...parked, ...ruled])
+    const now = Date.now()
+    return data.accounts.some((account) => this.isEligible(account, now, excluded))
   }
 
   /**
@@ -1108,8 +1170,14 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     return super.isEligible(account, now, triedAccountIds)
   }
 
-  private selection(): { selectedAccountId: string | null; hiddenAccountIds: readonly string[] } {
-    return this.options_selection?.() ?? { selectedAccountId: null, hiddenAccountIds: [] }
+  private selection(): { selectedAccountId: string | null; hiddenAccountIds: readonly string[]; modelRules: readonly WorkBuddyModelRule[]; preferExpiringCredits: boolean } {
+    const current = this.options_selection?.()
+    return {
+      selectedAccountId: current?.selectedAccountId ?? null,
+      hiddenAccountIds: current?.hiddenAccountIds ?? [],
+      modelRules: current?.modelRules ?? [],
+      preferExpiringCredits: current?.preferExpiringCredits === true,
+    }
   }
 
   /**

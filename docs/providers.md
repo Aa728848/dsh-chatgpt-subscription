@@ -402,18 +402,21 @@
 - **计费与缓存**：
   - 每个对话请求附带按「账号 + 会话」派生的 `prompt_cache_key`（UUID 形态，不含 uid 明文）；上游若以 400/422 明确点名该字段不可用，则去掉后重试一次，并只在拒绝它的那个后端上不再发送；
   - 读取末帧 `usage.credit` / `usage.quota` 计入本地账本与额度护栏（chat 与 messages 两种流都覆盖）；`usage.quota` 用量达到「限免额度用到」阈值时把该模型停到上游给出的重置时间；
-  - 国区额度卡和账号卡片显示仍有余量的积分中最早到期的一批以及该批剩余积分（附相对倒计时）：每日签到包取 `CycleEndTime`，其他包取 `DeductionEndTime`，只统计 `Status = 0` 且 `CycleCapacityRemainPrecise > 0` 的包；国际区不显示这类积分到期时间。
+  - 国区额度卡和账号卡片显示仍有余量的积分中最早到期的一批以及该批剩余积分（附相对倒计时），折叠明细按到期时间列出全部有效批次、今日及 7 日汇总：每日签到包取 `CycleEndTime`，其他包取 `DeductionEndTime`，只统计 `Status = 0` 且 `CycleCapacityRemainPrecise > 0` 的包，同一时刻合并、按 UTC+8 自然日汇总；国际区不显示这类积分到期时间。
+  - 「优先消耗今日到期积分」默认关闭；开启后仅在现有合格候选的同层内偏好今日仍有正余额积分到期的账号，已过期首包不会遮住后续今日批次。固定账号、国际区优先、模型规则、隐藏、风控、冷却、tried 与额度护栏均不被绕过。
+- **账号模型规则**：可为每个账号配置静态黑/白名单；多个黑名单取并集，多个白名单取并集，黑名单优先，未分配账号的规则不生效。规则与其他硬约束一起参与选路和重试判断；其他约束下确有候选但全部被规则挡住时返回不可重试的 400，不伪装成冷却或凭据失效。
   - 部分模型把思考误发在正文里（`<think:…>` 包裹）时，自动移回思考通道。
 - **图片预算**：按实际发送的 base64 字节计算；单图自身超过 1.5 MB 时先派生字节受限版本，多图累计超限仍按最旧优先省略，存储无法生成版本时保留原有占位提示。
 - **可选功能（默认全部关闭）**：
   - 自动领取：新手礼包 / 国际区试用包、连续登录奖励与抽奖（仅国区）、用账号已有的补签卡补本月漏签（仅国区，从最近一天往回补，遇到拒绝即停）、成长任务奖励、猫猫旅行（仅国区），每账号每天一次；
+  - 成长任务进度：签到卡的折叠区按需只读扫描，缓存 60 秒并合并并发读取，手动刷新独立原子保存快照；任务报名和领奖后都重新读取任务表，回读仍未领取时标为未确认而非成功，部分账号失败保留并标记该账号的上次成功快照；
   - 每日活跃：对话活跃上报（`/v2/report`，国区与国际区）和国际区网页活跃。对话活跃上报发送的是参考客户端的合成事件指纹（固定 Windows / 上海时区，不含真实对话内容）；网页活跃会创建并跑完一条网页 agent 会话，完成后结束并保留历史，失败时删除会话，避免占用活跃名额；
   - 订阅自带工具：`workbuddy_web_search` / `workbuddy_web_fetch`、`workbuddy_image`（混元生图 / 改图）、`workbuddy_video`；仅在订阅线路启用且对应功能开关开启时注册，图片与视频工具同时受插件级媒体工具开关约束。
   - 协议按参考实现的真机抓包对齐，离线测试覆盖事件形状、网页会话收尾与开关行为。
 
 ### 宿主路由（`/workbuddy/api`）
 
-`GET /status` · `POST /login` · `GET /login/status` · `POST /login/cancel` · `POST /logout` · `GET|POST /quota` · `GET|POST /models` · `POST /settings` · `POST /catalog/refresh` · `POST /accounts` · `POST /checkin` · `POST /automation/now`
+`GET /status` · `POST /login` · `GET /login/status` · `POST /login/cancel` · `POST /logout` · `GET|POST /quota` · `GET|POST /models` · `POST /settings` · `POST /catalog/refresh` · `POST /accounts` · `POST /checkin` · `POST /automation/now` · `GET /automation/tasks` · `POST /automation/tasks/refresh`
 
 ---
 

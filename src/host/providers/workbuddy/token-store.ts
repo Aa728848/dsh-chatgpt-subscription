@@ -7,6 +7,7 @@ import z from '@deepseek-ai/schemastery'
 import type {
   WorkBuddyCheckinSettings,
   WorkBuddyFeatureSettings,
+  WorkBuddyModelRule,
   WorkBuddyModelProtocol,
   WorkBuddyReasoningEffort,
   WorkBuddyRegion,
@@ -42,6 +43,7 @@ import {
   normalizeOutboundSetting,
   type WorkBuddyOutboundSetting,
 } from './outbound-identity.ts'
+import { normalizeWorkBuddyModelRules } from './model-rules.ts'
 import {
   AtRestError,
   activeAtRestKey,
@@ -158,6 +160,10 @@ export interface WorkBuddyModelSettings {
   guardrails: WorkBuddyGuardrails
   /** Optional automations and tools; all-off by default. */
   features: WorkBuddyFeatureSettings
+  /** Account-scoped static model admission rules. */
+  modelRules: WorkBuddyModelRule[]
+  /** Prefer accounts with credits expiring today, after every existing hard exclusion. */
+  preferExpiringCredits: boolean
 }
 
 export interface WorkBuddyPreferenceStore {
@@ -186,6 +192,8 @@ export interface WorkBuddyPreferenceStore {
     accountProtocolRemovals?: readonly string[]
     guardrails?: Partial<WorkBuddyGuardrails>
     features?: Partial<WorkBuddyFeatureSettings>
+    modelRules?: WorkBuddyModelRule[]
+    preferExpiringCredits?: boolean
   }): Promise<WorkBuddyModelSettings>
 }
 
@@ -258,6 +266,8 @@ export function registerWorkBuddyPreferenceStore(
       accountProtocols: normalizeAccountProtocols(value.accountProtocols),
       guardrails: normalizeGuardrails(value.guardrails),
       features: normalizeWorkBuddyFeatures(value.features),
+      modelRules: normalizeWorkBuddyModelRules(value.modelRules),
+      preferExpiringCredits: value.preferExpiringCredits === true,
     }
   }
   return createRegisteredPreferenceStore({
@@ -278,6 +288,8 @@ export function registerWorkBuddyPreferenceStore(
       accountProtocols: {},
       guardrails: { ...DEFAULT_GUARDRAILS },
       features: { ...DEFAULT_WORKBUDDY_FEATURES },
+      modelRules: [],
+      preferExpiringCredits: false,
     }),
     schema: z.object({
       enabled: z.boolean().default(true),
@@ -316,6 +328,8 @@ export function registerWorkBuddyPreferenceStore(
         imageTool: z.boolean().default(false),
         videoTool: z.boolean().default(false),
       }).default({ ...DEFAULT_WORKBUDDY_FEATURES }),
+      modelRules: z.array(z.any()).default([]),
+      preferExpiringCredits: z.boolean().default(false),
     }),
     onReady: async (scope) => {
       const value = scope.get() as RawScopeValue
@@ -368,6 +382,8 @@ export function registerWorkBuddyPreferenceStore(
       features: patch.features !== undefined
         ? normalizeWorkBuddyFeatures({ ...current.features, ...patch.features })
         : normalizeWorkBuddyFeatures(current.features),
+      modelRules: patch.modelRules ?? current.modelRules,
+      preferExpiringCredits: patch.preferExpiringCredits ?? current.preferExpiringCredits,
     }),
   })
 }
@@ -1201,6 +1217,8 @@ export class FileModelSettingsStore {
           accountProtocols: normalizeAccountProtocols(parsed.accountProtocols),
           guardrails: normalizeGuardrails(parsed.guardrails),
           features: normalizeWorkBuddyFeatures(parsed.features),
+          modelRules: normalizeWorkBuddyModelRules(parsed.modelRules),
+          preferExpiringCredits: parsed.preferExpiringCredits === true,
         }
         // The marker is written back ONCE. Without the write-back a legacy
         // `cli` would be re-migrated on every start, and — worse — a `cli` the
@@ -1227,6 +1245,8 @@ export class FileModelSettingsStore {
       accountProtocols: {},
       guardrails: { ...DEFAULT_GUARDRAILS },
       features: { ...DEFAULT_WORKBUDDY_FEATURES },
+      modelRules: [],
+      preferExpiringCredits: false,
     }
   }
 
@@ -1252,6 +1272,8 @@ export class FileModelSettingsStore {
     accountProtocolRemovals?: readonly string[]
     guardrails?: Partial<WorkBuddyGuardrails>
     features?: Partial<WorkBuddyFeatureSettings>
+    modelRules?: WorkBuddyModelRule[]
+    preferExpiringCredits?: boolean
   }): Promise<WorkBuddyModelSettings> {
     const current = await this.read()
     const next: WorkBuddyModelSettings = {
@@ -1294,6 +1316,8 @@ export class FileModelSettingsStore {
       ...(patch.features !== undefined
         ? { features: normalizeWorkBuddyFeatures({ ...current.features, ...patch.features }) }
         : {}),
+      ...(patch.modelRules !== undefined ? { modelRules: normalizeWorkBuddyModelRules(patch.modelRules) } : {}),
+      ...(patch.preferExpiringCredits !== undefined ? { preferExpiringCredits: patch.preferExpiringCredits } : {}),
     }
     await this.write(next)
     return next

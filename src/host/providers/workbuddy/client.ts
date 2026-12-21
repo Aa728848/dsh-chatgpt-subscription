@@ -627,6 +627,7 @@ export interface ParsedBilling {
   cycleStartsAt: number | null
   cycleEndsAt: number | null
   nextCreditExpiry: WorkBuddyCreditExpiry | null
+  creditExpiries: WorkBuddyCreditExpiry[]
 }
 
 /**
@@ -669,7 +670,7 @@ export function parseBilling(payload: unknown): ParsedBilling {
   let packageName: string | null = null
   let cycleStart: number | null = null
   let cycleEnd: number | null = null
-  let nextCreditExpiry: WorkBuddyCreditExpiry | null = null
+  const expiryCredits = new Map<number, number>()
 
   for (const entry of accounts) {
     const record = asRecord(entry)
@@ -686,14 +687,12 @@ export function parseBilling(payload: unknown): ParsedBilling {
     cycleStart ??= parseCycleTime(record.CycleStartTime)
     cycleEnd ??= parseCycleTime(record.CycleEndTime)
     const expiry = parseCreditExpiry(record)
-    if (expiry !== null) {
-      if (nextCreditExpiry === null || expiry.expiresAt < nextCreditExpiry.expiresAt) {
-        nextCreditExpiry = expiry
-      } else if (expiry.expiresAt === nextCreditExpiry.expiresAt) {
-        nextCreditExpiry.remainingCredits += expiry.remainingCredits
-      }
-    }
+    if (expiry !== null) expiryCredits.set(expiry.expiresAt, (expiryCredits.get(expiry.expiresAt) ?? 0) + expiry.remainingCredits)
   }
+
+  const creditExpiries = [...expiryCredits.entries()]
+    .map(([expiresAt, remainingCredits]) => ({ expiresAt, remainingCredits }))
+    .sort((a, b) => a.expiresAt - b.expiresAt)
 
   return {
     packageName,
@@ -703,7 +702,8 @@ export function parseBilling(payload: unknown): ParsedBilling {
     cycleCredits: cycleTotal ?? null,
     cycleStartsAt: cycleStart,
     cycleEndsAt: cycleEnd,
-    nextCreditExpiry,
+    nextCreditExpiry: creditExpiries[0] ?? null,
+    creditExpiries,
   }
 }
 
@@ -894,6 +894,9 @@ export async function fetchAccountQuota(
       cycleEndsAt: billing.cycleEndsAt,
       ...(fresh.region === 'cn' && billing.nextCreditExpiry !== null
         ? { nextCreditExpiry: billing.nextCreditExpiry }
+        : {}),
+      ...(fresh.region === 'cn' && billing.creditExpiries.length > 0
+        ? { creditExpiries: billing.creditExpiries }
         : {}),
       meters: billingMeters(billing),
       fetchedAt: Date.now(),

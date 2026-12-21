@@ -45,6 +45,16 @@ export function installWorkBuddyStyles(): void {
 /* Optional switches stay folded so the card keeps one heading and one hint line. */
 .dsh-wb-details{margin:8px 0 12px}
 .dsh-wb-details>summary{cursor:pointer;font-size:12px;font-weight:600;padding:4px 0}
+.dsh-wb-task-account{border-top:0.5px solid var(--dsw-alias-border-l2);display:grid;gap:6px;margin-top:8px;padding-top:10px}
+.dsh-wb-task-account-head{align-items:baseline;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
+.dsh-wb-task-row{display:flex;font-size:12px;gap:12px;justify-content:space-between;padding:5px 0}
+.dsh-wb-task-row>div{min-width:0;overflow-wrap:anywhere}
+.dsh-wb-rule{align-items:flex-start;border-top:0.5px solid var(--dsw-alias-border-l2);display:flex;gap:12px;justify-content:space-between;margin-top:8px;padding-top:10px}
+.dsh-wb-rule>div:first-child{min-width:0;overflow-wrap:anywhere}
+.dsh-wb-rule>.dsha-actions{flex-shrink:0;flex-wrap:wrap}
+.dsh-wb-rule-editor{border-top:0.5px solid var(--dsw-alias-border-l2);display:grid;gap:10px;margin-top:10px;padding-top:10px}
+.dsh-wb-rule-editor .dsha-pref-row{align-items:center;display:flex;gap:12px;justify-content:space-between}
+.dsh-wb-rule-editor input:not([type=checkbox]){background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;max-width:280px;padding:7px 9px}
 
 `, STYLE_ID)
 }

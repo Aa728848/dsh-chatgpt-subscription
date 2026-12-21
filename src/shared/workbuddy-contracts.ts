@@ -114,6 +114,35 @@ export interface WorkBuddyAutomationSummary {
   /** Accounts skipped today (for example, not signed in). */
   skippedToday: number
   lastRunAt: number | null
+  /** Latest read-only growth-task snapshots, absent before the first scan. */
+  tasks?: WorkBuddyAutomationTaskSnapshot
+}
+
+export type WorkBuddyTaskClaimState = 'confirmed' | 'failed' | 'unconfirmed'
+
+export interface WorkBuddyGrowthTaskDto {
+  code: string
+  name: string | null
+  current: number | null
+  target: number | null
+  acceptStatus: string
+  claimable: boolean
+  claimState?: WorkBuddyTaskClaimState
+  claimError?: string
+}
+
+export interface WorkBuddyAutomationAccountTasksDto {
+  accountId: string
+  fetchedAt: number
+  tasks: WorkBuddyGrowthTaskDto[]
+  error?: string
+  /** An error answer kept the previous successful task list rather than replacing it with an empty one. */
+  stale?: boolean
+}
+
+export interface WorkBuddyAutomationTaskSnapshot {
+  fetchedAt: number
+  accounts: WorkBuddyAutomationAccountTasksDto[]
 }
 
 /** Client families this line can present to the gateway. */
@@ -370,6 +399,8 @@ export interface WorkBuddyAccountSummaryDto extends PoolAccountSummaryDto {
   restriction?: WorkBuddyAccountRestrictionDto
   /** CN only: the earliest-expiring batch among credits that still have a balance. */
   nextCreditExpiry?: WorkBuddyCreditExpiry | null
+  /** CN only: every usable credit batch, merged at equal expiry instants and sorted ascending. */
+  creditExpiries?: WorkBuddyCreditExpiry[]
 }
 
 /** One point-in-time quota snapshot for the signed-in WorkBuddy account. */
@@ -391,11 +422,23 @@ export interface WorkBuddyAccountQuota {
   cycleEndsAt: number | null
   /** CN only: the earliest-expiring batch among credits that still have a balance. */
   nextCreditExpiry?: WorkBuddyCreditExpiry | null
+  creditExpiries?: WorkBuddyCreditExpiry[]
   meters: WorkBuddyMeter[]
   /** When this snapshot was read. */
   fetchedAt: number
   /** Billing routes that answered, for diagnostics in the settings card. */
   sources: string[]
+}
+
+export type WorkBuddyModelRuleMode = 'allow' | 'deny'
+
+export interface WorkBuddyModelRule {
+  id: string
+  name: string
+  mode: WorkBuddyModelRuleMode
+  modelIds: string[]
+  /** Empty means the rule is saved but does not apply to any account. */
+  accountIds: string[]
 }
 
 /** Everything the settings card and the composer badge render. */
@@ -445,6 +488,8 @@ export interface WorkBuddyWebStatus extends Partial<AccountPoolStatusDto> {
   features?: WorkBuddyFeatureSettings
   /** Automation pass state; absent when the host predates it. */
   automation?: WorkBuddyAutomationSummary | null
+  modelRules?: WorkBuddyModelRule[]
+  preferExpiringCredits?: boolean
   /**
    * Whether this process holds the key that opens `$wbEncrypted` credentials.
    *
@@ -485,6 +530,8 @@ export interface WorkBuddySettingsUpdateDto {
   guardrails?: Partial<WorkBuddyGuardrailsDto>
   /** Partial feature update; omitted switches keep their stored value. */
   features?: Partial<WorkBuddyFeatureSettings>
+  modelRules?: WorkBuddyModelRule[]
+  preferExpiringCredits?: boolean
 }
 
 /** Result of a connection test against the upstream chat endpoint. */

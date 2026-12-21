@@ -68,6 +68,7 @@ function service(dir: string, fetchFn: typeof fetch, features: Partial<WorkBuddy
     fetchFn,
     features: () => ({ ...DEFAULT_WORKBUDDY_FEATURES, ...features }),
     statePath: path.join(dir, 'automation-state.json'),
+    taskSnapshotPath: path.join(dir, 'task-snapshots.json'),
     pause: async () => undefined,
   })
 }
@@ -87,15 +88,19 @@ describe('WorkBuddy reward automation', () => {
 
   it('claims only what is pending on a CN account, each behind its own switch', async () => {
     const dir = await makeAuthDir()
+    let accepted = false
+    let claimed = false
     const { calls, fetchFn } = makeFetch((pathname) => {
       switch (pathname) {
         case GIFT_STATUS_PATH: return envelope({ active: true, claimed: false, credit_num: 500 })
         case STREAK_PATH: return envelope({ redemption_status: { tier_7d_status: 'unlocked', tier_14d_status: 'locked', tier_28d_status: 'claimed' } })
         case LOTTERY_SUMMARY_PATH: return envelope({ chances: 2 })
         case TRAVEL_STATUS_PATH: return envelope({ state: 'arrived', record_id: 77, daily_limit_reached: false })
+        case TASKS_ACCEPT_PATH: accepted = true; return envelope({})
+        case '/activity/growth/tasks/done/claim': claimed = true; return envelope({})
         case TASKS_PATH: return envelope({ tasks: [
-          { task_code: 'new', accept_status: 'not_accepted', progress: { current: 0, target: 1 } },
-          { task_code: 'done', accept_status: 'accepted', progress: { current: 3, target: 3 } },
+          { task_code: 'new', accept_status: accepted ? 'accepted' : 'not_accepted', progress: { current: 0, target: 1 } },
+          { task_code: 'done', accept_status: claimed ? 'claimed' : 'accepted', progress: { current: 3, target: 3 } },
           { task_code: 'paid', accept_status: 'claimed', progress: { current: 3, target: 3 } },
         ] })
         default: return envelope({})
@@ -113,6 +118,7 @@ describe('WorkBuddy reward automation', () => {
     const claims = calls.filter((call) => /\/activity\/growth\/tasks\/[^/]+\/claim$/.test(call.url))
     expect(claims.map((call) => call.url.split('/').at(-2))).toEqual(['done'])
     expect(claims[0]!.headers['x-client-platform']).toBe('web')
+    expect(calls.filter((call) => new URL(call.url).pathname === TASKS_PATH)).toHaveLength(3)
     // Every call goes to the desktop app's host, never anywhere else.
     expect(calls.every((call) => call.url.startsWith('https://www.workbuddy.cn/'))).toBe(true)
     expect(calls.every((call) => call.headers.authorization === 'Bearer token-abc')).toBe(true)
@@ -204,9 +210,96 @@ describe('WorkBuddy reward automation', () => {
       { task_code: 'cn', accept_status: 'accepted', progress: { current: 1, target: 2 } },
       { task_code: 'unknown', accept_status: 'accepted' },
     ] })).toEqual([
-      { code: 'intl', acceptStatus: 'accepted', claimable: true },
-      { code: 'cn', acceptStatus: 'accepted', claimable: false },
-      { code: 'unknown', acceptStatus: 'accepted', claimable: false },
+      { code: 'intl', name: null, current: 2, target: 2, acceptStatus: 'accepted', claimable: true },
+      { code: 'cn', name: null, current: 1, target: 2, acceptStatus: 'accepted', claimable: false },
+      { code: 'unknown', name: null, current: null, target: null, acceptStatus: 'accepted', claimable: false },
     ])
+  })
+
+  it('deduplicates concurrent read-only scans', async () => {
+    const dir = await makeAuthDir()
+    let release!: (value: Response) => void
+    const pending = new Promise<Response>((resolve) => { release = resolve })
+    let reads = 0
+    const fetchFn = (async () => {
+      reads += 1
+      return pending
+    }) as unknown as typeof fetch
+    const automation = service(dir, fetchFn, {})
+    const first = automation.tasks(true)
+    const second = automation.tasks(true)
+    release(envelope({ tasks: [] }))
+    await Promise.all([first, second])
+    expect(reads).toBe(1)
+  })
+
+  it('does not let an older scan overwrite a newer claim confirmation', async () => {
+    const dir = await makeAuthDir()
+    let releaseFirst!: (value: Response) => void
+    let announceFirst!: () => void
+    const firstStarted = new Promise<void>((resolve) => { announceFirst = resolve })
+    const firstResponse = new Promise<Response>((resolve) => { releaseFirst = resolve })
+    let reads = 0
+    let claimed = false
+    const fetchFn = (async (url: any) => {
+      const pathname = new URL(String(url)).pathname
+      if (pathname === TASKS_PATH) {
+        reads += 1
+        if (reads === 1) {
+          announceFirst()
+          return firstResponse
+        }
+        return envelope({ tasks: [{ task_code: 'done', accept_status: claimed ? 'claimed' : 'accepted', progress: { current: 1, target: 1 } }] })
+      }
+      if (pathname === '/activity/growth/tasks/done/claim') {
+        claimed = true
+        return envelope({})
+      }
+      return envelope({})
+    }) as unknown as typeof fetch
+    const automation = service(dir, fetchFn, { growthTaskRewards: true })
+    const scanning = automation.tasks(true)
+    await firstStarted
+    await automation.tick(true)
+    releaseFirst(envelope({ tasks: [{ task_code: 'done', accept_status: 'accepted', progress: { current: 1, target: 1 } }] }))
+    await scanning
+
+    expect((await automation.summary()).tasks?.accounts[0]?.tasks[0]).toMatchObject({ code: 'done', claimState: 'confirmed' })
+  })
+
+  it('marks a successful claim response unconfirmed until the task list proves it', async () => {
+    const dir = await makeAuthDir()
+    const { fetchFn } = makeFetch((pathname) => pathname === TASKS_PATH
+      ? envelope({ tasks: [{ task_code: 'done', accept_status: 'accepted', progress: { current: 1, target: 1 } }] })
+      : envelope({}))
+    const automation = service(dir, fetchFn, { growthTaskRewards: true })
+    await automation.tick(true)
+
+    const snapshot = (await automation.summary()).tasks
+    expect(snapshot?.accounts[0]?.tasks[0]).toMatchObject({ code: 'done', claimState: 'unconfirmed' })
+  })
+
+  it('persists read-only scans across restart and keeps stale data after a partial failure', async () => {
+    const dir = await makeAuthDir()
+    let fail = false
+    const { calls, fetchFn } = makeFetch((pathname) => {
+      if (pathname === TASKS_PATH) {
+        return fail
+          ? envelope(null, 50001, 500)
+          : envelope({ tasks: [{ task_code: 'one', task_name: 'One', accept_status: 'accepted', progress: { current: 1, target: 2 } }] })
+      }
+      return envelope({})
+    })
+    const first = service(dir, fetchFn, {})
+    const scanned = await first.tasks(true)
+    expect(scanned.accounts[0]?.tasks[0]).toMatchObject({ code: 'one', name: 'One', current: 1, target: 2 })
+    expect(calls.filter((call) => /tasks\/accept|\/claim$/.test(new URL(call.url).pathname))).toEqual([])
+
+    const restored = service(dir, fetchFn, {})
+    expect((await restored.summary()).tasks?.accounts[0]?.tasks[0]?.code).toBe('one')
+    fail = true
+    const stale = await restored.tasks(true)
+    expect(stale.accounts[0]).toMatchObject({ stale: true })
+    expect(stale.accounts[0]?.tasks).toHaveLength(1)
   })
 })
