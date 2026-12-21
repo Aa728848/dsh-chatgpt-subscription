@@ -67,9 +67,9 @@ export interface ProgressUpdatesSettingsValues {
   completionBlockerMarkers?: boolean
   /** 提示词注入总开关，默认关闭。 */
   promptInjectionEnabled?: boolean
-  /** 用户自定义提示词；留空使用扩展内置的破甲正文。 */
+  /** 用户自定义提示词；留空时不注入，主插件不提供默认正文。 */
   promptInjectionText?: string
-  /** 按预设 ID 排除（逗号分隔，不是显示名）。 */
+  /** 按预设 ID 排除（逗号分隔；设置页以实时预设列表勾选保存）。 */
   promptInjectionExcludePresets?: string
   /** 按会话 ID 排除（逗号分隔）。 */
   promptInjectionExcludeSessions?: string

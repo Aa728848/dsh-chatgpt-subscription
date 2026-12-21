@@ -1804,83 +1804,134 @@ describe('H. 精简思考示范供应商图标', () => {
 })
 
 describe('I. 提示词注入设置', () => {
-  it('一级只保留配置入口，进入二级页开关并输入自己的提示词后保存', async () => {
-    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionText: '' })
+  it('无需扩展即可启用和编辑提示词，预设排除通过实时目录勾选', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionText: '', promptInjectionExcludePresets: 'dispatch' })
+    const loadPresets = vi.fn(async () => [
+      { id: 'direct', name: '直通模式', description: '极简直通' },
+      { id: 'dispatch', name: '调度模式' },
+      { id: 'reverse', name: '逆向模式' },
+    ])
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form,
-      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.3.0', latestVersion: '0.3.0', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadPromptInjectionPresets: loadPresets,
     } as never)))
-    await act(async () => { await Promise.resolve() })
     const mainRow = container.querySelector<HTMLElement>('[data-dsh-part="settings-row-prompt-injection"]')!
     expect(mainRow).not.toBeNull()
     expect(mainRow.querySelector<HTMLElement>('.dsh-progress-brand-tile')?.style.getPropertyValue('--dsh-progress-brand')).toBe('#b35c7a')
+    expect(mainRow.textContent).toContain(zh.settingsPromptInjectionCardNote)
     expect(container.querySelector('[data-dsh-part="settings-prompt-injection-switch"]')).toBeNull()
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click()
+      await Promise.resolve()
+    })
+    expect(loadPresets).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
+    for (const legacyPart of ['download', 'update', 'uninstall', 'uninstall-row', 'status']) {
+      expect(container.querySelector(`[data-dsh-part="settings-prompt-injection-${legacyPart}"]`)).toBeNull()
+    }
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')!
-    expect(toggle).not.toBeNull()
+    expect(toggle.disabled).toBe(false)
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     await act(async () => { toggle.click() })
     expect(form.writes).toContainEqual(['promptInjectionEnabled', true])
     const textarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-text"]')!
-    expect(textarea.value).toBe('')
     expect(textarea.disabled).toBe(false)
     expect(container.querySelector('[data-dsh-part="settings-prompt-injection-load-default"]')).toBeNull()
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '我的提示词')
     await act(async () => { textarea.dispatchEvent(new Event('input', { bubbles: true })) })
-    expect(textarea.value).toBe('我的提示词')
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-save"]')!.click() })
     expect(form.writes).toContainEqual(['promptInjectionText', '我的提示词'])
-    const exPresets = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-exclude-presets"]')!
+    const presets = container.querySelector<HTMLElement>('[data-dsh-part="settings-prompt-injection-exclude-presets"]')!
+    expect(presets.tagName).toBe('DIV')
+    expect(presets.querySelector('textarea')).toBeNull()
+    expect(presets.querySelectorAll('input[type="checkbox"]')).toHaveLength(3)
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="dispatch"]')!.checked).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="direct"]')!.checked).toBe(false)
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-presets-clear"]')).not.toBeNull()
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('input[data-preset-id="direct"]')!.click()
+      await Promise.resolve()
+    })
+    expect(form.writes).toContainEqual(['promptInjectionExcludePresets', 'dispatch, direct'])
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="direct"]')!.checked).toBe(true)
+    expect(container.querySelector('.dsh-progress-prompt-preset-summary')?.textContent).toContain('2')
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('input[data-preset-id="dispatch"]')!.click()
+      await Promise.resolve()
+    })
+    expect(form.writes).toContainEqual(['promptInjectionExcludePresets', 'direct'])
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-presets-clear"]')!.click()
+      await Promise.resolve()
+    })
+    expect(form.writes).toContainEqual(['promptInjectionExcludePresets', ''])
+    expect(container.querySelector('.dsh-progress-prompt-preset-summary')?.textContent).toBe(zh.settingsPromptInjectionPresetSummaryNone)
     const exSessions = container.querySelector<HTMLTextAreaElement>('[data-dsh-part="settings-prompt-injection-exclude-sessions"]')!
-    expect(exPresets).not.toBeNull()
-    expect(exSessions).not.toBeNull()
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(exPresets, 'direct, dispatch')
-    await act(async () => { exPresets.dispatchEvent(new Event('input', { bubbles: true })) })
-    await act(async () => { exPresets.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    expect(form.writes).toContainEqual(['promptInjectionExcludePresets', 'direct, dispatch'])
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(exSessions, 'session-1')
     await act(async () => { exSessions.dispatchEvent(new Event('input', { bubbles: true })) })
     await act(async () => { exSessions.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(form.writes).toContainEqual(['promptInjectionExcludeSessions', 'session-1'])
   })
 
-  it('扩展未安装时仍可从一级配置入口进入，下载操作与禁用的总开关位于二级页', async () => {
-    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false })
-    const install = vi.fn(async () => ({ ok: true, version: '0.3.1' }))
+  it('保留旧配置中已不存在的预设，并允许直接取消勾选', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: true, promptInjectionExcludePresets: 'direct, old-custom' })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
-      loadPromptInjectionExtension: async () => ({ installed: false, latestVersion: '0.3.1', updateAvailable: false, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
-      installPromptInjectionExtension: install,
+      loadPromptInjectionPresets: async () => [{ id: 'direct', name: '直通模式' }, { id: 'dispatch', name: '调度模式' }],
     } as never)))
-    await act(async () => { await Promise.resolve() })
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-configure"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-download"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-switch"]')).toBeNull()
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-detail"]')).not.toBeNull()
-    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')?.disabled).toBe(true)
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-status"]')?.textContent).toContain(zh.settingsPromptInjectionNotInstalled)
-    const download = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-download"]')!
-    await act(async () => { download.click() })
-    expect(install).toHaveBeenCalledTimes(1)
-    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-switch"]')?.disabled).toBe(false)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click()
+      await Promise.resolve()
+    })
+    const legacy = container.querySelector<HTMLInputElement>('input[data-preset-id="old-custom"]')!
+    expect(legacy).not.toBeNull()
+    expect(legacy.checked).toBe(true)
+    expect(legacy.closest('label')?.getAttribute('data-legacy')).toBe('true')
+    expect(legacy.closest('label')?.textContent).toContain(zh.settingsPromptInjectionPresetLegacy)
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="direct"]')!.checked).toBe(true)
+    await act(async () => {
+      legacy.click()
+      await Promise.resolve()
+    })
+    expect(form.writes).toContainEqual(['promptInjectionExcludePresets', 'direct'])
+    expect(container.querySelector('input[data-preset-id="old-custom"]')).toBeNull()
   })
 
-  it('发现新版时把更新操作放在二级状态区，一级仍只有配置入口', async () => {
-    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false })
-    const update = vi.fn(async () => ({ ok: true, changed: true, version: '0.4.0' }))
+  it('预设目录读取失败时保留旧排除项并可重试', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: true, promptInjectionExcludePresets: 'old-custom' })
+    const loadPresets = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([{ id: 'dispatch', name: '调度模式' }])
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form,
-      loadPromptInjectionExtension: async () => ({ installed: true, installedVersion: '0.3.0', latestVersion: '0.4.0', updateAvailable: true, downloadUrl: 'https://example.test/app.tgz', githubUrl: 'https://github.com/example/repo' }),
-      updatePromptInjectionExtension: update,
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadPromptInjectionPresets: loadPresets,
     } as never)))
-    await act(async () => { await Promise.resolve() })
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-update"]')).toBeNull()
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click() })
-    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-status"]')?.textContent).toContain('0.4.0')
-    const updateButton = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-update"]')!
-    await act(async () => { updateButton.click() })
-    expect(update).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-status"]')).toBeNull()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(zh.settingsPromptInjectionPresetsError)
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="old-custom"]')?.checked).toBe(true)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-presets-retry"]')!.click()
+      await Promise.resolve()
+    })
+    expect(loadPresets).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="dispatch"]')).not.toBeNull()
+    expect(container.querySelector<HTMLInputElement>('input[data-preset-id="old-custom"]')).not.toBeNull()
+  })
+
+  it('目录为空时给出明确空状态而不是退回文本输入', async () => {
+    const form = fakeForm({ progressUpdates: true, promptInjectionEnabled: false, promptInjectionExcludePresets: '' })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadPromptInjectionPresets: async () => [],
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-prompt-injection-configure"]')!.click()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-exclude-presets"]')).toBeNull()
+    expect(container.textContent).toContain(zh.settingsPromptInjectionPresetsEmpty)
+    expect(container.querySelector('[data-dsh-part="settings-prompt-injection-exclusions"] textarea[aria-label="' + zh.settingsPromptInjectionExcludePresetsName + '"]')).toBeNull()
   })
 })

@@ -396,7 +396,8 @@ import {
   type FlashGenerationResolver,
   resolveDeepSeekV41FlashOptimizationEnabled,
 } from './host/runtime/deepseek-v41-flash/index.ts'
-import { setPromptInjectionSettingsReader } from './host/runtime/prompt-injection.ts'
+import { installPromptInjection, setPromptInjectionSettingsReader } from './host/runtime/prompt-injection.ts'
+import { makePromptInjectionPresetsRoute, promptInjectionPresetReaderOf } from './host/runtime/prompt-injection-routes.ts'
 import {
   installDeepSeekV41FlashReasoningSeed,
   resolveReasoningSeedSelection,
@@ -407,13 +408,6 @@ import {
   REASONING_SEED_ROUTE_BUDGET_MS,
   type ReasoningSeedCatalogReader,
 } from './host/runtime/deepseek-v41-flash/routes.ts'
-import {
-  makePromptInjectionExtensionInstallRoute,
-  makePromptInjectionExtensionStatusRoute,
-  makePromptInjectionExtensionUninstallRoute,
-  makePromptInjectionExtensionUpdateRoute,
-  type PromptInjectionExtensionManager,
-} from './host/runtime/deepseek-v41-flash/prompt-injection-extension.ts'
 import {
   installOpenModelsOptimizations,
   isOpenModelCacheWarmupProtected,
@@ -631,7 +625,7 @@ export interface Config {
    * 一旦设置（包括空数组）就完全接管。
    */
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
-  /** 提示词注入总开关：需安装并加载提示词注入扩展。 */
+  /** 提示词注入总开关。 */
   promptInjectionEnabled?: Volatile<boolean>
   /** 用户自行填写并注入系统提示词的正文；留空不注入。 */
   promptInjectionText?: Volatile<string | undefined>
@@ -871,11 +865,11 @@ export const Config: z<ConfigInput, Config> = z.object({
   deepseekV41FlashOptimization: z.boolean().default(true).volatile()
     .description('启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化。'),
   promptInjectionEnabled: z.boolean().default(false).volatile()
-    .description('提示词注入总开关；需安装并加载提示词注入扩展后生效。'),
+    .description('提示词注入总开关；由主插件直接加入系统提示词。'),
   promptInjectionText: z.string().default('').volatile()
     .description('用户自行填写并注入系统提示词的正文；留空不注入。'),
   promptInjectionExcludePresets: z.string().default('').volatile()
-    .description('按预设 ID 排除提示词注入（逗号分隔，不是显示名）；留空表示不排除。'),
+    .description('按预设 ID 排除提示词注入（逗号分隔）；留空表示不排除。'),
   promptInjectionExcludeSessions: z.string().default('').volatile()
     .description('按会话 ID 排除提示词注入（逗号分隔）；留空表示不排除。'),
   reasoningSeedTargets: z.union([
@@ -1414,37 +1408,27 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
 
-  // 提示词注入：扩展只挂载 systemPrompt 分节，正文来自用户设置。
-  ctx.effect(() => setPromptInjectionSettingsReader(() => {
-    const enabled = pluginConfig.promptInjectionEnabled
-    const text = pluginConfig.promptInjectionText
-    const excludePresets = pluginConfig.promptInjectionExcludePresets
-    const excludeSessions = pluginConfig.promptInjectionExcludeSessions
-    return {
-      enabled: typeof enabled === 'boolean' ? enabled : enabled?.get() === true,
-      text: typeof text === 'string' ? text : text?.get(),
-      excludePresets: typeof excludePresets === 'string' ? excludePresets : excludePresets?.get(),
-      excludeSessions: typeof excludeSessions === 'string' ? excludeSessions : excludeSessions?.get(),
-    }
-  }), 'dsh-chatgpt-subscription: prompt injection settings')
-
+  // 提示词注入由主插件直接挂载；设置每次组装提示词时重读，volatile 保存后即时生效。
   ctx.effect(() => {
-    const readManager = (): PromptInjectionExtensionManager | null => {
-      const get = (ctx as unknown as { get?: (name: string) => unknown }).get
-      if (typeof get !== 'function') return null
-      try {
-        const manager = get.call(ctx, 'pluginManager')
-        return manager !== null && typeof manager === 'object' ? manager as PromptInjectionExtensionManager : null
-      } catch { return null }
-    }
-    const disposers = [
-      ctx.webServer.register(makePromptInjectionExtensionStatusRoute({ manager: readManager })),
-      ctx.webServer.register(makePromptInjectionExtensionInstallRoute({ manager: readManager })),
-      ctx.webServer.register(makePromptInjectionExtensionUninstallRoute({ manager: readManager })),
-      ctx.webServer.register(makePromptInjectionExtensionUpdateRoute({ manager: readManager })),
-    ]
-    return () => { for (const dispose of disposers) dispose() }
-  }, 'dsh-chatgpt-subscription: prompt injection extension routes')
+    const disposeReader = setPromptInjectionSettingsReader(() => {
+      const enabled = pluginConfig.promptInjectionEnabled
+      const text = pluginConfig.promptInjectionText
+      const excludePresets = pluginConfig.promptInjectionExcludePresets
+      const excludeSessions = pluginConfig.promptInjectionExcludeSessions
+      return {
+        enabled: typeof enabled === 'boolean' ? enabled : enabled?.get() === true,
+        text: typeof text === 'string' ? text : text?.get(),
+        excludePresets: typeof excludePresets === 'string' ? excludePresets : excludePresets?.get(),
+        excludeSessions: typeof excludeSessions === 'string' ? excludeSessions : excludeSessions?.get(),
+      }
+    })
+    const disposeSection = installPromptInjection(ctx)
+    return () => { disposeSection(); disposeReader() }
+  }, 'dsh-chatgpt-subscription: prompt injection')
+
+  ctx.effect(() => ctx.webServer.register(makePromptInjectionPresetsRoute({
+    reader: () => promptInjectionPresetReaderOf(ctx),
+  })), 'dsh-chatgpt-subscription: prompt injection preset catalog')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
   // Hunyuan、LongCat、Mistral、Nemotron、Muse Spark Open、openPangu、Ornith、Beam、

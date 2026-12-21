@@ -112,9 +112,9 @@
 | `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 是否启用 `progress_update` 工具与提示引导 |
 | `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 连续未汇报工具步数的提醒阈值 |
 | `progressUpdatesLanguage` | `'auto' \| 'zh' \| 'en' \| 'ru'` | `'auto'` | **热生效（volatile）** | 进展汇报输出语言 |
-| `promptInjectionEnabled` | `boolean` | `false` | **热生效（volatile）** | 提示词注入总开关；需安装并加载可选扩展 `@eddyskywalker/dsh-task-execution-seed` 后生效。开启后由扩展经 `systemPrompt.section` 注入 `promptInjectionText` 中的用户提示词 |
-| `promptInjectionText` | `string` | `''` | **热生效（volatile）** | 用户自行填写并注入系统提示词的正文；留空不注入。扩展不内置任何提示词 |
-| `promptInjectionExcludePresets` | `string` | `''` | **热生效（volatile）** | 按预设 ID 排除提示词注入（逗号分隔，不是显示名；大小写不敏感）；留空表示不排除。有排除项但无法识别当前预设时保守不注入 |
+| `promptInjectionEnabled` | `boolean` | `false` | **热生效（volatile）** | 提示词注入总开关；主插件直接注册系统提示词分节，无需安装扩展 |
+| `promptInjectionText` | `string` | `''` | **热生效（volatile）** | 用户自行填写并注入系统提示词的正文；留空不注入，主插件不内置任何提示词 |
+| `promptInjectionExcludePresets` | `string` | `''` | **热生效（volatile）** | 按预设 ID 排除提示词注入（逗号分隔；大小写不敏感）；设置页以当前 profile 的实时预设列表勾选保存，并保留无法识别的旧值。留空表示不排除；有排除项但无法识别当前预设时保守不注入 |
 | `promptInjectionExcludeSessions` | `string` | `''` | **热生效（volatile）** | 按会话 ID 排除提示词注入（逗号分隔，精确匹配）；留空表示不排除 |
 | `reasoningSeedTargets` | `{ provider: string; model: string }[]` | `[{ provider: 'codearts', model: 'deepseek-v4.1-flash' }]` | **热生效（volatile）** | 精简思考示范的生效供应商模型路线。设置页第二级按供应商列出具备回放通道、且不需要签名或加密思考的模型；同一模型出现在多条可承载线路时会分别列出。已确认不可用的模型和签名/加密思考模型不会出现，手工写入也不会在运行期生效；`[]` 关闭。未设置时默认启用 CodeArts 的 DeepSeek V4.1 Flash；旧字段 `deepseekV41FlashReasoningSeed` / `minimaxM4ReasoningSeed` 任一开启时由旧开关接管，一旦写入具体路线就由路线列表接管，`[]` 关闭；Sub2API 仅在 Chat Completions 通道生效，账号固定到其他协议时不会注入；显式关闭思考（off / none / disabled）时不注入；DeepSeek V4.1 Flash 不再限制思考档位，max、high、low 或未指定档位均生效 |
 | `planModePipeline` | `boolean` | `true` | **热生效（volatile）** | 是否在 `dispatch` 预设下开放 `enter_plan_mode` / `leave_plan_mode` |

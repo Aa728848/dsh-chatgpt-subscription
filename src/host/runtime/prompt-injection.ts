@@ -1,14 +1,16 @@
-/**
- * 提示词注入扩展的全局桥：扩展只负责挂载 systemPrompt 分节，正文完全来自用户设置。
- * 使用 Symbol.for 共享，避免主入口和独立扩展 subpath 被打进不同模块实例。
- */
+/** Prompt-injection runtime owned by the main plugin; independent extensions are no longer required. */
+
+import { parsePromptInjectionIdList } from '../../shared/prompt-injection.ts'
+
+export const PROMPT_INJECTION_SECTION_NAME = 'dsh-chatgpt-subscription:prompt-injection'
+export const PROMPT_INJECTION_SECTION_ORDER = -100000
 
 export interface PromptInjectionSettings {
   readonly enabled: boolean
   readonly text?: string | undefined
-  /** 逗号分隔的预设 ID（大小写不敏感），为空表示不排除。 */
+  /** Comma-separated preset IDs (case-insensitive); empty excludes none. */
   readonly excludePresets?: string | undefined
-  /** 逗号分隔的会话 ID（精确匹配），为空表示不排除。 */
+  /** Comma-separated session IDs (exact match); empty excludes none. */
   readonly excludeSessions?: string | undefined
 }
 
@@ -17,6 +19,20 @@ export interface PromptInjectionContextLike {
   readonly session?: unknown
   readonly sessionId?: unknown
   readonly ctx?: unknown
+}
+
+export interface PromptInjectionSystemPrompt {
+  section(section: {
+    readonly name: string
+    readonly order: number
+    readonly interpolate?: boolean
+    readonly text: (context?: PromptInjectionContextLike) => string
+  }): () => void
+}
+
+export interface PromptInjectionHostContext {
+  readonly systemPrompt?: unknown
+  get?(name: string): unknown
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -43,7 +59,7 @@ function eventList(session: Record<string, unknown> | undefined): readonly unkno
   return Array.isArray(session.events) ? session.events : []
 }
 
-/** 尽量按 dsh-purge 的 sessionAgentPreset 口径：mounted preset → 选择事件 → projection → header。 */
+/** Follow the host's identification order: mounted preset, selection event, projection, then session header. */
 function sessionAgentPreset(context: PromptInjectionContextLike | undefined): string {
   const agent = recordOf(context?.agent)
   const ctx = recordOf(agent?.ctx) ?? recordOf(context?.ctx)
@@ -83,54 +99,33 @@ function sessionIdOf(context: PromptInjectionContextLike | undefined): string {
   return typeof id === 'string' ? id.trim() : ''
 }
 
-function excludedIds(raw: string | undefined): string[] {
-  if (typeof raw !== 'string') return []
-  return raw.split(/[,，\n\r]+/).map((entry) => entry.trim()).filter((entry) => entry !== '')
-}
-
-/** 依 dsh-purge 口径：按预设 ID / 会话 ID 排除；有预设排除项但无法识别预设时保守不注入。 */
+/** Exclude by preset ID or exact session ID; an unidentifiable preset is conservatively excluded. */
 export function promptInjectionAllowed(context?: PromptInjectionContextLike): boolean {
   const settings = readPromptInjectionSettings()
   if (!settings.enabled) return false
-  const excludedPresets = excludedIds(settings.excludePresets).map((entry) => entry.toLowerCase())
+  const excludedPresets = parsePromptInjectionIdList(settings.excludePresets).map((entry) => entry.toLowerCase())
   if (excludedPresets.length > 0) {
     const preset = sessionAgentPreset(context).trim().toLowerCase()
     if (preset === '' || excludedPresets.includes(preset)) return false
   }
   const sessionId = sessionIdOf(context)
-  if (sessionId !== '' && excludedIds(settings.excludeSessions).includes(sessionId)) return false
+  if (sessionId !== '' && parsePromptInjectionIdList(settings.excludeSessions).includes(sessionId)) return false
   return true
 }
 
 interface PromptInjectionState {
-  count: number
   reader?: () => PromptInjectionSettings
 }
 
-const PROMPT_INJECTION_SLOT = Symbol.for('dsh-chatgpt-subscription.prompt-injection-extension')
+const PROMPT_INJECTION_SLOT = Symbol.for('dsh-chatgpt-subscription.prompt-injection-settings')
 
 function promptInjectionState(): PromptInjectionState {
   const holder = globalThis as unknown as Record<symbol, unknown>
   const existing = holder[PROMPT_INJECTION_SLOT] as PromptInjectionState | undefined
-  if (existing !== undefined && typeof existing.count === 'number') return existing
-  const created: PromptInjectionState = { count: 0 }
+  if (existing !== undefined && typeof existing === 'object') return existing
+  const created: PromptInjectionState = {}
   holder[PROMPT_INJECTION_SLOT] = created
   return created
-}
-
-export function registerPromptInjectionExtension(_legacyTexts?: unknown): () => void {
-  const state = promptInjectionState()
-  state.count += 1
-  let active = true
-  return () => {
-    if (!active) return
-    active = false
-    state.count = Math.max(0, state.count - 1)
-  }
-}
-
-export function promptInjectionExtensionActive(): boolean {
-  return promptInjectionState().count > 0
 }
 
 export function setPromptInjectionSettingsReader(reader: () => PromptInjectionSettings): () => void {
@@ -140,23 +135,43 @@ export function setPromptInjectionSettingsReader(reader: () => PromptInjectionSe
 }
 
 export function readPromptInjectionSettings(): PromptInjectionSettings {
-  const state = promptInjectionState()
-  if (state.count === 0 || state.reader === undefined) return { enabled: false }
+  const reader = promptInjectionState().reader
+  if (reader === undefined) return { enabled: false }
   try {
-    return state.reader()
+    return reader()
   } catch {
     return { enabled: false }
   }
 }
 
-/** 主段文本：关闭、未安装扩展或未填写正文时为空。 */
+/** Returns only user-supplied text when enabled and not excluded. */
 export function promptInjectionSectionText(context?: PromptInjectionContextLike): string {
   if (!promptInjectionAllowed(context)) return ''
   const text = readPromptInjectionSettings().text
   return typeof text === 'string' ? text.trim() : ''
 }
 
-/** 0.2.x 扩展仍会注册尾部 section；扩展不再提供正文，这个兼容入口始终为空。 */
-export function promptInjectionBoostSectionText(_context?: PromptInjectionContextLike): string {
-  return ''
+function systemPromptOf(ctx: PromptInjectionHostContext): PromptInjectionSystemPrompt | undefined {
+  let candidate: unknown
+  if (typeof ctx.get === 'function') {
+    try { candidate = ctx.get('systemPrompt') } catch { candidate = undefined }
+  }
+  if (candidate === undefined) {
+    try { candidate = ctx.systemPrompt } catch { candidate = undefined }
+  }
+  return recordOf(candidate) !== undefined && typeof (candidate as { section?: unknown }).section === 'function'
+    ? candidate as PromptInjectionSystemPrompt
+    : undefined
+}
+
+/** Mount the plugin's single prompt section; the optional host service makes this a no-op when absent. */
+export function installPromptInjection(ctx: PromptInjectionHostContext): () => void {
+  const systemPrompt = systemPromptOf(ctx)
+  if (systemPrompt === undefined) return () => undefined
+  return systemPrompt.section({
+    name: PROMPT_INJECTION_SECTION_NAME,
+    order: PROMPT_INJECTION_SECTION_ORDER,
+    interpolate: false,
+    text: (context?: PromptInjectionContextLike): string => promptInjectionSectionText(context),
+  })
 }

@@ -12,7 +12,7 @@ import {
   type ReasoningSeedTarget,
 } from '../../../shared/reasoning-seed-models.ts'
 import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedNameMemory } from './reasoning-seed-catalog.ts'
-import type { PromptInjectionExtensionStatus } from '../../../shared/prompt-injection-extension.ts'
+import { parsePromptInjectionIdList, togglePromptInjectionPresetExcluded, type PromptInjectionPresetOption } from '../../../shared/prompt-injection.ts'
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
@@ -41,10 +41,7 @@ export interface ProgressUpdatesSettingsInjected {
     readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
     readonly onProviders?: (providers: readonly ReasoningSeedProviderInfo[]) => void
   }) => Promise<readonly ReasoningSeedRouteOption[]>
-  loadPromptInjectionExtension?: () => Promise<PromptInjectionExtensionStatus>
-  installPromptInjectionExtension?: () => Promise<{ readonly ok: boolean; readonly restartRequired?: boolean; readonly error?: string }>
-  uninstallPromptInjectionExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly error?: string }>
-  updatePromptInjectionExtension?: () => Promise<{ readonly ok: boolean; readonly changed?: boolean; readonly restartRequired?: boolean; readonly error?: string; readonly version?: string }>
+  loadPromptInjectionPresets?: () => Promise<readonly PromptInjectionPresetOption[]>
   loadContextBreakdown?: ContextBreakdownLoader
   updateCompactAfterTurn?: CompactHandoffUpdater
 }
@@ -525,7 +522,7 @@ function CardRow(props: {
 }
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, loadReasoningSeedRoutes, loadPromptInjectionExtension, installPromptInjectionExtension, uninstallPromptInjectionExtension, updatePromptInjectionExtension, loadContextBreakdown, updateCompactAfterTurn, t } = props
+  const { openPanel, close, settings, loadReasoningSeedRoutes, loadPromptInjectionPresets, loadContextBreakdown, updateCompactAfterTurn, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
@@ -590,19 +587,14 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [reasoningSeedNames, setReasoningSeedNames] = useState<ReasoningSeedNameMemory>(() => readReasoningSeedNames())
   // Provider groups start collapsed; the header count still shows how many routes are on.
   const [expandedSeedGroups, setExpandedSeedGroups] = useState<ReadonlySet<string>>(() => new Set())
-  const [promptInjectionExtension, setPromptInjectionExtension] = useState<PromptInjectionExtensionStatus | undefined>(undefined)
+  const [promptInjectionPresets, setPromptInjectionPresets] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error'
+    presets: readonly PromptInjectionPresetOption[]
+  }>({ status: 'idle', presets: [] })
   const [promptInjectionDraft, setPromptInjectionDraft] = useState<string | undefined>(undefined)
   const [promptInjectionExcludePresetsDraft, setPromptInjectionExcludePresetsDraft] = useState<string | undefined>(undefined)
   const [promptInjectionExcludeSessionsDraft, setPromptInjectionExcludeSessionsDraft] = useState<string | undefined>(undefined)
-  const [promptInjectionBusy, setPromptInjectionBusy] = useState(false)
-  const [promptInjectionError, setPromptInjectionError] = useState<string | undefined>(undefined)
-  const [promptInjectionRestart, setPromptInjectionRestart] = useState(false)
-  useEffect(() => {
-    if (loadPromptInjectionExtension === undefined) return
-    let live = true
-    void loadPromptInjectionExtension().then((status) => { if (live) setPromptInjectionExtension(status) }).catch(() => {})
-    return () => { live = false }
-  }, [loadPromptInjectionExtension])
+  const [promptInjectionPresetSaving, setPromptInjectionPresetSaving] = useState(false)
   const toggleSeedGroup = (provider: string): void => {
     const id = provider.trim().toLowerCase()
     setExpandedSeedGroups((current) => {
@@ -621,6 +613,11 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const promptInjectionTextValue = typeof value.promptInjectionText === 'string' ? value.promptInjectionText : ''
   const promptInjectionExcludePresetsValue = typeof value.promptInjectionExcludePresets === 'string' ? value.promptInjectionExcludePresets : ''
   const promptInjectionExcludeSessionsValue = typeof value.promptInjectionExcludeSessions === 'string' ? value.promptInjectionExcludeSessions : ''
+  useEffect(() => {
+    if (promptInjectionExcludePresetsDraft !== undefined && promptInjectionExcludePresetsDraft === promptInjectionExcludePresetsValue) {
+      setPromptInjectionExcludePresetsDraft(undefined)
+    }
+  }, [promptInjectionExcludePresetsDraft, promptInjectionExcludePresetsValue])
   const cacheWarmup = value.cacheWarmup !== false
   const cacheWarmupAllProviders = value.cacheWarmupAllProviders !== false
   const retrieval = value.cacheWarmupRetrieval !== false
@@ -746,28 +743,28 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     write(row, field, parsed)
   }
 
-  const write = (row: SettingsFailureRow, field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
+  const write = (row: SettingsFailureRow, field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): Promise<boolean> => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
-      return
+      return Promise.resolve(false)
     }
     let answer: Promise<boolean>
     try {
       answer = settings.set(field, next)
     } catch (error) {
       setFailure({ row, text: error instanceof Error ? error.message : String(error) })
-      return
+      return Promise.resolve(false)
     }
     // `false` means rejected or skipped; show it, or an unapplied value would read as effective.
-    void Promise.resolve(answer).then(
+    return Promise.resolve(answer).then(
       (accepted) => {
         if (!accepted) setFailure({ row, text: translate('settingsSaveFailed') })
-        return undefined
+        return accepted
       },
       (error: unknown) => {
         setFailure({ row, text: error instanceof Error ? error.message : String(error) })
-        return undefined
+        return false
       },
     )
   }
@@ -800,38 +797,30 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
   }
 
-  const setPromptInjectionFromResult = (result: { ok: boolean; readonly version?: string; readonly restartRequired?: boolean; readonly error?: string }, action: 'install' | 'uninstall' | 'update'): void => {
-    if (!result.ok) { setPromptInjectionError(result.error ?? `${action}-failed`); return }
-    setPromptInjectionError(undefined)
-    if (action === 'uninstall') {
-      setPromptInjectionRestart(false)
-      setPromptInjectionExtension((current) => ({ installed: false, latestVersion: current?.latestVersion ?? '', updateAvailable: false, downloadUrl: current?.downloadUrl ?? '', githubUrl: current?.githubUrl ?? '' }))
+  const loadPromptInjectionPresetCatalog = async (): Promise<void> => {
+    if (loadPromptInjectionPresets === undefined) {
+      setPromptInjectionPresets({ status: 'error', presets: [] })
       return
     }
-    setPromptInjectionRestart(result.restartRequired === true)
-    setPromptInjectionExtension((current) => ({
-      installed: true,
-      latestVersion: current?.latestVersion ?? '',
-      updateAvailable: false,
-      downloadUrl: current?.downloadUrl ?? '',
-      githubUrl: current?.githubUrl ?? '',
-      ...(result.version === undefined ? {} : { installedVersion: result.version }),
-    }))
+    setPromptInjectionPresets((current) => ({ status: 'loading', presets: current.presets }))
+    try {
+      const presets = await loadPromptInjectionPresets()
+      setPromptInjectionPresets({ status: 'ready', presets })
+    } catch {
+      setPromptInjectionPresets({ status: 'error', presets: [] })
+    }
   }
-  const installPromptInjection = async (): Promise<void> => {
-    if (installPromptInjectionExtension === undefined || promptInjectionBusy) return
-    setPromptInjectionBusy(true); setPromptInjectionError(undefined)
-    try { setPromptInjectionFromResult(await installPromptInjectionExtension(), 'install') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
+  const openPromptInjectionDetail = (): void => {
+    setDetailView('promptInjection')
+    if (promptInjectionPresets.status === 'idle') void loadPromptInjectionPresetCatalog()
   }
-  const uninstallPromptInjection = async (): Promise<void> => {
-    if (uninstallPromptInjectionExtension === undefined || promptInjectionBusy) return
-    setPromptInjectionBusy(true); setPromptInjectionError(undefined)
-    try { setPromptInjectionFromResult(await uninstallPromptInjectionExtension(), 'uninstall') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
-  }
-  const updatePromptInjection = async (): Promise<void> => {
-    if (updatePromptInjectionExtension === undefined || promptInjectionBusy) return
-    setPromptInjectionBusy(true); setPromptInjectionError(undefined)
-    try { setPromptInjectionFromResult(await updatePromptInjectionExtension(), 'update') } catch (error) { setPromptInjectionError(error instanceof Error ? error.message : String(error)) } finally { setPromptInjectionBusy(false) }
+  const savePromptInjectionExcludedPresets = async (next: string): Promise<void> => {
+    if (promptInjectionPresetSaving) return
+    setPromptInjectionExcludePresetsDraft(next)
+    setPromptInjectionPresetSaving(true)
+    const accepted = await write('promptInjection', 'promptInjectionExcludePresets', next)
+    if (!accepted) setPromptInjectionExcludePresetsDraft(undefined)
+    setPromptInjectionPresetSaving(false)
   }
   const promptInjectionDisplayedText = promptInjectionDraft ?? promptInjectionTextValue
   const savePromptInjectionText = (): void => {
@@ -927,14 +916,9 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     )
     : []
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
-  const promptInjectionNote = unavailable
-    ?? (promptInjectionError !== undefined ? promptInjectionError
-      : promptInjectionRestart ? translate('settingsPromptInjectionRestart')
-      : promptInjectionExtension?.updateAvailable === true ? translate('settingsPromptInjectionUpdateAvailable').replace('{version}', promptInjectionExtension.latestVersion ?? '')
-      : promptInjectionExtension?.installed === false ? translate('settingsPromptInjectionNotInstalled')
-      : translate('settingsPromptInjectionNote'))
-  const promptInjectionDanger = unavailable !== undefined || promptInjectionError !== undefined
-  const promptInjectionReady = promptInjectionExtension?.installed === true
+  const promptInjectionFailure = failure?.row === 'promptInjection' ? failure.text : undefined
+  const promptInjectionNote = unavailable ?? promptInjectionFailure ?? translate('settingsPromptInjectionNote')
+  const promptInjectionDanger = unavailable !== undefined || promptInjectionFailure !== undefined
   // Keep the main card showing a failed advisor save after the subpage closes.
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
   const failureIn = (rows: readonly string[]): string | undefined =>
@@ -1987,24 +1971,15 @@ if (detailView === 'advisor') {
   }
 
   if (detailView === 'promptInjection') {
-    const promptInjectionAction = promptInjectionExtension?.installed === false ? (
-      installPromptInjectionExtension === undefined ? (
-        <a className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" href={promptInjectionExtension.downloadUrl} target="_blank" rel="noreferrer">
-          {translate('settingsPromptInjectionDownload')}
-        </a>
-      ) : (
-        <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-download" disabled={promptInjectionBusy} onClick={() => { void installPromptInjection() }}>
-          {translate(promptInjectionBusy ? 'settingsPromptInjectionInstalling' : 'settingsPromptInjectionDownload')}
-        </button>
-      )
-    ) : promptInjectionExtension?.updateAvailable === true && updatePromptInjectionExtension !== undefined ? (
-      <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-update" disabled={promptInjectionBusy} onClick={() => { void updatePromptInjection() }}>
-        {translate(promptInjectionBusy ? 'settingsPromptInjectionUpdating' : 'settingsPromptInjectionUpdate')}
-      </button>
-    ) : undefined
-    const promptInjectionNotice = promptInjectionDanger || promptInjectionRestart
-      || (promptInjectionExtension?.updateAvailable === true && updatePromptInjectionExtension !== undefined)
-      || promptInjectionExtension?.installed === false
+    const excludedPresetsText = promptInjectionExcludePresetsDraft ?? promptInjectionExcludePresetsValue
+    const excludedPresetIds = parsePromptInjectionIdList(excludedPresetsText)
+    const excludedPresetKeys = new Set(excludedPresetIds.map((id) => id.toLowerCase()))
+    const catalogPresetKeys = new Set(promptInjectionPresets.presets.map((preset) => preset.id.toLowerCase()))
+    const legacyExcludedPresets = promptInjectionPresets.status === 'ready' || promptInjectionPresets.status === 'error'
+      ? excludedPresetIds.filter((id) => !catalogPresetKeys.has(id.toLowerCase()))
+      : []
+    const presetControlsDisabled = !writable || promptInjectionPresetSaving
+    const showPresetList = (promptInjectionPresets.status === 'ready' && promptInjectionPresets.presets.length > 0) || legacyExcludedPresets.length > 0
     return (
       <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-prompt-injection-detail">
         <div className="dsh-progress-detail-head">
@@ -2024,7 +1999,7 @@ if (detailView === 'advisor') {
             name={translate('settingsPromptInjectionEnabledName')}
             note={translate('settingsPromptInjectionNote')}
             danger={promptInjectionDanger}
-            enabled={promptInjectionReady && promptInjectionEnabled}
+            enabled={promptInjectionEnabled}
           >
             <button
               type="button"
@@ -2033,74 +2008,144 @@ if (detailView === 'advisor') {
               aria-label={`${translate('settingsPromptInjectionName')} · ${translate('settingsPromptInjectionEnabledName')}`}
               className="dsh-progress-switch"
               data-dsh-part="settings-prompt-injection-switch"
-              disabled={!writable || !promptInjectionReady}
-              onClick={() => { write('promptInjection', 'promptInjectionEnabled', !promptInjectionEnabled) }}
+              disabled={!writable}
+              onClick={() => { void write('promptInjection', 'promptInjectionEnabled', !promptInjectionEnabled) }}
             />
           </CardRow>
         </div>
-        {promptInjectionNotice && (
-          <div
-            className={promptInjectionDanger ? 'dsh-progress-seed-status dsh-progress-seed-status-danger' : 'dsh-progress-seed-status'}
-            data-dsh-part="settings-prompt-injection-status"
-          >
+        {promptInjectionDanger && (
+          <div className="dsh-progress-seed-status dsh-progress-seed-status-danger" data-dsh-part="settings-prompt-injection-status">
             <span>{promptInjectionNote}</span>
-            {promptInjectionAction}
           </div>
         )}
-        <p className="dsh-progress-hint" style={{ marginTop: '14px' }}>{translate('settingsPromptInjectionTextHint')}</p>
-        <textarea
-          className="dsh-progress-prompt-textarea"
-          data-dsh-part="settings-prompt-injection-text"
-          aria-label={translate('settingsPromptInjectionTextLabel')}
-          rows={16}
-          style={{ width: '100%', boxSizing: 'border-box', minHeight: '18rem', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
-          value={promptInjectionDisplayedText}
-          disabled={!writable || !promptInjectionReady}
-          onChange={(event) => { setPromptInjectionDraft(event.target.value) }}
-        />
-        <section style={{ marginTop: '1.25rem' }}>
-          <h4 style={{ margin: '0 0 4px', fontSize: '14px' }}>{translate('settingsPromptInjectionExcludePresetsName')}</h4>
-          <p className="dsh-progress-hint">{translate('settingsPromptInjectionExcludePresetsHint')}</p>
-          <textarea
-            className="dsh-progress-prompt-textarea"
-            data-dsh-part="settings-prompt-injection-exclude-presets"
-            aria-label={translate('settingsPromptInjectionExcludePresetsName')}
-            rows={5}
-            placeholder="direct, dispatch"
-            style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
-            value={promptInjectionExcludePresetsDraft ?? promptInjectionExcludePresetsValue}
-            disabled={!writable || !promptInjectionReady}
-            onChange={(event) => { setPromptInjectionExcludePresetsDraft(event.target.value) }}
-            onBlur={() => { write('promptInjection', 'promptInjectionExcludePresets', promptInjectionExcludePresetsDraft ?? promptInjectionExcludePresetsValue); setPromptInjectionExcludePresetsDraft(undefined) }}
-          />
-        </section>
-        <section style={{ marginTop: '1.25rem' }}>
-          <h4 style={{ margin: '0 0 4px', fontSize: '14px' }}>{translate('settingsPromptInjectionExcludeSessionsName')}</h4>
-          <p className="dsh-progress-hint">{translate('settingsPromptInjectionExcludeSessionsHint')}</p>
-          <textarea
-            className="dsh-progress-prompt-textarea"
-            data-dsh-part="settings-prompt-injection-exclude-sessions"
-            aria-label={translate('settingsPromptInjectionExcludeSessionsName')}
-            rows={3}
-            placeholder="会话 ID"
-            style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'ui-monospace, monospace', fontSize: '12px', lineHeight: 1.5 }}
-            value={promptInjectionExcludeSessionsDraft ?? promptInjectionExcludeSessionsValue}
-            disabled={!writable || !promptInjectionReady}
-            onChange={(event) => { setPromptInjectionExcludeSessionsDraft(event.target.value) }}
-            onBlur={() => { write('promptInjection', 'promptInjectionExcludeSessions', promptInjectionExcludeSessionsDraft ?? promptInjectionExcludeSessionsValue); setPromptInjectionExcludeSessionsDraft(undefined) }}
-          />
-        </section>
-        <div className="dsh-progress-seed-toolbar">
-          <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-save" disabled={!writable || !promptInjectionReady} onClick={savePromptInjectionText}>{translate('settingsPromptInjectionSave')}</button>
-          <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-reset" disabled={!writable || !promptInjectionReady} onClick={resetPromptInjectionText}>{translate('settingsPromptInjectionReset')}</button>
-          <span className="dsh-progress-seed-summary">{translate('settingsPromptInjectionLength').replace('{n}', String(promptInjectionDisplayedText.length))}</span>
-        </div>
-        {promptInjectionExtension?.installed === true && uninstallPromptInjectionExtension !== undefined && (
-          <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-prompt-injection-uninstall-row">
-            <span className="dsh-progress-seed-summary">{translate('settingsPromptInjectionUninstallNote')}</span>
-            <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-uninstall" disabled={promptInjectionBusy} onClick={() => { void uninstallPromptInjection() }}>{translate(promptInjectionBusy ? 'settingsPromptInjectionUninstalling' : 'settingsPromptInjectionUninstall')}</button>
+
+        <section className="dsh-progress-prompt-panel" data-dsh-part="settings-prompt-injection-editor">
+          <div className="dsh-progress-prompt-panel-head">
+            <div>
+              <h4 className="dsh-progress-prompt-panel-title">{translate('settingsPromptInjectionEditorTitle')}</h4>
+              <p className="dsh-progress-hint">{translate('settingsPromptInjectionTextHint')}</p>
+            </div>
           </div>
-        )}
+          <textarea
+            className="dsh-progress-prompt-textarea"
+            data-dsh-part="settings-prompt-injection-text"
+            aria-label={translate('settingsPromptInjectionTextLabel')}
+            placeholder={translate('settingsPromptInjectionTextPlaceholder')}
+            rows={12}
+            value={promptInjectionDisplayedText}
+            disabled={!writable}
+            onChange={(event) => { setPromptInjectionDraft(event.target.value) }}
+          />
+          <div className="dsh-progress-prompt-toolbar">
+            <div className="dsh-progress-prompt-actions">
+              <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-save" disabled={!writable} onClick={savePromptInjectionText}>{translate('settingsPromptInjectionSave')}</button>
+              <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-reset" disabled={!writable} onClick={resetPromptInjectionText}>{translate('settingsPromptInjectionReset')}</button>
+            </div>
+            <span className="dsh-progress-prompt-count">{translate('settingsPromptInjectionLength').replace('{n}', String(promptInjectionDisplayedText.length))}</span>
+          </div>
+        </section>
+
+        <section className="dsh-progress-prompt-panel" data-dsh-part="settings-prompt-injection-exclusions">
+          <div className="dsh-progress-prompt-panel-head">
+            <div>
+              <h4 className="dsh-progress-prompt-panel-title">{translate('settingsPromptInjectionExclusionsTitle')}</h4>
+              <p className="dsh-progress-hint">{translate('settingsPromptInjectionExclusionsHint')}</p>
+            </div>
+          </div>
+          <div className="dsh-progress-prompt-exclusion">
+            <div className="dsh-progress-prompt-exclusion-head">
+              <div>
+                <h5 className="dsh-progress-prompt-exclusion-title">{translate('settingsPromptInjectionExcludePresetsName')}</h5>
+                <p className="dsh-progress-hint">{translate('settingsPromptInjectionExcludePresetsHint')}</p>
+              </div>
+              <div className="dsh-progress-prompt-exclusion-meta">
+                <span className="dsh-progress-prompt-preset-summary" role="status">
+                  {excludedPresetIds.length === 0
+                    ? translate('settingsPromptInjectionPresetSummaryNone')
+                    : translate('settingsPromptInjectionPresetSummary').replace('{n}', String(excludedPresetIds.length))}
+                </span>
+                {excludedPresetIds.length > 0 && (
+                  <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-presets-clear" disabled={presetControlsDisabled} onClick={() => { void savePromptInjectionExcludedPresets('') }}>
+                    {translate('settingsPromptInjectionPresetsClear')}
+                  </button>
+                )}
+              </div>
+            </div>
+            {promptInjectionPresets.status === 'loading' && (
+              <div className="dsh-progress-prompt-catalog-status" role="status">{translate('settingsPromptInjectionPresetsLoading')}</div>
+            )}
+            {promptInjectionPresets.status === 'error' && (
+              <div className="dsh-progress-prompt-catalog-status dsh-progress-prompt-catalog-error" role="alert">
+                <span>{translate('settingsPromptInjectionPresetsError')}</span>
+                <button type="button" className="dsh-progress-open" data-dsh-part="settings-prompt-injection-presets-retry" onClick={() => { void loadPromptInjectionPresetCatalog() }}>
+                  {translate('settingsPromptInjectionPresetsRetry')}
+                </button>
+              </div>
+            )}
+            {showPresetList && (
+              <div className="dsh-progress-prompt-preset-list" data-dsh-part="settings-prompt-injection-exclude-presets" role="group" aria-label={translate('settingsPromptInjectionExcludePresetsName')}>
+                {promptInjectionPresets.status === 'ready' && promptInjectionPresets.presets.map((preset) => {
+                  const selected = excludedPresetKeys.has(preset.id.toLowerCase())
+                  const displayName = preset.name ?? preset.id
+                  return (
+                    <label
+                      key={preset.id}
+                      className="dsh-progress-prompt-preset-option"
+                      data-checked={selected ? 'true' : 'false'}
+                      data-disabled={presetControlsDisabled ? 'true' : 'false'}
+                      title={preset.description}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={presetControlsDisabled}
+                        data-preset-id={preset.id}
+                        onChange={(event) => { void savePromptInjectionExcludedPresets(togglePromptInjectionPresetExcluded(excludedPresetsText, preset.id, event.target.checked)) }}
+                      />
+                      <span className="dsh-progress-prompt-preset-copy">
+                        <span className="dsh-progress-prompt-preset-name">{displayName}</span>
+                        {displayName !== preset.id && <span className="dsh-progress-prompt-preset-id">{preset.id}</span>}
+                      </span>
+                    </label>
+                  )
+                })}
+                {legacyExcludedPresets.map((id) => (
+                  <label key={`legacy:${id.toLowerCase()}`} className="dsh-progress-prompt-preset-option" data-checked="true" data-legacy="true" data-disabled={presetControlsDisabled ? 'true' : 'false'}>
+                    <input
+                      type="checkbox"
+                      checked
+                      disabled={presetControlsDisabled}
+                      data-preset-id={id}
+                      onChange={(event) => { void savePromptInjectionExcludedPresets(togglePromptInjectionPresetExcluded(excludedPresetsText, id, event.target.checked)) }}
+                    />
+                    <span className="dsh-progress-prompt-preset-copy">
+                      <span className="dsh-progress-prompt-preset-name">{id}</span>
+                      <span className="dsh-progress-prompt-preset-id">{translate('settingsPromptInjectionPresetLegacy')}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {promptInjectionPresets.status === 'ready' && promptInjectionPresets.presets.length === 0 && legacyExcludedPresets.length === 0 && (
+              <div className="dsh-progress-prompt-catalog-status">{translate('settingsPromptInjectionPresetsEmpty')}</div>
+            )}
+          </div>
+          <div className="dsh-progress-prompt-exclusion">
+            <h5 className="dsh-progress-prompt-exclusion-title">{translate('settingsPromptInjectionExcludeSessionsName')}</h5>
+            <p className="dsh-progress-hint">{translate('settingsPromptInjectionExcludeSessionsHint')}</p>
+            <textarea
+              className="dsh-progress-prompt-textarea dsh-progress-prompt-sessions"
+              data-dsh-part="settings-prompt-injection-exclude-sessions"
+              aria-label={translate('settingsPromptInjectionExcludeSessionsName')}
+              rows={3}
+              placeholder={translate('settingsPromptInjectionExcludeSessionsPlaceholder')}
+              value={promptInjectionExcludeSessionsDraft ?? promptInjectionExcludeSessionsValue}
+              disabled={!writable}
+              onChange={(event) => { setPromptInjectionExcludeSessionsDraft(event.target.value) }}
+              onBlur={() => { void write('promptInjection', 'promptInjectionExcludeSessions', promptInjectionExcludeSessionsDraft ?? promptInjectionExcludeSessionsValue); setPromptInjectionExcludeSessionsDraft(undefined) }}
+            />
+          </div>
+        </section>
       </div>
     )
   }
@@ -2312,11 +2357,8 @@ if (detailView === 'advisor') {
   const scaffoldingChipKey = scaffoldingMode === 'full'
     ? 'settingsScaffoldingChipFull'
     : scaffoldingMode === 'minimal' ? 'settingsScaffoldingChipMinimal' : 'settingsScaffoldingChipAdaptive'
-  const promptInjectionMissing = promptInjectionExtension?.installed === false
-  // Status-specific notes (restart, update, errors) stay; the plain cases use the short card copy.
-  const promptInjectionCardNote = promptInjectionDanger || promptInjectionRestart || promptInjectionExtension?.updateAvailable === true
-    ? promptInjectionNote
-    : translate('settingsPromptInjectionCardNote')
+  // Save failures stay visible on the main card after the detail page closes.
+  const promptInjectionCardNote = promptInjectionDanger ? promptInjectionNote : translate('settingsPromptInjectionCardNote')
 
   const entries: readonly MainEntry[] = [
     {
@@ -2373,12 +2415,10 @@ if (detailView === 'advisor') {
       name: translate('settingsPromptInjectionName'),
       note: promptInjectionCardNote,
       danger: promptInjectionDanger,
-      enabled: promptInjectionReady && promptInjectionEnabled,
-      chips: promptInjectionMissing
-        ? chip(translate('settingsStatusNotInstalled'), 'warn')
-        : onOffChip(promptInjectionReady && promptInjectionEnabled),
+      enabled: promptInjectionEnabled,
+      chips: onOffChip(promptInjectionEnabled),
       action: translate('settingsGroupConfigure'),
-      onOpen: () => { setDetailView('promptInjection') },
+      onOpen: openPromptInjectionDetail,
       subKeys: ['settingsPromptInjectionEnabledName', 'settingsPromptInjectionExcludePresetsName', 'settingsPromptInjectionExcludeSessionsName'],
     },
     {
