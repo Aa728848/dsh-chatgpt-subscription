@@ -7,7 +7,7 @@
 ## 认证与调用
 
 - 主机加密的单 Key 槽位保存 JSON：`{"orgSlug":"...","cookie":"wos-session=..."}`。会话 Cookie 与组织只保存在主机。
-- 每轮以单条文本消息 POST `https://dashboard.composio.dev/api/arena`，body 包含 `orgSlug`、`conversationId:null`、实际 `model`、可选 `reasoningEffort`、`toolChoice:'none'` 和 AI SDK `message`。请求带 Dashboard Cookie、`x-org-slug` 与 `x-trpc-source: nextjs-react`。
+- 首轮以单条文本消息 POST `https://dashboard.composio.dev/api/arena`，`conversationId:null` 建立会话并从响应头 `x-conversation-id` 记录 ID；后续沿用该 ID 并仅发送新增本地消息。body 还包含实际 `model`、可选 `reasoningEffort`、`toolChoice:'none'` 和 AI SDK `message`。请求带 Dashboard Cookie、`x-org-slug` 与 `x-trpc-source: nextjs-react`。
 - 响应为 AI SDK UI SSE。线路收集 `text-delta` 的最终文本，从 `message-metadata` / `finish.messageMetadata.usage` 读取用量，接受 `stop` 与 `length`；拒绝未知结束原因、空正文、缺失结束事件或流内 `error`。上游发来原生服务端工具事件时明确报错，不把它们的执行或结果并入本地工具调用。
 - 上游 Dashboard Bench 的条款由用户自行接受；未在界面同意的账号会收到 403「Accept the Bench terms before sending a message.」，线路保留该提示并脱敏会话内容。
 
@@ -16,6 +16,11 @@
 - 目录来自 2026-12-21 当前前端定义：GPT-6.1 Sol、GPT-6.2 Sol、GPT-6.2 Astra、GPT-6.3 Astra、Claude Opus 5.5、Gemini 4 Argon/Carbon/Hydrogen/Neon、Muse Wonder、Kimi K3.1 Pro、DeepSeek V4 Pro、Gemma 4 31B。页面校验明确排除 Claude Fable 5.2，因此不列出。
 - 各模型只暴露自身支持的推理档位：Gemma 无档位；Gemini Argon/Carbon 为 low/medium/high；Hydrogen/Neon 多 xhigh；Muse 含 minimal；Kimi 为 low/high/max；DeepSeek 含 none；其余按自身列表。适配器拒绝不支持的显式档位，设置默认档位仅应用于支持的模型。
 - 真实窗口与推理能力来自 Vercel AI Gateway 公共 `/v1/models` 的同 ID 条目（2026-12-21）：各模型上下文与最大输出见供应商文档，不再统一填 32K/4K。默认输出预算取 `outputReservation(context,maxOutput)`；Gemini、Muse Wonder、DeepSeek 的声明最大输出等于上下文，DSH 默认预算改用安全的 131,072，显式请求仍受真实最大输出与本地输入预算共同约束。事实行保留合成 unknown 路由，避免把路由能力错误绑定到全局模型 tier。
+
+## 同会话续聊
+
+- 实测已有 `conversationId` 的后续消息能够引用前文；仅发送新问题即可取回先前提供的代码词。主对话把 `sessionId` 映射保存到主机私有状态（最多 256 条、保留 30 天），键值不含 Cookie，只有本地消息摘要、远端 ID、模型/档位和工具目录 Fingerprint。
+- 正常续聊跳过本地已保存的上一条助手回复，只投影新增结果或用户消息；工具目录未变时不重发工具 Schema。目录新增、变化或清空时发送相应更新。映射校验失败、模型/档位切换或服务端返回 404 时自动新建会话并以完整上下文恢复。辅助请求继续单次发送。
 
 ## 响应与用量
 

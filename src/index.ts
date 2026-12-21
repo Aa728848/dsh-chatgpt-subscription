@@ -4827,6 +4827,7 @@ export { VercelTokenPassCredentialStore, VercelTokenPassSettingsStore } from './
 export { VercelTokenPassCatalogManager } from './host/providers/vercel-token-pass/model-catalog.ts'
 export { registerVercelTokenPassRoutes, getVercelTokenPassWebStatus } from './host/providers/vercel-token-pass/routes.ts'
 export { ComposioAdapter } from './host/providers/composio/adapter.ts'
+export { ComposioConversationStore } from './host/providers/composio/conversation-store.ts'
 export { ComposioCredentialStore, ComposioSettingsStore } from './host/providers/composio/token-store.ts'
 export { COMPOSIO_MODEL_CATALOG, catalogModelOptions as composioCatalogModelOptions } from './host/providers/composio/model-catalog.ts'
 export { registerComposioRoutes, getComposioWebStatus } from './host/providers/composio/routes.ts'

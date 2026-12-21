@@ -5,6 +5,7 @@
 ## Unreleased
 
 - **[Composio] 接入 Dashboard Arena 多模型**：可切换 GPT-6.1/6.2 Sol、GPT-6.2/6.3 Astra、Claude Opus 5.5、Gemini 4、Muse Wonder、Kimi K3.1 Pro、DeepSeek V4 Pro 与 Gemma 4 等 13 个模型，并逐模型显示真实上下文、输出上限和可用思考档位；凭据改为 Dashboard 登录会话。
+- **[Composio] 同一对话自动续用云端会话**：继续同一 DSH 对话时只发送新增消息，不再每轮新建云端会话或重传整段系统提示和历史；重启后可恢复续聊，会话失效时自动用完整上下文重建。
 - **[Composio] 支持按需调用本地工具**：云端模型可请求使用 DSH 提供的本地工具，由本机按原有权限与审批流程执行，再把结果带入下一轮回答；模型不能绕过 DSH 直接访问磁盘或执行命令。
 
 ## 1.59.0 - 2026-12-21

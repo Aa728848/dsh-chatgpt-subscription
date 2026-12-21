@@ -38,6 +38,7 @@ function failureForStatus(status: number, detail: string, raw: string, credentia
   const suffix = detail === '' ? '' : ': ' + detail
   if (status === 401) return new LlmError(PROVIDER_NAME + ' Dashboard session expired or is invalid' + suffix, 'INVALID_CREDENTIAL', { cause: { status } })
   if (status === 403) return new LlmError(PROVIDER_NAME + ' Dashboard refused the request (check Bench terms)' + suffix, 'INVALID_CREDENTIAL', { cause: { status } })
+  if (status === 404) return new LlmError(PROVIDER_NAME + ' conversation was not found' + suffix, 'NOT_FOUND', { cause: { status } })
   if (status === 429) return new LlmError(PROVIDER_NAME + ' rate limited the request' + suffix, 'RATE_LIMIT', { cause: { status } })
   if (status >= 500) return new LlmError(PROVIDER_NAME + ' upstream server error' + suffix, 'SERVER', { cause: { status } })
   if (status === 400) return new LlmError(PROVIDER_NAME + ' rejected the request' + suffix, 'INVALID_REQUEST', { cause: { status } })
@@ -73,7 +74,7 @@ function parseArenaError(value: unknown): string {
   return typeof value.errorText === 'string' ? value.errorText : typeof value.message === 'string' ? value.message : ''
 }
 
-/** One ephemeral Arena conversation per DSH turn; only assistant text and final usage are exposed. */
+/** Run one Arena turn, optionally continuing an existing Dashboard conversation; only assistant text and final usage are exposed. */
 export async function runComposioArena(
   fetchFn: typeof fetch,
   rawCredential: string,
@@ -81,6 +82,7 @@ export async function runComposioArena(
   prompt: string,
   reasoningEffort?: ComposioReasoningEffort,
   signal?: AbortSignal,
+  existingConversationId?: string,
 ): Promise<ComposioRunResult> {
   if (rawCredential.trim() === '') throw new LlmError(t('sc.apiKeyEmpty', { provider: PROVIDER_NAME }), 'MISSING_CREDENTIAL')
   const credentials = parseComposioArenaCredentials(rawCredential)
@@ -88,7 +90,7 @@ export async function runComposioArena(
   if (aborted()) throw new LlmError(PROVIDER_NAME + ' request aborted.', 'ABORTED')
   const payload: Record<string, unknown> = {
     orgSlug: credentials.orgSlug,
-    conversationId: null,
+    conversationId: existingConversationId ?? null,
     model,
     toolChoice: 'none',
     message: { id: 'dsh-' + crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: prompt }] },

@@ -10,6 +10,7 @@ import {
   COMPOSIO_MODEL_ID,
 } from '../../../src/shared/composio-contracts.ts'
 import { ComposioAdapter } from '../../../src/host/providers/composio/adapter.ts'
+import { ComposioConversationStore } from '../../../src/host/providers/composio/conversation-store.ts'
 import { buildComposioRpcSource, runComposioSandbox, testComposioConnection } from '../../../src/host/providers/composio/client.ts'
 import { assertComposioInputBudget, buildComposioPrompt, estimateInputTokens, parseComposioLocalToolCalls, resolveOutputReservation } from '../../../src/host/providers/composio/mapper.ts'
 import { COMPOSIO_MODEL_CATALOG, catalogModelOptions, effectiveContextWindow, resolveComposioModel } from '../../../src/host/providers/composio/model-catalog.ts'
@@ -346,6 +347,22 @@ describe('Composio adapter and host state', () => {
   }
   const options = { provider: 'composio', model: COMPOSIO_MODEL_ID, maxTokens: 512, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] } as GenerateOptions
   async function collect(iter: AsyncIterable<unknown>) { const out: unknown[] = []; for await (const item of iter) out.push(item); return out }
+  function sequenceFetch(responses: Array<{ text?: string; conversationId?: string; status?: number }>) {
+    let index = 0
+    return vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      const item = responses[index++] ?? { status: 500 }
+      if (item.status !== undefined && item.status !== 200) return new Response('gone', { status: item.status })
+      const events = [{ type: 'text-delta', delta: item.text ?? '' }, { type: 'finish', finishReason: 'stop' }]
+      const body = events.map((event: unknown) => 'data: ' + JSON.stringify(event)).join('\n\n') + '\n\ndata: [DONE]\n\n'
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream', ...(item.conversationId ? { 'x-conversation-id': item.conversationId } : {}) } })
+    })
+  }
+  function adapterWithFetch(fetchFn: any, path: string, settings = defaultComposioSettings()) {
+    const store = { read: async () => ({ apiKey: arenaCredential, authenticatedAt: 1 }) } as unknown as ComposioCredentialStore
+    const settingsStore = { read: async () => settings } as unknown as ComposioSettingsStore
+    return new ComposioAdapter(store, settingsStore, { fetchFn, conversationStore: new ComposioConversationStore(path) })
+  }
+  function requestBody(fetchFn: any, index: number) { return JSON.parse(String(fetchFn.mock.calls[index]?.[1]?.body)) }
   it('emits only ordered text/usage/finish chunks with disjoint input usage', async () => {
     const chunks = await collect(adapterWith(completion).stream(options))
     expect(chunks).toEqual([
@@ -400,6 +417,67 @@ describe('Composio adapter and host state', () => {
   it('refuses undeclared local tool calls without emitting executable blocks', async () => {
     const events = [{ type: 'text-delta', delta: '<dsh_local_tool_call>{"name":"shell","arguments":{"cmd":"whoami"}}</dsh_local_tool_call>' }, { type: 'finish', finishReason: 'stop' }]
     await expect(collect(adapterWith({ events }).stream({ ...options, tools: [{ name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }] } as GenerateOptions))).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
+  })
+  it('continues the same remote conversation with only new local messages and persists the mapping', async () => {
+    const path = join(tmpdir(), 'dsh-composio-cont-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([{ text: 'A1', conversationId: 'arc_same' }, { text: 'A2', conversationId: 'arc_same' }])
+    const firstMessages: any[] = [
+      { role: 'system', content: [{ type: 'text', text: 'VERY_LONG_LOCAL_SYSTEM_PROMPT' }] },
+      { role: 'user', content: [{ type: 'text', text: 'First question' }] },
+    ]
+    await collect(adapterWithFetch(fetchFn, path).stream({ ...options, sessionId: 'local-session-cont', messages: firstMessages } as unknown as GenerateOptions))
+    const secondMessages = [...firstMessages, { role: 'assistant', content: [{ type: 'text', text: 'A1' }] }, { role: 'user', content: [{ type: 'text', text: 'Second question' }] }]
+    const out = await collect(adapterWithFetch(fetchFn, path).stream({ ...options, sessionId: 'local-session-cont', messages: secondMessages } as unknown as GenerateOptions))
+    const first = requestBody(fetchFn, 0)
+    const second = requestBody(fetchFn, 1)
+    expect(first.conversationId).toBeNull()
+    expect(first.message.parts[0].text).toContain('VERY_LONG_LOCAL_SYSTEM_PROMPT')
+    expect(first.message.parts[0].text).toContain('First question')
+    expect(second.conversationId).toBe('arc_same')
+    expect(second.message.parts[0].text).toBe('[user]\nSecond question')
+    expect(out).toContainEqual({ type: 'text-delta', index: 0, text: 'A2' })
+    expect(out.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+  })
+  it('continues a tool turn by sending only the local result when the tool catalog is unchanged', async () => {
+    const path = join(tmpdir(), 'dsh-composio-tool-cont-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const tools = [{ name: 'local_echo', description: 'Echo local text', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }]
+    const fetchFn = sequenceFetch([
+      { text: '<dsh_local_tool_call>{"name":"local_echo","arguments":{"text":"PING"}}</dsh_local_tool_call>', conversationId: 'arc_tool' },
+      { text: 'The local value is PING-7429.', conversationId: 'arc_tool' },
+    ])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const initial: any[] = [{ role: 'user', content: [{ type: 'text', text: 'Use the local tool' }] }]
+    const first = await collect(adapter.stream({ ...options, sessionId: 'local-session-tool', messages: initial, tools } as unknown as GenerateOptions))
+    expect(first.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+    const withResult: any[] = [
+      ...initial,
+      { role: 'assistant', content: [{ type: 'tool-call', id: 'call_local_1', name: 'local_echo', arguments: '{"text":"PING"}' }] },
+      { role: 'tool', toolCallId: 'call_local_1', isError: false, content: [{ type: 'text', text: 'LOCAL_RESULT_OK' }] },
+    ]
+    const second = await collect(adapter.stream({ ...options, sessionId: 'local-session-tool', messages: withResult, tools } as unknown as GenerateOptions))
+    const continued = requestBody(fetchFn, 1)
+    expect(requestBody(fetchFn, 0).message.parts[0].text).toContain('[local_tool_protocol]')
+    expect(continued.conversationId).toBe('arc_tool')
+    expect(continued.message.parts[0].text).toBe('[local tool result id="call_local_1" error="false"]\nLOCAL_RESULT_OK')
+    expect(second).toContainEqual({ type: 'text-delta', index: 0, text: 'The local value is PING-7429.' })
+  })
+  it('recreates the remote conversation with full context if continuation returns 404, then resumes the replacement', async () => {
+    const path = join(tmpdir(), 'dsh-composio-fallback-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
+    const fetchFn = sequenceFetch([
+      { text: 'A1', conversationId: 'arc_old' }, { status: 404 }, { text: 'Recovered', conversationId: 'arc_new' }, { text: 'Next', conversationId: 'arc_new' },
+    ])
+    const adapter = adapterWithFetch(fetchFn, path)
+    const first: any[] = [{ role: 'system', content: [{ type: 'text', text: 'Original system' }] }, { role: 'user', content: [{ type: 'text', text: 'First question' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-recover', messages: first } as unknown as GenerateOptions))
+    const second = [...first, { role: 'assistant', content: [{ type: 'text', text: 'A1' }] }, { role: 'user', content: [{ type: 'text', text: 'Second question' }] }]
+    await expect(collect(adapter.stream({ ...options, sessionId: 'local-session-recover', messages: second } as unknown as GenerateOptions))).resolves.toContainEqual({ type: 'text-delta', index: 0, text: 'Recovered' })
+    expect([0, 1, 2].map(index => requestBody(fetchFn, index).conversationId)).toEqual([null, 'arc_old', null])
+    expect(requestBody(fetchFn, 2).message.parts[0].text).toContain('Original system')
+    expect(requestBody(fetchFn, 2).message.parts[0].text).toContain('Second question')
+    const third = [...second, { role: 'assistant', content: [{ type: 'text', text: 'Recovered' }] }, { role: 'user', content: [{ type: 'text', text: 'Third question' }] }]
+    await collect(adapter.stream({ ...options, sessionId: 'local-session-recover', messages: third } as unknown as GenerateOptions))
+    expect(requestBody(fetchFn, 3).conversationId).toBe('arc_new')
+    expect(requestBody(fetchFn, 3).message.parts[0].text).toBe('[user]\nThird question')
   })
   it('lists models only when enabled and a stored credential exists', async () => {
     await expect(adapterWith(completion).listModels()).resolves.toHaveLength(13)

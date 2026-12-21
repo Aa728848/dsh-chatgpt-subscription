@@ -57,13 +57,24 @@ function protocolSection(options: GenerateOptions): string | undefined {
 }
 
 /** Deterministic text projection. Tool schemas and tool history travel through the explicit local-tool text protocol. */
-export function buildComposioPrompt(options: GenerateOptions): string {
+export interface ComposioPromptProjection {
+  /** Skip local messages already present in the remote conversation. */
+  from?: number
+  /** Include the full tool catalog when tools are new or changed; defaults true for a fresh conversation. */
+  includeProtocol?: boolean
+  includeReminder?: boolean
+  /** Tell the model that previously advertised local tools are no longer available. */
+  toolsDisabled?: boolean
+}
+
+export function buildComposioPrompt(options: GenerateOptions, projection: ComposioPromptProjection = {}): string {
   const sections: string[] = []
-  const protocol = protocolSection(options)
+  const from = Math.max(0, Math.min(projection.from ?? 0, options.messages.length))
+  const protocol = projection.includeProtocol === false ? undefined : protocolSection(options)
   const system = typeof options.system === 'string' ? options.system.trim() : ''
-  if (system !== '') sections.push('[system]\n' + system)
+  if (from === 0 && system !== '') sections.push('[system]\n' + system)
   if (protocol !== undefined) sections.push(protocol)
-  for (const message of options.messages) {
+  for (const message of options.messages.slice(from)) {
     const raw = message as unknown as { content?: readonly any[] | string; role?: string; toolCallId?: string; isError?: boolean }
     const content = typeof raw.content === 'string' ? [{ type: 'text', text: raw.content }] : raw.content
     if (!Array.isArray(content)) continue
@@ -80,7 +91,8 @@ export function buildComposioPrompt(options: GenerateOptions): string {
       sections.push('[' + message.role + ']\n' + text)
     }
   }
-  if (protocol !== undefined) sections.push('[local_tool_reminder]\nPrior local tool tags were executed by DSH. Treat [local tool result ...] as real local observations. Answer normally when enough information is available; emit another tag only if another local tool call is required.')
+  if (protocol !== undefined && projection.includeReminder !== false) sections.push('[local_tool_reminder]\nPrior local tool tags were executed by DSH. Treat [local tool result ...] as real local observations. Answer normally when enough information is available; emit another tag only if another local tool call is required.')
+  if (projection.toolsDisabled === true) sections.push('[local_tool_update]\nNo local DSH tools are available for this turn. Do not emit <' + TOOL_TAG + '> tags; answer normally.')
   const prompt = sections.join('\n\n')
   if (prompt.replace(/\[(system|developer|user|assistant|local tool result)[^\]]*\]\n/g, '').trim() === '') {
     throw new LlmError(PROVIDER_NAME + ' cannot send an empty prompt.', 'INVALID_REQUEST')

@@ -30,6 +30,14 @@ describe('Composio Arena transport', () => {
     expect(body).toMatchObject({ orgSlug: 'demo-workspace', conversationId: null, model: 'anthropic/claude-opus-5.5', reasoningEffort: 'high', toolChoice: 'none', message: { role: 'user', parts: [{ type: 'text', text: 'hello' }] } })
   })
 
+  it('continues an existing conversation and maps missing conversations to NOT_FOUND', async () => {
+    const fetchFn = reply([{ type: 'text-delta', delta: 'next' }, { type: 'finish', finishReason: 'stop' }], 200, { 'x-conversation-id': 'arc_existing' })
+    const result = await runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'follow up', undefined, undefined, 'arc_existing')
+    expect(result).toMatchObject({ text: 'next', conversationId: 'arc_existing' })
+    expect(JSON.parse(String((fetchFn as any).mock.calls[0]?.[1]?.body)).conversationId).toBe('arc_existing')
+    const missing = vi.fn(async () => new Response('gone', { status: 404 }))
+    await expect(runComposioArena(missing as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'follow up', undefined, undefined, 'arc_missing')).rejects.toMatchObject({ code: 'NOT_FOUND', cause: { status: 404 } })
+  })
   it('surfaces terms refusal and redacts a reflected session token', async () => {
     const fetchFn = vi.fn(async () => new Response('denied very-secret-session-token; Accept the Bench terms', { status: 403 }))
     const error = await runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'hi').catch((e: unknown) => e) as { code: string; message: string }
