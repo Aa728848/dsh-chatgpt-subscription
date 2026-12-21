@@ -45,6 +45,8 @@ export {
 } from './token-store.ts'
 export {
   DIA_MODELS,
+  DIA_DEFAULT_REASONING_EFFORT,
+  DIA_REASONING_EFFORTS,
   DIA_PROVIDER_ID,
   DIA_PROVIDER_NAME,
   DIA_ROUTE_PREFIX,
@@ -53,6 +55,8 @@ export {
   type DiaLoginCompleteDto,
   type DiaModelId,
   type DiaModelOption,
+  type DiaReasoningEffort,
+  isDiaReasoningEffort,
   type DiaQuotaDto,
   type DiaQuotaRefreshDto,
   type DiaQuotaWindow,

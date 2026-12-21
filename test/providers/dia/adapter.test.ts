@@ -15,24 +15,27 @@ function credentials(email: string): DiaCredentials {
   return { accessToken: 'test-access-' + email, refreshToken: 'test-refresh-' + email, expiresAt: Date.now() + 3_600_000, email, accountUuid: 'acct-' + email, authenticatedAt: Date.now() }
 }
 
-function makeAdapter(fetchFn: (input: string | URL | Request, init?: RequestInit) => Promise<Response>, email: string) {
+function makeAdapter(fetchFn: (input: string | URL | Request, init?: RequestInit) => Promise<Response>, email: string, overrides: Record<string, unknown> = {}) {
   const store = new DiaCredentialStore('/nonexistent/dia-test-credentials.json', memoryBackend(credentials(email)))
   const deviceStore = new DiaDeviceStore('/nonexistent/dia-test-device.json', memoryBackend<DiaDeviceRecord>(null))
-  const settings = { read: async () => ({ enabled: true, enabledModelIds: null }) }
+  const settings = { read: async () => ({ enabled: true, enabledModelIds: null, defaultReasoningEffort: null, contextWindowOverrides: {}, ...overrides }) }
   const transport = new DiaTransport({ stateDir: '/nonexistent/dia-test-state', fetchFn })
   return new DiaAdapter(store, settings as any, { transport, deviceStore })
 }
 
-function encryptedSse(sessionKey: Buffer, context: Buffer): string {
-  const events: Array<[string, Record<string, unknown>]> = [
-    ['message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 3, output_tokens: 0 } } }],
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello ' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'encrypted' } }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 2 } }],
-    ['message_stop', { type: 'message_stop' }],
-  ]
+function encryptedSse(sessionKey: Buffer, context: Buffer, events: Array<[string, Record<string, unknown>]> = [
+  ['message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 3, output_tokens: 0 } } }],
+  ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Checking the answer.' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'signed-thinking' } }],
+  ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  ['content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hello ' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'encrypted' } }],
+  ['content_block_stop', { type: 'content_block_stop', index: 1 }],
+  ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 8 } }],
+  ['message_stop', { type: 'message_stop' }],
+]) {
   let frames = ''
   events.forEach(([event, data], seq) => {
     const nonce = randomBytes(12)
@@ -76,7 +79,57 @@ describe('DiaAdapter offline transport', () => {
     expect(Buffer.isBuffer(calls2[1].init?.body)).toBe(true)
     expect((calls2[1].init?.headers as Record<string, string>)['x-server-data-encrypted']).toBe('kms-blob')
     expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')).toBe('Hello encrypted')
-    expect(chunks.some(chunk => chunk.type === 'finish')).toBe(true)
+    expect(chunks.filter(chunk => chunk.type === 'reasoning-delta').map(chunk => chunk.text).join('')).toBe('Checking the answer.')
+    const finish = chunks.find(chunk => chunk.type === 'finish')
+    expect(finish?.reason).toEqual({ kind: 'stop' })
+    expect(JSON.stringify(finish?.replayState)).toContain('signed-thinking')
+  })
+
+  it('uses saved context overrides and exposes the reasoning ladder', async () => {
+    const adapter = makeAdapter(async () => { throw new Error('no network expected') }, 'resolve@example.test', {
+      defaultReasoningEffort: 'high', contextWindowOverrides: { 'claude-opus-5-5': 300000 },
+    })
+    const resolved = await adapter.resolveModel('dia', 'claude-opus-5-5')
+    expect(resolved.context?.contextWindow).toBe(300000)
+    expect(resolved.reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(resolved.reasoning?.defaultEffort).toBe('high')
+    const haiku = await adapter.resolveModel('dia', 'claude-haiku-5-5')
+    expect(haiku.reasoning).toBeUndefined()
+  })
+
+  it('rewrites a streamed bridged tool call into a DSH tool-call chunk', async () => {
+    const server = createECDH('prime256v1'); server.generateKeys()
+    let negotiated: Buffer | null = null
+    const adapter = makeAdapter(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith(KEY_PATH)) {
+        const payload = JSON.parse(String(init?.body)) as { clientPublicKey: string }
+        negotiated = createHash('sha256').update(server.computeSecret(Buffer.from(payload.clientPublicKey, 'base64'))).digest()
+        return new Response(JSON.stringify({ serverEphemeralPublicKey: server.getPublicKey().subarray(1).toString('base64'), encryptedSharedSecret: 'kms-tool' }), { status: 200 })
+      }
+      if (url.endsWith(CHAT_PATH)) {
+        const context = parseContextHeader((init?.headers as Record<string, string>)['x-bcny-encryption-context'])!
+        const events: Array<[string, Record<string, unknown>]> = [
+          ['message_start', { type: 'message_start', message: { id: 'msg_tool', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 4, output_tokens: 0 } } }],
+          ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Checking. ' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '<client_tool_call>{"name":"code_run",' } }],
+          ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '"input":{"code":"1+1"}}</client_tool_call>' } }],
+          ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+          ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 10 } }],
+          ['message_stop', { type: 'message_stop' }],
+        ]
+        return new Response(encryptedSse(negotiated as unknown as Buffer, context, events), { status: 200, headers: { 'x-response-encrypted': 'true' } })
+      }
+      throw new Error('unexpected URL')
+    }, 'tools@example.test')
+    const chunks: any[] = []
+    const options = { ...chatOptions, tools: [{ name: 'code_run', description: 'Run code', parameters: { type: 'object', properties: {} } }] }
+    for await (const chunk of adapter.stream(options)) chunks.push(chunk)
+    expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')).toBe('Checking. ')
+    expect(chunks.filter(chunk => chunk.type === 'tool-call-delta').map(chunk => chunk.argumentsDelta).join('')).toBe('{"code":"1+1"}')
+    expect(chunks.some(chunk => chunk.type === 'tool-call-delta' && chunk.name === 'code_run')).toBe(true)
+    expect(chunks.find(chunk => chunk.type === 'finish')?.reason).toEqual({ kind: 'tool-calls' })
   })
 
   it.each([403, 470])('sends HTTP %i once, maps it safely, and blocks retries during cooldown', async status => {

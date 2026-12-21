@@ -22,12 +22,22 @@ export const DIA_MODELS = Object.freeze([
 
 export type DiaModelId = (typeof DIA_MODELS)[number]['id']
 
+/** Effort values accepted by the installed Dia client's effort-capable Claude models; online serving may vary by account. */
+export const DIA_REASONING_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'] as const)
+export type DiaReasoningEffort = (typeof DIA_REASONING_EFFORTS)[number]
+export const DIA_DEFAULT_REASONING_EFFORT: DiaReasoningEffort = 'medium'
+export function isDiaReasoningEffort(value: unknown): value is DiaReasoningEffort {
+  return typeof value === 'string' && (DIA_REASONING_EFFORTS as readonly string[]).includes(value)
+}
+
 export interface DiaModelOption {
   id: DiaModelId
   name: string
   enabled: boolean
   contextWindow: number
   maxOutputTokens: number
+  reasoning: boolean
+  reasoningEfforts: readonly DiaReasoningEffort[]
 }
 
 export interface DiaQuotaWindow {
@@ -55,6 +65,10 @@ export interface DiaStatusDto {
   expiresAt: number | null
   storagePath: string
   models: DiaModelOption[]
+  defaultReasoningEffort: DiaReasoningEffort | null
+  contextWindowOverrides: Record<string, number>
+  /** Epoch milliseconds until upstream-risk cooldown expires; no upstream request is sent before then. */
+  cooldownUntil?: number
   quota: DiaQuotaDto | null
   quotaSupported: true
   serving: boolean
@@ -64,6 +78,8 @@ export interface DiaStatusDto {
 export interface DiaSettingsUpdateDto {
   enabled?: boolean
   enabledModelIds?: DiaModelId[]
+  defaultReasoningEffort?: DiaReasoningEffort | null
+  contextWindowOverrides?: Record<string, number | null>
 }
 
 export interface DiaLoginBeginDto {

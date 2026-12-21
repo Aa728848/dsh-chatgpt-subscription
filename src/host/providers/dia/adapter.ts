@@ -7,13 +7,13 @@ import { buildResolvedRegionalModelInfo, toRegionalModelInfo } from '../_shared/
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { LlmAdapter, resolveRetryPolicy, type GenerateOptions, type LlmModelInfo, type LlmProviderInfo, type LlmResolvedModelInfo, type PreparedAdapterCall, type ResolvedRetryPolicy, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { DIA_MODELS, type DiaModelId } from '../../../shared/dia-contracts.ts'
+import { DIA_MODELS, DIA_REASONING_EFFORTS, type DiaModelId } from '../../../shared/dia-contracts.ts'
 import { diaModelOptions, resolveDiaModel } from './model-catalog.ts'
 import { DiaCredentialStore, DiaDeviceStore, DiaSettingsStore, type DiaCredentials, type DiaSettings } from './token-store.ts'
 import { ensureDiaDevice, type DiaDeviceAccess } from './device-identity.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { DiaTransport } from './transport.ts'
-import { buildDiaIncoming, buildDiaWireBody, sseRaw } from './mapper.ts'
+import { buildDiaIncoming, buildDiaWireBody, rewriteDiaToolFrame, sseRaw } from './mapper.ts'
 import { createClaudeApiStreamState, processClaudeApiLine, feedClaudeApiPayload, assertClaudeApiStreamComplete } from './stream.ts'
 import { API_ORIGIN, CHAT_PATH, KEY_PATH } from './vendor/constants.mjs'
 import { DiaError, CODES, classify470 } from './vendor/errors.mjs'
@@ -23,22 +23,20 @@ import { newContext, generateClientKeyPair, sealBody, openErrorBody, parseContex
 import { createSseDecryptor, chatHeaders } from './vendor/client.mjs'
 import { createBridgeRewriter } from './vendor/bridge-stream.mjs'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
+import { clearDiaCooldowns, diaAccountKey as accountKey, diaCooldownRemaining, setDiaCooldown } from './cooldown.ts'
 
 const NO_RETRY: ResolvedRetryPolicy = resolveRetryPolicy({ mode: 'normal', maxRetries: 0, retryableCodes: ['RATE_LIMIT'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.dia.retry')
 const KEY_TTL_MS = 20 * 60_000
 const REFRESH_LEAD_MS = 5 * 60_000
-interface Cooldown { until: number; kind: 'blocked' | 'counterabuse' | 'banned' }
-const cooldowns = new Map<string, Cooldown>()
 const keys = new Map<string, { sessionKey: Buffer; kms: string; at: number }>()
 export interface DiaAdapterOptions { fetchFn?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>; attachments?: AttachmentImageReader; transport?: DiaTransport; deviceStore?: DiaDeviceStore }
 export interface DiaQuotaResult { quota: import('../../../shared/dia-contracts.ts').DiaQuotaDto; raw: unknown }
 
 function digest(value: string): string { return createHash('sha256').update(value).digest('hex') }
-function accountKey(creds: DiaCredentials): string { return digest(creds.email || creds.accountUuid || creds.refreshToken) }
-function cooldownMs(kind: Cooldown['kind']): number { return kind === 'blocked' ? 180_000 : kind === 'banned' ? 3_600_000 : 600_000 }
-export function diaCooldownRemaining(key: string): number { const c = cooldowns.get(key); if (c === undefined) return 0; if (c.until <= Date.now()) { cooldowns.delete(key); return 0 } return c.until - Date.now() }
-export function clearDiaRuntimeState(): void { cooldowns.clear(); keys.clear() }
-function setCooldown(creds: DiaCredentials, kind: Cooldown['kind']): void { cooldowns.set(accountKey(creds), { until: Date.now() + cooldownMs(kind), kind }) }
+export { diaCooldownRemaining } from './cooldown.ts'
+export function clearDiaSessionKeys(): void { keys.clear() }
+export function clearDiaRuntimeState(): void { clearDiaCooldowns(); keys.clear() }
+function setCooldown(creds: DiaCredentials, kind: 'blocked' | 'counterabuse' | 'banned'): void { setDiaCooldown(creds, kind) }
 function asLlmError(error: unknown): LlmError {
   if (error instanceof LlmError) return error
   const code = error instanceof DiaError || (error as { code?: unknown })?.code
@@ -86,7 +84,7 @@ export class DiaAdapter extends LlmAdapter {
       if (creds === null) throw new LlmError('Dia is not signed in.', 'MISSING_CREDENTIAL')
       throw new LlmError('Dia model is disabled: ' + model, 'NOT_FOUND')
     }
-    return buildResolvedRegionalModelInfo({ provider, model, name: entry.name, supportsImages: true, contextWindowOverride: undefined, defaultContextWindow: entry.context, declaredMaxOutputTokens: entry.output, efforts: [], configuredEffort: null })
+    return buildResolvedRegionalModelInfo({ provider, model, name: entry.name, supportsImages: true, contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.context, declaredMaxOutputTokens: entry.output, efforts: entry.reasoning ? DIA_REASONING_EFFORTS : [], configuredEffort: entry.reasoning ? (settings.defaultReasoningEffort ?? 'medium') : null })
   }
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> { return { model: await this.resolveModel(provider, model, signal), stream: options => this.stream(options) } }
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -127,14 +125,23 @@ export class DiaAdapter extends LlmAdapter {
 
   /** Force a fresh key exchange (never a chat turn) and keep failures as a safe DTO. */
   async testConnection(model: string = DIA_MODELS[0].id): Promise<{ ok: boolean; message: string; model: string }> {
+    let account: DiaCredentials | null = null
     try {
       const creds = await this.credentials()
+      account = creds
+      const remaining = diaCooldownRemaining(accountKey(creds))
+      if (remaining > 0) return { ok: false, message: 'Dia 上游风控冷却中，还需等待约 ' + Math.ceil(remaining / 1000) + ' 秒；冷却期间不会发送请求。', model }
       const device = await this.deviceIdentity()
       keys.delete(digest(creds.accessToken))
       await this.sessionKey(creds.accessToken, device)
       return { ok: true, message: 'Dia 密钥交换成功，未发送聊天请求。', model }
     } catch (error) {
       const mapped = asLlmError(error)
+      const raw = (mapped as { cause?: unknown }).cause ?? error
+      const rawCode = (raw as { code?: unknown })?.code
+      const rawStatus = (raw as { status?: unknown })?.status
+      if (account !== null && (rawStatus === 470 || rawCode === CODES.COUNTERABUSE || rawCode === CODES.BANNED)) setCooldown(account, rawCode === CODES.BANNED ? 'banned' : 'counterabuse')
+      else if (account !== null && (rawStatus === 403 || rawCode === CODES.BLOCKED)) setCooldown(account, 'blocked')
       const message = mapped.code === 'AUTH' || mapped.code === 'MISSING_CREDENTIAL'
         ? 'Dia 尚未登录或登录已失效，请重新登录。'
         : mapped.code === 'RATE_LIMIT' ? 'Dia 请求正在冷却或已被限流，请稍后重试。'
@@ -168,7 +175,7 @@ export class DiaAdapter extends LlmAdapter {
     if (remaining > 0) throw new LlmError('Dia 风控冷却中，还需等待约 ' + Math.ceil(remaining / 1000) + ' 秒；冷却期内不会发送请求。', 'RATE_LIMIT')
     const device = await this.deviceIdentity()
     const images = await resolveRequestImages(options, this.attachments, signal)
-    const built = buildDiaIncoming(options, images)
+    const built = buildDiaIncoming(options, images, settings.defaultReasoningEffort)
     const sessionId = options.sessionId ?? randomUUID()
     const payload = buildDiaWireBody(built.incoming, entry.id, { telemetryId: device.telemetryId, sessionId, accountUuid: creds.accountUuid })
     let session: { sessionKey: Buffer; kms: string }
@@ -197,7 +204,7 @@ export class DiaAdapter extends LlmAdapter {
       if (response.status >= 500) throw new LlmError('Dia 上游服务暂时不可用，请稍后重试。', 'SERVER_ERROR')
       throw new LlmError('Dia 请求失败，请稍后重试。', 'PROVIDER_ERROR')
     }
-    cooldowns.delete(accountKey(creds))
+    // The pre-request guard already removed any expired cooldown; a live entry blocks every account request.
     const state = createClaudeApiStreamState(entry.id)
     let lineBuffer = ''
     const feed = (text: string): StreamChunk[] => {
@@ -206,7 +213,15 @@ export class DiaAdapter extends LlmAdapter {
       return chunks
     }
     const rewriter = built.bridged ? createBridgeRewriter({ fallbackModel: entry.id }) : null
-    const consume = (frames: Array<{ event: string; json: string }>): StreamChunk[] => { const out: StreamChunk[] = []; for (const frame of frames) { if (rewriter !== null) { for (const piece of rewriter.push(frame)) out.push(...feed(piece)) } else out.push(...feed(sseRaw(frame.event, frame.json))) } return out }
+    const consume = (frames: Array<{ event: string; json: string }>): StreamChunk[] => {
+      const out: StreamChunk[] = []
+      for (const rawFrame of frames) {
+        const frame = rewriteDiaToolFrame(rawFrame, built.toolAliases)
+        if (rewriter !== null) { for (const piece of rewriter.push(frame)) out.push(...feed(piece)) }
+        else out.push(...feed(sseRaw(frame.event, frame.json)))
+      }
+      return out
+    }
     const encryptedFlag = String(response.headers.get('x-response-encrypted') || '').toLowerCase()
     try {
       if (encryptedFlag === 'false') {

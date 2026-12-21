@@ -6,8 +6,10 @@ import {
   VerifiedCredentialStore,
   VerifiedJsonSettingsStore,
   parseNullableModelIdList,
+  parsePositiveContextOverrides,
 } from '../../infra/storage/platform-token-store.ts'
-import { DIA_MODELS, type DiaModelId } from '../../../shared/dia-contracts.ts'
+import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
+import { DIA_MODELS, isDiaReasoningEffort, type DiaModelId, type DiaReasoningEffort } from '../../../shared/dia-contracts.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 
 export interface DiaCredentials {
@@ -28,11 +30,15 @@ export interface DiaDeviceRecord {
 export interface DiaSettings {
   enabled: boolean
   enabledModelIds: string[] | null
+  defaultReasoningEffort: DiaReasoningEffort | null
+  contextWindowOverrides: Record<string, number>
 }
 
 export interface DiaSettingsPatch {
   enabled?: boolean
   enabledModelIds?: DiaModelId[]
+  defaultReasoningEffort?: DiaReasoningEffort | null
+  contextWindowOverrides?: ContextWindowOverridePatch
 }
 
 export function credentialPath(): string { return path.join(dshHomeDir(), 'storages', 'dia-credentials.json') }
@@ -84,7 +90,7 @@ export class DiaDeviceStore extends VerifiedCredentialStore<DiaDeviceRecord> {
   }
 }
 
-export function defaultDiaSettings(): DiaSettings { return { enabled: true, enabledModelIds: null } }
+export function defaultDiaSettings(): DiaSettings { return { enabled: true, enabledModelIds: null, defaultReasoningEffort: null, contextWindowOverrides: {} } }
 export function parseDiaSettings(value: unknown): DiaSettings {
   if (!isRecord(value)) return defaultDiaSettings()
   const known = new Set<string>(DIA_MODELS.map(model => model.id))
@@ -92,6 +98,8 @@ export function parseDiaSettings(value: unknown): DiaSettings {
   return {
     enabled: value.enabled !== false,
     enabledModelIds: ids === null ? null : ids.filter(id => known.has(id)),
+    defaultReasoningEffort: isDiaReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
+    contextWindowOverrides: Object.fromEntries(Object.entries(parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000)).filter(([id]) => known.has(id))),
   }
 }
 export function mergeDiaSettings(current: DiaSettings, patch: DiaSettingsPatch): DiaSettings {
@@ -99,6 +107,8 @@ export function mergeDiaSettings(current: DiaSettings, patch: DiaSettingsPatch):
     ...current,
     ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
     ...(patch.enabledModelIds === undefined ? {} : { enabledModelIds: patch.enabledModelIds }),
+    ...(patch.defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort: patch.defaultReasoningEffort }),
+    ...(patch.contextWindowOverrides === undefined ? {} : { contextWindowOverrides: mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides) }),
   })
 }
 export class DiaSettingsStore extends VerifiedJsonSettingsStore<DiaSettings, DiaSettingsPatch> {

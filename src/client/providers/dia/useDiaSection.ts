@@ -4,15 +4,18 @@ import type {
   DiaLoginBeginDto,
   DiaLoginCompleteDto,
   DiaModelId,
+  DiaReasoningEffort,
   DiaSettingsUpdateDto,
   DiaStatusDto,
 } from '../../../shared/dia-contracts.ts'
+import { contextDraftsFor } from '../../common/ContextWindowEditor.tsx'
+import { formatCapacity, parsePositiveCapacity } from '../../common/format.ts'
 import { nextGroupSelection } from '../../common/model-vendors.ts'
 import * as api from './api.ts'
 import type { DiaLocaleKey } from './locales.ts'
 
 export interface DiaSectionProps { onModelChange?: () => void }
-export type DiaAction = 'status' | 'settings' | 'enabled' | 'models' | 'login-begin' | 'login-complete' | 'logout' | 'quota' | 'connection'
+export type DiaAction = 'status' | 'settings' | 'enabled' | 'models' | 'effort' | 'context' | 'login-begin' | 'login-complete' | 'logout' | 'quota' | 'connection'
 export interface DiaNotice { key?: DiaLocaleKey; text?: string }
 export interface DiaLoginCompleteResult { ok: boolean; message: string; status?: DiaStatusDto }
 
@@ -35,6 +38,7 @@ export function useDiaSection(options: DiaSectionProps = {}) {
   const [errorKey, setErrorKey] = useState<DiaLocaleKey | null>(null)
   const [notice, setNotice] = useState<DiaNotice | null>(null)
   const [modelDraft, setModelDraft] = useState<DiaModelId[] | null>(null)
+  const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
   const [email, setEmailState] = useState('')
   const [loginFlow, setLoginFlow] = useState<DiaLoginBeginDto | null>(null)
   const [loginInput, setLoginInput] = useState('')
@@ -73,6 +77,14 @@ export function useDiaSection(options: DiaSectionProps = {}) {
   }, [])
 
   useEffect(() => { void loadStatus() }, [loadStatus])
+
+  useEffect(() => {
+    if (status === null) return
+    setContextDrafts(contextDraftsFor({
+      models: status.models.map(model => ({ id: model.id, defaultContextWindow: model.contextWindow })),
+      contextWindowOverrides: status.contextWindowOverrides ?? {},
+    }))
+  }, [status])
 
   const run = useCallback(async <T,>(action: DiaAction, operation: () => Promise<T>): Promise<T | undefined> => {
     if (mounted.current) {
@@ -143,6 +155,35 @@ export function useDiaSection(options: DiaSectionProps = {}) {
     const next = await savePatch({ enabledModelIds }, 'models', 'savedModels')
     if (next !== undefined && mounted.current) setModelDraft(null)
   }, [status, modelDraft, savePatch])
+
+  const setDefaultEffort = useCallback(async (effort: DiaReasoningEffort | null) => {
+    await savePatch({ defaultReasoningEffort: effort }, 'effort', 'effortSaved')
+  }, [savePatch])
+
+  const setContextDraft = useCallback((id: string, draft: string) => {
+    setContextDrafts(previous => ({ ...previous, [id]: draft }))
+  }, [])
+
+  const saveContextWindow = useCallback(async (id: string) => {
+    const raw = contextDrafts[id] ?? ''
+    const parsed = parsePositiveCapacity(raw)
+    if (parsed === null) { failValidation('invalidCapacity'); return }
+    await savePatch({ contextWindowOverrides: { [id]: parsed } }, 'context', 'contextSaved')
+    if (mounted.current) setContextDrafts(previous => ({ ...previous, [id]: formatCapacity(parsed) }))
+  }, [contextDrafts, savePatch, failValidation])
+
+  const resetContextWindow = useCallback(async (id: string) => {
+    const next = await savePatch({ contextWindowOverrides: { [id]: null } }, 'context', 'contextReset')
+    const model = next?.models.find(candidate => candidate.id === id)
+    if (model !== undefined && mounted.current) setContextDrafts(previous => ({ ...previous, [id]: formatCapacity(model.contextWindow) }))
+  }, [savePatch])
+
+  const resetAllContextWindows = useCallback(async () => {
+    if (status === null) return
+    const ids = Object.keys(status.contextWindowOverrides ?? {})
+    if (ids.length === 0) return
+    await savePatch({ contextWindowOverrides: Object.fromEntries(ids.map(id => [id, null])) }, 'context', 'contextResetAll')
+  }, [status, savePatch])
 
   const refreshStatus = useCallback(async () => {
     await run('status', async () => {
@@ -231,6 +272,7 @@ export function useDiaSection(options: DiaSectionProps = {}) {
         if (!result.ok) {
           if (result.message.trim() !== '') setError(result.message)
           else setErrorKey('connectionFailed')
+          try { accept(await api.get<DiaStatusDto>('/status')) } catch { /* keep the original connection error visible */ }
         }
       }
     })
@@ -251,6 +293,12 @@ export function useDiaSection(options: DiaSectionProps = {}) {
     setLoginInput,
     selectedModelIds,
     modelsDirty,
+    contextDrafts,
+    setContextDraft,
+    saveContextWindow,
+    resetContextWindow,
+    resetAllContextWindows,
+    setDefaultEffort,
     refreshStatus,
     refreshQuota,
     setEnabled,

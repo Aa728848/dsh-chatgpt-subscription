@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { clearDiaRuntimeState } from '../../../src/host/providers/dia/adapter.ts'
 import { Readable } from 'node:stream'
 import { registerDiaRoutes } from '../../../src/host/providers/dia/routes.ts'
-import { DiaCredentialStore, DiaDeviceStore, type DiaCredentials, type DiaDeviceRecord, type DiaSettings } from '../../../src/host/providers/dia/token-store.ts'
+import { DiaCredentialStore, DiaDeviceStore, defaultDiaSettings, mergeDiaSettings, type DiaCredentials, type DiaDeviceRecord, type DiaSettings } from '../../../src/host/providers/dia/token-store.ts'
 import { DiaQuotaManager } from '../../../src/host/providers/dia/quota.ts'
 import { DIA_ROUTE_PREFIX } from '../../../src/shared/dia-contracts.ts'
 
@@ -10,10 +11,10 @@ function memoryBackend<T>(initial: T | null) {
   return { load: async () => value, save: async (next: T) => { value = next }, clear: async () => { value = null } }
 }
 function creds(): DiaCredentials {
-  return { accessToken: 'SECRET-access-token', refreshToken: 'SECRET-refresh-token', expiresAt: Date.now() + 3_600_000, email: 'route@example.test', accountUuid: 'acct-route', authenticatedAt: Date.now() }
+  return { accessToken: 'SECRET-access-token', refreshToken: 'SECRET-refresh-token', expiresAt: 1_900_000_000_000, email: 'route@example.test', accountUuid: 'acct-route', authenticatedAt: Date.now() }
 }
 const cleanups: Array<() => void> = []
-afterEach(() => { while (cleanups.length > 0) cleanups.pop()?.() })
+afterEach(() => { while (cleanups.length > 0) cleanups.pop()?.(); clearDiaRuntimeState() })
 
 async function harness(fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>) {
   let handler: ((request: any, response: any) => Promise<void>) | undefined
@@ -21,8 +22,8 @@ async function harness(fetchImpl?: (input: string | URL | Request, init?: Reques
   const ctx = { webServer: { register: (definition: any) => { handler = definition.handler; return () => undefined } }, emit: (event: string) => { emitted.push(event) } } as any
   const credentialStore = new DiaCredentialStore('/nonexistent/dia-route-credentials.json', memoryBackend(creds()))
   const deviceStore = new DiaDeviceStore('/nonexistent/dia-route-device.json', memoryBackend<DiaDeviceRecord>(null))
-  let settings: DiaSettings = { enabled: true, enabledModelIds: null }
-  const settingsStore = { read: async () => settings, updateSettings: async (patch: any) => { settings = { ...settings, ...patch }; return settings } } as any
+  let settings: DiaSettings = defaultDiaSettings()
+  const settingsStore = { read: async () => settings, updateSettings: async (patch: any) => { settings = mergeDiaSettings(settings, patch); return settings } } as any
   let clock = 1_800_000_000_000
   const calls: Array<{ url: string; init?: RequestInit }> = []
   const transport = { fetch: async (input: string | URL | Request, init?: RequestInit) => {
@@ -53,6 +54,9 @@ describe('Dia host routes', () => {
     expect(initial.status).toBe(200)
     expect(initial.body.value).toMatchObject({ providerId: 'dia', enabled: true, authenticated: true, hasCredentials: true, email: 'route@example.test', serving: true, conflict: null, quota: null, quotaSupported: true })
     expect(initial.body.value.models).toHaveLength(7)
+    expect(initial.body.value).toMatchObject({ defaultReasoningEffort: null, contextWindowOverrides: {} })
+    expect(initial.body.value.models.find((model: any) => model.id === 'claude-opus-5-5')).toMatchObject({ contextWindow: 200000, reasoning: true })
+    expect(initial.body.value.models.find((model: any) => model.id === 'claude-haiku-5-5').reasoningEfforts).toEqual([])
     const serialized = JSON.stringify(initial.body)
     expect(serialized).not.toContain('SECRET-access-token')
     expect(serialized).not.toContain('SECRET-refresh-token')
@@ -63,13 +67,20 @@ describe('Dia host routes', () => {
     expect(patched.body.value.models.filter((model: any) => model.enabled).map((model: any) => model.id)).toEqual(['claude-opus-5-5', 'claude-sonnet-5'])
     expect(h.emitted).toEqual(['llm/adapters-updated'])
 
+    const tuned = await h.call('PATCH', '/settings', { defaultReasoningEffort: 'high', contextWindowOverrides: { 'claude-opus-5-5': 300000 } })
+    expect(tuned.status).toBe(200)
+    expect(tuned.body.value.defaultReasoningEffort).toBe('high')
+    expect(tuned.body.value.contextWindowOverrides).toEqual({ 'claude-opus-5-5': 300000 })
+    expect(tuned.body.value.models.find((model: any) => model.id === 'claude-opus-5-5')).toMatchObject({ contextWindow: 300000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] })
+    expect(tuned.body.value.models.find((model: any) => model.id === 'claude-sonnet-5').contextWindow).toBe(200000)
+
     const cross = await h.call('POST', '/settings', { enabled: true }, { origin: 'http://evil.example' })
     expect(cross.status).toBe(403)
     expect(cross.body).toMatchObject({ ok: false })
     expect((await h.call('GET', '/status')).body.value.enabled).toBe(false)
-    expect(h.emitted).toHaveLength(1)
+    expect(h.emitted).toHaveLength(2)
 
-    for (const bad of [{ enabled: 'yes' }, { enabledModelIds: null }, { enabledModelIds: ['unknown-model'] }]) {
+    for (const bad of [{ enabled: 'yes' }, { enabledModelIds: null }, { enabledModelIds: ['unknown-model'] }, { defaultReasoningEffort: 'turbo' }, { contextWindowOverrides: { 'claude-opus-5-5': 0 } }, { contextWindowOverrides: { 'unknown-model': 1000 } }]) {
       const result = await h.call('PATCH', '/settings', bad)
       expect(result.status).toBe(400)
       expect(result.body.ok).toBe(false)
@@ -78,6 +89,11 @@ describe('Dia host routes', () => {
     const none = await h.call('PATCH', '/settings', { enabled: true, enabledModelIds: [] })
     expect(none.status).toBe(200)
     expect(none.body.value.models.every((model: any) => !model.enabled)).toBe(true)
+    const reset = await h.call('PATCH', '/settings', { defaultReasoningEffort: null, contextWindowOverrides: { 'claude-opus-5-5': null } })
+    expect(reset.status).toBe(200)
+    expect(reset.body.value.defaultReasoningEffort).toBeNull()
+    expect(reset.body.value.contextWindowOverrides).toEqual({})
+    expect(reset.body.value.models.find((model: any) => model.id === 'claude-opus-5-5').contextWindow).toBe(200000)
     const connection = await h.call('POST', '/connection/test', {})
     expect(connection.body.value).toEqual({ ok: true, message: 'key exchange only', model: 'claude-opus-5-5' })
   })
@@ -117,5 +133,21 @@ describe('Dia host routes', () => {
     expect(loggedOut.status).toBe(200)
     expect(loggedOut.body.value).toMatchObject({ authenticated: false, hasCredentials: false, email: null, quota: null })
     expect(h.emitted).toContain('llm/adapters-updated')
+  })
+
+  it('puts quota 470 and the same account login behind one shared cooldown', async () => {
+    const h = await harness(async () => new Response('counterabuse', { status: 470 }))
+    const first = await h.call('POST', '/quota', {})
+    expect(first.status).toBe(200)
+    expect(first.body.value.cooldownUntil).toBe(1_800_000_600_000)
+    expect(first.body.value.quota.error).toContain('HTTP 470')
+    expect(h.calls).toHaveLength(1)
+    const again = await h.call('POST', '/quota', {})
+    expect(again.body.value.quota.error).toContain('风控冷却中')
+    expect(h.calls).toHaveLength(1)
+    const login = await h.call('POST', '/login/begin', { email: 'route@example.test' })
+    expect(login.status).toBe(400)
+    expect(login.body.error).toContain('风控冷却')
+    expect(h.calls).toHaveLength(1)
   })
 })

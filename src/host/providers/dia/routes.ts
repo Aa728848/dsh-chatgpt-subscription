@@ -1,12 +1,13 @@
 import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { DIA_MODELS, DIA_PROVIDER_ID, DIA_ROUTE_PREFIX, type DiaConnectionDto, type DiaLoginBeginDto, type DiaLoginCompleteDto, type DiaModelId, type DiaStatusDto } from '../../../shared/dia-contracts.ts'
+import { DIA_MODELS, DIA_PROVIDER_ID, DIA_ROUTE_PREFIX, isDiaReasoningEffort, type DiaConnectionDto, type DiaLoginBeginDto, type DiaLoginCompleteDto, type DiaModelId, type DiaReasoningEffort, type DiaStatusDto } from '../../../shared/dia-contracts.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { LlmError } from '../../common/llm-compat.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import { readRequestJson, readRouteOption, rejectCrossOrigin as crossOrigin, sendJson, sendMethodNotAllowed as methodNotAllowed } from '../../common/route-http.ts'
-import { DiaAdapter, clearDiaRuntimeState } from './adapter.ts'
+import { parseCommonSettingsPatch, readRequestJson, readRouteOption, rejectCrossOrigin as crossOrigin, sendJson, sendMethodNotAllowed as methodNotAllowed } from '../../common/route-http.ts'
+import { DiaAdapter, clearDiaSessionKeys } from './adapter.ts'
+import { diaAccountKey, diaCooldownRemaining, setDiaCooldown, type DiaCooldownKind } from './cooldown.ts'
 import { ensureDiaDevice } from './device-identity.ts'
 import { diaModelOptions } from './model-catalog.ts'
 import { DiaQuotaManager, type DiaQuotaManager as DiaQuotaManagerType } from './quota.ts'
@@ -27,7 +28,7 @@ function safeRouteError(error: unknown): string {
   if (error instanceof DiaError) {
     if (error.code === CODES.BAD_REQUEST) return '请求参数无效，请检查后重试。'
     if (error.code === CODES.UNAUTHORIZED) return 'Dia 登录未完成或登录已失效，请重新登录。'
-    if (error.code === CODES.COUNTERABUSE || error.code === CODES.BANNED || error.code === CODES.BLOCKED) return 'Dia 请求触发上游风控，已停止请求；请稍后再试，不要连续重试。'
+    if (error.code === CODES.COUNTERABUSE || error.code === CODES.BANNED || error.code === CODES.BLOCKED) return 'Dia 账号请求触发上游风控，已暂停该账号后续请求；请停止重试并等待冷却结束。'
     if (error.code === CODES.RATE_LIMITED) return 'Dia 请求已被限流，请稍后重试。'
     return 'Dia 账号服务暂时不可用，请稍后重试。'
   }
@@ -40,24 +41,30 @@ function safeRouteError(error: unknown): string {
   return 'Dia 请求失败，请稍后重试。'
 }
 
-/** Validate one settings patch without inventing a null sentinel for the model allow-list. */
+/** Validate one settings patch; null only travels on the wire and deletes a stored context override. */
 export function parseDiaSettingsUpdate(body: Record<string, unknown>): DiaSettingsPatch {
-  const patch: DiaSettingsPatch = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') invalid('enabled 必须是布尔值。')
-    patch.enabled = body.enabled
+  try {
+    return parseCommonSettingsPatch<DiaReasoningEffort>(body, {
+      knownModelIds: () => KNOWN_MODEL_IDS,
+      maxContextWindow: 10_000_000,
+      isReasoningEffort: isDiaReasoningEffort,
+    }) as DiaSettingsPatch
+  } catch (error) {
+    invalid(error instanceof Error ? error.message : 'Dia 设置参数无效。')
   }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds)) invalid('enabledModelIds 必须是 Dia 模型 ID 数组。')
-    const ids: DiaModelId[] = []
-    const seen = new Set<string>()
-    for (const value of body.enabledModelIds as unknown[]) {
-      if (typeof value !== 'string' || !KNOWN_MODEL_IDS.has(value)) invalid('enabledModelIds 包含未知的 Dia 模型 ID。')
-      if (!seen.has(value)) { seen.add(value); ids.push(value as DiaModelId) }
-    }
-    patch.enabledModelIds = ids
-  }
-  return patch
+}
+
+function riskKind(error: unknown): DiaCooldownKind | null {
+  if (!(error instanceof DiaError)) return null
+  if (error.code === CODES.BANNED) return 'banned'
+  if (error.code === CODES.COUNTERABUSE) return 'counterabuse'
+  if (error.code === CODES.BLOCKED) return 'blocked'
+  return null
+}
+
+function stopDuringCooldown(email: string, now: () => number): void {
+  const remaining = diaCooldownRemaining(diaAccountKey({ email }), now())
+  if (remaining > 0) invalid('Dia 账号正处于风控冷却，还需等待约 ' + Math.ceil(remaining / 1000) + ' 秒；冷却期间不会发送登录或续期请求。')
 }
 
 export interface DiaRouteOptions {
@@ -101,6 +108,9 @@ export function registerDiaRoutes(ctx: Context, options: DiaRouteOptions = {}): 
       expiresAt: creds?.expiresAt ?? null,
       storagePath: credentials.path(),
       models: diaModelOptions(settings),
+      defaultReasoningEffort: settings.defaultReasoningEffort ?? null,
+      contextWindowOverrides: settings.contextWindowOverrides ?? {},
+      ...(creds === null || diaCooldownRemaining(diaAccountKey(creds), now()) <= 0 ? {} : { cooldownUntil: now() + diaCooldownRemaining(diaAccountKey(creds), now()) }),
       quota: quotaOverride ?? quota.peek(creds),
       quotaSupported: true,
       serving: readRouteOption(options.serving, true),
@@ -138,7 +148,7 @@ export function registerDiaRoutes(ctx: Context, options: DiaRouteOptions = {}): 
           if (method !== 'POST') return methodNotAllowed(response)
           if (!isSameOriginMutation(request)) return crossOrigin(response)
           await credentials.delete()
-          clearDiaRuntimeState()
+          clearDiaSessionKeys()
           quota.clear()
           ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
@@ -149,8 +159,11 @@ export function registerDiaRoutes(ctx: Context, options: DiaRouteOptions = {}): 
           const body = await readRequestJson(request)
           const email = typeof body.email === 'string' ? body.email.trim() : ''
           if (email === '' || !email.includes('@') || email.length > 320) invalid('请输入有效的 Dia 账号邮箱。')
+          stopDuringCooldown(email, now)
           const device = await ensureDiaDevice(deviceStore)
-          const begun = await createAccountClient({ transport, device }).beginSso(email)
+          let begun
+          try { begun = await createAccountClient({ transport, device }).beginSso(email) }
+          catch (error) { const kind = riskKind(error); if (kind !== null) setDiaCooldown({ email }, kind, now()); throw error }
           if (typeof begun.redirectUrl !== 'string' || begun.redirectUrl === '') throw new Error('Missing redirectUrl')
           const dto: DiaLoginBeginDto = { email: begun.email || email, redirectUrl: begun.redirectUrl, state: begun.state || '' }
           return sendJson(response, 200, { ok: true, value: dto })
@@ -164,11 +177,14 @@ export function registerDiaRoutes(ctx: Context, options: DiaRouteOptions = {}): 
           const input = typeof body.input === 'string' ? body.input : ''
           if (input.trim() === '') invalid('请粘贴登录回调地址或授权码。')
           if (input.length > 32 * 1024) invalid('登录回调输入过长。')
+          stopDuringCooldown(email, now)
           const fallbackState = typeof body.state === 'string' ? body.state : ''
           const { code, state: callbackState } = parseCallbackInput(input, fallbackState)
           if (code === '') invalid('登录回调里没有找到授权码。')
           const device = await ensureDiaDevice(deviceStore)
-          const completed = await createAccountClient({ transport, device }).completeSso({ email, code, state: callbackState })
+          let completed
+          try { completed = await createAccountClient({ transport, device }).completeSso({ email, code, state: callbackState }) }
+          catch (error) { const kind = riskKind(error); if (kind !== null) setDiaCooldown({ email }, kind, now()); throw error }
           await credentials.write({
             accessToken: completed.access,
             refreshToken: completed.refresh,
@@ -177,7 +193,7 @@ export function registerDiaRoutes(ctx: Context, options: DiaRouteOptions = {}): 
             accountUuid: completed.userId || '',
             authenticatedAt: now(),
           })
-          clearDiaRuntimeState()
+          clearDiaSessionKeys()
           quota.clear()
           ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: { ok: true, message: 'Dia 登录成功。', status: await status() } })

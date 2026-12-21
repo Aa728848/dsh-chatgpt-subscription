@@ -952,8 +952,12 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       contextWindowTokens: confirmedFact(entry.context, DIA_REFERENCE_CONSTANTS, 'Static fallback catalog value; live account entitlement is unverified.'),
       maxOutputTokens: confirmedFact(entry.output, DIA_REFERENCE_CONSTANTS, 'Static fallback catalog output ceiling.'),
       defaultMaxOutputTokens: notDisclosedFact<number>(DIA_REFERENCE_CONSTANTS, 'The route publishes no default output reservation.'),
-      reasoningEfforts: notDisclosedFact<readonly string[]>(DIA_REFERENCE_CONSTANTS, 'The static catalog only flags whether reasoning is used; it publishes no effort ladder.'),
-      defaultReasoningEffort: notDisclosedFact<string>(DIA_REFERENCE_CONSTANTS, 'A reference-client default is not a vendor-disclosed model effort contract.'),
+      reasoningEfforts: entry.reasoning
+        ? confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'] as readonly string[], 'Dia.dll 1.11.1.2 effort literals + magpie-dia ' + '326302454d200151783b81197190334bd65f01e5 src/client.mjs', 'Installed Dia client exposes the ladder; live account acceptance is not online-verified.')
+        : notApplicableFact<readonly string[]>(DIA_REFERENCE_CONSTANTS, 'Static Dia catalog marks this model as not using reasoning.'),
+      defaultReasoningEffort: entry.reasoning
+        ? confirmedFact('medium', DIA_REFERENCE_CONSTANTS, 'Reference client output_config.effort default; the route default is medium until overridden.')
+        : notApplicableFact<string>(DIA_REFERENCE_CONSTANTS, 'Reasoning is disabled in the static catalog for this model.'),
       inputModalities: notDisclosedFact<readonly ModelInputModality[]>(DIA_REFERENCE_CONSTANTS),
       openWeights: notDisclosedFact<boolean>(DIA_REFERENCE_CONSTANTS, 'The hosted subscription route provides no weight-release evidence.'),
       structuredOutput: notDisclosedFact<boolean>(DIA_REFERENCE_CONSTANTS),

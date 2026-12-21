@@ -606,9 +606,11 @@ describe('client registration', () => {
       const cards = [...container.querySelectorAll<HTMLElement>('.dsh-hub-card')]
       expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'MOSBRIDGE', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'Grok（SuperGrok / API Key）', 'OpenCode Zen', 'ChatGPT API', '华为云 CodeArts（码道）', 'Vercel Token Pass', 'Dia'])
       // New cards carry the vendor's own artwork, not a monogram: a letter beside real marks reads as unfinished.
-      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts', 'vercel-token-pass', 'dia'] as const) {
+      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts', 'vercel-token-pass'] as const) {
         expect(PROVIDER_BRANDS[id].image?.src.startsWith('data:image/svg+xml;base64,') || PROVIDER_BRANDS[id].image?.src.startsWith('data:image/x-icon;base64,')).toBe(true)
       }
+      // Dia uses the official multicolour gradient PNG carried by the installed app, not the monochrome provider glyph.
+      expect(PROVIDER_BRANDS.dia.image?.src.startsWith('data:image/png;base64,iVBORw0KGgo')).toBe(true)
       for (const id of ['copilot', 'volcengine-ark', 'dia'] as const) {
         expect((PROVIDER_BRANDS[id] as { monogram?: string }).monogram).toBeUndefined()
       }

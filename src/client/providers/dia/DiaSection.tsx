@@ -1,5 +1,7 @@
 import React from 'react'
-import type { DiaQuotaWindow, DiaStatusDto } from '../../../shared/dia-contracts.ts'
+import { DIA_REASONING_EFFORTS, type DiaQuotaWindow, type DiaReasoningEffort, type DiaStatusDto } from '../../../shared/dia-contracts.ts'
+import { ContextWindowEditor } from '../../common/ContextWindowEditor.tsx'
+import { formatCapacity } from '../../common/format.ts'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
 import { useLineDict } from '../../common/line-locale.ts'
 import { DiaComposerQuota } from './DiaComposerQuota.tsx'
@@ -23,6 +25,10 @@ function formatTime(value: number): string | null {
 
 function validWindow(window: DiaQuotaWindow): boolean {
   return Number.isFinite(window.used) && Number.isFinite(window.limit) && window.limit > 0
+}
+
+const EFFORT_LABEL: Record<DiaReasoningEffort, DiaLocaleKey> = {
+  low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax',
 }
 
 function QuotaBlock({ status, labels }: { status: DiaStatusDto; labels: Record<DiaLocaleKey, string> }): React.JSX.Element {
@@ -75,6 +81,10 @@ export function DiaSection(props: DiaSectionProps = {}): React.JSX.Element {
     ? null
     : view.notice.text ?? (view.notice.key === undefined ? null : t[view.notice.key])
   const loginHref = view.loginFlow === null ? null : safeWebUrl(view.loginFlow.redirectUrl)
+  const enabledModels = status === null ? [] : status.models.filter(model => model.enabled)
+  const effortModels = enabledModels.filter(model => model.reasoning)
+  const overrides = status?.contextWindowOverrides ?? {}
+  const cooldownUntil = status?.cooldownUntil !== undefined && status.cooldownUntil > Date.now() ? status.cooldownUntil : null
 
   return <div className="dsha-page dshdia-page">
     <section className="dsha-group dshdia-section">
@@ -84,7 +94,7 @@ export function DiaSection(props: DiaSectionProps = {}): React.JSX.Element {
           <button type="button" className="dsha-btn" disabled={busy !== null || loading} onClick={() => void view.refreshStatus()}>
             {busy === 'status' ? t.refreshingStatus : t.refreshStatus}
           </button>
-          {authenticated && <button type="button" className="dsha-btn" disabled={busy !== null} onClick={() => void view.refreshQuota()}>
+          {authenticated && <button type="button" className="dsha-btn" disabled={busy !== null || cooldownUntil !== null} onClick={() => void view.refreshQuota()}>
             {busy === 'quota' ? t.refreshingQuota : t.refreshQuota}
           </button>}
         </div>
@@ -92,6 +102,7 @@ export function DiaSection(props: DiaSectionProps = {}): React.JSX.Element {
       <p className="dsha-muted dshdia-lead">{t.pageDesc}</p>
 
       {feedback !== null && <p className="dsha-notice dshdia-error" role="alert">{feedback}</p>}
+      {cooldownUntil !== null && <p className="dsha-notice dshdia-error" role="alert">{t.riskCooldown.replace('{time}', formatTime(cooldownUntil) ?? '—')}</p>}
       {noticeText !== null && noticeText.trim() !== '' && <p className="dsha-notice dshdia-success" role="status">{noticeText}</p>}
 
       {loading && status === null ? <div className="dsha-empty">{t.loading}</div> : status === null ? <div className="dsha-empty">{t.noStatus}</div> : authenticated ? <>
@@ -156,6 +167,43 @@ export function DiaSection(props: DiaSectionProps = {}): React.JSX.Element {
           </div>
         </div>
 
+        {effortModels.length > 0 && <div className="dshdia-block">
+          <div className="dshdia-subhead"><strong>{t.defaultEffort}</strong></div>
+          <p className="dsha-muted">{t.defaultEffortHint}</p>
+          <select
+            className="dsha-select"
+            aria-label={t.defaultEffort}
+            value={status.defaultReasoningEffort ?? ''}
+            disabled={busy !== null}
+            onChange={event => { void view.setDefaultEffort((event.currentTarget.value || null) as DiaReasoningEffort | null) }}
+          >
+            <option value="">{t.effortDefault}</option>
+            {DIA_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{t[EFFORT_LABEL[effort]]}</option>)}
+          </select>
+        </div>}
+
+        <div className="dshdia-block">
+          <div className="dshdia-subhead"><strong>{t.contextSection}</strong></div>
+          <p className="dsha-muted">{t.contextHint}</p>
+          <ContextWindowEditor
+            rows={enabledModels.map(model => ({
+              id: model.id,
+              name: model.name,
+              draft: view.contextDrafts[model.id] ?? formatCapacity(model.contextWindow),
+              inputLabel: model.name + ' ' + t.contextInput,
+              hasOverride: overrides[model.id] !== undefined,
+              saving: busy === 'context',
+            }))}
+            labels={{ tokens: t.tokens, save: t.save, saving: t.saving, reset: t.reset, resetAll: t.resetAll, empty: t.contextEmpty }}
+            busy={busy !== null}
+            overrideCount={Object.keys(overrides).length}
+            onDraftChange={view.setContextDraft}
+            onCommit={id => { void view.saveContextWindow(id) }}
+            onReset={id => { void view.resetContextWindow(id) }}
+            onResetAll={() => { void view.resetAllContextWindows() }}
+          />
+        </div>
+
         <div className="dshdia-block">
           <div className="dshdia-subhead">
             <strong>{t.quotaSection}</strong>
@@ -165,7 +213,7 @@ export function DiaSection(props: DiaSectionProps = {}): React.JSX.Element {
         </div>
 
         <div className="dsha-actions dshdia-block-actions">
-          <button type="button" className="dsha-btn" disabled={busy !== null} onClick={() => void view.testConnection()}>
+          <button type="button" className="dsha-btn" disabled={busy !== null || cooldownUntil !== null} onClick={() => void view.testConnection()}>
             {busy === 'connection' ? t.testingConnection : t.testConnection}
           </button>
           <button type="button" className="dsha-btn" disabled={busy !== null} onClick={() => void view.logout()}>

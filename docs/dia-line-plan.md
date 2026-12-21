@@ -18,8 +18,14 @@
 | 额度 | `https://account.diabrowser.engineering/subscription/v2/usage` | POST 账号用量，解析 `trialLimit` 当前会话窗口 |
 
 - 参考协议底层来自 `magpie-dia` 固定提交，保留 `/key-exchange`、加密上下文与 Watchtower AAD 的原样实现；不把静态常量或参考客户端行为当作厂商公开 API 文档。
-- 参考客户端默认发送 `thinking: { type: "adaptive", display: "summarized" }` 与 `output_config.effort: "medium"`。这是参考默认，不是已确认的模型档位表或厂商公开默认；模型事实中的推理档位、默认档位、缓存与多模态等未公开字段均保持 `not-disclosed`。
+- 参考客户端默认发送 `thinking: { type: "adaptive", display: "summarized" }` 与 `output_config.effort: "medium"`。已安装 Dia 1.11.1.2 的二进制包含 `low` / `medium` / `high` / `xhigh` / `max` effort 字面量，因此对静态目录中启用推理的六个模型暴露这五档并把显式选择或设置默认写入 `output_config.effort`；Haiku 不暴露档位。默认值与档位仍属于客户端静态证据，不代表所有账号在线可用；缓存、架构、多模态等未公开字段继续为 `not-disclosed`。
 - 7 个兜底 wireId：`claude-opus-5-5`、`claude-opus-5`、`claude-opus-4-8`、`claude-opus-4-6`、`claude-sonnet-5-5`、`claude-sonnet-5`、`claude-haiku-5-5`。上下文与输出预算取 `DIA_MODELS`；相同精确 Claude ID 已有全局能力分档，不重复登记，也不新增 open-models 画像。
+
+## 设置、思考与工具
+
+- 设置保存 `defaultReasoningEffort` 与按模型的 `contextWindowOverrides`；默认档位为 `null` 时沿用 `medium`，会话显式选择优先于设置默认。上下文覆盖只影响 DSH 的模型容量规划、输出预留和压缩阈值，不会修改上游真实窗口；超过上游实际限制仍会收到上下文错误。
+- 思考响应沿用 Anthropic 流状态机输出独立的思考增量与签名；同一 Dia 模型续轮时优先回放带签名的原始思考、文本和工具调用包络，跨线路或跨模型不回放。
+- 工具请求把 DSH 小写内置工具映射到 Dia 原生白名单（如 `read` → `Read`、`bash` → `Bash`、`pwsh` → `PowerShell`）并在响应中还原原名；其余工具通过 `client_tool_call` 提示词桥接，历史中的桥接调用与结果改写为普通文本，原生调用继续使用 `tool_use` / `tool_result` 配对。
 
 ## 认证与存储
 
@@ -29,7 +35,8 @@
 
 ## 额度
 
-- 账号额度响应中的 `trialLimit.currentSession`（或候选 `session`）读取 `usageLimitUnits` 与 `usedUnits`；百分比单位与普通单位分开解析，保留重置时间和可选套餐名。
+- 账号额度响应中的 `trialLimit.currentSession`（或候选 `session`）读取 `usageLimitUnits` 与 `usedUnits`；百分比单位与普通单位分开解析，保留重置时间和可选套餐名。解析器兼容 `result` / `data` / `payload` / `value` / `usage` 等常见信封，并在缺少 `trialLimit` 时只对明确的 Tasks 计数做保守提取；只有余额或缺少上限时返回解释，不伪造百分比。
+- 额度刷新复用稳定设备身份；访问令牌距过期不足五分钟时先调用账号续期并写回加密凭据，HTTP 401 时续期并仅重试额度读取一次，失败不缓存；403/470/429、5xx 和传输错误不自动重试。并发刷新在宿主内合并，登出通过代次计数阻止在途结果重新写回缓存。
 - 缺失、失败、错误响应或无效 `limit` 返回空窗口与错误态，不伪造 0%；完整使用与真实 0 使用量均可区分。额度仅在宿主内存按凭据指纹缓存 60 秒，登出或重新登录清空。
 - 会话额度适配把有效 `used / limit` 窗口转为共享的剩余百分比，无有效窗口或错误时返回 `null`；设置卡仍展示原始 used/limit、单位和显示文本。
 
@@ -38,7 +45,7 @@
 - 私有传输没有公开提示词缓存契约；`prompt-cache-policy` 关闭缓存假设，`cache-liveness` 不凭 Claude 名称推断 TTL，模型事实的自动/显式缓存均为 `not-disclosed`。
 - 仍保守把 `dia` 加入工具结果修剪、PTC SDK 时间线守卫与思考签名保护名单：改写历史工具结果可能破坏可能存在的服务端前缀或 Anthropic 私有的思考上下文，这一保护不等于已确认缓存支持。
 - 最后一跳由真实本机 Chrome/Edge 发起；只接受回环 CDP 地址并校验进程归属，关闭自己启动的实例。找不到可用浏览器时拒绝退回裸 Node 发送。
-- 上游 403/470 不自动重试（适配器重试策略 `maxRetries: 0`），并清除会话密钥缓存；按账户在内存冷却：403 为 180 秒，470 反滥用为 600 秒、判定封禁为 3600 秒，冷却期间不发送请求。
+- 上游 403/470 不自动重试（适配器重试策略 `maxRetries: 0`），并清除会话密钥缓存；账号级冷却状态由适配器与额度管理器共享：403 为 180 秒，470 反滥用为 600 秒、判定封禁为 3600 秒。冷却覆盖聊天、额度、连接测试、登录和续期，状态 DTO 暴露 `cooldownUntil`，设置卡禁用相关按钮；冷却期间不发送请求。该状态只在宿主内存保存，重启会丢失，因此不能代替停止重试和等待上游恢复。
 
 ## 来源与许可
 
@@ -52,7 +59,7 @@
 
 - 未在线验证邮箱 SSO 开始/回调/刷新、令牌有效期与刷新失败形态。
 - 未在线验证 `/key-exchange`、真实聊天加解密、SSE 顺序、工具白名单/桥接与续轮、思考块兼容性。
-- 未在线验证真实模型开放集合、上下文/输出预算、推理档位与默认、原生多模态或缓存行为；这些值只有静态兜底和参考证据。
+- 未在线验证真实模型开放集合、上下文/输出预算、上游是否对所有推理模型接受五档 effort、思考摘要与签名续轮、原生或桥接工具执行、原生多模态或缓存行为；这些仍依赖静态兜底、已安装客户端字面量与参考证据。
 - 未在线验证额度刷新、套餐/试用口径、重置时间或 Tasks 计费映射。
 - 未在线验证 Chromium 最后一跳、真实浏览器发现、代理继承、403/470 分类、冷却时长或退出清理；只做了离线模拟与静态检查。
 
