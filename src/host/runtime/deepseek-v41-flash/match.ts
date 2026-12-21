@@ -19,6 +19,7 @@ export const DEEPSEEK_OFFICIAL_PROVIDERS: ReadonlySet<string> = new Set([
 const EXPLICIT_V41_FLASH_PATTERN = /^(?:public[-_.]model[-_.])?deepseek[-_.]?v4(?:[._p]|[-_])1[-_.]?flash(.*)$/i
 const EXPLICIT_V41_FLASH_SUFFIXES: ReadonlySet<string> = new Set([
   '', '-1017', '_1017', '-1214', '_1214', '-eco', '_eco', '-economy', '_economy', '-fast', '_fast',
+  '-eco-1214', '_eco_1214',
   '-ultrafast', '_ultrafast', '-ultra-fast', '_ultra_fast', '-free', '_free', '-sg', '_sg',
 ])
 

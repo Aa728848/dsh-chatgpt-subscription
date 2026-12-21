@@ -109,6 +109,11 @@ export interface OpenDesignModelMeta {
   reasoning?: boolean
   /** Accepted input modalities, as the source table declares them. */
   input: readonly string[]
+  /**
+   * Whether a live listing may extend this list but must not remove entries from it. Use this
+   * for variants whose image input is verified even when gateway metadata under-reports it.
+   */
+  inputAuthoritative?: boolean
 }
 
 /**
@@ -133,6 +138,9 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   'deepseek-v4.1-flash-1214': { name: 'DeepSeek V4.1 Flash 1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
   // Price from the public list; the rest of the row is its sibling's (above).
   'deepseek-v4.1-flash-eco': { name: 'DeepSeek V4.1 Flash Eco', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
+  // The dated Eco variant is a separate public-price-list row; its runtime facts inherit the
+  // dated sibling above. Images work even though the gateway listing labels it text-only.
+  'deepseek-v4.1-flash-eco-1214': { name: 'DeepSeek V4.1 Flash Eco 1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], inputAuthoritative: true, efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
   'deepseek-v4-flash': { name: 'DeepSeek V4 Flash', pricing: { input: 0.44, output: 1.32 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text'], efforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'high' },
   'deepseek-v4-flash-vision-exp': { name: 'DeepSeek V4 Flash Vision Exp', pricing: { input: 0.44, output: 1.32 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['none', 'high', 'max'], defaultEffort: 'high' },
   'deepseek-v4-pro': { name: 'DeepSeek V4 Pro', pricing: { input: 1.32, output: 3.96 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },

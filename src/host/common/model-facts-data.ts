@@ -56,6 +56,7 @@ const AS_OF_QODER_SOTA = '2026-12-07'
 const AS_OF_OPEN_MODELS = '2026-12-08'
 const AS_OF_QODER_QCS = '2026-12-10'
 const AS_OF_VERCEL_TOKEN_PASS = '2026-12-17'
+const AS_OF_OPENDESIGN_FLASH_ECO_1214 = '2026-12-21'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -365,6 +366,28 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       structuredOutput: notDisclosedFact<boolean>(
         OPENDESIGN_MODEL_PRICES,
         'The gateway price row confirms availability but publishes no structured-output contract.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'deepseek-v4.1-flash-eco-1214',
+    provider: 'opendesign',
+    wireId: 'deepseek-v4.1-flash-eco-1214',
+    identity: 'exact',
+    canonicalId: 'deepseek-v4.1-flash-eco-1214',
+    resolvedVersion: 'DeepSeek-V4.1-Flash-Eco-1214',
+    asOf: AS_OF_OPENDESIGN_FLASH_ECO_1214,
+    fields: {
+      contextWindowTokens: confirmedFact(
+        1_000_000,
+        DEEPSEEK_MODEL_PRICING_DOC,
+        'Vendor V4.1 Flash window. The exact Eco-1214 row is confirmed by OPENDESIGN_MODEL_PRICES, which publishes no capability columns.',
+      ),
+      inputModalities: confirmedFact(
+        ['text', 'image'],
+        DEEPSEEK_MODEL_PRICING_DOC,
+        'Vendor V4.1 Flash vision input. The gateway listing under-reports this Eco variant as text-only even though the route accepts images.',
       ),
     },
   }),

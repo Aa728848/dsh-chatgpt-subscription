@@ -165,6 +165,16 @@ describe('model fact records', () => {
     expect(confirmedValue(workBuddy.inputModalities)).toEqual(['text', 'image'])
   })
 
+  it('records OpenDesign Eco 1214 context and image support as route-scoped facts', () => {
+    const record = requireRecord('opendesign', 'deepseek-v4.1-flash-eco-1214')
+    expect(record.identity).toBe('exact')
+    expect(record.resolvedVersion).toBe('DeepSeek-V4.1-Flash-Eco-1214')
+    expect(confirmedValue(record.fields.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(record.fields.inputModalities)).toEqual(['text', 'image'])
+    expect(resolveModelFacts('opendesign', 'deepseek-v4.1-flash-eco-12140')).toBeUndefined()
+    expect(resolveModelFacts('relayone', 'deepseek-v4.1-flash-eco-1214')).toBeUndefined()
+  })
+
   it('records the Kimi Code model identities and capabilities', () => {
     const k3 = requireRecord('kimi-code', 'k3')
     expect(confirmedValue(k3.fields.contextWindowTokens)).toBe(262_144)

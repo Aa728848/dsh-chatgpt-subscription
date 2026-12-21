@@ -304,6 +304,7 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   }),
   'opendesign': Object.freeze({
     'claude-fable-5.1': 'frontier',
+    'deepseek-v4.1-flash-eco-1214': 'standard',
   }),
   'kimi-code': Object.freeze({
     'k3': 'standard',

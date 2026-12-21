@@ -91,7 +91,10 @@ export function resolveModelInfo(
   const declaredInput = Array.isArray(published.input) && published.input.length > 0
     ? published.input
     : shipped?.input ?? ['text']
-  const input = declaredInput.filter((entry) => SEAM_MODALITIES.has(entry))
+  const effectiveInput = shipped?.inputAuthoritative === true
+    ? [...new Set([...shipped.input, ...declaredInput])]
+    : declaredInput
+  const input = effectiveInput.filter((entry) => SEAM_MODALITIES.has(entry))
 
   return {
     id: model,

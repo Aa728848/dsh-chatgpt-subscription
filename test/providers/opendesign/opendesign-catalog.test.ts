@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isModelServed, resolveModelInfo, resolveOutputBudget } from '../../../src/host/providers/opendesign/catalog.ts'
 import { openDesignKnownModelIds, openDesignVisibleModelIds } from '../../../src/host/providers/opendesign/line.ts'
 import { defaultOpenDesignModelSettings } from '../../../src/host/providers/opendesign/token-store.ts'
+import { resolveModelCapabilityTier } from '../../../src/host/common/model-capability-tier.ts'
 import { DEFAULT_MODELS, MODEL_CATALOG } from '../../../src/host/providers/opendesign/types.ts'
 
 describe('resolveModelInfo', () => {
@@ -120,6 +121,7 @@ describe('resolveModelInfo', () => {
     }> = [
       { id: 'claude-fable-5.2', pricing: { input: 8, output: 40 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'deepseek-v4.1-flash-1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'] },
+      { id: 'deepseek-v4.1-flash-eco-1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'] },
       { id: 'gemini-4-carbon', pricing: { input: 4, output: 20 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
       { id: 'gemini-4-hydrogen', pricing: { input: 1.5, output: 7.5 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
       { id: 'gemini-4-neon', pricing: { input: 3, output: 15 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
@@ -131,7 +133,7 @@ describe('resolveModelInfo', () => {
       { id: 'muse-ember-1.1', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
       { id: 'qwen4-max', pricing: { input: 1.5, output: 4.5 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text', 'image'], efforts: ['low', 'high', 'xhigh'] },
     ]
-    expect(DEFAULT_MODELS).toHaveLength(53)
+    expect(DEFAULT_MODELS).toHaveLength(54)
     for (const want of additions) {
       expect(DEFAULT_MODELS, want.id).toContain(want.id)
       const info = resolveModelInfo(want.id, { synced: [] })
@@ -151,6 +153,29 @@ describe('resolveModelInfo', () => {
     })) {
       expect(resolveModelInfo(id, { synced: [] }).pricing, id).toEqual(pricing)
     }
+  })
+
+  it('ships Eco 1214 with the dated sibling facts and a verified image input', () => {
+    const id = 'deepseek-v4.1-flash-eco-1214'
+    expect(DEFAULT_MODELS).toContain(id)
+    const info = resolveModelInfo(id, { synced: [] })
+    expect(info.displayName).toBe('DeepSeek V4.1 Flash Eco 1214')
+    expect(info.pricing).toEqual({ input: 0.3, output: 1.2 })
+    expect(info.contextWindow).toBe(1_000_000)
+    expect(info.input).toEqual(['text', 'image'])
+    expect(info.efforts).toEqual(['none', 'low', 'high', 'max'])
+    expect(info.defaultEffort).toBe('high')
+    expect(MODEL_CATALOG[id]?.maxTokens).toBe(384_000)
+    expect(resolveModelCapabilityTier(id, 'opendesign')).toBe('standard')
+    expect(resolveModelCapabilityTier(id, 'other-line')).toBeUndefined()
+  })
+
+  it('keeps verified image input when the gateway labels Eco 1214 text-only', () => {
+    const info = resolveModelInfo('deepseek-v4.1-flash-eco-1214', {
+      synced: [{ id: 'deepseek-v4.1-flash-eco-1214', contextWindow: 1_048_000, maxTokens: 128_000, input: ['text'] }],
+    })
+    expect(info.contextWindow).toBe(1_048_000)
+    expect(info.input).toEqual(['text', 'image'])
   })
 
   it('ships MiniMax M4 with the public price and the model card limits', () => {
