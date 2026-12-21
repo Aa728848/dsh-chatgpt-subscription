@@ -466,23 +466,13 @@ describe('WorkBuddy adapter streaming', () => {
     expect(timeoutSpy.mock.calls.map(([ms]) => ms)).not.toContain(300_000)
   })
 
-  it('refreshes an expired token before the call and writes it back', async () => {
+  it('never refreshes an expired desktop-owned token and asks the desktop client to renew it', async () => {
     const store = await makeStore({ expiresAt: Date.now() - 1000 })
     const urls: string[] = []
-    const fetchFn = (async (url: any, init: any) => {
+    const fetchFn = (async (url: any) => {
       urls.push(String(url))
-      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
-        return new Response(JSON.stringify({
-          code: 0,
-          data: { accessToken: 'refreshed-token', refreshToken: 'rotated', expiresIn: 3600, domain: 'copilot.tencent.com' },
-        }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      const auth = requestBody(init)
-      expect(auth.model).toBe('glm-5.3')
-      expect(init.headers.authorization).toBe('Bearer refreshed-token')
-      return sseResponse('data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+      throw new Error('a shared desktop credential must not be refreshed here')
     }) as unknown as typeof fetch
-
     const adapter = makeAdapter(store, fetchFn)
     const options = {
       provider: 'workbuddy',
@@ -490,10 +480,10 @@ describe('WorkBuddy adapter streaming', () => {
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     } as unknown as GenerateOptions
 
-    for await (const _chunk of adapter.stream(options)) { }
-
-    expect(urls[0]).toContain('/v2/plugin/auth/token/refresh')
-    expect(urls[1]).toContain('/v2/chat/completions')
+    await expect(async () => {
+      for await (const _chunk of adapter.stream(options)) { }
+    }).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(urls).toEqual([])
   })
 
   it('surfaces a truncated stream instead of presenting partial text as complete', async () => {

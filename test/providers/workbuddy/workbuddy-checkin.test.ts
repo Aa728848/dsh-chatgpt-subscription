@@ -68,8 +68,9 @@ function makeFetch(behavior: {
 function makeService(dir: string, options: {
   fetch: FetchLog
   settings?: () => WorkBuddyCheckinSettings
+  store?: ReturnType<typeof createWorkBuddyStore>
 }): WorkBuddyCheckinService {
-  const store = createWorkBuddyStore(dir)
+  const store = options.store ?? createWorkBuddyStore(dir)
   return new WorkBuddyCheckinService(store, {
     fetchFn: options.fetch.fetchFn,
     settings: options.settings ?? (() => ({ ...SETTINGS })),
@@ -166,10 +167,14 @@ describe('WorkBuddy check-in service', () => {
     expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(CHECKIN_ATTEMPT_CAP + 1)
   })
 
-  it('refreshes an expired token through the store before checking in', async () => {
+  it('refreshes an expired plugin-owned token through the store without touching the desktop file', async () => {
     const dir = await makeAuthDir({ expiresAt: Date.now() - 60_000 })
+    const desktopBefore = await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8')
+    const store = createWorkBuddyStore(dir)
+    const desktop = (await store.read())!
+    await store.addManaged({ ...desktop, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
     const fetchLog = makeFetch({})
-    const service = makeService(dir, { fetch: fetchLog })
+    const service = makeService(dir, { fetch: fetchLog, store })
     await service.tick()
 
     const refreshIndex = fetchLog.urls.findIndex((url) => url.includes('/v2/plugin/auth/token/refresh'))
@@ -177,9 +182,11 @@ describe('WorkBuddy check-in service', () => {
     expect(refreshIndex).toBeGreaterThanOrEqual(0)
     expect(statusIndex).toBeGreaterThan(refreshIndex)
 
-    // The desktop file got the rotated token, so the IDE does not lose its session.
-    const written = JSON.parse(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8'))
-    expect(written.auth.accessToken).toBe('token-new')
+    // The rotated pair belongs to the plugin's own login; the desktop file stays untouched.
+    const refreshed = (await store.read({ force: true }))!
+    expect(refreshed.accessToken).toBe('token-new')
+    expect(refreshed.refreshToken).toBe('refresh-new')
+    expect(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8')).toBe(desktopBefore)
   })
 
   it('signs every CN account, including a hidden-adjacent desktop one', async () => {

@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { LlmError } from '../../common/llm-compat.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -79,8 +80,8 @@ function isReasoningEffort(value: unknown): value is WorkBuddyReasoningEffort {
  *
  * These files are the IDE's own credential store, not this plugin's: the plugin
  * reads them so a user who is already signed in to the IDE needs no second
- * login. A refreshed token is written back so both clients stay valid instead of
- * racing each other with a rotating refresh token.
+ * login. The desktop client remains the sole owner of its rotating tokens: the
+ * plugin follows new generations from disk but never refreshes or writes them back.
  */
 export interface WorkBuddyCredentials {
   /** Bearer token for the chat and billing APIs. Host-only. */
@@ -572,6 +573,22 @@ export function isNewerCredential(candidate: WorkBuddyCredentials, current: Work
 }
 
 /**
+ * A desktop account's refresh token belongs to the WorkBuddy client. Spending it
+ * here races that client's own rotation and can make the identity provider revoke
+ * the whole token family (12153). Surface the wait instead of treating the login
+ * as dead: the next official refresh makes the account usable again.
+ */
+export function desktopOwnedCredentialError(): LlmError {
+  return new LlmError(
+    'WorkBuddy desktop owns this sign-in and is the only client allowed to renew it. '
+    + 'Open or restart the WorkBuddy desktop client so it can renew the credential, then retry. '
+    + 'The sign-in was not marked invalid and was not refreshed by this plugin.',
+    'PROVIDER_ERROR',
+    { status: 401 },
+  )
+}
+
+/**
  * Stable public key for selecting an account without exposing a token or tying the preference to a timestamped snapshot filename. The chain is uid → uin → nickname → domain, and the reason it is safe is
  * **ordering**: {@link withResolvedIdentity} settles a credential's uid from its own token before any id is derived, so a real sign-in and the IDE's file for the same account both reach the uid branch and
  * agree. The nickname rung is only reached by a token whose claims cannot be read at all, and keeping it there is what stops two such accounts in one region from collapsing onto the shared deployment key
@@ -1050,10 +1067,9 @@ export class FileCredentialStore {
   /**
    * Renew after an upstream 401, even when the local expiry still looks valid.
    *
-   * The refresh token rotates globally, so concurrent callers anywhere in this process
-   * must share one flight for the same account and token generation. This store is
-   * also the authority for every WorkBuddy surface (chat pool, check-in, automation,
-   * quota and routes), which keeps their persisted copies in step after the rotation.
+   * Plugin-owned refresh tokens rotate once per use, so concurrent callers in this
+   * process share one flight per generation and commit conditionally. Desktop-owned
+   * tokens never enter that flight: only their official client may refresh them.
    */
   async renew(
     credentials: WorkBuddyCredentials,
@@ -1061,15 +1077,30 @@ export class FileCredentialStore {
   ): Promise<WorkBuddyCredentials> {
     const accountId = workBuddyAccountId(credentials)
     const key = this.refreshKey(credentials)
+    // A desktop credential is shared with a process that has its own refresh
+    // scheduler and no lock we can share. Never spend its rotating token: only
+    // adopt a generation the desktop client already committed to disk.
+    if (credentials.source === 'desktop') {
+      const live = await this.newerCredential(credentials).catch(() => null)
+      if (live !== null) {
+        this.rememberRefreshed(accountId, live)
+        return live
+      }
+      throw desktopOwnedCredentialError()
+    }
     const pending = workBuddyRefreshes.get(key)
     if (pending !== undefined
       && pending.accessToken === credentials.accessToken
       && pending.refreshToken === credentials.refreshToken) {
-      return pending.result
+      const shared = await pending.result
+      // The caller may hold another store instance with the pre-rotation entry
+      // cached; move that cache to the committed generation as well.
+      this.rememberRefreshed(accountId, shared)
+      return shared
     }
     const operation = (async () => {
-      // A login, check-in or the desktop client may already have rotated the chain.
-      // Spending this older refresh token would revoke the replacement generation.
+      // A fresh login or another plugin surface may already have rotated the
+      // plugin-owned chain; spending this older token would revoke its replacement.
       const before = await this.newerCredential(credentials).catch(() => null)
       if (before !== null) {
         this.rememberRefreshed(accountId, before)
@@ -1079,8 +1110,8 @@ export class FileCredentialStore {
       try {
         refreshed = await refresh(credentials)
       } catch (error) {
-        // The desktop client can write between the pre-read and this request. Its
-        // replacement is still usable even when our older refresh token was refused.
+        // A sign-in can land between the pre-read and this request. Its replacement
+        // is still usable even when the older plugin-owned refresh token was refused.
         const live = await this.newerCredential(credentials).catch(() => null)
         if (live !== null) {
           this.rememberRefreshed(accountId, live)
@@ -1088,14 +1119,9 @@ export class FileCredentialStore {
         }
         throw error
       }
-      let persisted = refreshed
-      if (credentials.source === 'managed') {
-        persisted = await this.managed.updateIfCurrent(credentials, refreshed)
-      } else {
-        const live = await this.readDesktopFile(credentials.sourceFile)
-        if (live !== null && isNewerCredential(live, credentials)) persisted = live
-        else await this.writeBack(refreshed)
-      }
+      // Only plugin-owned credentials reach this point. A conditional commit keeps
+      // a sign-in or deletion that landed during the request authoritative.
+      const persisted = await this.managed.updateIfCurrent(credentials, refreshed)
       this.rememberRefreshed(accountId, persisted)
       return persisted
     })()
@@ -1108,49 +1134,6 @@ export class FileCredentialStore {
     }
   }
 
-  /**
-   * Persist a refreshed token back into the IDE's own credential file.
-   *
-   * Only the `auth` block is rewritten, and the write is atomic so a crash
-   * cannot leave the IDE with a half-written file. A failure here is not fatal
-   * to the in-flight request: the refreshed token still works for this process,
-   * and the next scan simply finds the older token on disk.
-   */
-  async writeBack(credentials: WorkBuddyCredentials): Promise<void> {
-    try {
-      const raw = await fs.readFile(credentials.sourceFile, 'utf8')
-      const parsed = JSON.parse(raw) as unknown
-      if (!isRecord(parsed) || !isRecord(parsed.auth)) return
-      parsed.auth.accessToken = credentials.accessToken
-      if (credentials.refreshToken !== '') parsed.auth.refreshToken = credentials.refreshToken
-      parsed.auth.expiresAt = credentials.expiresAt
-      parsed.auth.lastRefreshTime = Date.now()
-      // The IDE keeps this file private. A temporary created with the process
-      // umask and renamed over it would widen its permissions on POSIX, so the
-      // original mode is carried over onto the replacement.
-      const sourceMode = process.platform === 'win32'
-        ? undefined
-        : (await fs.stat(credentials.sourceFile)).mode & 0o777
-      const tmp = `${credentials.sourceFile}.tmp.${process.pid}`
-      try {
-        await fs.writeFile(tmp, JSON.stringify(parsed, null, 2), {
-          encoding: 'utf8',
-          ...(sourceMode === undefined ? {} : { mode: sourceMode }),
-        })
-        await fs.rename(tmp, credentials.sourceFile)
-      } finally {
-        // The temporary holds the same tokens, so a failed rename must not
-        // leave it behind next to the IDE's file.
-        await fs.unlink(tmp).catch(() => undefined)
-      }
-      // The write changed the file, so the cached mtime must follow it or the
-      // very next read would consider the cache stale and rescan.
-      const stats = await fs.stat(credentials.sourceFile)
-      credentials.sourceMtimeMs = stats.mtimeMs
-    } catch {
-      // Best-effort: a read-only or locked profile must not break a call.
-    }
-  }
 }
 
 /** Plain-JSON model settings used when the settings service is unavailable. */

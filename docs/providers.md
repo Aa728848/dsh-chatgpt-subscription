@@ -388,7 +388,7 @@
 
 - **鉴权与区域**：
   - 支持国区 `copilot.tencent.com` 与国际区 `www.workbuddy.ai`（按凭据 `domain` 绑定区域）；
-  - 支持浏览器轮询登录或只读采纳本机 CodeBuddy 桌面端登录态（桌面端账号只可隐藏、不可删除）；支持国区每日自动签到与本地用量护栏。
+  - 支持浏览器轮询登录或只读采纳本机 CodeBuddy 桌面端登录态（桌面端账号只可隐藏、不可删除）；支持国区每日自动签到与本地用量护栏。桌面端共享的登录凭据始终由官方客户端负责续期：插件只读取并跟随它已写入的新令牌，绝不会用共享的刷新令牌向续期接口换取新令牌，也不会改写官方登录文件；只有通过插件浏览器登录、由插件独占的账号才由插件自动续期。若桌面端账号被拒（包括续期返回 12153），请重启或打开官方客户端完成续期，插件不会把它误标为失效，也不会消耗它的刷新令牌。
   - 两区模型目录不同：国区、国际区混合号池的模型请求自动优先国际区账号——只要还有可用于当前模型的国际区账号，就只在这些账号内部按现有策略选择；国际区账号全部不可用（模型不支持、冷却、隐藏、受限或本地护栏拦下）时才回退国区，手动固定且可用的账号仍然优先。内置表未收录的模型不按模型表限制区域，但仍按这条优先级选号。
 - **协议与风控保护**：
   - 协议按模型系列选择：常规模型走 `/v2/chat/completions`；Claude 系列走 `/v1/messages`（保留签名 thinking 与 `output_config.effort`）；国际区 GPT 系列走 OpenAI Responses（`/v2/responses`）；国际区 Gemini 系列走 Google Generate Content（`/v1beta/models/{model}:streamGenerateContent?alt=sse`）；目录取自 `/v3/config`；已实测转发 `reasoning` 字段的 13 个现役在线思考模型（`minimax-m4` / `minimax-m3.1-flash`、`glm-5.4` / `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx`、`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`、`mimo-v2.6-pro`、`hy4std` / `hy4flash` / `hy4flash-free`、`space-bunny`）均按同线路同模型来源隔离回放自身历史思考；其中 DeepSeek V4.1 Flash 走共享精确家族识别，实时配置新增的带日期快照（如 `deepseek-v4.1-flash-1214`）和已声明变体沿用同一回放规则（Kimi、Step、V4-Pro / V4-Flash / V3.2 等旧代模型、动态路由、已下线 ID、未知版本与外区签名/密文族保持排除）；

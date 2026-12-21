@@ -560,6 +560,8 @@ describe('401 is renewed once and replayed once', () => {
 
   it('renews and replays once on the single-credential path too', async () => {
     const { store } = await makeStore()
+    const desktop = (await store.read())!
+    await store.addManaged({ ...desktop, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
     const auth: string[] = []
     let refreshes = 0
     const adapter = makeAdapter(store, async (url, init) => {

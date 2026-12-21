@@ -1203,21 +1203,71 @@ describe('WorkBuddy adapter over an account pool', () => {
     expect(sent).toEqual(['copilot.tencent.com Bearer at-1'])
   })
 
-  it('writes a rotated desktop token back to the IDE file so the IDE is not signed out', async () => {
-    const dir = await makeAuthDir({ 'workbuddy-desktop.info': desktopFile({ uid: 'u1', expiresAt: Date.now() - 1000 }) })
+  it('never refreshes or rewrites a desktop-owned credential after an HTTP 401', async () => {
+    const file = path.join(await makeAuthDir({ 'workbuddy-desktop.info': desktopFile({ uid: 'u1', accessToken: 'desktop-at', refreshToken: 'desktop-rt' }) }), 'workbuddy-desktop.info')
+    const before = await fs.readFile(file, 'utf8')
+    const store = createWorkBuddyStore(path.dirname(file))
+    const { pool } = makePool(store)
+    await pool.syncDesktopAccounts()
+    let refreshCalls = 0
+    let chatCalls = 0
+    const fetchFn = (async (url: string) => {
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        return new Response(JSON.stringify({ code: 0, data: { accessToken: 'rotated-at', refreshToken: 'rotated-rt', expiresIn: 3600 } }), { status: 200 })
+      }
+      chatCalls += 1
+      return new Response('<html><title>401 Authorization Required</title><body>APISIX</body></html>', { status: 401 })
+    }) as unknown as typeof fetch
+    let failure: unknown
+    try {
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
+    } catch (error) { failure = error }
+
+    expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(String((failure as Error).message)).toContain('desktop owns this sign-in')
+    expect(refreshCalls).toBe(0)
+    expect(chatCalls).toBe(1)
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+    const accounts = await pool.listAccounts()
+    expect(accounts[0]?.authStatus).toBeUndefined()
+    expect(accounts[0]?.cooldownUntil).toBeUndefined()
+  })
+
+  it('adopts and replays with the desktop client replacement after a 401 without touching its file', async () => {
+    const dir = await makeAuthDir({ 'workbuddy-desktop.info': desktopFile({ uid: 'u1', accessToken: 'desktop-at-1', refreshToken: 'desktop-rt-1' }) })
+    const file = path.join(dir, 'workbuddy-desktop.info')
     const store = createWorkBuddyStore(dir)
     const { pool } = makePool(store)
     await pool.syncDesktopAccounts()
-    const fetchFn = (async (url: string) => {
+    const official = JSON.stringify(desktopFile({
+      uid: 'u1', accessToken: 'desktop-at-2', refreshToken: 'desktop-rt-2', expiresAt: Date.now() + 7_200_000,
+    }), null, 2)
+    const sent: string[] = []
+    let refreshCalls = 0
+    const fetchFn = (async (url: string, init: any) => {
       if (String(url).includes('/v2/plugin/auth/token/refresh')) {
-        return new Response(JSON.stringify({ code: 0, data: { accessToken: 'rotated-at', refreshToken: 'rotated-rt', expiresIn: 3600 } }), { status: 200 })
+        refreshCalls += 1
+        return new Response(JSON.stringify({ code: 0, data: { accessToken: 'plugin-at', refreshToken: 'plugin-rt', expiresIn: 3600 } }), { status: 200 })
+      }
+      sent.push(String(init.headers.authorization))
+      if (sent.length === 1) {
+        await fs.writeFile(file, official, 'utf8')
+        return new Response('<html>401</html>', { status: 401 })
       }
       return new Response(SSE_BODY, { status: 200 })
     }) as unknown as typeof fetch
-    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
-    const onDisk = JSON.parse(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8'))
-    expect(onDisk.auth.accessToken).toBe('rotated-at')
-    expect(onDisk.auth.refreshToken).toBe('rotated-rt')
+
+    const chunks: any[] = []
+    for await (const chunk of makeAdapter(store, fetchFn, pool).stream(options())) chunks.push(chunk)
+
+    expect(sent).toEqual(['Bearer desktop-at-1', 'Bearer desktop-at-2'])
+    expect(refreshCalls).toBe(0)
+    expect(chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')).toBe('ok')
+    expect(await fs.readFile(file, 'utf8')).toBe(official)
+    const effective = await pool.getEffectiveCredential(new Set(), fetchFn)
+    expect(effective.credentials.accessToken).toBe('desktop-at-2')
+    expect(effective.credentials.refreshToken).toBe('desktop-rt-2')
   })
 
   it('shares one renewal between a pooled request and a direct credential-store refresh', async () => {

@@ -949,8 +949,11 @@ describe('WorkBuddy routes', () => {
     // the picker would filter every model out instead of using the shipped table.
     expect(await loadConfigCatalog(credentials('intl'), { fetchFn: offline })).toEqual([])
   })
-  it('renews an expired token before the connection probe', async () => {
+  it('renews an expired plugin-owned token before the connection probe', async () => {
     const dir = await makeAuthDir({ expiresAt: Date.now() - 1000 })
+    const store = createWorkBuddyStore(dir)
+    const desktop = (await store.read())!
+    await store.addManaged({ ...desktop, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
     const handlers: any[] = []
     const urls: string[] = []
     const fetchFn = (async (url: any, init: any) => {
@@ -961,7 +964,7 @@ describe('WorkBuddy routes', () => {
       expect(init.headers.authorization).toBe('Bearer fresh-token')
       return new Response('', { status: 200 })
     }) as unknown as typeof fetch
-    registerWorkBuddyRoutes(makeContext(handlers), createWorkBuddyStore(dir), await makeSettings(), undefined, { fetchFn })
+    registerWorkBuddyRoutes(makeContext(handlers), store, await makeSettings(), undefined, { fetchFn })
 
     const res = makeResponse()
     await handlers[0]!.handler(makeRequest('POST', '/workbuddy/api/connection/test', {}, 'http://127.0.0.1:43120'), res)

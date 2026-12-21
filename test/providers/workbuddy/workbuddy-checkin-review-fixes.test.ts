@@ -72,8 +72,9 @@ function makeService(dir: string, log: Log, options: {
   settings?: () => { enabled: boolean }
   ready?: () => Promise<void>
   now?: () => number
+  store?: ReturnType<typeof createWorkBuddyStore>
 } = {}): WorkBuddyCheckinService {
-  return new WorkBuddyCheckinService(createWorkBuddyStore(dir), {
+  return new WorkBuddyCheckinService(options.store ?? createWorkBuddyStore(dir), {
     fetchFn: log.fetchFn,
     settings: options.settings ?? (() => ({ enabled: true })),
     ...(options.ready === undefined ? {} : { ready: options.ready }),
@@ -362,8 +363,11 @@ describe('check-in tolerates upstream spelling and soft failures', () => {
     expect(log.urls.length).toBe(afterFirst)
   })
 
-  it('refreshes once after a 401 instead of burning an attempt', async () => {
+  it('refreshes a plugin-owned token once after a 401 instead of burning an attempt', async () => {
     const dir = await makeDir()
+    const store = createWorkBuddyStore(dir)
+    const desktop = (await store.read())!
+    await store.addManaged({ ...desktop, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
     let statusCalls = 0
     const log = makeFetch((url) => {
       if (url.includes('/v2/plugin/auth/token/refresh')) {
@@ -376,7 +380,7 @@ describe('check-in tolerates upstream spelling and soft failures', () => {
       }
       return jsonResponse({ code: 0, data: { total_credits: 1 } })
     })
-    const service = makeService(dir, log)
+    const service = makeService(dir, log, { store })
     await service.tick()
     expect(log.urls.some((url) => url.includes('/v2/plugin/auth/token/refresh'))).toBe(true)
     expect((await service.summary()).doneToday).toBe(1)
@@ -445,7 +449,9 @@ describe('check-in state survives a restart', () => {
   it('shares its 401 renewal with another caller holding the same token generation', async () => {
     const dir = await makeDir()
     const store = createWorkBuddyStore(dir)
-    const stored = (await store.read())!
+    const desktop = (await store.read())!
+    const stored = { ...desktop, source: 'managed' as const, sourceFile: '', sourceMtimeMs: 0 }
+    await store.addManaged(stored)
     let refreshCalls = 0
     let statusCalls = 0
     let release!: () => void

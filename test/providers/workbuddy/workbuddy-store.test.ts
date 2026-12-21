@@ -11,8 +11,9 @@ import {
   registerWorkBuddyPreferenceStore,
   scanCredentials,
   workBuddyAccountId,
+  type WorkBuddyCredentials,
 } from '../../../src/host/providers/workbuddy/token-store.ts'
-import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
+import { createWorkBuddyStore, memoryManagedBackend } from '../../support/workbuddy-fixtures.ts'
 import {
   FALLBACK_MODELS,
   groupWorkBuddyModelsByVendor,
@@ -328,58 +329,58 @@ describe('WorkBuddy managed credential store', () => {
     expect(cached?.uid).toBe('cache-user')
   })
 })
-
 describe('WorkBuddy credential refresh bookkeeping', () => {
-  it('refreshes once and writes the token back to the IDE file', async () => {
-    const dir = await makeAuthDir({ 'workbuddy-desktop.info': credentialFile({ expiresAt: Date.now() - 1000 }) })
-    const store = createWorkBuddyStore(dir)
-    const stale = (await store.read())!
+  async function managedCredential(store: FileCredentialStore, expiresAt: number): Promise<WorkBuddyCredentials> {
+    const parsed = parseCredentialFile(credentialFile({ expiresAt }), '')
+    const credentials: WorkBuddyCredentials = { ...parsed, source: 'managed', sourceFile: '', sourceMtimeMs: 0 }
+    await store.addManaged(credentials)
+    return (await store.read({ force: true, accountId: workBuddyAccountId(credentials) }))!
+  }
 
-    let calls = 0
-    const fresh = await store.ensureFresh(stale, async (current) => {
-      calls += 1
-      return { ...current, accessToken: 'refreshed', refreshToken: 'rotated', expiresAt: Date.now() + 3_600_000 }
-    })
-
-    expect(calls).toBe(1)
-    expect(fresh.accessToken).toBe('refreshed')
-
-    // The IDE must not lose its session, so the refreshed token is persisted.
-    const onDisk = JSON.parse(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8'))
-    expect(onDisk.auth.accessToken).toBe('refreshed')
-    expect(onDisk.auth.refreshToken).toBe('rotated')
-    // Account bookkeeping the plugin does not own is preserved.
-    expect(onDisk.account.uid).toBe('uid-1')
-    // The replacement temporary holds the same tokens, so it must be gone.
-    expect((await fs.readdir(dir)).filter((name) => name.includes('.tmp.'))).toEqual([])
-  })
-  it('keeps the credential file private when a refresh is written back', async () => {
-    if (process.platform === 'win32') return
+  it('never refreshes or rewrites a desktop-owned credential', async () => {
     const dir = await makeAuthDir({ 'workbuddy-desktop.info': credentialFile({ expiresAt: Date.now() - 1000 }) })
     const file = path.join(dir, 'workbuddy-desktop.info')
-    await fs.chmod(file, 0o600)
+    const before = await fs.readFile(file, 'utf8')
     const store = createWorkBuddyStore(dir)
     const stale = (await store.read())!
-    await store.ensureFresh(stale, async (current) => ({
-      ...current,
-      accessToken: 'refreshed',
-      expiresAt: Date.now() + 3_600_000,
-    }))
-    // The replacement is renamed over the IDE's own file, so it must carry the
-    // original mode rather than the process umask.
-    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+    let calls = 0
+
+    await expect(store.ensureFresh(stale, async (current) => {
+      calls += 1
+      return { ...current, accessToken: 'refreshed', refreshToken: 'rotated', expiresAt: Date.now() + 3_600_000 }
+    })).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
+
+    expect(calls).toBe(0)
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
   })
 
-  it('shares one refresh between concurrent callers', async () => {
+  it('adopts a newer generation the desktop client already wrote without refreshing', async () => {
     const dir = await makeAuthDir({ 'workbuddy-desktop.info': credentialFile({ expiresAt: Date.now() - 1000 }) })
     const store = createWorkBuddyStore(dir)
     const stale = (await store.read())!
-
+    await fs.writeFile(path.join(dir, 'workbuddy-desktop.info'), JSON.stringify(credentialFile({
+      accessToken: 'desktop-at-2', refreshToken: 'desktop-rt-2', expiresAt: Date.now() + 3_600_000,
+    })), 'utf8')
     let calls = 0
-    const refresh = async (current: typeof stale) => {
+
+    const fresh = await store.ensureFresh(stale, async (current) => {
+      calls += 1
+      return current
+    })
+
+    expect(calls).toBe(0)
+    expect(fresh.accessToken).toBe('desktop-at-2')
+    expect(fresh.refreshToken).toBe('desktop-rt-2')
+  })
+
+  it('shares one refresh between concurrent callers for a plugin-owned credential', async () => {
+    const store = createWorkBuddyStore(await makeAuthDir({}))
+    const stale = await managedCredential(store, Date.now() - 1000)
+    let calls = 0
+    const refresh = async (current: WorkBuddyCredentials) => {
       calls += 1
       await new Promise((resolve) => setTimeout(resolve, 10))
-      return { ...current, accessToken: `refreshed-${calls}`, expiresAt: Date.now() + 3_600_000 }
+      return { ...current, accessToken: `refreshed-${calls}`, refreshToken: `rotated-${calls}`, expiresAt: Date.now() + 3_600_000 }
     }
 
     const [a, b] = await Promise.all([
@@ -389,6 +390,40 @@ describe('WorkBuddy credential refresh bookkeeping', () => {
     // The refresh token rotates, so two refreshes would invalidate each other.
     expect(calls).toBe(1)
     expect(a.accessToken).toBe(b.accessToken)
+    expect(a.refreshToken).toBe('rotated-1')
+  })
+
+  it('moves a waiting store instance cache to the shared committed generation', async () => {
+    const dir = await makeAuthDir({})
+    const managed = new ManagedCredentialStore(path.join(dir, 'managed.json'), memoryManagedBackend())
+    const first = new FileCredentialStore(dir, 15_000, managed)
+    const second = new FileCredentialStore(dir, 15_000, managed)
+    const parsed = parseCredentialFile(credentialFile({ expiresAt: Date.now() - 1000 }), '')
+    await first.addManaged({ ...parsed, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
+    const one = (await first.read())!
+    const two = (await second.read())!
+    let calls = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let started!: () => void
+    const began = new Promise<void>((resolve) => { started = resolve })
+    const refresh = async (current: WorkBuddyCredentials) => {
+      calls += 1
+      started()
+      await gate
+      return { ...current, accessToken: 'shared-at', refreshToken: 'shared-rt', expiresAt: Date.now() + 3_600_000 }
+    }
+
+    const a = first.ensureFresh(one, refresh)
+    const b = second.ensureFresh(two, refresh)
+    await began
+    release()
+    const [freshA, freshB] = await Promise.all([a, b])
+
+    expect(calls).toBe(1)
+    expect(freshA.refreshToken).toBe('shared-rt')
+    expect(freshB.refreshToken).toBe('shared-rt')
+    expect((await second.read({ accountId: workBuddyAccountId(one) }))?.refreshToken).toBe('shared-rt')
   })
 
   it('does not refresh a credential that is still valid', async () => {
@@ -398,14 +433,6 @@ describe('WorkBuddy credential refresh bookkeeping', () => {
     let calls = 0
     await store.ensureFresh(current, async (c) => { calls += 1; return c })
     expect(calls).toBe(0)
-  })
-
-  it('survives an unwritable credential file', async () => {
-    const dir = await makeAuthDir({ 'workbuddy-desktop.info': credentialFile() })
-    const store = createWorkBuddyStore(dir)
-    const current = (await store.read())!
-    // A locked or read-only profile must not fail the in-flight request.
-    await expect(store.writeBack({ ...current, sourceFile: path.join(dir, 'nope', 'x.info') })).resolves.toBeUndefined()
   })
 })
 
