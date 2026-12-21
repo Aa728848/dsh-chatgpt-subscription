@@ -1,6 +1,6 @@
 {
   "name": "@eddyskywalker/dsh-chatgpt-subscription",
-  "version": "1.60.0",
+  "version": "2.0.0",
   "description": "Multi-provider subscription hub and agent runtime enhancements for DeepSeek Harness (DSH).",
   "icon": "./assets/icon.svg",
   "author": {
@@ -66,10 +66,6 @@
     "./reverse-board": {
       "types": "./lib/types/entries/reverse-board.d.ts",
       "default": "./lib/reverse-board.js"
-    },
-    "./supervisor": {
-      "types": "./lib/types/entries/supervisor.d.ts",
-      "default": "./lib/supervisor.js"
     },
     "./codemode": {
       "types": "./lib/types/entries/codemode.d.ts",

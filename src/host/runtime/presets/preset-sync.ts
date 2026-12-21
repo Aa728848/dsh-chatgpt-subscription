@@ -9,10 +9,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore', 'direct']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'direct']
 
 /** Retired preset ids still removed from the discovery root. */
-export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier']
+export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier', 'explore']
 
 const MTIME_TOLERANCE_MS = 1000
 
@@ -41,7 +41,6 @@ const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
   '@eddyskywalker/dsh-chatgpt-subscription/plan-mode',
   '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner',
   '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
-  '@eddyskywalker/dsh-chatgpt-subscription/supervisor',
 ]
 
 /** Harness home directory, matching the host's resolution. */
@@ -358,11 +357,23 @@ function pruneExtras(root: string, keep: ReadonlySet<string>): void {
   }
 }
 
+/** Both bundled markers distinguish our synced copy from a same-id user preset. */
+function hasBundledExploreMarkers(root: string): boolean {
+  try {
+    const metadata = readFileSync(join(root, 'preset.yml'), 'utf8')
+    const composition = readFileSync(join(root, 'agent.cordis.yml'), 'utf8')
+    return /^name:\s*探索模式\s*$/m.test(metadata)
+      && composition.includes('@eddyskywalker/dsh-chatgpt-subscription/supervisor')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Remove one retired preset tree without a recursive delete or following links. The whole
  * tree is inspected first; any link or unknown entry aborts before one file is removed.
  */
-function removeRetiredPresetTree(root: string): void {
+function removeRetiredPresetTree(root: string, owned?: (root: string) => boolean): boolean {
   const pending = [root]
   for (let index = 0; index < pending.length; index += 1) {
     const directory = pending[index]!
@@ -379,6 +390,9 @@ function removeRetiredPresetTree(root: string): void {
     }
   }
 
+  // Check ownership only after preflight so marker reads never follow a link.
+  if (owned !== undefined && !owned(root)) return false
+
   for (const directory of pending) {
     for (const entry of readdirSync(directory)) {
       const path = join(directory, entry)
@@ -386,6 +400,7 @@ function removeRetiredPresetTree(root: string): void {
     }
   }
   for (let index = pending.length - 1; index >= 0; index -= 1) rmdirSync(pending[index]!)
+  return true
 }
 
 function copyTreeSync(sourceDir: string, targetDir: string): void {
@@ -490,8 +505,8 @@ export function retirePresetTrees(
     const stale = join(targetRoot, id)
     if (!existsSync(stale)) continue
     try {
-      removeRetiredPresetTree(stale)
-      retired.push(id)
+      const removed = removeRetiredPresetTree(stale, id === 'explore' ? hasBundledExploreMarkers : undefined)
+      if (removed) retired.push(id)
     } catch (error) {
       failed.push({ id, error: error instanceof Error ? error.message : String(error) })
     }

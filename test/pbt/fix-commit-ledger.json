@@ -2,9 +2,9 @@
   "baselineHead": "65d19457",
   "totalCommits": 437,
   "summary": {
-    "external-or-superseded": 147,
+    "external-or-superseded": 148,
     "static-invariant": 39,
-    "covered": 204,
+    "covered": 203,
     "static-or-meta": 47
   },
   "entries": [
@@ -62,8 +62,9 @@
       "scope": "supervisor",
       "subject": "fix(supervisor): preserve manual acceptance codes in dispatch logs",
       "category": "runtime/guards/entries",
-      "status": "covered",
-      "propertyRef": "test/pbt/pbt-dispatch-and-reverse.test.ts#supervisor-manual-confirmation-code",
+      "status": "external-or-superseded",
+      "propertyRef": null,
+      "reason": "The explore preset and Supervisor runtime were removed; this historical fix no longer has executable coverage.",
       "srcFiles": [
         "src/host/runtime/supervisor/projection.ts",
         "src/host/runtime/supervisor/tool.ts"

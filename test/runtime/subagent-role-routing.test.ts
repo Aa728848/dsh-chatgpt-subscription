@@ -67,12 +67,12 @@ describe('dispatch role routing', () => {
       { prompt: mandatePrompt('executor'), ...OPUS }, pref, NO_SESSIONS)).toContain('not on the Session allowlist')
     expect(delegationDenialReason(unrecordedAgent(), 'subagent',
       { prompt: mandatePrompt(), ...OPUS }, pref, NO_SESSIONS)).toContain('not on the Session allowlist')
-    const exploreAgent: AuthorizationAgent = {
+    const directAgent: AuthorizationAgent = {
       options: { provider: SONNET.provider, model: SONNET.model },
-      session: { header: { agentPreset: 'explore' }, eventAt: () => undefined },
+      session: { header: { agentPreset: 'direct' }, eventAt: () => undefined },
     }
-    expect(dispatchRoleModelsFor(exploreAgent, pref)).toBeUndefined()
-    expect(delegationDenialReason(exploreAgent, 'subagent',
+    expect(dispatchRoleModelsFor(directAgent, pref)).toBeUndefined()
+    expect(delegationDenialReason(directAgent, 'subagent',
       { prompt: mandatePrompt('reviewer'), ...OPUS }, pref, NO_SESSIONS)).toContain('not on the Session allowlist')
   })
 

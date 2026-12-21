@@ -57,16 +57,19 @@ describe('bundled preset location', () => {
     expect(existsSync(join(root, 'dispatch', 'preset.yml'))).toBe(true)
     expect(BUNDLED_PRESET_IDS).toContain('dispatch')
     expect(BUNDLED_PRESET_IDS).toContain('reverse')
-    expect(BUNDLED_PRESET_IDS).toContain('explore')
+    expect(BUNDLED_PRESET_IDS).toContain('direct')
+    expect(BUNDLED_PRESET_IDS).not.toContain('explore')
     expect(BUNDLED_PRESET_IDS).not.toContain('worker')
     expect(BUNDLED_PRESET_IDS).not.toContain('verifier')
     expect(RETIRED_PRESET_IDS).toContain('team')
     expect(RETIRED_PRESET_IDS).toContain('worker')
     expect(RETIRED_PRESET_IDS).toContain('verifier')
+    expect(RETIRED_PRESET_IDS).toContain('explore')
     expect(existsSync(join(root, 'reverse', 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(root, 'reverse', 'preset.yml'))).toBe(true)
-    expect(existsSync(join(root, 'explore', 'agent.cordis.yml'))).toBe(true)
-    expect(existsSync(join(root, 'explore', 'preset.yml'))).toBe(true)
+    expect(existsSync(join(root, 'direct', 'agent.cordis.yml'))).toBe(true)
+    expect(existsSync(join(root, 'direct', 'preset.yml'))).toBe(true)
+    expect(existsSync(join(root, 'explore'))).toBe(false)
     expect(existsSync(join(root, 'team'))).toBe(false)
     expect(existsSync(join(root, 'worker'))).toBe(false)
     expect(existsSync(join(root, 'verifier'))).toBe(false)
@@ -130,6 +133,36 @@ describe('syncPresetTrees', () => {
     expect(result.retired).toEqual(['old'])
     expect(existsSync(join(target, 'old'))).toBe(false)
     expect(existsSync(join(target, 'keepme'))).toBe(true)
+  })
+
+  it('retires the legacy explore copy without touching other presets', () => {
+    const source = sourceTree({ 'dispatch/agent.cordis.yml': 'name: dispatch\n' })
+    const target = join(tempDir(), '.agent-presets')
+    mkdirSync(join(target, 'explore'), { recursive: true })
+    writeFileSync(join(target, 'explore', 'agent.cordis.yml'), "name: '@eddyskywalker/dsh-chatgpt-subscription/supervisor'\n")
+    writeFileSync(join(target, 'explore', 'preset.yml'), 'name: 探索模式\n')
+    mkdirSync(join(target, 'user-authored'), { recursive: true })
+    writeFileSync(join(target, 'user-authored', 'agent.cordis.yml'), 'mine\n')
+
+    const result = syncPresetTrees(source, target, [...RETIRED_PRESET_IDS])
+
+    expect(result.retired).toEqual(['explore'])
+    expect(existsSync(join(target, 'explore'))).toBe(false)
+    expect(readFileSync(join(target, 'user-authored', 'agent.cordis.yml'), 'utf8')).toBe('mine\n')
+  })
+
+  it('does not delete a user-authored preset that happens to use the explore id', () => {
+    const source = sourceTree({ 'dispatch/agent.cordis.yml': 'name: dispatch\n' })
+    const target = join(tempDir(), '.agent-presets')
+    mkdirSync(join(target, 'explore'), { recursive: true })
+    writeFileSync(join(target, 'explore', 'agent.cordis.yml'), 'name: user-composition\n')
+    writeFileSync(join(target, 'explore', 'preset.yml'), 'name: Custom Explore\n')
+
+    const result = syncPresetTrees(source, target, [...RETIRED_PRESET_IDS])
+
+    expect(result.retired).toEqual([])
+    expect(readFileSync(join(target, 'explore', 'agent.cordis.yml'), 'utf8')).toBe('name: user-composition\n')
+    expect(readFileSync(join(target, 'explore', 'preset.yml'), 'utf8')).toBe('name: Custom Explore\n')
   })
 
   it('keeps shipping a bundled id instead of retiring it', () => {
@@ -492,17 +525,6 @@ describe('rows the installation cannot mount', () => {
       expect(reconcilePreset(text, name => name === row.specifier)).toBe(text)
     })
   }
-
-  const SUPERVISOR = '@eddyskywalker/dsh-chatgpt-subscription/supervisor'
-  const SUPERVISOR_ROW = `- id: supervisor\n  name: '${SUPERVISOR}'\n`
-
-  it('disables the bundled supervisor row where the plugin on disk predates its export', () => {
-    expect(reconcilePreset(SUPERVISOR_ROW, () => false)).toBe(`${SUPERVISOR_ROW}  disabled: true\n`)
-  })
-
-  it('leaves the bundled supervisor row enabled where its subpath export resolves', () => {
-    expect(reconcilePreset(SUPERVISOR_ROW, name => name === SUPERVISOR)).toBe(SUPERVISOR_ROW)
-  })
 
   it('disables the pipeline row in the bundled composition without touching the row it follows', () => {
     // The two rows share the `planning` group. Disabling the pipeline must be

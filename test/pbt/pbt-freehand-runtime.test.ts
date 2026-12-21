@@ -30,7 +30,7 @@ describe('PBT: FreeHand 启发运行时不变量', () => {
       meterMode: arb.constantFrom('auto' as const, 'always' as const, 'off' as const),
       provider: arb.constantFrom('claude', 'kimi-code', 'deepseek-account', 'codex-chatgpt', 'unknown-provider'),
       model: arb.constantFrom('claude-opus-5-5', 'gpt-6-astra', 'deepseek-v4.1-flash', 'kimi-k3', 'unknown-model-x'),
-      presetId: arb.constantFrom('dispatch', 'explore', 'reverse', 'direct', undefined),
+      presetId: arb.constantFrom('dispatch', 'custom', 'reverse', 'direct', undefined),
     })
 
     assertProperty(inputArb, (input) => {

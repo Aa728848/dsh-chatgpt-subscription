@@ -5,7 +5,7 @@
 | 文档 | 说明 |
 | --- | --- |
 | [README](../README.md) | 项目概览、全部 32 条支持线路、安装与快速开始 |
-| [上手指南与场景速查](user-guide.md) | 面向用户的快速上手、四套预设怎么选与常见需求推荐搭配 |
+| [上手指南与场景速查](user-guide.md) | 面向用户的快速上手、三套预设怎么选与常见需求推荐搭配 |
 | [各项设置白话手册](settings-guide.md) | 按界面菜单逐项用大白话解释「运行增强」「订阅服务」「子智能体」各项设置 |
 | [供应线路指南](providers.md) | 全部 32 条供应线路的登录、模型能力、额度机制与合规说明 |
 | [配置与安全参考](configuration.md) | `cordis.patch.yml` 配置项、存储模式、代理、环境变量与安全不变量 |
@@ -13,8 +13,6 @@
 | [故障排查](troubleshooting.md) | 登录回调、密钥环、路由冲突、限流、代理、Code Mode 兼容与 MOSBRIDGE 排障 |
 | [线路协议验收矩阵](provider-protocol-test-matrix.md) | 近期接入线路的认证、目录、协议形状与离线/实测验证摘要 |
 | [调度预设说明](../presets/dispatch/README.md) | 随包 `dispatch` 编排预设规则与工作流 |
-| [探索模式预设](supervisor-preset.md) | 单个 `explore` 预设内 Supervisor、Worker 与 Verifier 的职责边界和协作方式 |
-| [探索模式运行时](supervisor-runtime.md) | `supervisor` 工具的状态、预算与验收行为 |
 | [逆向模式说明](../presets/reverse/README.md) | 随包 `reverse` 图/前沿逆向预设的初始化与工作循环 |
 | [逆向预设实现说明](reverse-preset-plan.md) | `reverse` 已实现的图协议、显式路线、验收覆盖、正式停止与 Steward 心跳说明 |
 | [直通模式说明](../presets/direct/README.md) | 随包 `direct` 极简轻装预设（面向前沿旗舰模型的最小静态前缀与精简 Code Mode 白名单） |

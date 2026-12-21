@@ -1,6 +1,6 @@
 ---
 name: maintain-runtime-and-presets
-description: 凡是新增或调整运行时增强能力（A/B 护栏、模型分层脚手架、尾部状态行、防空轮询）、缓存与压缩策略（双水位、临期看门狗、等待续热、热缓存保护、冷窗口瘦身）、内置预设（direct / dispatch / explore / reverse）及其协调工具指南/纠偏提示，或修改「运行增强」设置页 UI 时，必须遵循本 Skill，防止提示词回涨、前缀缓存抖动或边界竞态回退。
+description: 凡是新增或调整运行时增强能力（A/B 护栏、模型分层脚手架、尾部状态行、防空轮询）、缓存与压缩策略（双水位、临期看门狗、等待续热、热缓存保护、冷窗口瘦身）、内置预设（direct / dispatch / reverse）及其协调工具指南/纠偏提示，或修改「运行增强」设置页 UI 时，必须遵循本 Skill，防止提示词回涨、前缀缓存抖动或边界竞态回退。
 ---
 
 # 运行时增强、缓存压缩与内置预设维护指南
@@ -18,24 +18,23 @@ description: 凡是新增或调整运行时增强能力（A/B 护栏、模型分
 ### 原则 2：前缀缓存零抖动（顶部冻结 + 零新增顶层工具 + 尾部增量反馈）
 
 - **冻结顶部前缀**：不在会话中途动态增删或改写顶部 `systemPrompt` 段与顶层工具声明表。
-- **复用已有工具扩展能力**：优先以已有顶层工具的 `action` 承载新能力（例如 `cache_warmup_result` 复用承载 `action: "checkpoint"`，`dispatch_ledger` / `supervisor` / `reverse_board` 各自复用承载只读 `action: "guide"`），非必要不新增顶层工具。
+- **复用已有工具扩展能力**：优先以已有顶层工具的 `action` 承载新能力（例如 `cache_warmup_result` 复用承载 `action: "checkpoint"`，`dispatch_ledger` / `reverse_board` 各自复用承载只读 `action: "guide"`），非必要不新增顶层工具。
 - **尾部客观反馈**：运行态反馈统一以尾部追加单行/简短客观消息投递（`src/host/runtime/meter/`、`src/host/runtime/guards/polling-loop-guard.ts`），且写入会话的历史消息必须使用宿主消息工厂与本插件 `PLUGIN_MESSAGE_SOURCE_KIND`，同时确保不会被 `isRealUserMessage()` 误当成新的真实用户输入。
 
-### 原则 3：4 套内置预设分工与常驻瘦身红线
+### 原则 3：3 套内置预设分工与常驻瘦身红线
 
-仓库内置 4 套职责清晰、互不重叠的预设：
+仓库内置 3 套职责清晰、互不重叠的预设：
 
 | 预设 | 定位 | 协调工具 | 常驻 `persona` 字符预算红线 |
 |---|---|---|---|
 | `direct` | 极简直通，无额外编排/账本/计划束缚 | 无 | 极简安全边界 |
 | `dispatch` | 多子代理调度编排 | `dispatch_ledger` | `< 9000` |
-| `explore` | 契约驱动探索与按需独立复核 | `supervisor` | `< 6000` |
 | `reverse` | 图与前沿状态机逆向分析 | `reverse_board` | `< 5500` |
 
 维护铁律：
-1. **常驻只留高频硬规则，低频细则一律下沉**：新增流程细则、治理规范、词表或特殊角色约定，写入各自工具的 `guides.ts`（`src/host/runtime/{dispatch-ledger,supervisor,reverse}/guides.ts`），通过只读 `action: "guide"` 按需读取，严禁回流顶部 `persona` 撑破字符红线。
-2. **工具报错必须自解释**：协调工具每次拒绝操作或参数校验失败时，必须返回简明的 `Next:` 下一步纠偏建议（见 `dispatch-ledger/tool.ts`、`supervisor/tool.ts` `actionableSupervisorRejection`、`reverse/tool.ts` `actionableReverseErrorHint`），让模型凭借即时反馈自行修正，无需背诵大段说明书。
-3. **双份逐字节同步**：每次修改预设，必须同步更新 `presets/<id>/agent.cordis.yml` 与 `src/host/runtime/presets/{agent-preset,supervisor-persona,reverse-persona,direct-persona}.ts`（以及 `preset-sync.ts` 的可选工具包声明）。
+1. **常驻只留高频硬规则，低频细则一律下沉**：新增流程细则、治理规范、词表或特殊角色约定，写入各自工具的 `guides.ts`（`src/host/runtime/{dispatch-ledger,reverse}/guides.ts`），通过只读 `action: "guide"` 按需读取，严禁回流顶部 `persona` 撑破字符红线。
+2. **工具报错必须自解释**：协调工具每次拒绝操作或参数校验失败时，必须返回简明的 `Next:` 下一步纠偏建议（见 `dispatch-ledger/tool.ts`、`reverse/tool.ts` `actionableReverseErrorHint`），让模型凭借即时反馈自行修正，无需背诵大段说明书。
+3. **双份逐字节同步**：每次修改预设，必须同步更新 `presets/<id>/agent.cordis.yml` 与 `src/host/runtime/presets/{agent-preset,reverse-persona,direct-persona}.ts`（以及 `preset-sync.ts` 的可选工具包声明）。
 
 ### 原则 4：缓存生命周期与双水位压缩协同
 
@@ -69,7 +68,7 @@ description: 凡是新增或调整运行时增强能力（A/B 护栏、模型分
 |---|---|---|
 | 新增或调整运行时护栏 / 脚手架 / 尾部信号 | `src/index.ts`、`src/host/runtime/scaffolding-policy.ts`、`src/host/runtime/meter/*`、`src/host/runtime/guards/*`、`docs/configuration.md` | `npx vitest run freehand-runtime-enhancements pbt-freehand-runtime --reporter=dot` |
 | 调整双水位、TTL、续热、看门狗或冷窗口瘦身 | `src/host/common/cache-liveness.ts`、`src/host/runtime/compaction-gate.ts`、`src/host/runtime/compact-after-turn/index.ts`、`src/host/runtime/cache-warmup/deferred-batch-pruner.ts`、`src/host/runtime/compaction-route/*` | `npx vitest run freehand-runtime-enhancements pbt-freehand-runtime cache-warmup compact-after-turn compaction-route --reporter=dot` |
-| 修改任一内置预设或其工具指南/纠偏提示 | `presets/<id>/agent.cordis.yml` + `src/host/runtime/presets/*` + `src/host/runtime/{dispatch-ledger,supervisor,reverse}/{guides,tool}.ts` | `npx vitest run agent-preset dispatch-model-surface-contract dispatch-ledger supervisor-tool reverse-tool --reporter=dot` |
+| 修改任一内置预设或其工具指南/纠偏提示 | `presets/<id>/agent.cordis.yml` + `src/host/runtime/presets/*` + `src/host/runtime/{dispatch-ledger,reverse}/{guides,tool}.ts` | `npx vitest run agent-preset dispatch-model-surface-contract dispatch-ledger reverse-tool --reporter=dot` |
 | 修改「运行增强」设置页或新增分组开关 | `src/client/features/progress-updates/{settings-section,settings-binding,context-inspector,locales}.tsx/.ts`、`src/client/locales-ru/progress-updates.ts`、`docs/configuration.md` | `npx vitest run progress-updates russian-locale client-registration --reporter=dot` |
 
 ## 3. 全量防退化验收命令

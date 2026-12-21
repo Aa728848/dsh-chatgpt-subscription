@@ -9,7 +9,6 @@ import { dirname, join } from 'node:path'
 import { bundledPresetsRoot, candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
 import { DIRECT_PERSONA } from './direct-persona.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
-import { EXPLORE_PERSONA } from './supervisor-persona.ts'
 
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
 
@@ -49,7 +48,7 @@ const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
   TOOL_PLUGIN_MANAGER_PACKAGE,
 ])
 
-const CHILD_LOCKED_PRESET_IDS: ReadonlySet<string> = new Set(['explore', 'reverse'])
+const CHILD_LOCKED_PRESET_IDS: ReadonlySet<string> = new Set(['reverse'])
 
 const DEFAULT_PERSONA_SUFFIX = 'Your working directory is {{cwd}}.'
 
@@ -377,19 +376,11 @@ Task-scoped only (never carries into the next task). Outside planned direct exec
 
 export const REVERSE_PRESET_ID = 'reverse'
 
-export const EXPLORE_PRESET_ID = 'explore'
-
 /**
  * Module that ships only where `subagent` accepts a child preset: an unknown config
  * field makes the whole preset unresolvable on older harnesses.
  */
 export const CHILD_PRESET_SELECTION_SOURCE = '@deepseek-ai/dsh-tool-subagent/src/preset-selection.ts'
-
-const EXPLORE_ROW_IDS: readonly string[] = [
-  'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
-  'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation',
-  'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
-]
 
 export const DIRECT_PRESET_ID = 'direct'
 
@@ -450,14 +441,6 @@ function derivePreset(
   }
 }
 
-const EXPLORE_NATIVE_TOOLS: readonly string[] = [
-  'cache_warmup_result',
-  'supervisor',
-  'progress_update',
-  'structured_output',
-  'consult_advisor',
-]
-
 const REVERSE_NATIVE_TOOLS: readonly string[] = [
   'cache_warmup_result',
   'reverse_board',
@@ -465,24 +448,6 @@ const REVERSE_NATIVE_TOOLS: readonly string[] = [
   'structured_output',
   'consult_advisor',
 ]
-
-/** The `explore` Supervisor preset: work contract, event-driven actions and tiered acceptance. */
-const exploreBase = derivePreset(
-  EXPLORE_PRESET_ID,
-  '探索模式',
-  '面向契约驱动探索、长链路项目交付与高保证验收：先冻结目标、边界和验收标准，再派发有界任务；根据真实产物继续、换路、等待或验收。',
-  7,
-  EXPLORE_ROW_IDS,
-  EXPLORE_PERSONA,
-  EXPLORE_NATIVE_TOOLS,
-)
-
-export const EXPLORE_PRESET: PresetDefinition = {
-  ...exploreBase,
-  plugins: exploreBase.plugins.flatMap(row => row.id === 'tool-ask-user'
-    ? [{ id: 'supervisor', name: '@eddyskywalker/dsh-chatgpt-subscription/supervisor' }, row]
-    : [row]),
-}
 
 const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-list-agents', 'tool-subagent', 'tool-subagent-fork'])
 
@@ -568,14 +533,6 @@ export function resolveReversePreset(
   options?: ResolvePresetOptions,
 ): PresetDefinition {
   return resolvePreset(REVERSE_PRESET, resolves, options)
-}
-
-/** Reconcile the explore preset with the running harness generation. */
-export function resolveExplorePreset(
-  resolves: SpecifierResolver = resolvesFromHere,
-  options?: ResolvePresetOptions,
-): PresetDefinition {
-  return resolvePreset(EXPLORE_PRESET, resolves, options)
 }
 
 /** Reconcile the direct preset with the running harness generation. */
@@ -726,11 +683,6 @@ export function installDispatchPreset(host: PresetHost, resolves: SpecifierResol
 /** Declare the reverse preset to the running harness. */
 export function installReversePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(REVERSE_PRESET, host, resolves)
-}
-
-/** Declare the explore preset to the running harness. */
-export function installExplorePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
-  return installPreset(EXPLORE_PRESET, host, resolves)
 }
 
 /** Declare the direct preset to the running harness. */

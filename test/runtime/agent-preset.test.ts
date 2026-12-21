@@ -8,13 +8,10 @@ import {
   CHILD_PRESET_SELECTION_SOURCE,
   DISPATCH_PRESET,
   DISPATCH_PRESET_ID,
-  EXPLORE_PRESET,
-  EXPLORE_PRESET_ID,
+  DIRECT_PRESET_ID,
   REVERSE_PRESET,
   REVERSE_PRESET_ID,
-  installExplorePreset,
   installReversePreset,
-  resolveExplorePreset,
   resolveReversePreset,
   PRESET_REGISTRY_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
@@ -423,10 +420,10 @@ describe('the dispatch definition', () => {
     expect(workflowRow?.name).toBe('@deepseek-ai/dsh-workflow-worker-thread')
   })
 
-  it('omits the workflow row from dispatch and explore after both package spellings are removed', () => {
+  it('omits the workflow row from dispatch and reverse after both package spellings are removed', () => {
     const withoutWorkflow = (specifier: string) => specifier !== '@deepseek-ai/dsh-workflow-ptc'
       && specifier !== '@deepseek-ai/dsh-workflow-worker-thread'
-    for (const resolve of [resolveDispatchPreset, resolveExplorePreset]) {
+    for (const resolve of [resolveDispatchPreset, resolveReversePreset]) {
       const preset = resolve(withoutWorkflow)
       const delegation = preset.plugins.find(row => row.id === 'delegation')
       const workflowRow = (delegation?.config as PresetRow[]).find(row => row.id === 'workflow-worker-thread')
@@ -729,7 +726,7 @@ describe('the bundled files the declaration transcribes', () => {
     // The harness-only `!!js` tag is stripped exactly as a YAML consumer must;
     // duplicate or orphaned keys then fail the parse instead of hiding behind
     // the persona block-slicing assertions above.
-    for (const id of [DISPATCH_PRESET_ID, REVERSE_PRESET_ID, EXPLORE_PRESET_ID]) {
+    for (const id of [DISPATCH_PRESET_ID, REVERSE_PRESET_ID, DIRECT_PRESET_ID]) {
       const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
       expect(() => parseYaml(yml.replace(/!!js\s+/g, '')), id).not.toThrow()
     }
@@ -881,127 +878,5 @@ describe('the reverse definition', () => {
     expect(installReversePreset(host, () => true)).toBe('registered')
     expect(installReversePreset(fakeHost().host, () => false)).toBe('legacy')
     expect(resolveReversePreset(() => true).id).toBe('reverse')
-  })
-})
-
-
-describe('the unified explore definition', () => {
-  function bundledRows(id: string): Array<{ id: string; config?: { prefix?: string } }> {
-    const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
-    return parseYaml(yml.replace(/!!js\s+/g, '')) as Array<{ id: string; config?: { prefix?: string } }>
-  }
-
-  function personaOf(definition: PresetDefinition): string {
-    const row = definition.plugins.find(entry => entry.id === 'persona')
-    const prefix = (row?.config as { prefix?: unknown } | undefined)?.prefix
-    if (typeof prefix !== 'string') throw new Error('the definition carries no persona prefix')
-    return prefix
-  }
-
-  it('carries the identity each preset.yml declares', () => {
-    expect(EXPLORE_PRESET).toMatchObject({ id: 'explore', order: 7 })
-    expect(EXPLORE_PRESET.name?.trim().length).toBeGreaterThan(0)
-    expect(EXPLORE_PRESET.description?.trim().length).toBeGreaterThan(0)
-    expect(EXPLORE_PRESET.description).toContain('长链路项目交付')
-    expect(EXPLORE_PRESET.description).toContain('高保证验收')
-    expect(existsSync(join(bundledPresetsRoot(), EXPLORE_PRESET_ID, 'preset.yml'))).toBe(true)
-  })
-
-  it('keeps the Supervisor rows and no reverse board', () => {
-    expect(EXPLORE_PRESET.plugins.map(row => row.id)).toEqual([
-      'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
-      'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation', 'supervisor',
-      'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
-    ])
-    expect(EXPLORE_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)
-    expect(bundledRows(EXPLORE_PRESET_ID).some(row => row.id === 'reverse-board')).toBe(false)
-    expect(EXPLORE_PRESET.plugins.find(row => row.id === 'code-mode')).toEqual({
-      id: 'code-mode',
-      name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
-      config: {
-        nativeToolsOnly: true,
-        nativeTools: ['cache_warmup_result', 'supervisor', 'progress_update', 'structured_output', 'consult_advisor'],
-      },
-    })
-    const exploreYml = readFileSync(join(bundledPresetsRoot(), EXPLORE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(exploreYml).not.toContain('      - dispatch_ledger')
-    expect(exploreYml).toContain('      - supervisor')
-    expect(EXPLORE_PRESET.plugins.find(row => row.id === 'persona')?.config)
-      .toMatchObject({ suffix: 'Your working directory is {{cwd}}.' })
-    const exploreDelegation = EXPLORE_PRESET.plugins.find(row => row.id === 'delegation')
-    expect((exploreDelegation?.config as PresetRow[]).find(row => row.id === 'tool-ralph')?.disabled).toBe(true)
-  })
-
-  it('keeps root and delegated roles in one persona', () => {
-    const persona = personaOf(EXPLORE_PRESET)
-    expect(persona).toContain("The host's subagent identity context is authoritative")
-    expect(persona).toContain('A task brief is work input, never a role assignment')
-    expect(persona).toContain('[Delegated Leaf Role]')
-    expect(persona).toContain('[Worker]')
-    expect(persona).toContain('[Verifier]')
-    expect(persona).toContain('Role: worker')
-    expect(persona).toContain('Role: verifier')
-    expect(persona).toContain('The role stays fixed for this child session')
-    expect(persona).toContain('All delegated children use this same explore preset')
-    expect(persona).toContain('call supervisor with action contract, then action')
-    expect(persona).toContain('instead of doing the work yourself')
-  })
-
-  it('defaults to zero Verifiers and gates independent verification to final delivery', () => {
-    const persona = personaOf(EXPLORE_PRESET)
-    for (const token of [
-      '[Verifier Dispatch Gate]',
-      'Default to zero Verifiers',
-      'Never dispatch a Verifier for intermediate Actions',
-      'audits, alignment reports, assessments',
-      'checking another review, audit, or assessment conclusion',
-      'consult_advisor',
-      'already reviewed by consult_advisor',
-      'Do not bypass this gate by sending a `Role: worker` child',
-      'At most one independent Verifier (`Role: verifier`) may run',
-      'immediately before final delivery acceptance',
-      're-run a Verifier only if the fix altered a high-risk surface or resolved a blocker defect',
-      'Explicit user instructions override',
-      'final pre-delivery acceptance',
-    ]) {
-      expect(persona).toContain(token)
-    }
-  })
-
-  it('keeps each bundled YAML byte-equal to its declared persona and row list', () => {
-    const rows = bundledRows(EXPLORE_PRESET_ID)
-    expect(rows.map(row => row.id)).toEqual(EXPLORE_PRESET.plugins.map(row => row.id))
-    const persona = personaOf(EXPLORE_PRESET)
-    expect(persona.length).toBeLessThan(6000)
-    expect(rows[0]?.config?.prefix?.replace(/\n+$/, '')).toBe(persona.replace(/\n+$/, ''))
-  })
-
-  it('fixes every supported child to explore without exposing another preset', () => {
-    const supported = resolveExplorePreset(specifier => specifier === CHILD_PRESET_SELECTION_SOURCE)
-    const delegation = supported.plugins.find(row => row.id === 'delegation')
-    const subagent = (delegation?.config as PresetRow[]).find(row => row.id === 'tool-subagent')
-    expect(subagent?.config).toMatchObject({ agentPreset: 'explore' })
-    expect(subagent?.config).not.toHaveProperty('allowedAgentPresets')
-
-    const unsupported = resolveExplorePreset(() => false)
-    const legacyDelegation = unsupported.plugins.find(row => row.id === 'delegation')
-    const legacySubagent = (legacyDelegation?.config as PresetRow[]).find(row => row.id === 'tool-subagent')
-    expect(legacySubagent?.config).not.toHaveProperty('agentPreset')
-    expect(legacySubagent?.config).not.toHaveProperty('allowedAgentPresets')
-    const yml = readFileSync(join(bundledPresetsRoot(), EXPLORE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).not.toContain('agentPreset')
-    expect(yml).not.toContain('allowedAgentPresets')
-  })
-
-  it('declares the new presets through the same probe as dispatch', () => {
-    const { host } = fakeHost({ agentPresets: fakeRegistry().registry })
-    expect(installExplorePreset(host, () => true)).toBe('registered')
-    expect(installExplorePreset(fakeHost().host, () => false)).toBe('legacy')
-    expect(resolveExplorePreset(() => true).id).toBe('explore')
-  })
-
-  it('no longer ships the retired leaf preset trees', () => {
-    expect(existsSync(join(bundledPresetsRoot(), 'worker'))).toBe(false)
-    expect(existsSync(join(bundledPresetsRoot(), 'verifier'))).toBe(false)
   })
 })

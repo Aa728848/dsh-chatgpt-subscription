@@ -7,7 +7,7 @@ This repository (`@eddyskywalker/dsh-chatgpt-subscription`) is a multi-provider 
 Source lives in `src/`; generated package output lives in `lib/` (git-ignored) and must be refreshed via build rather than edited by hand.
 
 - `src/index.ts`: core host plugin entry, `Config` schema (including `volatile()` settings), provider wiring, global guards, and tool registrations.
-- `src/entries/`: sub-entry exports (`progress-updates`, `plan-mode-pipeline`, `plan-mode`, `tool-result-pruner`, `codemode`, `aws-quick-mcp`, `reverse-board`, `supervisor`).
+- `src/entries/`: sub-entry exports (`progress-updates`, `plan-mode-pipeline`, `plan-mode`, `tool-result-pruner`, `codemode`, `aws-quick-mcp`, `reverse-board`).
 - `src/host/providers/`: all 30 provider lines (`codex-chatgpt/`, `claude/`, `claude-api/`, `chatgpt-api/`, `kimi-code/`, `grok/`, `sub2api/`, etc.) plus shared layers (`_claude-shared/`, `_openai-chat/`, `_shared/`).
 - `src/host/runtime/`: host runtime subsystems (`cache-warmup/`, `codemode/`, `dispatch-ledger/`, `progress-updates/`, `widget-board/`, `guards/`, `presets/`, `reverse/`, `event-host.ts`, model optimizations).
 - `src/host/infra/`: shared host infrastructure (`storage/`, `network/`, `hub/`).
@@ -18,11 +18,10 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `config/`: split TypeScript configs (`tsconfig.host.json`, `tsconfig.client.json`) referenced by root `tsconfig.json`.
 - `presets/direct/`: bundled `direct` (直通模式) minimalist preset without extra orchestration ceremony.
 - `presets/dispatch/`: bundled `dispatch` orchestrator agent preset.
-- `presets/explore/`: bundled `explore` (探索模式) preset unifying Supervisor, Worker, and Verifier roles; `supervisor` is mounted only by this preset.
 - `presets/reverse/`: bundled `reverse` (逆向模式) preset — a graph/frontier-driven reverse crew; `reverse_board` is mounted only by this preset.
 - `widgets/line-flip/`: bundled `dsh-widget-board` quota & account-pool flip card.
 - `test/`: offline Vitest suite grouped into `providers/<line>/`, `runtime/`, `client/`, `infra/`, and `pbt/` (property-based tests & `fix-commit-ledger.json`).
-- `docs/`: indexed by `docs/README.md` (single index). Core refs (`providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `provider-protocol-test-matrix.md`, `CHANGELOG.md`), preset runtime docs (`supervisor-preset.md`, `supervisor-runtime.md`, `reverse-preset-plan.md`), recent per-line plans (`*-line-plan.md`), and read-only historical archives (`docs/archive/`, except appending technical notes to `docs/archive/changelog-technical.md`).
+- `docs/`: indexed by `docs/README.md` (single index). Core refs (`providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `provider-protocol-test-matrix.md`, `CHANGELOG.md`), preset runtime docs (`reverse-preset-plan.md`), recent per-line plans (`*-line-plan.md`), and read-only historical archives (`docs/archive/`, except appending technical notes to `docs/archive/changelog-technical.md`).
 - `scripts/`: maintenance utilities, CPU microbenchmarks (`scripts/benchmark.ts`), and live probes (`scripts/probes/`, `scripts/vitest.probe.config.ts`).
 - `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `sync-model-registries`, `maintain-runtime-and-presets`, `dsh-harness-upgrade`, `release-plugin`). Not published with the npm package.
 
@@ -50,7 +49,7 @@ Runs the offline Vitest suite with mocked OAuth, SSE streams, quota payloads, DP
 ```powershell
 npm run build
 ```
-Builds TypeScript declarations and bundles `lib/index.js`, sub-entries (`lib/progress-updates.js`, `lib/plan-mode-pipeline.js`, `lib/plan-mode.js`, `lib/tool-result-pruner.js`, `lib/codemode.js`, `lib/aws-quick-mcp.js`, `lib/reverse-board.js`, `lib/supervisor.js`), and `lib/client.js`.
+Builds TypeScript declarations and bundles `lib/index.js`, sub-entries (`lib/progress-updates.js`, `lib/plan-mode-pipeline.js`, `lib/plan-mode.js`, `lib/tool-result-pruner.js`, `lib/codemode.js`, `lib/aws-quick-mcp.js`, `lib/reverse-board.js`), and `lib/client.js`.
 
 ```powershell
 node scripts/benchmark.ts --out <file.json>
@@ -85,7 +84,7 @@ Use strict TypeScript and ESM imports. Keep changes small and consistent with ne
 
 - **Node type-stripping compatible syntax**: declare class fields explicitly instead of using TypeScript constructor parameter properties (`constructor(private x: T)`), so scripts and probes run cleanly under native Node `.ts` execution. Avoid circular module top-level initialization (use lazy getters/indexes when two modules reference each other).
 - **Single source of truth for docs**: keep root `README.md` a concise, user-facing overview: supported lines, shared capabilities, installation, quick start and documentation links only. Per-line mechanisms, model inventories, quota and billing rules, and upstream-contract caveats belong in `docs/providers.md`, not README. Use `docs/README.md` as the full doc index rather than enumerating individual line plans in README. Never duplicate internal implementation details, probe logs, or workstream IDs across docs and code comments.
-- **Doc routing & sync**: update the matching doc alongside code changes — provider lines/protocols → `docs/providers.md`, `docs/provider-protocol-test-matrix.md`, `docs/*-line-plan.md` (for unverified/upstream constants); route list or shared capabilities → `README.md`; config/env/security → `docs/configuration.md` & `docs/troubleshooting.md`; layout/exports/shared layers → `docs/architecture.md`; bundled presets → `presets/dispatch/README.md`, `presets/reverse/README.md`, `docs/supervisor-preset.md`, `docs/supervisor-runtime.md`, `docs/reverse-preset-plan.md`. Treat `docs/archive/` as historical provenance only, never as authority for current behavior (append new technical notes only to `docs/archive/changelog-technical.md`).
+- **Doc routing & sync**: update the matching doc alongside code changes — provider lines/protocols → `docs/providers.md`, `docs/provider-protocol-test-matrix.md`, `docs/*-line-plan.md` (for unverified/upstream constants); route list or shared capabilities → `README.md`; config/env/security → `docs/configuration.md` & `docs/troubleshooting.md`; layout/exports/shared layers → `docs/architecture.md`; bundled presets → `presets/dispatch/README.md`, `presets/reverse/README.md`, `docs/reverse-preset-plan.md`. Treat `docs/archive/` as historical provenance only, never as authority for current behavior (append new technical notes only to `docs/archive/changelog-technical.md`).
 - **Concise code comments**: whenever code changes, review and update every affected comment in the same change. Explain *why* a non-obvious invariant exists in 1–5 lines. Remove comments that merely restate code, correct stale comments, and preserve protocol, compatibility, security, billing, ordering, failure-mode, and tool-directive constraints that are not evident from the code itself. Never include change history, issue/PR numbers, version archaeology, plan or workflow status, source/document line numbers, or copied-from provenance. Keep every comment attached to its actual target, avoid orphan or duplicate blocks, and verify that comment cleanup changes no code tokens or tool directives.
 - **Changelog is user-facing**: `docs/CHANGELOG.md` states what changed and why it matters to users, in 1–2 plain-language sentences per item. Never put internal symbols, file paths, protocol fields, test counts, or implementation history there; keep those in PRs, commit messages, or `docs/archive/changelog-technical.md`.
 - **Scope-only UI copy**: settings descriptions and hints should state only the user-visible effect in plain language — never leak raw JSON field paths, internal protocol headers, upstream issue numbers, or defensive implementation explanations into the UI.

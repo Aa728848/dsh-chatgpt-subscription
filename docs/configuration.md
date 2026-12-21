@@ -34,7 +34,7 @@
     fetchProvider: auto                   # auto | plugin | dsh
     fetchMaxBodyChars: 100000             # 插件抓取解码后的最大字符数
     fetchMaxResponseBytes: 2097152        # 插件抓取进入解码前的最大字节数（2 MiB）
-    syncAgentPresets: true                # 启动时同步/注册内置 dispatch / explore / reverse 预设
+    syncAgentPresets: true                # 启动时同步/注册内置 dispatch / reverse / direct 预设
     subagentModelAuthorization: true      # 强制校验子代理显式/继承模型白名单
     subagentModelTools: []                # 额外需显式路由校验的自定义委派工具名（默认已含 subagent）
     subagentModelInheritTools:            # 继承父会话路由的委派工具校验列表
@@ -101,7 +101,7 @@
 | `fetchProvider` | `'auto' \| 'plugin' \| 'dsh'` | `'auto'` | 重载插件 | `web_fetch` 抓取后端选择策略 |
 | `fetchMaxBodyChars` | 正安全整数 | `100000` | 重载插件 | 插件抓取解码后交给工具的最大字符数 |
 | `fetchMaxResponseBytes` | 正安全整数 | `2097152` | 重载插件 | 插件抓取解码前截断的响应字节上限 |
-| `syncAgentPresets` | `boolean` | `true` | 重启 / 重载 | 是否自动注册或同步内置 `dispatch`、`explore`、`reverse` Agent Preset |
+| `syncAgentPresets` | `boolean` | `true` | 重启 / 重载 | 是否自动注册或同步内置 `dispatch`、`reverse`、`direct` Agent Preset |
 | `subagentModelAuthorization` | `boolean` | `true` | 重载插件 | 是否启用子代理路由白名单单调守卫；启用时，`list_subagent_models` 的反馈还会提示按任务需要为选中的模型显式选择思考强度 |
 | `subagentModelTools` | `string[]` | `[]`（内置含 `subagent`） | 重载插件 | 需要强制成对提供 `{ provider, model }` 的额外委派工具 |
 | `subagentModelInheritTools` | `string[]` | `['subagent_fork', 'spawn_teammate']` | 重载插件 | 继承调用者路由的委派工具校验清单；设 `[]` 关闭继承校验 |

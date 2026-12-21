@@ -351,7 +351,6 @@ import {
   DISPATCH_PRESET,
   installDirectPreset,
   installDispatchPreset,
-  installExplorePreset,
   installReversePreset,
 } from './host/runtime/presets/agent-preset.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
@@ -1017,7 +1016,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         const installs = [
           installDispatchPreset(ctx),
           installReversePreset(ctx),
-          installExplorePreset(ctx),
           installDirectPreset(ctx),
         ]
         const install = installs.every(result => result === 'registered') ? 'registered' : 'legacy'
