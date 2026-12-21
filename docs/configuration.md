@@ -471,4 +471,4 @@ Codex 订阅的客户端版本默认是经官方 rust-v0.177.4 源码核验的 `
 
 ## Composio Arena（实验）
 
-`composio` 使用 Composio Dashboard 登录会话（`orgSlug` + `wos-session`，作为 JSON 保存）而非项目 API Key；会话保存在主机加密凭据存储中，设置位于 `$DSH_HOME/storages/composio-settings.json`。各模型使用真实上下文与安全的默认输出预算；本地估算按文本长度及每张图片 1,600 tokens 预留，覆盖上下文最小 4,416。12 个视觉模型可接收 PNG、JPEG、GIF 或 WebP 图片，DeepSeek V4 Pro 仅接受文本；Cookie 仅在主机侧发往 Dashboard，不能放进聊天、预设或客户端配置。详见 [Composio 实验线路](composio-line-plan.md)。
+`composio` 使用 Composio Dashboard 登录会话（`orgSlug` + `wos-session`）而非项目 API Key，支持多账号池与 JSON 批量导入；设置页可直接粘贴导出的 `/api/arena` 请求头、`wos-session`、旧会话 JSON，或账号数组 / `{accounts:[...]}`，仅保留 `wos-session` 与组织标识。组织 slug 允许 `.`、`+` 等正常符号。凭据由平台加密存储承载，号池逻辑路径为 `$DSH_HOME/storages/composio-pool.json`（设置位于 `$DSH_HOME/storages/composio-settings.json`），旧单 Key 槽位会自动迁移并跟随当前主账号回写。各模型使用真实上下文与安全的默认输出预算；本地估算按文本长度及每张图片 1,600 tokens 预留，覆盖上下文最小 4,416。12 个视觉模型可接收 PNG、JPEG、GIF 或 WebP 图片，DeepSeek V4 Pro 仅接受文本；Cookie 仅在主机侧发往 Dashboard，不能放进聊天、预设或客户端配置。详见 [Composio 实验线路](composio-line-plan.md)。

@@ -5,6 +5,7 @@ import type {
   SingleKeySettingsUpdateBase,
   SingleKeyStatusBase,
 } from './single-key-contracts.ts'
+import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 
 export const COMPOSIO_PROVIDER_ID = 'composio'
 export const COMPOSIO_PROVIDER_NAME = 'Composio Sandbox (experimental)'
@@ -40,6 +41,11 @@ export interface ComposioModelOption extends SingleKeyModelOptionBase<ComposioRe
 
 export interface ComposioSettingsUpdateDto extends SingleKeySettingsUpdateBase<ComposioReasoningEffort> {}
 
+export interface ComposioAccountSummaryDto extends PoolAccountSummaryDto {
+  /** Organization named by the captured Dashboard session. It is not secret. */
+  orgSlug: string
+}
+
 export interface ComposioStatusDto extends SingleKeyStatusBase<
   typeof COMPOSIO_PROVIDER_ID,
   ComposioModelOption,
@@ -48,6 +54,10 @@ export interface ComposioStatusDto extends SingleKeyStatusBase<
   quotaSupported: false
   experimental: true
   helperDefaultModel: string
+  accounts: ComposioAccountSummaryDto[]
+  activeAccountId?: string
+  rotationStrategy: AccountRotationStrategy
+  poolInstalled: boolean
 }
 
 export interface ComposioConnectionDto extends SingleKeyConnectionDto {}

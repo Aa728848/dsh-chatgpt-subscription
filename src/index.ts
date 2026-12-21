@@ -541,6 +541,7 @@ import { registerVercelTokenPassRoutes } from './host/providers/vercel-token-pas
 import { VERCEL_TOKEN_PASS_PROVIDER_ID, VERCEL_TOKEN_PASS_PROVIDER_NAME } from './shared/vercel-token-pass-contracts.ts'
 import { ComposioAdapter } from './host/providers/composio/adapter.ts'
 import { ComposioCredentialStore, ComposioSettingsStore } from './host/providers/composio/token-store.ts'
+import { ComposioAccountPool } from './host/providers/composio/account-pool.ts'
 import { COMPOSIO_MODEL_CATALOG, catalogModelOptions as composioCatalogModelOptions } from './host/providers/composio/model-catalog.ts'
 import { registerComposioRoutes } from './host/providers/composio/routes.ts'
 import { COMPOSIO_PROVIDER_ID, COMPOSIO_PROVIDER_NAME } from './shared/composio-contracts.ts'
@@ -2946,9 +2947,22 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     void vercelTokenPassCatalog.restore().catch(() => undefined)
 
     // Composio: experimental Arena bridge with per-model image input and a local-tool text protocol.
-    const { store: composioStore, settings: composioSettings, claim: composioClaim, disposeRoutes: disposeComposioRoutes } = mountSingleKeyLine(
-      COMPOSIO_PROVIDER_ID, COMPOSIO_PROVIDER_NAME, ComposioCredentialStore, ComposioSettingsStore, ComposioAdapter, registerComposioRoutes,
-    )
+    const composioStore = new ComposioCredentialStore()
+    const composioSettings = new ComposioSettingsStore()
+    const composioAccountPool = new ComposioAccountPool({ store: composioStore })
+    const composioAdapter = new ComposioAdapter(composioStore, composioSettings, {
+      fetchFn: modelFetch[COMPOSIO_PROVIDER_ID],
+      attachments: ctx.attachments,
+      accountPool: composioAccountPool,
+    })
+    const composioClaim = claimProviderRoute(ctx, {
+      providerId: COMPOSIO_PROVIDER_ID, label: COMPOSIO_PROVIDER_NAME, adapter: composioAdapter,
+    })
+    const disposeComposioRoutes = registerComposioRoutes(ctx, composioStore, composioSettings, {
+      fetchFn: proxyFetchFor(COMPOSIO_PROVIDER_ID),
+      serving: () => composioClaim.serving(),
+      conflict: () => composioClaim.conflict(),
+    }, composioAccountPool)
 
     // ChatGPT pool mirrors into the platform store, so a pre-pool sign-in is projected as
     // primary without an import step.

@@ -14,6 +14,7 @@ import {
 } from '../_openai-chat/token-store.ts'
 import { PROVIDER_ID } from './types.ts'
 import { COMPOSIO_MIN_CONTEXT_WINDOW, type ComposioReasoningEffort } from '../../../shared/composio-contracts.ts'
+import { canonicalComposioCredential } from './credentials.ts'
 
 const PROVIDER_LABEL = 'Composio Sandbox'
 
@@ -22,7 +23,8 @@ export interface ComposioSettings extends BaseSingleKeySettings<ComposioReasonin
 export interface ComposioSettingsPatch extends SingleKeySettingsUpdateBase<ComposioReasoningEffort> {}
 
 export function parseComposioCredentials(value: unknown): ComposioCredentials {
-  return parseApiKeyCredentials(value, PROVIDER_LABEL)
+  const credentials = parseApiKeyCredentials(value, PROVIDER_LABEL)
+  return { ...credentials, apiKey: canonicalComposioCredential(credentials.apiKey) }
 }
 
 export function credentialPath(): string {
