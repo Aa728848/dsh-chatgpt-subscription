@@ -22,7 +22,7 @@ import {
   type WorkBuddyCredentials,
 } from '../../../src/host/providers/workbuddy/token-store.ts'
 import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
-import { clearCachedCatalog, clearCachedQuota } from '../../../src/host/providers/workbuddy/client.ts'
+import { clearCachedCatalog, clearCachedQuota, refreshCredentials } from '../../../src/host/providers/workbuddy/client.ts'
 
 const temporaryDirs: string[] = []
 
@@ -1218,5 +1218,102 @@ describe('WorkBuddy adapter over an account pool', () => {
     const onDisk = JSON.parse(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8'))
     expect(onDisk.auth.accessToken).toBe('rotated-at')
     expect(onDisk.auth.refreshToken).toBe('rotated-rt')
+  })
+
+  it('shares one renewal between a pooled request and a direct credential-store refresh', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store)
+    const stale: WorkBuddyCredentials = {
+      accessToken: 'at-old', refreshToken: 'rt-old', expiresAt: Date.now() - 1000, region: 'cn',
+      domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: 'u1',
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    }
+    await store.addManaged(stale)
+    await pool.addAccount(stale)
+    let refreshCalls = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetchFn = (async (url: string) => {
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        await gate
+        return new Response(JSON.stringify({
+          code: 0,
+          data: { accessToken: 'at-rotated', refreshToken: 'rt-rotated', expiresIn: 3600 },
+        }), { status: 200 })
+      }
+      return new Response(SSE_BODY, { status: 200 })
+    }) as unknown as typeof fetch
+    const stored = (await store.read({ force: true, accountId: 'cn:u1' }))!
+    const direct = store.ensureFresh(stored, (current) => refreshCredentials(current, { fetchFn }))
+    const pooled = pool.getEffectiveCredential(new Set(), fetchFn)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    release()
+    const [viaStore, viaPool] = await Promise.all([direct, pooled])
+
+    expect(refreshCalls).toBe(1)
+    expect(viaStore.refreshToken).toBe('rt-rotated')
+    expect(viaPool.credentials.refreshToken).toBe('rt-rotated')
+    expect((await store.read({ force: true, accountId: 'cn:u1' }))?.refreshToken).toBe('rt-rotated')
+    const pooledRow = (await pool.read()).accounts.find((account) => account.id === 'cn:u1')
+    expect(pooledRow?.credentials.refreshToken).toBe('rt-rotated')
+  })
+
+  it('keeps a fresh sign-in when an older renewal finishes later', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const old: WorkBuddyCredentials = {
+      accessToken: 'at-old', refreshToken: 'rt-old', expiresAt: Date.now() + 1000, region: 'cn',
+      domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: 'u1',
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    }
+    await store.addManaged(old)
+    const stored = (await store.read({ force: true, accountId: 'cn:u1' }))!
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let refreshStarted!: () => void
+    const started = new Promise<void>((resolve) => { refreshStarted = resolve })
+    const renewal = store.renew(stored, async (current) => {
+      refreshStarted()
+      await gate
+      return { ...current, accessToken: 'at-old-refreshed', refreshToken: 'rt-old-refreshed', expiresAt: Date.now() + 3_600_000 }
+    })
+    await started
+    const relogin = { ...stored, accessToken: 'at-relogin', refreshToken: 'rt-relogin', expiresAt: Date.now() + 7_200_000 }
+    await store.addManaged(relogin)
+    release()
+    const result = await renewal
+
+    expect(result.accessToken).toBe('at-relogin')
+    expect(result.refreshToken).toBe('rt-relogin')
+    const persisted = (await store.read({ force: true, accountId: 'cn:u1' }))!
+    expect(persisted.accessToken).toBe('at-relogin')
+    expect(persisted.refreshToken).toBe('rt-relogin')
+  })
+
+  it('adopts a newer sign-in from the credential store without spending the old refresh token', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store)
+    const old: WorkBuddyCredentials = {
+      accessToken: 'at-old', refreshToken: 'rt-old', expiresAt: Date.now() + 3_600_000, region: 'cn',
+      domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: 'u1',
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    }
+    await store.addManaged(old)
+    await pool.addAccount(old)
+    await store.addManaged({ ...old, accessToken: 'at-relogin', refreshToken: 'rt-relogin', expiresAt: Date.now() + 7_200_000 })
+    let refreshCalls = 0
+    const fetchFn = (async () => {
+      refreshCalls += 1
+      throw new Error('the old refresh token must not be spent')
+    }) as unknown as typeof fetch
+    const effective = await pool.getEffectiveCredential(new Set(), fetchFn)
+
+    expect(refreshCalls).toBe(0)
+    expect(effective.credentials.accessToken).toBe('at-relogin')
+    expect(effective.credentials.refreshToken).toBe('rt-relogin')
+    expect((await pool.read()).accounts[0]?.credentials.refreshToken).toBe('rt-relogin')
   })
 })

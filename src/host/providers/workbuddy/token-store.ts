@@ -557,6 +557,20 @@ export function isExpired(credentials: WorkBuddyCredentials, now = Date.now()): 
   return now >= credentials.expiresAt - 60_000
 }
 
+/** Whether two records describe the same rotation generation. */
+function sameCredentialGeneration(left: WorkBuddyCredentials, right: WorkBuddyCredentials): boolean {
+  return left.accessToken === right.accessToken && left.refreshToken === right.refreshToken
+}
+
+/**
+ * Whether an authoritative record has replaced the one a caller started from.
+ * An older snapshot can still be readable on disk without being a newer login;
+ * only a later or equally recent expiry may displace the caller's generation.
+ */
+export function isNewerCredential(candidate: WorkBuddyCredentials, current: WorkBuddyCredentials): boolean {
+  return !sameCredentialGeneration(candidate, current) && candidate.expiresAt >= current.expiresAt
+}
+
 /**
  * Stable public key for selecting an account without exposing a token or tying the preference to a timestamped snapshot filename. The chain is uid → uin → nickname → domain, and the reason it is safe is
  * **ordering**: {@link withResolvedIdentity} settles a credential's uid from its own token before any id is derived, so a real sign-in and the IDE's file for the same account both reach the uid branch and
@@ -750,6 +764,15 @@ function createManagedCredentialBackend(filePath: string): CredentialStore<{ ver
 
 const managedOperations = new Map<string, Promise<void>>()
 
+interface WorkBuddyRefreshFlight {
+  accessToken: string
+  refreshToken: string
+  result: Promise<WorkBuddyCredentials>
+}
+
+/** Process-wide per-authority refresh flights: separate store instances share the same rotating token. */
+const workBuddyRefreshes = new Map<string, WorkBuddyRefreshFlight>()
+
 /** Encrypted credentials added through the WorkBuddy settings page. */
 export class ManagedCredentialStore {
   constructor(
@@ -801,6 +824,29 @@ export class ManagedCredentialStore {
     return this.add(credentials)
   }
 
+  /**
+   * Persist a refresh only if this row still holds the generation that was refreshed.
+   * A login or deletion that landed while the request was in flight is authoritative;
+   * it must not be overwritten by the older refresh's late response.
+   */
+  async updateIfCurrent(expected: WorkBuddyCredentials, refreshed: WorkBuddyCredentials): Promise<WorkBuddyCredentials> {
+    return this.serialize(async () => {
+      const current = (await this.backend.load())?.accounts ?? []
+      const accounts = current.map((candidate) => withResolvedIdentity(candidate))
+      const normalized: WorkBuddyCredentials = withResolvedIdentity({ ...refreshed, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
+      const id = workBuddyAccountId(normalized)
+      const index = accounts.findIndex((candidate) => workBuddyAccountId(candidate) === id)
+      if (index < 0) return normalized
+      if (!sameCredentialGeneration(accounts[index]!, expected)) return accounts[index]!
+      accounts[index] = normalized
+      const payload = { version: 1 as const, accounts }
+      await this.backend.save(payload)
+      const restored = await this.backend.load()
+      if (!isDeepStrictEqual(restored, payload)) throw new Error('WorkBuddy encrypted account verification failed')
+      return normalized
+    })
+  }
+
   async delete(accountId: string): Promise<boolean> {
     return this.serialize(async () => {
       const current = (await this.backend.load())?.accounts ?? []
@@ -826,8 +872,6 @@ export class ManagedCredentialStore {
 export class FileCredentialStore {
   private cached: WorkBuddyCredentials | null = null
   private scannedAt = 0
-  /** Serializes refresh/write-back per account; different accounts never share a token. */
-  private readonly refreshInFlight = new Map<string, Promise<WorkBuddyCredentials>>()
 
   constructor(
     private readonly dir = codeBuddyAuthDir(),
@@ -972,29 +1016,95 @@ export class FileCredentialStore {
     return this.renew(credentials, refresh)
   }
 
-  /** Renew after an upstream 401, even when the local expiry still looks valid. */
+  /** Read the authority this credential belongs to, without consulting the scan cache. */
+  private async authoritativeCredential(credentials: WorkBuddyCredentials): Promise<WorkBuddyCredentials | null> {
+    if (credentials.source === 'managed') {
+      const id = workBuddyAccountId(credentials)
+      return (await this.managed.list()).find((candidate) => workBuddyAccountId(candidate) === id) ?? null
+    }
+    return await this.readDesktopFile(credentials.sourceFile)
+  }
+
+  /** The authority's record when it has advanced beyond the caller's generation. */
+  async newerCredential(credentials: WorkBuddyCredentials): Promise<WorkBuddyCredentials | null> {
+    const latest = await this.authoritativeCredential(credentials).catch(() => null)
+    return latest !== null && isNewerCredential(latest, credentials) ? latest : null
+  }
+
+  private refreshKey(credentials: WorkBuddyCredentials): string {
+    const authority = credentials.source === 'managed'
+      ? this.managed.path()
+      : path.resolve(credentials.sourceFile || this.dir)
+    const normalized = process.platform === 'win32' ? authority.toLowerCase() : authority
+    return `${credentials.source}\u0000${normalized}\u0000${workBuddyAccountId(credentials)}`
+  }
+
+  /** Keep the cached selection on the pair that was actually persisted. */
+  private rememberRefreshed(accountId: string, credentials: WorkBuddyCredentials): void {
+    if (this.cached !== null && workBuddyAccountId(this.cached) === accountId) {
+      this.cached = credentials
+      this.scannedAt = Date.now()
+    }
+  }
+
+  /**
+   * Renew after an upstream 401, even when the local expiry still looks valid.
+   *
+   * The refresh token rotates globally, so concurrent callers anywhere in this process
+   * must share one flight for the same account and token generation. This store is
+   * also the authority for every WorkBuddy surface (chat pool, check-in, automation,
+   * quota and routes), which keeps their persisted copies in step after the rotation.
+   */
   async renew(
     credentials: WorkBuddyCredentials,
     refresh: (current: WorkBuddyCredentials) => Promise<WorkBuddyCredentials>,
   ): Promise<WorkBuddyCredentials> {
     const accountId = workBuddyAccountId(credentials)
-    const pending = this.refreshInFlight.get(accountId)
-    if (pending !== undefined) return pending
+    const key = this.refreshKey(credentials)
+    const pending = workBuddyRefreshes.get(key)
+    if (pending !== undefined
+      && pending.accessToken === credentials.accessToken
+      && pending.refreshToken === credentials.refreshToken) {
+      return pending.result
+    }
     const operation = (async () => {
-      const refreshed = await refresh(credentials)
-      if (credentials.source === 'managed') await this.managed.update(refreshed)
-      else await this.writeBack(refreshed)
-      if (this.cached !== null && workBuddyAccountId(this.cached) === accountId) {
-        this.cached = refreshed
-        this.scannedAt = Date.now()
+      // A login, check-in or the desktop client may already have rotated the chain.
+      // Spending this older refresh token would revoke the replacement generation.
+      const before = await this.newerCredential(credentials).catch(() => null)
+      if (before !== null) {
+        this.rememberRefreshed(accountId, before)
+        return before
       }
-      return refreshed
+      let refreshed: WorkBuddyCredentials
+      try {
+        refreshed = await refresh(credentials)
+      } catch (error) {
+        // The desktop client can write between the pre-read and this request. Its
+        // replacement is still usable even when our older refresh token was refused.
+        const live = await this.newerCredential(credentials).catch(() => null)
+        if (live !== null) {
+          this.rememberRefreshed(accountId, live)
+          return live
+        }
+        throw error
+      }
+      let persisted = refreshed
+      if (credentials.source === 'managed') {
+        persisted = await this.managed.updateIfCurrent(credentials, refreshed)
+      } else {
+        const live = await this.readDesktopFile(credentials.sourceFile)
+        if (live !== null && isNewerCredential(live, credentials)) persisted = live
+        else await this.writeBack(refreshed)
+      }
+      this.rememberRefreshed(accountId, persisted)
+      return persisted
     })()
-    this.refreshInFlight.set(accountId, operation)
+    const flight = { accessToken: credentials.accessToken, refreshToken: credentials.refreshToken, result: operation }
+    workBuddyRefreshes.set(key, flight)
     try {
       return await operation
     } finally {
-      if (this.refreshInFlight.get(accountId) === operation) this.refreshInFlight.delete(accountId)
+      if (workBuddyRefreshes.get(key) === flight) workBuddyRefreshes.delete(key)
     }
   }
 

@@ -10,6 +10,7 @@ import {
   WorkBuddyCheckinService,
 } from '../../../src/host/providers/workbuddy/checkin.ts'
 import { FileModelSettingsStore, registerWorkBuddyPreferenceStore } from '../../../src/host/providers/workbuddy/token-store.ts'
+import { refreshCredentials } from '../../../src/host/providers/workbuddy/client.ts'
 import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
 
 /**
@@ -439,6 +440,49 @@ describe('check-in state survives a restart', () => {
     // Already done today, so the tick must not sign in again.
     await service.tick()
     expect(log.urls).toHaveLength(0)
+  })
+
+  it('shares its 401 renewal with another caller holding the same token generation', async () => {
+    const dir = await makeDir()
+    const store = createWorkBuddyStore(dir)
+    const stored = (await store.read())!
+    let refreshCalls = 0
+    let statusCalls = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let refreshStarted!: () => void
+    const started = new Promise<void>((resolve) => { refreshStarted = resolve })
+    const fetchFn = (async (url: string) => {
+      if (url.includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        refreshStarted()
+        await gate
+        return jsonResponse({ code: 0, data: { accessToken: 'token-new', refreshToken: 'r2', expiresIn: 3600 } })
+      }
+      if (url.includes(CHECKIN_STATUS_PATH)) {
+        statusCalls += 1
+        if (statusCalls === 1) return jsonResponse({ code: 401, msg: 'expired' }, 401)
+        return jsonResponse({ code: 0, data: { active: true, today_checked_in: false } })
+      }
+      return jsonResponse({ code: 0, data: { total_credits: 10 } })
+    }) as unknown as typeof fetch
+    const service = new WorkBuddyCheckinService(store, {
+      fetchFn,
+      settings: () => ({ enabled: true }),
+      statePath: path.join(dir, 'checkin-state.json'),
+    })
+    const tick = service.tick()
+    await started
+    const peer = store.renew(stored, (current) => refreshCredentials(current, { fetchFn }))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    release()
+    await Promise.all([tick, peer])
+
+    expect(refreshCalls).toBe(1)
+    expect((await service.summary()).doneToday).toBe(1)
+    const latest = (await store.read({ force: true }))!
+    expect(latest.accessToken).toBe('token-new')
+    expect(latest.refreshToken).toBe('r2')
   })
 })
 

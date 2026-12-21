@@ -499,13 +499,15 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
       }),
       expiresAt: (credentials) => credentials.expiresAt,
       needsRefresh: (credentials, now) => isExpired(credentials, now),
-      refresh: async (credentials, fetchFn) => {
-        const refreshed = await refreshCredentials(credentials, { fetchFn })
-        // A desktop credential belongs to the IDE, and the refresh token
-        // rotates: the new pair has to reach the IDE's own file, or the IDE is
-        // left holding a token this plugin already spent and gets signed out.
-        if (refreshed.source === 'desktop') await store.writeBack(refreshed)
-        return refreshed
+      refresh: (credentials, fetchFn) => store.renew(
+        credentials,
+        (current) => refreshCredentials(current, { fetchFn }),
+      ),
+      // Check-in, automation and quota reads share this store. If one of them won
+      // the rotation, adopt its committed pair instead of spending the old token.
+      liveCredentialsFor: async (account) => {
+        const live = await store.newerCredential(account.credentials)
+        return live === null ? null : { credentials: live, advanced: true }
       },
       // Only a rejected credential is that account's problem; a transient
       // refresh failure must not cost it its place in the pool.
@@ -915,28 +917,19 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
     const effective = await this.getEffectiveAccount(
       excluded, fetchFn, false, undefined, undefined, data, model,
     )
-    if (effective.account.source !== 'desktop' || effective.account.sourceFile === undefined) {
-      return effective
-    }
-    const live = await this.store.readDesktopFile(effective.account.sourceFile)
+    // The IDE and the credential store can each write a newer generation. Adopt
+    // only an actually advanced pair: an old desktop snapshot or a stale encrypted
+    // row must not undo the token the pool just refreshed.
+    const live = await this.store.newerCredential(effective.credentials)
     if (live === null) return effective
-    // The IDE refreshes its own token on its own schedule, so a file holding a
-    // usable token is the newer authority. A file whose token is already stale
-    // is not: getEffectiveAccount refreshed through the hook above, which wrote
-    // the new pair back, so that path must NOT refresh a second time here — the
-    // refresh token rotates and a second exchange would invalidate the first.
-    if (isExpired(live)) return effective
-    if (live.accessToken !== effective.credentials.accessToken) {
-      const updated = await this.updateAccountCredentials(
-        effective.account.id,
-        live,
-        effective.credentials,
-      ).catch(() => undefined)
-      if (updated) {
-        return { account: updated, credentials: updated.credentials }
-      }
-    }
-    return { account: effective.account, credentials: live }
+    const updated = await this.updateAccountCredentials(
+      effective.account.id,
+      live,
+      effective.credentials,
+    ).catch(() => undefined)
+    return updated === undefined
+      ? effective
+      : { account: updated, credentials: updated.credentials }
   }
 
   /**

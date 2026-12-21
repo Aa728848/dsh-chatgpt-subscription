@@ -144,7 +144,7 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     nowMs: number,
   ): Promise<void> {
     try {
-      // ensureFresh serializes refreshes per account and writes rotated tokens back to the store.
+      // ensureFresh shares the process-wide per-account flight and persists the rotated pair.
       const ensured = await this.store.ensureFresh(credentials, (current) =>
         refreshCredentials(current, { fetchFn: this.fetchFn }))
       const statusTurn = await this.postWithAuthRetry(credentials, ensured, CHECKIN_STATUS_PATH)
@@ -191,7 +191,7 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     let response = await this.post(`${current.backend}${endpoint}`, workBuddyHeaders(current))
     if (!isUnauthorized(response)) return { response, credentials: current }
     // A server-revoked token can still appear unexpired locally, so retry once after forcing refresh.
-    const refreshed = await this.forceRefresh(original, current)
+    const refreshed = await this.forceRefresh(current)
     response = await this.post(`${refreshed.backend}${endpoint}`, workBuddyHeaders(refreshed))
     return { response, credentials: refreshed }
   }
@@ -204,17 +204,10 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     if (totalCredits !== undefined) entry.totalCredits = totalCredits
   }
 
-  /** Bypass local expiry checks when the server rejects a token early and persist the rotation. */
-  private async forceRefresh(
-    credentials: WorkBuddyCredentials,
-    current: WorkBuddyCredentials,
-  ): Promise<WorkBuddyCredentials> {
+  /** Renew through the shared flight after an early server rejection, never around it. */
+  private async forceRefresh(current: WorkBuddyCredentials): Promise<WorkBuddyCredentials> {
     try {
-      const refreshed = await refreshCredentials(current, { fetchFn: this.fetchFn })
-      const merged: WorkBuddyCredentials = { ...credentials, ...refreshed }
-      if (credentials.source === 'managed') await this.store.addManaged(merged)
-      else await this.store.writeBack(merged)
-      return merged
+      return await this.store.renew(current, (candidate) => refreshCredentials(candidate, { fetchFn: this.fetchFn }))
     } catch (error) {
       this.logger?.warn(`[workbuddy-checkin] token refresh after 401 failed: ${errorMessage(error)}`)
       return current
