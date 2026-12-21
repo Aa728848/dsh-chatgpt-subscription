@@ -140,10 +140,6 @@ import { SUB2API_IMAGE_TOOL_NAME } from '../shared/sub2api-contracts.ts'
 import { VercelTokenPassComposerQuota } from './providers/vercel-token-pass/VercelTokenPassComposerQuota.tsx'
 import { dictionaries as vercelTokenPassDicts, NS_VERCEL_TOKEN_PASS, type VercelTokenPassLocaleKey } from './providers/vercel-token-pass/locales.ts'
 import { installVercelTokenPassStyles } from './providers/vercel-token-pass/styles.ts'
-import { DiaComposerQuota } from './providers/dia/DiaComposerQuota.tsx'
-import { DiaSection } from './providers/dia/DiaSection.tsx'
-import { dictionaries as diaDicts, NS_DIA, type DiaLocaleKey } from './providers/dia/locales.ts'
-import { installDiaStyles } from './providers/dia/styles.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   /** Every registered namespace, typed by its own dictionary, so a renamed key is a compile error instead of rendering the key name. */
@@ -186,7 +182,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-session-quota': SessionQuotaLocaleKey
     'dsh-model-checklist': ModelChecklistLocaleKey
     'dsh-vercel-token-pass': VercelTokenPassLocaleKey
-    'dsh-dia': DiaLocaleKey
   }
 }
 
@@ -328,8 +323,6 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installZenStyles(); return () => {} }, 'dsh-opencode-zen: styles')
   ctx.effect(() => ctx.locale.register(NS_VERCEL_TOKEN_PASS, vercelTokenPassDicts), 'dsh-vercel-token-pass: dictionaries')
   ctx.effect(() => { installVercelTokenPassStyles(); return () => {} }, 'dsh-vercel-token-pass: styles')
-  ctx.effect(() => ctx.locale.register(NS_DIA, diaDicts), 'dsh-dia: dictionaries')
-  ctx.effect(() => { installDiaStyles(); return () => {} }, 'dsh-dia: styles')
   // Subagent card: same id and lower priority shadow the host card; the plugin keeps its own global-plus-per-primary-model lists.
   ctx.effect(() => ctx.locale.register(NS_SUBAGENT, subagentDicts), 'dsh-subagent-settings: dictionaries')
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')
@@ -510,10 +503,6 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'vercel-token-pass-quota', order: 64, locale: NS_VERCEL_TOKEN_PASS,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, VercelTokenPassComposerQuota))
-  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
-    name: 'conversation.input.right', id: 'dia-quota', order: 65, locale: NS_DIA,
-    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
-  }, DiaComposerQuota))
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: CODEX_IMAGE_TOOL_NAME,

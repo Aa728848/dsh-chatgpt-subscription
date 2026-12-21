@@ -195,7 +195,6 @@ export const zh = {
   'provider.claude-api': 'Claude API',
   'provider.aws-quick': 'AWS Quick',
   'provider.vercel-token-pass': 'Vercel Token Pass',
-  'provider.dia': 'Dia',
   'qwen.notConfigured': '请先在设置页配置 Qwen Token Plan API Key。',
   'qwen.invalidApiKey': 'Qwen Token Plan API Key 为空或长度无效。',
   'qwen.responseMissingChoices': '千问上游应答缺少 choices。',

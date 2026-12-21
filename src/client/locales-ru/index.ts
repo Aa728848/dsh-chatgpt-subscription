@@ -75,8 +75,6 @@ import { dictionary as tencentTokenHub } from './tencent-tokenhub.ts'
 import { dictionary as alibabaTokenPlan } from './alibaba-token-plan.ts'
 import { dictionary as openCodeZen } from './opencode-zen.ts'
 import { dictionary as vercelTokenPass } from './vercel-token-pass.ts'
-import { NS_DIA } from '../providers/dia/locales.ts'
-import { dictionary as dia } from './dia.ts'
 
 export const RU_LOCALE = 'ru'
 
@@ -136,7 +134,6 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_SUB2API, sub2Api],
     [NS_CODEARTS, codearts],
     [NS_VERCEL_TOKEN_PASS, vercelTokenPass],
-    [NS_DIA, dia],
   ]
 
   for (const [ns, dictionary] of dictionaries) {

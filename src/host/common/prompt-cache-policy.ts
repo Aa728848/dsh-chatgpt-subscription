@@ -168,8 +168,6 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   'vercel-token-pass': policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
-  // The private Dia transport publishes no prefix-cache contract; claim nothing.
-  dia: DISABLED,
 })
 
 const OVERRIDE_KEYS = new Set([

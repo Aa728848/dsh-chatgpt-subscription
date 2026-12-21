@@ -44,7 +44,6 @@ import {
 import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_ROUTE_PREFIX, type XiaomiMimoStatusDto } from '../../../shared/xiaomi-mimo-contracts.ts'
 import { CODEARTS_PROVIDER_ID, CODEARTS_PROVIDER_NAME, CODEARTS_ROUTE_PREFIX, type CodeartsStatusDto } from '../../../shared/codearts-contracts.ts'
 import { VERCEL_TOKEN_PASS_PROVIDER_ID, VERCEL_TOKEN_PASS_ROUTE_PREFIX, type VercelTokenPassStatusDto } from '../../../shared/vercel-token-pass-contracts.ts'
-import { DIA_PROVIDER_ID, DIA_PROVIDER_NAME, DIA_ROUTE_PREFIX, type DiaStatusDto } from '../../../shared/dia-contracts.ts'
 import { quotaLevel } from '../../common/ComposerQuotaBadge.tsx'
 import { formatPercent } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
@@ -101,7 +100,6 @@ const openDesignApi = new OpenDesignApi()
 const antigravityApi = new AntigravityAcpApi()
 const openCodeGoApi = createLineApi(OPENCODE_GO_ROUTE_PREFIX, 'OpenCode Go')
 const codeartsApi = createLineApi(CODEARTS_ROUTE_PREFIX, 'Huawei Cloud CodeArts')
-const diaApi = createLineApi(DIA_ROUTE_PREFIX, 'Dia')
 
 function compactTokens(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '—'
@@ -940,41 +938,6 @@ export function vercelTokenPassToSnapshot(
   return cacheOnlySnapshot(VERCEL_TOKEN_PASS_PROVIDER_ID, 'Vercel Token Pass', dict, status.cacheStats)
 }
 
-export function diaToSnapshot(
-  status: DiaStatusDto,
-  _modelId: string | undefined,
-  dict: SessionQuotaDict,
-  nowMs?: number,
-): SessionQuotaSnapshot | null {
-  const quota = status.quota
-  if (quota === null || (quota.error !== undefined && quota.error.trim() !== '')) return null
-  const bars: QuotaBarItem[] = []
-  for (const [index, window] of quota.windows.entries()) {
-    if (!Number.isFinite(window.used) || !Number.isFinite(window.limit) || window.limit <= 0) continue
-    const remaining = clampPercent(100 - window.used / window.limit * 100)
-    const amount = `${window.used} / ${window.limit}`
-      + (window.unit === undefined || window.unit === '' ? '' : ' ' + window.unit)
-      + (window.display === undefined || window.display === '' ? '' : ' · ' + window.display)
-    bars.push({
-      key: `dia-${index}`,
-      label: window.name.trim() === '' ? `#${index + 1}` : window.name,
-      remainingPercent: remaining,
-      resetText: formatResetCountdown(window.resetsAt, dict, nowMs),
-      detailText: amount,
-      level: quotaLevel(remaining),
-    })
-  }
-  if (bars.length === 0) return null
-  const plan = quota.plan?.trim()
-  return {
-    providerId: DIA_PROVIDER_ID,
-    providerName: DIA_PROVIDER_NAME,
-    ...(plan === undefined || plan === '' ? {} : { planBadge: plan }),
-    ...summarizeBars(bars),
-    bars,
-    facts: [],
-  }
-}
 
 export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any>> = new Map<string, SessionQuotaAdapter<any>>([
   [CODEX_CHATGPT_PROVIDER_ID, {
@@ -1118,11 +1081,6 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
     providerId: VERCEL_TOKEN_PASS_PROVIDER_ID,
     readStatus: () => vercelTokenPassApi.get<VercelTokenPassStatusDto>('/status'),
     toSnapshot: vercelTokenPassToSnapshot,
-  }],
-  [DIA_PROVIDER_ID, {
-    providerId: DIA_PROVIDER_ID,
-    readStatus: () => diaApi.get<DiaStatusDto>('/status'),
-    toSnapshot: diaToSnapshot,
   }],
 ])
 

@@ -39,7 +39,6 @@ export const DIAGNOSTIC_PROVIDERS = [
   'chatgpt-api',
   'codearts',
   'vercel-token-pass',
-  'dia',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

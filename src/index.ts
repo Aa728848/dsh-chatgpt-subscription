@@ -540,18 +540,6 @@ import { VercelTokenPassCredentialStore, VercelTokenPassSettingsStore } from './
 import { VercelTokenPassCatalogManager, VERCEL_TOKEN_PASS_MODEL_CATALOG, vercelTokenPassModelOptions } from './host/providers/vercel-token-pass/model-catalog.ts'
 import { registerVercelTokenPassRoutes } from './host/providers/vercel-token-pass/routes.ts'
 import { VERCEL_TOKEN_PASS_PROVIDER_ID, VERCEL_TOKEN_PASS_PROVIDER_NAME } from './shared/vercel-token-pass-contracts.ts'
-import {
-  DiaAdapter,
-  DiaCredentialStore,
-  DiaDeviceStore,
-  DiaSettingsStore,
-  DiaTransport,
-  DIA_MODELS,
-  DIA_PROVIDER_ID,
-  DIA_PROVIDER_NAME,
-  diaModelOptions,
-  registerDiaRoutes,
-} from './host/providers/dia/index.ts'
 
 interface Volatile<T> {
   get(): T
@@ -2954,20 +2942,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void vercelTokenPassCatalog.restore().catch(() => undefined)
 
-    // Dia keeps one stable device identity and shares its Chromium transport across chat and quota.
-    const diaStore = new DiaCredentialStore()
-    const diaSettings = new DiaSettingsStore()
-    const diaDevice = new DiaDeviceStore()
-    const diaTransport = new DiaTransport({ stateDir: join(dshHomeDir(), 'storages', 'dia-runtime') })
-    const diaAdapter = new DiaAdapter(diaStore, diaSettings, { transport: diaTransport, deviceStore: diaDevice, attachments: ctx.attachments })
-    const diaClaim = claimProviderRoute(ctx, {
-      providerId: DIA_PROVIDER_ID, label: DIA_PROVIDER_NAME, adapter: diaAdapter,
-    })
-    const disposeDiaRoutes = registerDiaRoutes(ctx, {
-      credentials: diaStore, settingsStore: diaSettings, deviceStore: diaDevice, transport: diaTransport, adapter: diaAdapter,
-      serving: () => diaClaim.serving(), conflict: () => diaClaim.conflict(),
-    })
-
     // ChatGPT pool mirrors into the platform store, so a pre-pool sign-in is projected as
     // primary without an import step.
     // sign-in is the primary account with no migration.
@@ -3533,7 +3507,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         const snapshot = vercelTokenPassCatalog.snapshot()
         return vercelTokenPassModelOptions(snapshot.entries, current)
       }, VERCEL_TOKEN_PASS_MODEL_CATALOG.length),
-      planLineSource('dia', DIA_PROVIDER_ID, diaSettings, diaStore, current => diaModelOptions(current), DIA_MODELS.length),
     ]
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
     // Update check/apply belongs to the page, not a line. Host proxy fetch is required
@@ -3797,9 +3770,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       zenClaim.dispose()
       disposeVercelTokenPassRoutes()
       vercelTokenPassClaim.dispose()
-      disposeDiaRoutes()
-      diaClaim.dispose()
-      diaTransport.close()
     }
   }, 'dsh-chatgpt-subscription: adapter, routes, and lifecycle')
 }
@@ -4844,14 +4814,3 @@ export { VercelTokenPassCredentialStore, VercelTokenPassSettingsStore } from './
 export { VercelTokenPassCatalogManager } from './host/providers/vercel-token-pass/model-catalog.ts'
 export { registerVercelTokenPassRoutes, getVercelTokenPassWebStatus } from './host/providers/vercel-token-pass/routes.ts'
 export * from './shared/vercel-token-pass-contracts.ts'
-export {
-  DiaAdapter,
-  DiaCredentialStore,
-  DiaDeviceStore,
-  DiaSettingsStore,
-  DiaTransport,
-  DiaQuotaManager,
-  createDiaAdapter,
-  registerDiaRoutes,
-} from './host/providers/dia/index.ts'
-export * from './shared/dia-contracts.ts'

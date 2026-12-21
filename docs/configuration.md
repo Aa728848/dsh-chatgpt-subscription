@@ -292,7 +292,6 @@ promptCacheOverrides:
   - Windows：`%DSH_HOME%\storages\`（默认 `%USERPROFILE%\.dsh\storages\`）下的 `dsh-chatgpt-subscription\oauth.dpapi` 及各线路 `*.dpapi`；
   - macOS：登录钥匙串条目（如 `security delete-generic-password -s dsh-chatgpt-subscription -a oauth`）；
   - Linux：`$DSH_HOME/storages/`（默认 `~/.dsh/storages/`）下的 `0600` 凭据文件或 Secret Service 对应条目。
-- **Dia 独立凭据与设备文件**：邮箱登录令牌、设备和设置不参与 `poolStorage` 号池切换，分别位于 `<DSH_HOME>/storages/dia-credentials.json`、`dia-device.json`、`dia-settings.json`；Chromium 临时运行目录位于同级的 `dia-runtime/`。卸载前可在设置页注销后再清理这些具体文件，设备记录损坏时不会自动替换身份。
 
 ### 多协议线路的协议选择
 
@@ -346,7 +345,7 @@ promptCacheOverrides:
 $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queueTimeoutMs":120000}'
 ```
 
-- 支持键：`default`、`queueTimeoutMs`，以及全部 32 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`、`vercel-token-pass`、`dia`。
+- 支持键：`default`、`queueTimeoutMs`，以及全部 31 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`、`vercel-token-pass`。
 - `0` 或缺省表示不限制；非法 JSON 或未知字段会在启动时直接报错拒绝（fail-closed）。
 
 ### 脱敏请求诊断日志（`DSH_PROVIDER_DIAGNOSTICS`）
@@ -441,8 +440,6 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **Codex 订阅** | `DSH_CODEX_CLIENT_VERSION` | 固定上报的 Codex CLI 版本（纯 x.y.z）；未设置时由 npm latest 的已核验版本自动同步，新版本等线路空闲 5 分钟后切换；缓存 `$DSH_HOME/storages/codex-client-version.json` |
 | **ChatGPT API** | `DSH_CHATGPT_API_REQUEST_COMPRESSION` | 默认仅对官方 `api.openai.com/v1/responses` 的大请求体使用 zstd 上传；设为 `0` 强制 identity，自定义 Base URL 与其它接口保持原文 |
 | **OpenCode Go / Zen** | `DSH_OPENCODE_GO_REQUEST_COMPRESSION` / `DSH_OPENCODE_ZEN_REQUEST_COMPRESSION` | 默认对官方托管端点的大模型请求体使用 gzip 上传；设为 `0` 强制 identity，目录与用量 GET 不压缩 |
-| **Dia** | `DIA_BROWSER_TIMEOUT_MS` / `DIA_BROWSER_IDLE_MS` | Chromium 最后一跳的请求超时（默认 300000 ms）与空闲关闭时间（默认 600000 ms，0 可关闭空闲回收） |
-| | `DIA_CHROMIUM_BIN` / `DIA_NO_BROWSER_PROXY` | 显式指定本机 Chrome/Edge/Chromium 可执行文件；`DIA_NO_BROWSER_PROXY` 非空时禁止 Chromium 使用代理。未指定浏览器时不会退回裸 Node 直连 |
 
 ---
 

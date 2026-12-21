@@ -192,7 +192,6 @@ export const ru: Record<HostLocaleKey, string> = {
   'provider.claude-api': 'Claude API',
   'provider.aws-quick': 'AWS Quick',
   'provider.vercel-token-pass': 'Vercel Token Pass',
-  'provider.dia': 'Dia',
   'qwen.notConfigured': 'Сначала укажите API-ключ Qwen Token Plan в настройках.',
   'qwen.invalidApiKey': 'API-ключ Qwen Token Plan пуст или слишком длинный.',
   'qwen.responseMissingChoices': 'В ответе Qianwen отсутствует choices.',
