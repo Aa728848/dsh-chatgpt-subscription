@@ -1078,10 +1078,10 @@ describe('projectToolResult 的 OBS 复合清单', () => {
     expect(result.metrics.strategy).toBe('composite-manifest')
   })
 
-  it('spill 文件读不到时不猜全文，保持原文', async () => {
+  it('spill 文件读不到时不猜全文，存可用原文到持久 ref 并标注部分清单', async () => {
     const full = obsInspectComposite()
     const missing = path.join(await makeRoot(), 'missing-obs.txt')
-    const visible = full.slice(0, 1600)
+    const visible = full.slice(0, 12000)
     const content = visible + spillNotice(missing, full.length - visible.length)
     const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
     const result = await projectToolResult({
@@ -1091,14 +1091,17 @@ describe('projectToolResult 的 OBS 复合清单', () => {
       budget: STEADY,
       store,
     })
-    expect(result.changed).toBe(false)
-    expect(result.metrics.strategy).not.toBe('composite-manifest')
+    expect(result.changed).toBe(true)
+    expect(result.metrics.strategy).toBe('partial-spill')
+    expect(result.preview).toContain('partial source')
+    expect(result.preview).not.toContain(missing)
+    expect(await readAllPages(store, 'obs-missing-spill', result.refId!)).toBe(visible)
   })
 
-  it('导航任务遇到不可恢复 spill 也不猜全文', async () => {
+  it('导航任务遇到不可恢复 spill 同样只给标注清楚的部分清单', async () => {
     const full = obsInspectComposite()
     const missing = path.join(await makeRoot(), 'missing-nav-obs.txt')
-    const visible = full.slice(0, 1600)
+    const visible = full.slice(0, 12000)
     const content = visible + spillNotice(missing, full.length - visible.length)
     const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
     const result = await projectToolResult({
@@ -1109,8 +1112,10 @@ describe('projectToolResult 的 OBS 复合清单', () => {
       budget: STEADY,
       store,
     })
-    expect(result.changed).toBe(false)
-    expect(result.metrics.strategy).not.toBe('composite-manifest')
+    expect(result.changed).toBe(true)
+    expect(result.metrics.strategy).toBe('partial-spill')
+    expect(result.preview).toContain('partial source')
+    expect(await readAllPages(store, 'obs-nav-missing-spill', result.refId!)).toBe(visible)
   })
 
   it('已恢复 spill 但明确要求审查时保持原文', async () => {
@@ -1154,7 +1159,7 @@ describe('projectToolResult 的 OBS 复合清单', () => {
     expect(result.changed).toBe(false)
   })
 
-  it('未截断且非导航的编辑/审查结果保持原文', async () => {
+  it('未截断的非导航普通任务出无损成员清单，显式审查意图保持原文', async () => {
     const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
     const result = await projectToolResult({
       toolName: 'code_run',
@@ -1164,7 +1169,19 @@ describe('projectToolResult 的 OBS 复合清单', () => {
       budget: STEADY,
       store,
     })
-    expect(result.changed).toBe(false)
+    expect(result.changed).toBe(true)
+    expect(result.metrics.strategy).toBe('composite-manifest')
+    expect(await readAllPages(store, 'obs-edit', result.refId!)).toBe(obsInspectComposite())
+    const review = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-edit-review',
+      content: obsInspectComposite(),
+      navigation: false,
+      preserveVerbatim: true,
+      budget: STEADY,
+      store,
+    })
+    expect(review.changed).toBe(false)
   })
 
   it('嵌套同名键不增加顶层成员数', async () => {
@@ -1747,5 +1764,85 @@ describe('projectToolResult 的批量程序返回（code_run 数组与路径映�
     })
     expect(result.changed).toBe(false)
     expect(result.content).toBe(raw)
+  })
+})
+
+describe('general lossless composite manifests for util.inspect outputs', () => {
+  function plainInspect(tag = 'A'): string {
+    const blob = Array.from({ length: 80 }, (_, i) => `line ${i} of ${tag} markdown content with details ${i}`).join('\n')
+    return [
+      '{',
+      '  alpha: ' + JSON.stringify(blob) + ',',
+      '  beta: [',
+      ...Array.from({ length: 200 }, (_, i) => `    'item-${tag}-${i}-value',`),
+      '  ],',
+      '  gamma: 42,',
+      '}',
+    ].join('\n')
+  }
+
+  it('indexes headerless util.inspect composites on non-navigation prompts by default while storing full text verbatim', async () => {
+    const full = plainInspect()
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'general-plain',
+      content: full,
+      navigation: false,
+      budget: WARMUP,
+      store,
+    })
+    expect(result.changed, JSON.stringify(result.metrics)).toBe(true)
+    expect(result.metrics.strategy).toBe('composite-manifest')
+    expect(result.preview!.length).toBeLessThanOrEqual(WARMUP.maxChars)
+    expect(result.preview).toContain('alpha:')
+    expect(await readAllPages(store, 'general-plain', result.refId!)).toBe(full)
+  })
+
+  it('applies equally across open-model routes (K3.1 Pro, K3.2 Flash, MiniMax, GLM) and run_code/code_run', async () => {
+    const full = plainInspect()
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const routes: Array<[string, string, string]> = [
+      ['kimi-code', 'k3.1-pro', 'code_run'],
+      ['kimi-code', 'k3.2-flash', 'code_run'],
+      ['minimax-code', 'MiniMax-M4', 'run_code'],
+      ['glm-coding-plan', 'GLM-5.4', 'code_run'],
+    ]
+    for (const [provider, model, toolName] of routes) {
+      const sid = `route-${provider}-${model}`
+      const result = await projectToolResult({
+        toolName, provider, sessionId: sid, content: full, navigation: false, budget: STEADY, store,
+      })
+      expect(result.changed, `${provider}/${model}`).toBe(true)
+      expect(result.metrics.strategy).toBe('composite-manifest')
+      expect(await readAllPages(store, sid, result.refId!)).toBe(full)
+    }
+  })
+
+  it('still honors preserveVerbatim and single-member rules without leaking bodies into the index', async () => {
+    const full = plainInspect()
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const review = await projectToolResult({
+      toolName: 'code_run', sessionId: 'general-review', content: full, navigation: false, preserveVerbatim: true, budget: STEADY, store,
+    })
+    expect(review.changed).toBe(false)
+    const single = ['{', `  only: ${JSON.stringify('z'.repeat(20000))}`, '}'].join('\n')
+    const singleRes = await projectToolResult({
+      toolName: 'code_run', sessionId: 'general-single', content: single, budget: STEADY, store,
+    })
+    expect(singleRes.changed).toBe(false)
+    expect(singleRes.metrics.strategy).not.toBe('composite-manifest')
+  })
+
+  it('produces byte-identical previews for identical inputs and never reuses refs across changed sources', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const a1 = await projectToolResult({ toolName: 'code_run', sessionId: 'det', content: plainInspect('A'), budget: STEADY, store })
+    const a2 = await projectToolResult({ toolName: 'code_run', sessionId: 'det', content: plainInspect('A'), budget: STEADY, store })
+    const b1 = await projectToolResult({ toolName: 'code_run', sessionId: 'det', content: plainInspect('B'), budget: STEADY, store })
+    expect(a1.preview).toBe(a2.preview)
+    expect(a1.refId).toBe(a2.refId)
+    expect(b1.refId).not.toBe(a1.refId)
+    expect(await readAllPages(store, 'det', a1.refId!)).toBe(plainInspect('A'))
+    expect(await readAllPages(store, 'det', b1.refId!)).toBe(plainInspect('B'))
   })
 })

@@ -69,6 +69,7 @@ export type ProjectionStrategy =
   | 'tool-catalog'
   | 'batch-results'
   | 'composite-manifest'
+  | 'partial-spill'
   | 'file-outline'
   | 'web-outline'
 

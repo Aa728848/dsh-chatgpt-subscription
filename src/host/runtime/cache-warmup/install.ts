@@ -395,8 +395,8 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
         return sum + text.length
       }, 0) >= CACHE_WARMUP_DEFAULTS.warmupMaxChars
     const navigation = baseNavigation === true || isSearchPreviewCandidate ? true : baseNavigation
-    // 编辑/审查/审计/核对/验证需要原文证据：即使 spill 已恢复全文，也不换成
-    // 成员清单。它只收紧新的复合清单策略，不改变既有日志/批量结果的判定。
+    // 明确审查/审计/逐行核对需要原文证据：即使 spill 已恢复全文，也不换成成员
+    // 清单（普通检查/测试/分析提示词不触发，仍走无损成员清单）。只收紧复合清单策略。
     const preserveVerbatim = sourceTool && cacheWarmupExactEvidenceIntentOf(exec.agent)
     // 不确定、编辑或审查：连核心都不调用，原 value/content 决策原样交回。
     if (retrievalTool && navigation !== true) return decision

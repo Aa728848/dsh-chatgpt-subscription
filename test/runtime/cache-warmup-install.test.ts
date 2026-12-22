@@ -762,3 +762,38 @@ describe('cache warmup host integration', () => {
     expect(Object.hasOwn(inputs[0] ?? {}, 'agent')).toBe(false)
   })
 })
+
+describe('general composite-manifest and preserveVerbatim gating', () => {
+  it('sets preserveVerbatim only for explicit review prompts, not generic check/test prompts, across Kimi models', async () => {
+    const buildExec = (model: string): ToolExecution => ({
+      name: 'code_run',
+      arguments: {},
+      agent: {
+        id: 'sess-g',
+        session: {
+          header: { id: 'sess-g' },
+          requestHeader: () => ({ config: { provider: 'kimi-code', model } }),
+          events: [{ type: 'user/message', data: { content: [{ type: 'text', text: 'placeholder' }] } }],
+        },
+        options: { provider: 'kimi-code', model },
+      },
+    } as unknown as ToolExecution)
+    const { listener: sharedListener } = install()
+    const runWith = async (model: string, prompt: string) => {
+      core.calls.length = 0
+      const exec = buildExec(model)
+      ;(exec.agent as any).session.events = [{ type: 'user/message', data: { content: [{ type: 'text', text: prompt }] } }]
+      await sharedListener(exec, fullResult(), acceptAll({ kind: 'accept' }))
+      return core.calls[0] ?? {}
+    }
+    for (const model of ['k3.2-flash', 'k3.1-pro', 'k3']) {
+      const checkCall = await runWith(model, '检查下缓存保护机制')
+      expect(checkCall['preserveVerbatim'], model).toBeUndefined()
+      expect(checkCall['adaptiveCompositePreview']).toBeUndefined()
+      const testCall = await runWith(model, '运行测试验证这个改动')
+      expect(testCall['preserveVerbatim'], model).toBeUndefined()
+      const reviewCall = await runWith(model, '请审查并核对这份实现')
+      expect(reviewCall['preserveVerbatim'], model).toBe(true)
+    }
+  })
+})

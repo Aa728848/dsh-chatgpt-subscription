@@ -1455,20 +1455,18 @@ interface ObsCompositeMember {
 function planObsCompositeProjection(
   text: string,
   budgetMaxChars: number,
-  navigation: boolean | undefined,
   spilled: boolean,
   spillRecovered: boolean,
   preserveVerbatim: boolean,
 ): Extract<ProjectionPlan, { kind: 'preview' }> | undefined {
   if (text.length <= budgetMaxChars) return undefined
   if (preserveVerbatim) return undefined
-  // 只要出现过 spill 而没有读回全文，就不能拿截断前缀装成完整清单；导航意图
-  // 也不能覆盖这个事实。
   if (spilled && !spillRecovered) return undefined
-  if (!spillRecovered && navigation !== true) return undefined
+  // 成员清单不是摘要：原文逐字节存入本插件持久 ref，上下文只放索引，因此不要求导航意图。
   const header = OBS_COMPOSITE_HEADER.exec(text)
-  if (header === null) return undefined
-  const lines = text.slice(header[0].length).split('\n')
+  // cache-warmup 在瀑布中先于 observation-tagger 看到正文（外层后加 [OBS] 头），或直接 inspect({...})，
+  // 所以头部可有可无；无头时必须符合 util.inspect 顶层成员与字面值形态，排除裸代码块或类型标签。
+  const lines = (header !== null ? text.slice(header[0].length) : text).split('\n')
   if (lines[0]?.trim() !== '{') return undefined
   let end = -1
   for (let index = 1; index < lines.length; index += 1) {
@@ -1486,6 +1484,10 @@ function planObsCompositeProjection(
   }
   // 单成员不是复合结果：正文可能就是模型唯一要的证据，不能换成清单。
   if (starts.length < 2) return undefined
+  if (header === null && !starts.some((member) => {
+    const rest = member.rest.trim()
+    return rest.startsWith("'") || rest.startsWith('"') || rest.startsWith('{') || rest.startsWith('[')
+  })) return undefined
   const members: ObsCompositeMember[] = []
   for (let index = 0; index < starts.length; index += 1) {
     const member = starts[index]!
@@ -1716,7 +1718,7 @@ function planProjection(
   // OBS + util.inspect 的复合程序结果是混合证据，不能按普通日志摘要；但给成员
   // 清单 + ref 精确补读，能在不丢原文的前提下避免整份正文进入下一轮。
   if (isPtcTransportName(toolName)) {
-    const obsComposite = planObsCompositeProjection(text, budgetMaxChars, navigation, spilled, spillRecovered, preserveVerbatim)
+    const obsComposite = planObsCompositeProjection(text, budgetMaxChars, spilled, spillRecovered, preserveVerbatim)
     if (obsComposite !== undefined) return obsComposite
   }
   if (looksLikeContract(text)) return { kind: 'verbatim', strategy: 'verbatim-contract' }
@@ -1794,7 +1796,7 @@ async function decide(args: {
       if (Array.isArray(parsed)) batch = parallelReadPlan(parsed)
     } catch { /* Unrecognized output follows the ordinary projection rules. */ }
   }
-  const plan = batch ?? planProjection(
+  const planned = batch ?? planProjection(
     text,
     input.toolName,
     input.navigation,
@@ -1804,7 +1806,27 @@ async function decide(args: {
     spill.recovered,
     input.preserveVerbatim === true,
   )
-  if (plan.kind === 'verbatim') return { reason: plan.strategy }
+  const partialSpillEligible = planned.kind === 'verbatim'
+    && spill.spilled
+    && !spill.recovered
+    && !input.preserveVerbatim
+    && isPtcTransportName(input.toolName)
+  if (planned.kind === 'verbatim' && !partialSpillEligible) return { reason: planned.strategy }
+  // 常规预览没有无损策略可用（原本退回整份原文）且 spill 不可恢复时：
+  // 可用原文逐字节存入本插件持久 ref，上下文只放按预算容纳的有界摘录并明确标注部分原文。
+  // 已有可用预览（如 test-failure 错误集）不覆盖；显式审查意图（preserveVerbatim）保持原样。
+  const plan: ProjectionPlan = planned.kind === 'verbatim'
+    ? {
+        kind: 'preview',
+        strategy: 'partial-spill',
+        sections: [
+          { lines: [`partial source (upstream truncated, spill unavailable): ref stores the available ${text.length} chars verbatim; excerpt below`] },
+          ...text.split('\n').slice(0, 200).map((line) => ({ lines: [clip(line, 200)], optional: true })),
+          { optional: true, lines: ['… excerpt only: use cache_warmup_result offset/limit or query on this ref to read more stored text'] },
+        ],
+        storeContent: text,
+      }
+    : planned
 
   // 失败结果只允许「完整失败集」型预览，计数型摘要一律不换。
   if (input.isError === true && plan.strategy !== 'test-failure' && plan.strategy !== 'shell-output') {

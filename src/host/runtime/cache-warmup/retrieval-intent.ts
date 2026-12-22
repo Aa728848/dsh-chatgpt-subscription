@@ -26,6 +26,9 @@ interface RetrievalIntentState {
 
 const SOURCE_WORK_INTENT = /(?:实现|修改|修复|编辑|重构|审查|评审|审计|检查|核对|验证|测试|诊断|全量|完整检查|fix|implement|edit|refactor|review|audit|verify|test|change|update|write|patch|diagnose)/i
 
+// 只有明确代码审查/审计/逐行核对才强制整段原文；普通“检查/测试/验证/修改”不挡无损成员清单（原文仍在 ref 逐字节保留）。
+const EXACT_EVIDENCE_INTENT = /(?:审查|评审|审计|逐行|逐字|代码走查|code review|review|audit|line[- ]by[- ]line)/i
+
 const NAVIGATION_INTENT = /(?:定位|查找|搜索|列出|有哪些|哪里|何处|概览|导航|近期更新|locate|find|list|where|overview|search)/i
 
 function sessionOf(agent: unknown): unknown {
@@ -50,19 +53,6 @@ function messageText(data: unknown): string {
   return ''
 }
 
-const NON_USER_MESSAGE_SOURCE_KINDS: ReadonlySet<string> = new Set([
-  'time-context',
-  'todo/reminder',
-  'runtime-context',
-  'plan-mode',
-  'plan-mode-notice',
-  'team-board-notice',
-  'timeline-cache-notice',
-  'ptc-mode',
-  'tool-registry',
-  'session-auto-resume',
-])
-
 function isSyntheticUserMessage(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false
   const record = data as Record<string, unknown>
@@ -75,8 +65,10 @@ function isSyntheticUserMessage(data: unknown): boolean {
   if (source === undefined) return false
   const form = source['form']
   if (form === 'snapshot' || form === 'notice') return true
+  // 任何显式非 'user' 的 source.kind（agent-instructions、skill-catalog、插件通知、文件上下文等）都不是真人意图；
+  // 无 source 的旧事件仍按真人处理，与文件顶部约定一致。
   const kind = source['kind']
-  return typeof kind === 'string' && NON_USER_MESSAGE_SOURCE_KINDS.has(kind)
+  return typeof kind === 'string' && kind !== 'user'
 }
 
 const INITIAL_RETRIEVAL_INTENT_STATE: RetrievalIntentState = {
@@ -134,5 +126,5 @@ export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
 
 export function cacheWarmupExactEvidenceIntentOf(agent: unknown): boolean {
   const text = retrievalIntentStateOf(agent).latestUserIntent
-  return text !== undefined && SOURCE_WORK_INTENT.test(text)
+  return text !== undefined && EXACT_EVIDENCE_INTENT.test(text)
 }

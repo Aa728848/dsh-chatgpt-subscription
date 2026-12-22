@@ -298,3 +298,27 @@ describe('navigation intent', () => {
     expect(cacheWarmupExactEvidenceIntentOf({ session: { events: [{ type: 'user/message', data: { text: '分析这个报告' } }] } })).toBe(false)
   })
 })
+
+describe('exact-evidence narrowing and synthetic source kinds', () => {
+  it('does not mark generic check/test/update prompts as preserveVerbatim', () => {
+    for (const text of ['检查下缓存保护机制', '运行测试验证结果', '更新模型目录配置', '修改配置并测试']) {
+      const session = { events: [{ type: 'user/message', data: { text } }] }
+      expect(cacheWarmupExactEvidenceIntentOf({ session }), text).toBe(false)
+    }
+    for (const text of ['请审查这份改动', 'please audit this code', '请逐行核对这份源码']) {
+      const session = { events: [{ type: 'user/message', data: { text } }] }
+      expect(cacheWarmupExactEvidenceIntentOf({ session }), text).toBe(true)
+    }
+  })
+
+  it('ignores plugin/agent user events with non-user source.kind when resolving latest real user intent', () => {
+    const session = {
+      events: [
+        { type: 'user/message', data: { text: '请定位并列出相关函数', source: { kind: 'user' } } },
+        { type: 'user/message', data: { text: '请修改并修复文件', source: { kind: 'dsh-chatgpt-subscription' } } },
+        { type: 'user/message', data: { text: '请运行测试', source: { kind: 'agent-instructions' } } },
+      ],
+    }
+    expect(cacheWarmupNavigationIntentOf({ session })).toBe(true)
+  })
+})
