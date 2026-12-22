@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { SwarmState } from '../../src/shared/swarm-types.ts'
+import { SwarmRunCard } from '../../src/client/features/swarm/SwarmRunCard.tsx'
+import { SwarmSessionSection } from '../../src/client/features/swarm/SwarmSessionSection.tsx'
+import { swarmRunDefinition, SWARM_RUN_NODE_KIND } from '../../src/client/features/swarm/swarm-chat-node.ts'
+import { installSwarmChatCard } from '../../src/client/features/swarm/index.ts'
+import { installSwarmStyles } from '../../src/client/features/swarm/styles.ts'
+import { SubagentSettingsController } from '../../src/client/features/subagent/subagent-card-controller.ts'
+
+declare global { var IS_REACT_ACT_ENVIRONMENT: boolean | undefined }
+const STATE: SwarmState = {
+  version: 1, id: 'swarm-s1', sessionId: 's1', goal: 'ship the hive mode', stage: 'running',
+  limits: { maxActiveMembers: 3, maxDepth: 2 }, revision: 4, createdAt: 1, updatedAt: 4,
+  criteria: [{ id: 'c1', text: 'tests pass', verified: true, evidence: 'vitest run swarm-tool' }, { id: 'c2', text: 'UI reviewed', verified: false }],
+  tasks: [
+    { id: 't1', title: 'Map interfaces', brief: 'inspect chat slots', role: 'scout', dependsOn: [], writeScope: [], status: 'done', attempts: 1, route: { provider: 'pool-a', model: 'scout' }, memberId: 'm-1', summary: 'Slots and routes mapped.' },
+    { id: 't2', title: 'Build board', brief: 'implement the swarm view', role: 'builder', dependsOn: ['t1'], writeScope: ['src/client/features/swarm/**'], status: 'running', attempts: 1, route: { provider: 'pool-b', model: 'builder' }, memberId: 'm-2' },
+  ],
+}
+let root: Root | undefined
+let container: HTMLElement | undefined
+const oldAct = globalThis.IS_REACT_ACT_ENVIRONMENT
+beforeEach(() => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; document.body.removeAttribute('data-dsh-claude-style') })
+afterEach(() => { act(() => { root?.unmount() }); root = undefined; container?.remove(); container = undefined; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); globalThis.IS_REACT_ACT_ENVIRONMENT = oldAct })
+function mount(element: ReturnType<typeof createElement>) {
+  container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
+  act(() => { root?.render(element) })
+  return container
+}
+
+describe('swarm chat UI', () => {
+  it('renders a persistent delivery-style artifact from its durable snapshot and switches member details', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
+    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: { snapshot: STATE } } }))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-swarm-artifact=true]')).not.toBeNull()
+    expect(container.querySelector('.dsh-swarm-artifact-head')?.textContent).toContain('蜂窝运行')
+    expect(container.querySelector('.dsh-swarm-emblem')).not.toBeNull()
+    expect(container.textContent).toContain('ship the hive mode')
+    expect(container.textContent).toContain('1/2 已完成')
+    expect(container.querySelectorAll('.dsh-swarm-cell')).toHaveLength(2)
+    expect(container.querySelector('.dsh-swarm-detail')?.textContent).toContain('implement the swarm view')
+    const first = container.querySelectorAll('.dsh-swarm-cell')[0] as HTMLButtonElement
+    act(() => { first.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector('.dsh-swarm-detail')?.textContent).toContain('Slots and routes mapped.')
+    expect(container.querySelector('.dsh-swarm-detail')?.textContent).toContain('pool-a/scout')
+    expect(container.querySelector('.dsh-swarm-row')).toBeNull()
+  })
+
+  it('renders nothing for a swarm-capable session until a real swarm state exists', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
+    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: {} } }))
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toBe('')
+    expect(container.querySelector('[data-swarm-artifact]')).toBeNull()
+  })
+
+  it('publishes the real chat row outside process folding and folds direct swarm results', () => {
+    const location = { kind: 'step' as const }
+    const turnStart = { type: 'turn/start', seq: 10, time: 1, surfaceOp: 'append', data: { turn: 3 } }
+    let state = swarmRunDefinition.start({} as never, { event: turnStart, role: 'start', location } as never, {} as never)
+    const call = { type: 'tool/call', seq: 12, time: 2, surfaceOp: 'append', data: { turn: 3, step: 1, callId: 'call-1', name: 'swarm_board', arguments: '{"action":"open"}' } }
+    if (swarmRunDefinition.match(call as never) === null) throw new Error('swarm call not matched')
+    state = swarmRunDefinition.update({ state } as never, { event: call, role: 'update', location } as never)
+    expect(swarmRunDefinition.buildViewNode!({ key: 'swarm-key', kind: 'swarm-run', id: '3', state, matches: [{ event: call, location }], start: { event: turnStart, location } } as never)).toBeNull()
+    const result = { type: 'tool/result', seq: 13, time: 3, surfaceOp: 'append', data: { turn: 3, message: { source: { kind: 'tool', callId: 'call-1' }, content: [{ type: 'text', text: JSON.stringify({ ok: true, state: STATE }) }] } } }
+    state = swarmRunDefinition.update({ state } as never, { event: result, role: 'update', location } as never)
+    const node = swarmRunDefinition.buildViewNode!({ key: 'swarm-key', kind: 'swarm-run', id: '3', state, matches: [{ event: call, location }], start: { event: turnStart, location } } as never) as unknown as Record<string, unknown>
+    expect(node).toMatchObject({ kind: SWARM_RUN_NODE_KIND, target: 'chat', anchorSeq: 13, visibility: 'visible', groupTree: 'turn' })
+    expect((node.data as { snapshot?: SwarmState }).snapshot?.goal).toBe('ship the hive mode')
+  })
+
+  it('ignores a started-looking PTC dispatch and publishes only after its successful result', () => {
+    const location = { kind: 'step' as const }
+    const start = { type: 'tool/ptc-dispatch-start', seq: 21, time: 4, data: { rootCallId: 'root-9', subCallId: 'sub-1', name: 'swarm_board', arguments: { action: 'dispatch' } } }
+    expect(swarmRunDefinition.match(start as never)).toBeNull()
+    const result = { type: 'tool/ptc-dispatch', seq: 22, time: 5, data: { rootCallId: 'root-9', subCallId: 'sub-1', name: 'swarm_board', content: [{ type: 'text', text: JSON.stringify({ ok: true, state: STATE }) }] } }
+    expect(swarmRunDefinition.match(result as never)).toEqual({ id: 'ptc:root-9', role: 'start' })
+    const state = swarmRunDefinition.start({} as never, { event: result, role: 'start', location } as never, {} as never)
+    const node = swarmRunDefinition.buildViewNode!({ key: 'ptc-key', kind: 'swarm-run', id: 'ptc:root-9', state, matches: [{ event: result, location }], start: { event: result, location } } as never) as unknown as Record<string, unknown>
+    expect(node).toMatchObject({ kind: SWARM_RUN_NODE_KIND, anchorSeq: 22, groupTree: 'turn', data: { source: 'ptc', snapshot: { goal: 'ship the hive mode' } } })
+  })
+  it('never publishes a card for a swarm-capable worker that has not opened a swarm', () => {
+    const location = { kind: 'step' as const }
+    const turnStart = { type: 'turn/start', seq: 30, time: 1, surfaceOp: 'append', data: { turn: 4 } }
+    const state = swarmRunDefinition.start({} as never, { event: turnStart, role: 'start', location } as never, {} as never)
+    const ordinary = { type: 'tool/call', seq: 31, time: 2, surfaceOp: 'append', data: { turn: 4, step: 1, callId: 'read-1', name: 'read', arguments: '{}' } }
+    expect(swarmRunDefinition.match(ordinary as never)).toBeNull()
+    expect(swarmRunDefinition.buildViewNode!({ key: 'worker-key', kind: 'swarm-run', id: '4', state, matches: [], start: { event: turnStart, location } } as never)).toBeNull()
+  })
+
+  it('polls the host board for the session panel and renders the selected run', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => Response.json({ ok: true, state: STATE }))
+    vi.stubGlobal('fetch', fetchMock)
+    let view: HTMLElement | undefined
+    await act(async () => { view = mount(createElement(SwarmSessionSection as never, { sessionId: 's1' })) })
+    await act(async () => { await Promise.resolve() })
+    expect(fetchMock).toHaveBeenCalled()
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('api/dsh-swarm/board?session=s1')
+    expect(view?.textContent).toContain('蜂窝运行')
+    expect(view?.textContent).toContain('主验收已核验')
+  })
+
+  it('installs native plus Claude-skin scoped styles, with the skin keyed off the existing body marker', async () => {
+    installSwarmStyles(); document.body.setAttribute('data-dsh-claude-style', '')
+    const css = document.querySelector('style[data-plugin-css="@eddyskywalker/dsh-chatgpt-subscription/swarm"]')?.textContent ?? ''
+    expect(css).toContain('.dsh-swarm-root')
+    expect(css).toContain('body[data-dsh-claude-style] .dsh-swarm-root')
+    expect(css).toContain('--dsh-claude-accent')
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
+    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: { snapshot: STATE } } }))
+    await act(async () => { await Promise.resolve() })
+    expect(document.body.hasAttribute('data-dsh-claude-style')).toBe(true)
+    expect(container.querySelector('.dsh-swarm-root')).not.toBeNull()
+    expect(css).toContain('.dsh-swarm-artifact-head')
+    expect(css).toContain('.dsh-swarm-emblem')
+  })
+})
+
+describe('swarm chat-card registration', () => {
+  it('registers the business definition once and mounts a keyed real chat-node renderer', () => {
+    const definitions: unknown[] = []
+    const injected: string[] = []
+    const registrations: Array<Record<string, unknown>> = []
+    let disposed = false
+    const ctx = {
+      get(name: string) {
+        return name === 'uiConversation' ? { events: { register(definition: unknown) { definitions.push(definition); return () => { disposed = true } } } } : undefined
+      },
+      slots: { inject(name: string, callback: () => unknown) { injected.push(name); return callback() }, register(options: Record<string, unknown>, _component: unknown) { registrations.push(options); return () => undefined } },
+      effect(fn: () => () => void) { fn(); return () => undefined },
+    }
+    installSwarmChatCard(ctx as never)
+    installSwarmChatCard(ctx as never)
+    expect(definitions).toEqual([swarmRunDefinition, swarmRunDefinition])
+    expect(injected).toEqual(['conversation.chat.node', 'conversation.chat.node'])
+    expect(registrations).toEqual([
+      expect.objectContaining({ name: 'conversation.chat.node', key: SWARM_RUN_NODE_KIND, locale: 'dsh-swarm' }),
+      expect.objectContaining({ name: 'conversation.chat.node', key: SWARM_RUN_NODE_KIND, locale: 'dsh-swarm' }),
+    ])
+    expect(disposed).toBe(false)
+  })
+})
+
+describe('honeycomb subagent settings controller', () => {
+  it('keeps a separate draft, validates it, and saves only the swarm preference fields', async () => {
+    const route = { provider: 'pool-a', model: 'worker' }
+    const scope = <T,>(value: T) => ({ getSnapshot: () => ({ status: 'ready' as const, value, base: value, user: undefined, revision: 1, writable: true }), subscribe: () => () => undefined, mutate: async () => true })
+    const savePreferences = vi.fn(async (_patch: unknown) => undefined)
+    const controller = new SubagentSettingsController({
+      limits: scope({ maxDepth: 1, maxActiveSubagents: 8 }),
+      modelSelection: scope({ enabled: true, allowedModels: [route], defaultModel: route }),
+      loadPreferences: async () => ({ subagentDefaultModels: [route], subagentAllowParentForkByMainModel: {}, swarmMaxActiveMembers: 4, swarmMaxDepth: 2 }),
+      savePreferences,
+      loadCatalog: async () => ({ ok: true, groups: [{ provider: 'pool-a', providerName: 'Pool A', models: [{ id: 'worker', name: 'Worker' }] }] }),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const face = controller.inject()
+    expect(face.store.getSnapshot()).toMatchObject({ swarmMaxActiveMembers: { value: '4' }, swarmMaxDepth: { value: '2' }, dirty: false })
+    face.editSwarmLimit('maxActiveMembers', '33')
+    face.editSwarmLimit('maxDepth', '5')
+    expect(face.store.getSnapshot()).toMatchObject({ invalid: true, dirty: true })
+    controller.dispose()
+    expect(savePreferences).not.toHaveBeenCalled()
+    const second = new SubagentSettingsController({
+      limits: scope({ maxDepth: 1, maxActiveSubagents: 8 }), modelSelection: scope({ enabled: true, allowedModels: [route], defaultModel: route }),
+      loadPreferences: async () => ({ subagentDefaultModels: [route], subagentAllowParentForkByMainModel: {}, swarmMaxActiveMembers: 4, swarmMaxDepth: 2 }),
+      savePreferences, loadCatalog: async () => ({ ok: true, groups: [{ provider: 'pool-a', providerName: 'Pool A', models: [{ id: 'worker', name: 'Worker' }] }] }),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const actions = second.inject()
+    actions.editSwarmLimit('maxActiveMembers', '9')
+    actions.editSwarmLimit('maxDepth', '3')
+    actions.save()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(savePreferences).toHaveBeenCalledWith(expect.objectContaining({ swarmMaxActiveMembers: 9, swarmMaxDepth: 3 }))
+    expect(second.inject().store.getSnapshot()).toMatchObject({ dirty: false, invalid: false, swarmMaxActiveMembers: { value: '9' }, swarmMaxDepth: { value: '3' } })
+    second.dispose()
+    expect(face.store.getSnapshot().maxDepth.value).toBe('1')
+  })
+})

@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { bundledPresetsRoot, candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
 import { DIRECT_PERSONA } from './direct-persona.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
+import { SWARM_PERSONA } from './swarm-persona.ts'
 
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
 
@@ -48,7 +49,7 @@ const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
   TOOL_PLUGIN_MANAGER_PACKAGE,
 ])
 
-const CHILD_LOCKED_PRESET_IDS: ReadonlySet<string> = new Set(['reverse'])
+const CHILD_LOCKED_PRESET_IDS: ReadonlySet<string> = new Set(['reverse', 'swarm'])
 
 const DEFAULT_PERSONA_SUFFIX = 'Your working directory is {{cwd}}.'
 
@@ -503,6 +504,58 @@ export const REVERSE_PRESET: PresetDefinition = {
     },
   ],
 }
+export const SWARM_PRESET_ID = 'swarm'
+
+const SWARM_NATIVE_TOOLS: readonly string[] = [
+  'cache_warmup_result',
+  'swarm_board',
+  'progress_update',
+  'structured_output',
+  'consult_advisor',
+]
+
+const SWARM_ROW_IDS: readonly string[] = [
+  'persona',
+  'agent-instructions',
+  'tool-bash',
+  'tool-pwsh',
+  'tool-fs',
+  'tool-fs-search',
+  'tool-jobs',
+  'tool-schedule',
+  'skill-filesystem',
+  'tool-skill',
+  'compaction',
+  'tool-ask-user',
+  'tool-todo',
+  'tool-web',
+  'code-mode',
+  'tool-document',
+  'tool-plugin-manager',
+]
+
+/** A separate preset: the lead clarifies and accepts, while its swarm owns all investigation and execution. */
+const swarmBase = derivePreset(
+  SWARM_PRESET_ID,
+  '蜂窝模式',
+  '先像调度模式一样澄清需求，再把调查与执行交给并发推进的蜂窝成员；主代理只做协调、复核与最终验收。',
+  7,
+  SWARM_ROW_IDS,
+  SWARM_PERSONA,
+  SWARM_NATIVE_TOOLS,
+)
+
+export const SWARM_PRESET: PresetDefinition = {
+  ...swarmBase,
+  plugins: [
+    ...swarmBase.plugins,
+    {
+      id: 'swarm-board',
+      name: '@eddyskywalker/dsh-chatgpt-subscription/swarm-board',
+    },
+  ],
+}
+
 /** Minimalist frontier-oriented preset: tiny static prefix + compact Code Mode whitelist. */
 export const DIRECT_PRESET: PresetDefinition = derivePreset(
   DIRECT_PRESET_ID,
@@ -533,6 +586,14 @@ export function resolveReversePreset(
   options?: ResolvePresetOptions,
 ): PresetDefinition {
   return resolvePreset(REVERSE_PRESET, resolves, options)
+}
+
+/** Reconcile the swarm preset with the running harness generation. */
+export function resolveSwarmPreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(SWARM_PRESET, resolves, options)
 }
 
 /** Reconcile the direct preset with the running harness generation. */
@@ -683,6 +744,11 @@ export function installDispatchPreset(host: PresetHost, resolves: SpecifierResol
 /** Declare the reverse preset to the running harness. */
 export function installReversePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(REVERSE_PRESET, host, resolves)
+}
+
+/** Declare the swarm preset to the running harness. */
+export function installSwarmPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(SWARM_PRESET, host, resolves)
 }
 
 /** Declare the direct preset to the running harness. */

@@ -5,6 +5,7 @@ import { mergeContextWindowOverrides } from '../../common/context-window-overrid
 import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
 import { isCompactionRoutesPatch, type CompactionRoutes } from '../../../shared/compaction-route.ts'
 import { isCodexImageByteBudget } from '../../../shared/codex-image-budget.ts'
+import { SWARM_DEFAULT_MAX_ACTIVE_MEMBERS, SWARM_DEFAULT_MAX_DEPTH, isValidSwarmMaxActiveMembers, isValidSwarmMaxDepth } from '../../../shared/swarm-config.ts'
 import { CODEX_MODEL_CATALOG, contextWindowLimitForModel, isCodexModelId } from '../../../shared/model-catalog.ts'
 import {
   DEFAULT_LINE_PROXY,
@@ -111,6 +112,8 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     subagentRoleModels: z.dict(z.object({ provider: z.string(), model: z.string() })).default({}),
     subagentDefaultAllowParentFork: z.boolean().default(DEFAULT_PREFERENCES.subagentDefaultAllowParentFork ?? false),
     subagentAllowParentForkByMainModel: z.dict(z.boolean()).default({}),
+    swarmMaxActiveMembers: z.number().step(1).min(1).max(32).default(SWARM_DEFAULT_MAX_ACTIVE_MEMBERS),
+    swarmMaxDepth: z.number().step(1).min(1).max(4).default(SWARM_DEFAULT_MAX_DEPTH),
   })
 
   // Harness 0.1.7 replaced the register seam, so the plugin owns the storage:
@@ -287,6 +290,14 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
       )
       if (merged === null) throw new PreferenceError('Unsupported subagentAllowParentForkByMainModel preference.')
       normalized.subagentAllowParentForkByMainModel = merged
+    }
+    if (patch.swarmMaxActiveMembers !== undefined) {
+      if (!isValidSwarmMaxActiveMembers(patch.swarmMaxActiveMembers)) throw new PreferenceError('swarmMaxActiveMembers must be an integer from 1 to 32.')
+      normalized.swarmMaxActiveMembers = patch.swarmMaxActiveMembers
+    }
+    if (patch.swarmMaxDepth !== undefined) {
+      if (!isValidSwarmMaxDepth(patch.swarmMaxDepth)) throw new PreferenceError('swarmMaxDepth must be an integer from 1 to 4.')
+      normalized.swarmMaxDepth = patch.swarmMaxDepth
     }
     if (patch.lineProxies !== undefined) {
       const merged = mergeLineProxies(this.scope.get().lineProxies, patch.lineProxies)

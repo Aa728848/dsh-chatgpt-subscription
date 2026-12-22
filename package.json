@@ -67,6 +67,10 @@
       "types": "./lib/types/entries/reverse-board.d.ts",
       "default": "./lib/reverse-board.js"
     },
+    "./swarm-board": {
+      "types": "./lib/types/entries/swarm-board.d.ts",
+      "default": "./lib/swarm-board.js"
+    },
     "./codemode": {
       "types": "./lib/types/entries/codemode.d.ts",
       "default": "./lib/codemode.js"

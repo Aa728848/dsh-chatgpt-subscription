@@ -127,6 +127,9 @@ import { dictionaries as subagentDicts, NS_SUBAGENT, type SubagentLocaleKey } fr
 import { MandateToolView } from './features/dispatch-ledger/MandateToolView.tsx'
 import { installDispatchLedgerStyles } from './features/dispatch-ledger/styles.ts'
 import { dictionaries as dispatchLedgerDicts, NS_DISPATCH_LEDGER, type DispatchLedgerLocaleKey } from './features/dispatch-ledger/locales.ts'
+import { installSwarmStyles } from './features/swarm/styles.ts'
+import { installSwarmChatCard, installSwarmSessionPanel } from './features/swarm/index.ts'
+import { dictionaries as swarmDicts, NS_SWARM, type SwarmLocaleKey } from './features/swarm/locales.ts'
 import { CodeRunToolView } from './features/codemode/CodeRunToolView.tsx'
 import { createUseCodeRunSubCalls, createUseProgramCallsOpen, type SessionsServiceLike } from './features/codemode/sub-call-activity.ts'
 import { installSessionIslandActivities } from './features/session-island/index.tsx'
@@ -163,6 +166,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-workbuddy': WorkBuddyLocaleKey
     'dsh-subagent-settings': SubagentLocaleKey
     'dsh-dispatch-ledger': DispatchLedgerLocaleKey
+    'dsh-swarm': SwarmLocaleKey
     'dsh-qianwen-token-plan': QianwenLocaleKey
     'dsh-relayone': RelayOneLocaleKey
     'dsh-claude-api': ClaudeApiLocaleKey
@@ -332,6 +336,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   // Subagent card: same id and lower priority shadow the host card; the plugin keeps its own global-plus-per-primary-model lists.
   ctx.effect(() => ctx.locale.register(NS_SUBAGENT, subagentDicts), 'dsh-subagent-settings: dictionaries')
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS_SWARM, swarmDicts), 'dsh-swarm: dictionaries')
   ctx.effect(() => {
     installSubagentStyles()
     installSubagentModelsStyles()
@@ -342,6 +347,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     installPoolStyles()
     installCodemodeStyles()
   installDispatchLedgerStyles()
+    installSwarmStyles()
     return () => {}
   }, 'dsh-chatgpt-subscription: pool styles')
   ctx.effect(() => setupMermaidObserver(), 'dsh-mermaid: observer')
@@ -572,11 +578,13 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     priority: -10,
     locale: NS_SUBAGENT,
   }, SubagentModelsToolView))
-
   installVideoDocumentPreview(ctx)
 
   // Subagent settings card in `plugins.item`, only when the host serves both namespaces; absence is a no-op.
   installSubagentSettingsCard(ctx)
+  // Swarm publishes a real chat artifact outside process folding, plus a native session-details panel.
+  installSwarmChatCard(ctx)
+  installSwarmSessionPanel(ctx)
 
   // Progress Updates client half: transcript rows, sidebar panel and its own settings section.
   installProgressUpdatesClient(ctx)

@@ -8,6 +8,10 @@ import {
   type SubagentRoleModelsUpdateDto,
 } from '../../../shared/contracts.ts'
 import type { SnapshotStore } from '../../providers/codex-chatgpt/store.ts'
+import {
+  DEFAULT_SWARM_LIMITS, isValidSwarmMaxActiveMembers, isValidSwarmMaxDepth,
+  type SwarmLimits,
+} from '../../../shared/swarm-config.ts'
 
 export const SUBAGENT_LIMITS_NS = 'subagent'
 
@@ -62,6 +66,8 @@ export interface SubagentSettingsState {
 
   maxDepth: SubagentLimitField
   maxActiveSubagents: SubagentLimitField
+  swarmMaxActiveMembers: SubagentLimitField
+  swarmMaxDepth: SubagentLimitField
 
   enabled: boolean
   defaultModelKey: string | undefined
@@ -87,9 +93,13 @@ export interface SubagentSettingsState {
   preferencesStatus: 'idle' | 'loading' | 'ready' | 'error'
 }
 
+export type SwarmLimitFieldName = 'maxActiveMembers' | 'maxDepth'
+
 export interface SubagentSettingsActions {
   editLimit: (field: 'maxDepth' | 'maxActiveSubagents', text: string) => void
   resetLimit: (field: 'maxDepth' | 'maxActiveSubagents') => void
+  editSwarmLimit: (field: SwarmLimitFieldName, text: string) => void
+  resetSwarmLimit: (field: SwarmLimitFieldName) => void
   selectDefaultModel: (key: string | undefined) => void
   selectRoleModel: (role: SubagentRole, key: string | undefined) => void
   toggleEnabled: () => void
@@ -119,6 +129,8 @@ export interface SubagentModelPreferences {
   subagentRoleModels?: SubagentRoleModelsDto
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: Record<string, boolean | null>
+  swarmMaxActiveMembers?: number
+  swarmMaxDepth?: number
 }
 
 export type SubagentModelPreferencesPatch = Omit<SubagentModelPreferences, 'subagentRoleModels'> & {
@@ -588,6 +600,8 @@ export class SubagentSettingsController {
   private draftDepthCleared = false
   private draftActive: string | undefined
   private draftActiveCleared = false
+  private draftSwarmActive: string | undefined
+  private draftSwarmDepth: string | undefined
   private draftEnabled: boolean | undefined
   private draftDefaultModel: SubagentModelRoute | undefined
   private draftDefault: SubagentModelRoute[] | undefined
@@ -650,6 +664,8 @@ export class SubagentSettingsController {
       store: this.store,
       editLimit: (field, text) => { this.editLimit(field, text) },
       resetLimit: (field) => { this.resetLimit(field) },
+      editSwarmLimit: (field, text) => { this.editSwarmLimit(field, text) },
+      resetSwarmLimit: (field) => { this.resetSwarmLimit(field) },
       selectDefaultModel: (key) => { this.selectDefaultModel(key) },
       selectRoleModel: (role, key) => { this.selectRoleModel(role, key) },
       toggleEnabled: () => { this.toggleEnabled() },
@@ -825,6 +841,8 @@ private enabled(): boolean {
     this.draftDepthCleared = false
     this.draftActive = undefined
     this.draftActiveCleared = false
+    this.draftSwarmActive = undefined
+    this.draftSwarmDepth = undefined
     this.draftEnabled = undefined
     this.draftDefaultModel = undefined
     this.draftDefault = undefined
@@ -865,6 +883,51 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     }
     this.failed = false
     this.publish()
+  }
+
+  /** Honeycomb limits live only in this plugin's preferences and never touch the host `subagent` form. */
+  private currentSwarmLimits(): SwarmLimits {
+    const source = this.preferences
+    return {
+      maxActiveMembers: isValidSwarmMaxActiveMembers(source?.swarmMaxActiveMembers) ? source!.swarmMaxActiveMembers! : DEFAULT_SWARM_LIMITS.maxActiveMembers,
+      maxDepth: isValidSwarmMaxDepth(source?.swarmMaxDepth) ? source!.swarmMaxDepth! : DEFAULT_SWARM_LIMITS.maxDepth,
+    }
+  }
+
+  private desiredSwarmLimit(field: SwarmLimitFieldName): number {
+    const draft = field === 'maxActiveMembers' ? this.draftSwarmActive : this.draftSwarmDepth
+    const current = this.currentSwarmLimits()[field]
+    if (draft === undefined) return current
+    const parsed = parseLimit(draft, 1)
+    const valid = parsed !== undefined && (field === 'maxActiveMembers' ? isValidSwarmMaxActiveMembers(parsed) : isValidSwarmMaxDepth(parsed))
+    return valid ? parsed : current
+  }
+
+  private editSwarmLimit(field: SwarmLimitFieldName, value: string): void {
+    if (this.saving) return
+    if (field === 'maxActiveMembers') this.draftSwarmActive = value
+    else this.draftSwarmDepth = value
+    this.failed = false
+    this.publish()
+  }
+
+  private resetSwarmLimit(field: SwarmLimitFieldName): void {
+    if (this.saving) return
+    const fallback = String(DEFAULT_SWARM_LIMITS[field])
+    if (field === 'maxActiveMembers') this.draftSwarmActive = fallback
+    else this.draftSwarmDepth = fallback
+    this.failed = false
+    this.publish()
+  }
+
+  private swarmLimitField(field: SwarmLimitFieldName): SubagentLimitField {
+    const current = this.currentSwarmLimits()[field]
+    const fallback = DEFAULT_SWARM_LIMITS[field]
+    const draft = field === 'maxActiveMembers' ? this.draftSwarmActive : this.draftSwarmDepth
+    const value = draft ?? String(current)
+    const parsed = parseLimit(value, 1)
+    const invalid = parsed === undefined || !(field === 'maxActiveMembers' ? isValidSwarmMaxActiveMembers(parsed) : isValidSwarmMaxDepth(parsed))
+    return { value, base: String(fallback), overridden: draft !== undefined ? value.trim() !== String(fallback) : current !== fallback, invalid }
   }
 
   private selectDefaultModel(key: string | undefined): void {
@@ -1156,6 +1219,8 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     const desiredDefault = this.defaultRoutes()
     const desiredOverrides = this.overrides()
     const desiredRoleModels = this.roleModels()
+    const desiredSwarmActive = this.desiredSwarmLimit('maxActiveMembers')
+    const desiredSwarmDepth = this.desiredSwarmLimit('maxDepth')
     const desiredDefaultFork = this.defaultAllowParentFork()
     const desiredForkOverrides = this.forkOverrides()
     const generation = this.saveGeneration
@@ -1190,6 +1255,9 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
         subagentAllowParentForkByMainModel: forkPatch,
       }
       if (Object.keys(rolePatch).length > 0) preferencePatch.subagentRoleModels = rolePatch
+      const initialSwarm = this.currentSwarmLimits()
+      if (desiredSwarmActive !== initialSwarm.maxActiveMembers) preferencePatch.swarmMaxActiveMembers = desiredSwarmActive
+      if (desiredSwarmDepth !== initialSwarm.maxDepth) preferencePatch.swarmMaxDepth = desiredSwarmDepth
       await this.savePreferences(preferencePatch)
       if (this.disposed || generation !== this.saveGeneration) return
       const nextOverrides: Record<string, SubagentModelRoute[] | null> = {}
@@ -1206,6 +1274,8 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
         subagentRoleModels: cloneRoleModels(desiredRoleModels),
         subagentDefaultAllowParentFork: desiredDefaultFork,
         subagentAllowParentForkByMainModel: nextForkOverrides,
+        swarmMaxActiveMembers: desiredSwarmActive,
+        swarmMaxDepth: desiredSwarmDepth,
       }
       this.preferencesStatus = 'ready'
 
@@ -1319,6 +1389,10 @@ private limitField(
     const modelsAvailable = modelSnapshot.status === 'ready'
     const maxDepth = this.limitField('maxDepth', 0, 1)
     const maxActive = this.limitField('maxActiveSubagents', 1, 8)
+    const swarmMaxActiveMembers = this.swarmLimitField('maxActiveMembers')
+    const swarmMaxDepth = this.swarmLimitField('maxDepth')
+    const desiredSwarmActive = this.desiredSwarmLimit('maxActiveMembers')
+    const desiredSwarmDepth = this.desiredSwarmLimit('maxDepth')
     const enabled = this.enabled()
     const desiredDefaultModel = this.desiredDefaultModel()
     const currentDefaultModel = this.currentDefaultModel()
@@ -1356,12 +1430,15 @@ private limitField(
       ? activePersistedOverridden
       : (this.draftActive !== undefined && maxActive.value !== String(readNumber(limitsSnapshot.value, 'maxActiveSubagents', 8)))
     const limitsDirty = depthDirty || activeDirty
+    const currentSwarm = this.currentSwarmLimits()
+    const swarmDirty = (this.draftSwarmActive !== undefined && this.draftSwarmActive.trim() !== String(currentSwarm.maxActiveMembers))
+      || (this.draftSwarmDepth !== undefined && this.draftSwarmDepth.trim() !== String(currentSwarm.maxDepth))
 
     // Dispatch role models only serve Dispatch role subagents; other presets still need pool routes or fork.
     const emptyDefault = desiredDefault.length === 0 && !desiredDefaultFork
     const emptyOverride = Object.entries(desiredOverrides).some(([target, list]) =>
       list.length === 0 && !(desiredForkOverrides[target] ?? desiredDefaultFork))
-    const invalid = maxDepth.invalid || maxActive.invalid
+    const invalid = maxDepth.invalid || maxActive.invalid || swarmMaxActiveMembers.invalid || swarmMaxDepth.invalid
       || (enabled && (emptyDefault || emptyOverride))
 
     const defaultModelUncovered: string[] = []
@@ -1379,12 +1456,14 @@ private limitField(
     return {
       available: limitsAvailable || modelsAvailable,
       writable: (limitsAvailable ? limitsSnapshot.writable : true) && (modelsAvailable ? modelSnapshot.writable : true),
-      dirty: limitsDirty || modelsDirty || roleModelsDirty,
+      dirty: limitsDirty || swarmDirty || modelsDirty || roleModelsDirty,
       invalid,
       saving: this.saving,
       failed: this.failed,
       maxDepth,
       maxActiveSubagents: maxActive,
+      swarmMaxActiveMembers,
+      swarmMaxDepth,
       enabled,
       defaultModelKey: desiredDefaultModel === undefined ? undefined : routeKey(desiredDefaultModel),
       defaultModelCandidates: this.defaultModelCandidates(),

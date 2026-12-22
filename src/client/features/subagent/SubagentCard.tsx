@@ -227,6 +227,7 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
         ? t('subagentTargetForkOnlyOverrideStatus')
         : t('subagentTargetFollowGlobalStatus')
   const limitsHeadingId = headingId + '-limits'
+  const swarmHeadingId = headingId + '-swarm'
   const modelsHeadingId = headingId + '-models'
   const defaultModelId = headingId + '-default-model'
   const roleHeadingId = headingId + '-role-heading'
@@ -339,6 +340,47 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
               disabled={disabled}
               onEdit={(text) => { props.editLimit('maxActiveSubagents', text) }}
               onReset={() => { props.resetLimit('maxActiveSubagents') }}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="dsh-subagent-section" aria-labelledby={swarmHeadingId}>
+        <h3 className="dsh-subagent-heading" id={swarmHeadingId}>{t('swarmLimitsTitle')}</h3>
+        <p className="dsh-subagent-hint">{t('swarmLimitsHint')}</p>
+        <div className="dsh-subagent-limits-grid">
+          <div className="dsh-subagent-limit-cell">
+            <LimitField
+              id="plugin-config-swarm-active"
+              label={t('swarmMaxActive')}
+              helpLabel={t('swarmCapacityHelpLabel')}
+              helpContent={<p>{t('swarmCapacityHelp')}</p>}
+              value={state.swarmMaxActiveMembers.value}
+              overridden={state.swarmMaxActiveMembers.overridden}
+              overriddenLabel={t('overridden')}
+              resetLabel={t('reset')}
+              invalidLabel={t('swarmActiveInvalid')}
+              invalid={state.swarmMaxActiveMembers.invalid}
+              disabled={disabled}
+              onEdit={(text) => { props.editSwarmLimit('maxActiveMembers', text) }}
+              onReset={() => { props.resetSwarmLimit('maxActiveMembers') }}
+            />
+          </div>
+          <div className="dsh-subagent-limit-cell">
+            <LimitField
+              id="plugin-config-swarm-depth"
+              label={t('swarmMaxDepth')}
+              helpLabel={t('swarmDepthHelpLabel')}
+              helpContent={<p>{t('swarmDepthHelp')}</p>}
+              value={state.swarmMaxDepth.value}
+              overridden={state.swarmMaxDepth.overridden}
+              overriddenLabel={t('overridden')}
+              resetLabel={t('reset')}
+              invalidLabel={t('swarmDepthInvalid')}
+              invalid={state.swarmMaxDepth.invalid}
+              disabled={disabled}
+              onEdit={(text) => { props.editSwarmLimit('maxDepth', text) }}
+              onReset={() => { props.resetSwarmLimit('maxDepth') }}
             />
           </div>
         </div>

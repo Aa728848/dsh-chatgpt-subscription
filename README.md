@@ -62,7 +62,7 @@
 - **滚动压缩**：支持的线路在缓存仍热时可保留部分早期原文。可在「运行增强」中关闭或按会话查看[本地压缩效果](docs/configuration.md#滚动压缩与效果统计)。
 - **压缩模型**：在本地压缩线路的详情页独立选择摘要模型，默认跟随会话模型。跨线路选择会将待压缩的历史发送给目标服务商并使用其额度。
 - **跨平台凭据存储**：默认使用系统加密密钥环（Windows DPAPI / macOS Keychain / Linux Secret Service），无桌面环境的服务器可切换为 DSH 凭据库。
-- **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `direct` 直通、`dispatch` 调度与 `reverse` 逆向（图/前沿驱动）三套预设。
+- **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `direct` 直通、`dispatch` 调度、`reverse` 逆向（图/前沿驱动）与 `swarm` 蜂窝（澄清后全员推进、主代理验收）四套预设。
 - **三语支持**：设置页与宿主提示完整支持简体中文、English、Русский。
 
 ## 安装
@@ -95,7 +95,7 @@ dsh plugin --profile web add "link:/absolute/path/to/dsh-chatgpt-subscription"
 
 | 文档 | 说明 |
 | --- | --- |
-| [上手指南与场景速查](docs/user-guide.md) | 面向用户的快速上手、三套预设怎么选与常见需求推荐搭配 |
+| [上手指南与场景速查](docs/user-guide.md) | 面向用户的快速上手、四套预设怎么选与常见需求推荐搭配 |
 | [各项设置白话手册](docs/settings-guide.md) | 按界面菜单逐项用大白话解释「运行增强」「订阅服务」「子智能体」各项设置 |
 | [文档索引](docs/README.md) | 全部核心文档、专项说明与历史归档入口 |
 | [供应线路指南](docs/providers.md) | 各线路登录方式、能力边界、额度机制与合规说明 |
@@ -105,6 +105,7 @@ dsh plugin --profile web add "link:/absolute/path/to/dsh-chatgpt-subscription"
 | [直通模式说明](presets/direct/README.md) | 内置 `direct` 极简直通预设的定位与适用场景 |
 | [调度预设说明](presets/dispatch/README.md) | 内置 `dispatch` 编排预设的使用与规则 |
 | [逆向模式说明](presets/reverse/README.md) | 内置 `reverse` 图/前沿逆向预设的用法与边界 |
+| [蜂窝模式说明](presets/swarm/README.md) | 内置 `swarm` 蜂窝预设的独立调度、实时看板与主代理验收 |
 | [更新日志](docs/CHANGELOG.md) | 面向用户的版本变更与影响 |
 
 ## 许可

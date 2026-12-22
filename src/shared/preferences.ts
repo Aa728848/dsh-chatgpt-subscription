@@ -52,6 +52,8 @@ export const DEFAULT_PREFERENCES: Omit<SubscriptionPreferencesDto, 'writable'> =
   subagentRoleModels: {},
   subagentDefaultAllowParentFork: false,
   subagentAllowParentForkByMainModel: {},
+  swarmMaxActiveMembers: 6,
+  swarmMaxDepth: 2,
 }
 
 export const SEARCH_PROVIDER_DSH: SearchProviderPreference = 'dsh'

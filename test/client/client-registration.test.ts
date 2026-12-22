@@ -361,6 +361,7 @@ describe('client registration', () => {
       'tool.call.toolview',
       'tool.call.toolview',
       'sidebar.right.tab.document',
+      'conversation.session.panel.section',
       'tool.call.toolview',
       'sidebar.right.pane.tab',
       'sidebar.right.pane.tab.title',

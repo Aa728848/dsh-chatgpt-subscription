@@ -5,7 +5,7 @@
 | 文档 | 说明 |
 | --- | --- |
 | [README](../README.md) | 项目概览、全部 32 条支持线路、安装与快速开始 |
-| [上手指南与场景速查](user-guide.md) | 面向用户的快速上手、三套预设怎么选与常见需求推荐搭配 |
+| [上手指南与场景速查](user-guide.md) | 面向用户的快速上手、四套预设怎么选与常见需求推荐搭配 |
 | [各项设置白话手册](settings-guide.md) | 按界面菜单逐项用大白话解释「运行增强」「订阅服务」「子智能体」各项设置 |
 | [供应线路指南](providers.md) | 全部 32 条供应线路的登录、模型能力、额度机制与合规说明 |
 | [配置与安全参考](configuration.md) | `cordis.patch.yml` 配置项、存储模式、代理、环境变量与安全不变量 |
@@ -16,6 +16,8 @@
 | [逆向模式说明](../presets/reverse/README.md) | 随包 `reverse` 图/前沿逆向预设的初始化与工作循环 |
 | [逆向预设实现说明](reverse-preset-plan.md) | `reverse` 已实现的图协议、显式路线、验收覆盖、正式停止与 Steward 心跳说明 |
 | [直通模式说明](../presets/direct/README.md) | 随包 `direct` 极简轻装预设（面向前沿旗舰模型的最小静态前缀与精简 Code Mode 白名单） |
+| [蜂窝模式说明](../presets/swarm/README.md) | 随包 `swarm` 预设：先澄清，再由蜂窝成员调查执行，主代理验收并实时展示进度 |
+| [蜂窝模式实现与 Kimi 逆向对照](swarm-preset-plan.md) | `AgentSwarm`/Tower 的只读研究结论、蜂窝队列、独立配额、主验收与双皮肤看板的设计边界 |
 | [更新日志](CHANGELOG.md) | 面向用户的版本变更与影响 |
 | [提示词注入](prompt-injection.md) | 主插件内置的系统提示词注入、预设勾选排除与升级兼容说明 |
 | [Composio 实验线路设计与证据](composio-line-plan.md) | 云端沙箱原始调用链、模型事实与本地预算、工具/流限制、来源与未验证边界 |

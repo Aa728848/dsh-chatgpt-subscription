@@ -258,6 +258,9 @@ export interface SubscriptionPreferencesDto {
   subagentRoleModels?: SubagentRoleModelsDto
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: SubagentAllowParentForkByMainModelDto
+  /** Swarm/honeycomb limits; independent of the host-wide subagent limits. */
+  swarmMaxActiveMembers?: number
+  swarmMaxDepth?: number
   writable: boolean
 }
 
@@ -297,6 +300,8 @@ export interface SubscriptionPreferencesUpdateDto {
   subagentRoleModels?: SubagentRoleModelsUpdateDto
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: SubagentAllowParentForkByMainModelUpdateDto
+  swarmMaxActiveMembers?: number
+  swarmMaxDepth?: number
 }
 
 export interface CompactionCandidateModelDto {

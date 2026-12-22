@@ -34,7 +34,7 @@
     fetchProvider: auto                   # auto | plugin | dsh
     fetchMaxBodyChars: 100000             # 插件抓取解码后的最大字符数
     fetchMaxResponseBytes: 2097152        # 插件抓取进入解码前的最大字节数（2 MiB）
-    syncAgentPresets: true                # 启动时同步/注册内置 dispatch / reverse / direct 预设
+    syncAgentPresets: true                # 启动时同步/注册内置 dispatch / reverse / direct / swarm 预设
     subagentModelAuthorization: true      # 强制校验子代理显式/继承模型白名单
     subagentModelTools: []                # 额外需显式路由校验的自定义委派工具名（默认已含 subagent）
     subagentModelInheritTools:            # 继承父会话路由的委派工具校验列表
@@ -266,6 +266,17 @@ promptCacheOverrides:
 | `maxBreaksPerTurn` | `3` | 单回合最大熔断次数 |
 | `cooldownMs` | `30000` | 两次熔断之间的最小冷却间隔（毫秒） |
 | `includeModels` | `[]` | 仅监控指定模型 ID；空数组表示监控全部模型 |
+
+### 蜂窝模式独立配额
+
+`swarm` 预设使用自己保存在插件偏好中的两项设置，不读宿主「子智能体」表单里的全局并行数或递归深度：
+
+| 字段 | 范围 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `swarmMaxActiveMembers` | 1–32 的整数 | 6 | `swarm_board` 一次 `dispatch` 同时在运行的蜂窝成员上限。主代理不计入；依赖完成后的下一波会在同一次调用内继续排入，直到没有可运行任务或需要处理失败。 |
+| `swarmMaxDepth` | 1–4 的整数 | 2 | 透传给每个受管蜂窝成员的递归深度上限；`1` 表示只有主代理能启动成员。大于 `1` 时，尚有剩余深度的成员可组织自己的嵌套蜂窝；到达上限的成员改用无蜂窝策略的普通执行预设。 |
+
+两项值由「设置 → 子智能体 → 蜂窝模式」读写，越界值在保存前即被拒绝，宿主偏好 schema 也会再次校验。成员模型先取当前可用子代理池；池为空或未启用时改用全局子代理默认模型，默认仍是「与父 Agent 相同」则使用主代理当前路由。蜂窝调度器只读取这两项蜂窝配额；底层仍通过 DSH 的受管子代理服务启动，因此宿主自身的全进程/根树安全上限仍是最终硬边界，见[实现边界](swarm-preset-plan.md#运行边界)。
 
 ### 子代理角色模型
 

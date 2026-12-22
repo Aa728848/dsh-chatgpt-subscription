@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'direct']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'direct', 'swarm']
 
 /** Retired preset ids still removed from the discovery root. */
 export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier', 'explore']
@@ -41,6 +41,7 @@ const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
   '@eddyskywalker/dsh-chatgpt-subscription/plan-mode',
   '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner',
   '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
+  '@eddyskywalker/dsh-chatgpt-subscription/swarm-board',
 ]
 
 /** Harness home directory, matching the host's resolution. */

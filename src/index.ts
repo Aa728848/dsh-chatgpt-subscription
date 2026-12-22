@@ -354,7 +354,11 @@ import {
   installDirectPreset,
   installDispatchPreset,
   installReversePreset,
+  installSwarmPreset,
 } from './host/runtime/presets/agent-preset.ts'
+import { makeSwarmBoardRoute } from './host/runtime/swarm/routes.ts'
+import { setSwarmLimitsSource } from './host/runtime/swarm/registry.ts'
+import { normalizeSwarmLimits } from './shared/swarm-config.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
 import {
   defaultResolveContextWindow,
@@ -1038,6 +1042,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           installDispatchPreset(ctx),
           installReversePreset(ctx),
           installDirectPreset(ctx),
+          installSwarmPreset(ctx),
         ]
         const install = installs.every(result => result === 'registered') ? 'registered' : 'legacy'
         return installBundledPresets(ctx, install)
@@ -1070,6 +1075,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   const store = createPlatformTokenStore()
   const preferences = registerPreferenceStore(ctx.settings)
+  ctx.effect(() => setSwarmLimitsSource(() => normalizeSwarmLimits(preferences.status())), 'dsh-chatgpt-subscription: swarm limits')
+  ctx.effect(() => ctx.webServer.register(makeSwarmBoardRoute()), 'dsh-chatgpt-subscription: swarm board route')
   // 回退文档在加载路径外读取；文件落地前用出厂默认，读取失败无害。
   void preferences.hydrate().catch(() => undefined)
 

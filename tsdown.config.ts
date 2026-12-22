@@ -23,6 +23,7 @@ const host: UserConfig = {
     codemode: 'src/entries/codemode.ts',
     'aws-quick-mcp': 'src/entries/aws-quick-mcp.ts',
     'reverse-board': 'src/entries/reverse-board.ts',
+    'swarm-board': 'src/entries/swarm-board.ts',
     'prompt-injection-extension': 'src/entries/prompt-injection-extension.ts',
   },
   outDir: 'lib',
