@@ -66,7 +66,9 @@ function harness(handle?: Handle) {
 
 describe('ACP lifecycle invariants', () => {
   it('keeps nameless reports off the stream, refines identities by id and never waits for a status', async () => {
-    const h = harness(({ method }, handlers) => {
+    let owner = ''
+    const h = harness(({ method, params }, handlers) => {
+      if (method === 'session/new') owner = (params.mcpServers as { name: string }[])[0]!.name
       if (method !== 'session/prompt') return
       return (async () => {
         const emit = (id: string, fields: object, sessionUpdate = 'tool_call') =>
@@ -76,7 +78,7 @@ describe('ACP lifecycle invariants', () => {
           emit(`i${i}`, { kind: 'read', rawInput: { file_path: `private/${i}.png`, start_line: 0, end_line: 799 } })
         }
         emit('b', { rawInput: { arguments: { code: 'secret' } } })
-        const answer = await handlers.onPermissionRequest?.('s1', { toolCall: { toolCallId: 'b', title: 'dsh-bridge: read_file' }, options })
+        const answer = await handlers.onPermissionRequest?.('s1', { toolCall: { toolCallId: 'b', title: owner + ': read_file' }, options })
         expect(answer).toBe('allow')
         emit('i0', { name: 'view_file' }, 'tool_call_update')
         emit('i0', { status: 'completed' }, 'tool_call_update')
@@ -414,21 +416,23 @@ describe('ACP lifecycle invariants', () => {
 
   it('denies unqualified or nameless calls in strict mode and cancels foreign requests', async () => {
     const outcomes: unknown[] = []
-    const h = harness(({ method }, handlers) => {
+    let owner = ''
+    const h = harness(({ method, params }, handlers) => {
+      if (method === 'session/new') owner = (params.mcpServers as { name: string }[])[0]!.name
       if (method !== 'session/prompt') return
       return (async () => {
         const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }]
-        for (const toolCall of [{}, { name: 'call_mcp_tool' }, { name: 'mcp_dsh-bridge_unlisted' }, { name: 'mcp_dsh-bridge_read_file' }]) {
+        for (const toolCall of [{}, { name: 'call_mcp_tool' }, { name: 'mcp_' + owner + '_unlisted' }, { name: 'mcp_dsh-bridge_read_file' }, { name: 'mcp_' + owner + '_read_file' }]) {
           outcomes.push(await handlers.onPermissionRequest?.('s1', { toolCall, options }))
         }
-        outcomes.push(await handlers.onPermissionRequest?.('s2', { toolCall: { name: 'mcp_dsh-bridge_read_file' }, options }))
+        outcomes.push(await handlers.onPermissionRequest?.('s2', { toolCall: { name: 'mcp_' + owner + '_read_file' }, options }))
         return { stopReason: 'end_turn' }
       })()
     })
     try {
       h.settings.nativeToolPolicy = 'cancel'
       await h.run({ ...start, tools: [tool] })
-      expect(outcomes).toEqual(['no', 'no', 'no', 'yes', undefined])
+      expect(outcomes).toEqual(['no', 'no', 'no', 'no', 'yes', undefined])
     } finally { await h.adapter.dispose() }
   })
 

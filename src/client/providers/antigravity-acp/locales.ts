@@ -171,7 +171,7 @@ export const zh = {
   scopeHistory: '正常结束后会话随进程一起停放；进程重启后若存在持久化会话指针，先恢复原会话，失败再加载并校验历史，然后只发送新增内容。历史前缀、工具目录或工作目录不匹配时重建并重放带锚点的历史；上一轮结果未知时不会自动复用旧会话。',
   scopeTools: '作为主模型时，DSH 工具由 DSH 执行并把关；允许自带工具后，Antigravity 自带工具在 DSH 之外执行，DSH 只统计其上报次数。作为子代理时子进程使用官方 Agent 自己的工具集。',
   scopeQuota: '官方服务端不公布剩余额度，因此本卡片不显示任何百分比或余额。',
-  scopeNetwork: '本线路的网络请求由官方 CLI（agy）自己管理，插件无法为它单独指定代理；这里的代理设置也不会作用于它。',
+  scopeNetwork: '线路代理通过环境变量传给新启动的官方 CLI。工具执行期间更换线路可能中断结果回传，具体网络行为由 CLI 决定。',
 
 
   // 条款风险：这张卡必须在自己身上说清楚，而不是只写在文档里——但一句摘要放在
@@ -330,7 +330,7 @@ export const en = {
   scopeHistory: 'After a normal finish the session parks with its process. After a host restart the line restores the original session, then loads and verifies its history before sending only new content. A changed history prefix, tool catalogue or working directory rebuilds with an anchored replay; an unknown previous result never reuses the old session automatically.',
   scopeTools: "As a main model, DSH tools are executed and gated by DSH; once built-in tools are allowed, Antigravity runs them outside DSH and DSH only counts what it reports. As a subagent the child runs the official agent's own tools.",
   scopeQuota: 'The official server publishes no remaining quota, so this card shows no percentage and no balance.',
-  scopeNetwork: 'This line\'s network requests are managed by the official CLI (agy) itself; the plugin cannot give it a separate proxy, and the proxy settings elsewhere do not apply to it.',
+  scopeNetwork: 'New CLI processes receive the line proxy through environment variables. Changing routes during a tool call can interrupt delivery. The CLI controls how it uses these settings.',
 
 
   complianceSummary: 'Terms and boundaries (click to read)',

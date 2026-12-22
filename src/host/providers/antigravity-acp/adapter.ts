@@ -28,7 +28,6 @@ import {
 } from '../../common/llm-compat.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog } from '../../common/idle-watchdog.ts'
 import {
-  NO_RESOLVED_IMAGES,
   imageBlockToInline,
   resolveRequestImages,
   type AttachmentImageReader,
@@ -44,6 +43,8 @@ import type {
   AntigravityAcpUsageDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
 import { AcpClient, AcpError, closeAcpSession, initializeAcpClient, type AcpClientHandlers, type AcpFeatures } from './acp-client.ts'
+import { ImagePrompts, imageBatch } from './image-prompts.ts'
+import { ReceiptHistory, ToolReceipts } from './receipts.ts'
 import { McpBridge, type ToolCallImage, type ToolCallOutcome } from './mcp-bridge.ts'
 import { acpError } from './errors.ts'
 import { AcpPromptText, readChunkText } from './prompt-text.ts'
@@ -143,6 +144,7 @@ export const DEFAULT_DORMANT_SESSION_TIMEOUT_MS = 300_000
 
 /** Where the executable comes from. */
 export interface AcpLaunch {
+  proxyEnv?: Record<string, string>
   /** Absolute path of the executable. */
   command: string
   /** Arguments that select ACP stdio mode (`acp` plus any flags). */
@@ -234,6 +236,7 @@ interface BoundSession {
 }
 
 interface LiveTurn extends BoundSession {
+  imagePrompts?: ImagePrompts
   turnId: string
   journaled: boolean
   queue: TurnEvents
@@ -281,7 +284,15 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private epoch = new AbortController()
   private generation = 0
   private readonly imagesByModel = new Map<string, boolean>()
+  private readonly receipts = new ReceiptHistory()
   private activeTurns = 0
+
+  /** Delegated and foreground turns draw from the same process budget. */
+  reserveDelegation(): () => void {
+    if (this.activeTurns >= (this.options.maxActiveTurns ?? DEFAULT_MAX_ACTIVE_TURNS)) throw acpError('ACP_SESSION_LIMIT')
+    this.activeTurns++
+    return () => { this.activeTurns-- }
+  }
   private lastUsage: AntigravityAcpUsageDto | undefined
   private lastToolActivity: ToolActivity | undefined
   /** Latest user-actionable recovery decision, without session or prompt data. */
@@ -392,6 +403,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /** A changed login or launch configuration must never reissue a pointer from its predecessor. */
   async forgetConversations(): Promise<void> {
     this.generation++
+    this.receipts.clear()
     this.epoch.abort()
     this.epoch = new AbortController()
     this.lastRecovery = undefined
@@ -409,6 +421,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   async dispose(): Promise<void> {
+    this.receipts.clear()
     this.lifetime.abort()
     await Promise.all([this.pool.drain(true),
       ...[...this.dormant.values()].map(entry => this.closeDormant(entry, true)),
@@ -460,7 +473,6 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const toolMode = !auxiliary && allowsNativeTools(settings) ? (settings.autoMode ? 'auto' : 'cooperative') : 'bridge'
     const scope = sessionScope(projected, id, directory, launch, generation, reusable, toolMode)
     const images = await resolveRequestImages(options, this.options.attachments, signal)
-      .catch((): ResolvedRequestImages => NO_RESOLVED_IMAGES)
     const effort = options.reasoningEffort === undefined
       ? settings.defaultReasoningEffort ?? undefined
       : String(options.reasoningEffort)
@@ -496,6 +508,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         else if (live) {
           // Finish the prompt that owns an outstanding result. New routing takes effect at
           // the next prompt; each permission request still reads the current policy.
+          if (scope.proxyKey !== live.scope.proxyKey) {
+            await this.closeTurn(live)
+            throw acpError('ACP_PROMPT_INTERRUPTED', 'Connection settings changed during a tool call.')
+          }
           if (scope.turnIdentity === live.scope.turnIdentity && generation === live.scope.generation
             && live.model === options.model && live.effort === effort) {
             if (live.detached && live.covered === options.messages.length
@@ -546,7 +562,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       return this.recoveryStream(await this.open(call), 'replay', 'interrupted')
     }
     if (parked) {
-      if (parked.client.alive && parked.scope.identity === scope.identity && parked.scope.generation === scope.generation
+      if (parked.client.alive && parked.scope.identity === scope.identity && parked.scope.proxyKey === scope.proxyKey && parked.scope.generation === scope.generation
         && !parked.lossy && canContinue(options.messages, parked.covered, parked.fingerprint)) {
         this.dormant.delete(id)
         clearTimeout(parked.timer)
@@ -596,6 +612,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const queue = new TurnEvents()
     const bridge = parked?.bridge ?? new McpBridge(options.tools ?? [])
     bridge.suspend()
+    bridge.receipts = undefined
+    if (scope.reusable && scope.toolMode === 'bridge' && bridge.canUseReceipts) {
+      bridge.receipts = new ToolReceipts(scope.connection, this.receipts)
+    }
     const binding: SessionBinding = {}
     const handlers = this.handlers(queue, activity, binding)
     const warm = parked || restore ? undefined : this.pool.take(scope.connection)
@@ -629,7 +649,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       binding.acpSessionId = sessionId
       client.rebind(handlers)
       if (!parked || parked.model !== options.model || parked.effort !== effort) {
-        const configured = await configureModel(client, sessionId, options.model, effort, signal)
+        recovering = false
+        const configured = await configureModel(client, sessionId, options.model, effort, signal, session)
         if (scope.toolMode === 'auto' && (!parked || configured)) {
           autoMode = await configureAutoMode(client, sessionId, session, configured, signal, parked?.autoMode)
         }
@@ -733,7 +754,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private spawn(scope: SessionScope, handlers: AcpClientHandlers): AcpClient {
     const { cwd, launch } = scope
     if (this.options.spawnClient !== undefined) return this.options.spawnClient(launch, cwd, handlers)
-    return new AcpClient({ command: launch.command, args: launch.args, cwd }, handlers)
+    return new AcpClient({ command: launch.command, args: launch.args, cwd, proxyEnv: launch.proxyEnv }, handlers)
   }
 
   private handlers(queue: TurnEvents, activity: Call['activity'], binding: SessionBinding): AcpClientHandlers {
@@ -753,7 +774,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         const call = asRecord(params.toolCall)
         const bridged = isBridgeToolCall(call, turn.bridge)
         let allow = bridged
-        if (!bridged && !turn.scope.auxiliary) {
+        if (!bridged && !turn.scope.auxiliary && turn.scope.toolMode !== 'bridge') {
           const settings = await this.options.settings.read()
           if (!current()) return undefined
           allow = allowsNativeTools(settings)
@@ -772,7 +793,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
   }
 
-  /** Deliver results to the outstanding native prompt rather than issuing a second one. */
+  /** Deliver each pending tool result exactly once, even across an image handover. */
   private async continueTurn(
     turn: LiveTurn,
     options: GenerateOptions,
@@ -783,6 +804,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     this.checkScope(turn.scope, signal)
     const added = options.messages.slice(turn.covered)
     const results = collectToolResults(added, images)
+    if ([...turn.surfaced].some(id => !turn.bridge.hasPending(id))) {
+      turn.parkable = false
+      await this.closeTurn(turn)
+      throw acpError('ACP_PROMPT_INTERRUPTED', 'Tool response disconnected. Check the result before resubmitting.')
+    }
     const lastResult = [...results.entries()].reverse().find(([callId]) => turn.surfaced.has(callId))
     const imageBudget = lastResult === undefined ? ACP_MAX_INLINE_IMAGE_BYTES : ACP_MAX_INLINE_IMAGE_BYTES
       - (lastResult[1].images ?? []).reduce((sum, image) => sum + Math.ceil(image.data.length * 0.75), 0)
@@ -790,6 +816,31 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // messages and the harness's own notices/relay messages alike.
     const arrived = added.filter(isDeliverableMessage)
     const arrival = collectArrivals(arrived, images, Math.max(0, imageBudget))
+    if (lastResult && turn.imagePrompts) {
+      try {
+        const count = arrived.reduce((n, m) => n + m.content.filter(b => b.type === 'image').length, 0)
+        if (count !== (arrival?.images.length ?? 0)) throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+        const blocks = imageBatch(turn.surfaced, results, arrival?.images ?? [])
+        if (blocks.length) {
+          await turn.imagePrompts.append(blocks, signal)
+          checkActive(signal)
+          for (const id of turn.surfaced) {
+            if (!turn.bridge.hasPending(id) || turn.closing || turn.settled) throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+            const outcome = results.get(id)
+            if (outcome?.images?.length) {
+              outcome.text += '\n[Images delivered separately: ' + outcome.images.length + ']'
+              delete outcome.images
+            }
+          }
+          if (arrival) arrival.images = []
+        }
+      } catch {
+        turn.parkable = false
+        await this.closeTurn(turn)
+        checkActive(signal)
+        throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+      }
+    }
     if (arrival !== undefined && lastResult !== undefined) {
       lastResult[1].text = `${lastResult[1].text}${lastResult[1].text === '' ? '' : '\n\n'}${arrival.text}`
       lastResult[1].images = [...(lastResult[1].images ?? []), ...arrival.images]
@@ -949,6 +1000,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         const parked = turn.settled ? [] : turn.bridge.takeParked()
         if (parked.length > 0) {
           for (const call of parked) {
+            if (!turn.bridge.hasPending(call.callId)) continue
             turn.surfaced.add(call.callId)
             turn.toolActivity.bridge++
             const id = toToolCallId(call.callId)
@@ -958,6 +1010,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             yield* emit({ type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.argumentsText })
             yield* emit({ type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: call.argumentsText } })
           }
+          if (!turn.surfaced.size) continue
           turn.awaitingHarness = true
           yield* closeBlocks()
           finished = true
@@ -967,6 +1020,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
         const settled = turn.settled
         if (settled !== undefined) {
+          if (settled.status === 'completed' && turn.bridge.receipts?.outstanding) {
+            turn.parkable = false
+            throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+          }
           if (settled.usage !== undefined && !yieldedUsage) {
             yieldedUsage = true
             yield* emit({ type: 'usage', usage: settled.usage })
@@ -1079,10 +1136,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private async sendPrompt(turn: LiveTurn, blocks: AcpPromptBlock[]): Promise<void> {
     const startedAt = this.now()
     try {
-      const result = asRecord(await turn.client.request('session/prompt', {
-        sessionId: turn.acpSessionId,
-        prompt: blocks,
-      }))
+      const send = (prompt: AcpPromptBlock[]) => turn.client.request('session/prompt', { sessionId: turn.acpSessionId, prompt })
+      // Only this verified CLI implements replacement while a bridge tool is open.
+      if (turn.features.image && turn.scope.toolMode === 'bridge' && turn.scope.launch.version === '1.6.1') {
+        turn.imagePrompts = new ImagePrompts(send)
+      }
+      const result = asRecord(await (turn.imagePrompts ? turn.imagePrompts.start(blocks) : send(blocks)))
       const stopReason = terminalReason(result)
       // Classify at RPC settlement, even when a timeout has detached the stream consumer.
       turn.queue.finishText(stopReason)
@@ -1133,7 +1192,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     turn.replay = undefined
     turn.queue.close()
     turn.bridge.suspend()
-    if (!turn.settled) this.cancelTurn(turn)
+    if (!turn.settled) {
+      if (turn.surfaced.size || turn.toolActivity.bridge) turn.parkable = false
+      this.cancelTurn(turn)
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       if (turn.promptDone !== undefined && turn.settled === undefined && turn.client.alive) {
@@ -1315,20 +1377,22 @@ function collectToolResults(
         .filter((part) => part !== '')
         .join('\n')
       const carried: ToolCallImage[] = []
+      let omitted = 0
       let budget = ACP_MAX_INLINE_IMAGE_BYTES
       for (const entry of result.content) {
         if (entry.type !== 'image') continue
         const inline = imageBlockToInline(entry as unknown as Record<string, unknown>, images)
-        if (inline === undefined) continue
-        const bytes = Math.ceil(inline.data.length * 0.75)
-        // Over budget means the picture is described, not silently dropped: the
-        // agent has to know something was there and did not fit.
-        if (bytes > budget) continue
-        budget -= bytes
+        // Over budget or unreadable images are described, never dropped silently or turned into tool failure.
+        if (!inline?.data || Math.ceil(inline.data.length * 0.75) > budget) {
+          omitted += 1
+          continue
+        }
+        budget -= Math.ceil(inline.data.length * 0.75)
         carried.push({ mediaType: inline.mediaType, data: inline.data })
       }
+      const note = omitted === 0 ? '' : `\n\n[${omitted} tool image(s) were not attached inline (unreadable or over the inline budget). The action above already ran; do not repeat it to recover an image.]`
       results.set(result.toolCallId, {
-        text,
+        text: text + note,
         ...(carried.length === 0 ? {} : { images: carried }),
         isError: result.isError === true,
       })

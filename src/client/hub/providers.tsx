@@ -226,7 +226,7 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
   },
   {
     id: 'antigravity-acp',
-    proxyLine: null,
+    proxyLine: 'antigravity-acp',
     name: 'Antigravity (ACP)',
     category: 'local',
     setEnabled: (enabled) => postLineSettings('/antigravity-acp/api', { enabled }),

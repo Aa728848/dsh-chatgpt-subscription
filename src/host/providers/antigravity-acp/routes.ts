@@ -138,7 +138,7 @@ export async function readStatus(
     // A snapshot written moments ago is current data, not a stale placeholder.
     // "synced" describes whether the numbers may be trusted, and a fresh file is
     // exactly as trustworthy as the live read that wrote it.
-    catalogSynced: catalog !== undefined && (catalog.fromSnapshot === false || Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS),
+    catalogSynced: !options.catalog.refreshFailed && !!catalog?.models.length && (catalog.fromSnapshot === false || Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS),
     ...(options.usage() === undefined ? {} : { usage: options.usage() }),
     ...(options.occupancy?.() === undefined ? {} : { occupancy: options.occupancy() }),
     ...(options.recovery?.() === undefined ? {} : { recovery: options.recovery() }),

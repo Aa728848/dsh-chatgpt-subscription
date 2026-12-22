@@ -1,3 +1,4 @@
+import { launchEnvironment } from './proxy.ts'
 /**
  * Sign-in for Antigravity (ACP). The official `agy` process owns the credential store; this
  * module only starts its flow, forwards its URL/code, and probes whether sign-in succeeded.
@@ -335,7 +336,7 @@ async function startLoginInternal(
   }
   try {
     client = new AcpClient(
-      { command: launch.command, args: launch.args, cwd: process.cwd() },
+      { command: launch.command, args: launch.args, proxyEnv: launch.proxyEnv, cwd: process.cwd() },
       {
         onStderr: (text) => {
           if (stderrBuf.length < LOGIN_OUTPUT_CAP) {
@@ -411,7 +412,7 @@ export async function logout(
 ): Promise<LogoutResult> {
   let client: AcpClient | undefined
   try {
-    client = createClient?.(launch) ?? new AcpClient({ command: launch.command, args: launch.args, cwd: process.cwd() })
+    client = createClient?.(launch) ?? new AcpClient({ command: launch.command, args: launch.args, proxyEnv: launch.proxyEnv, cwd: process.cwd() })
     const init = asRecord(await client.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -521,7 +522,7 @@ function startTerminalLogin(
     child = spawn(launch.command, [...launch.args, ...extraArgs], {
       detached: !managed,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: temp.environment,
+      env: launchEnvironment(temp.environment, launch.proxyEnv),
       windowsHide: true,
     })
   } catch (error) {

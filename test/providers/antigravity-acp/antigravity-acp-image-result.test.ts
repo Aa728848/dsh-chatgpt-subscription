@@ -141,4 +141,41 @@ describe('a tool result that carries an image', () => {
       h.dispose()
     }
   })
+
+  it('keeps tool text and non-error outcome when one image cannot be delivered inline', async () => {
+    const h = harness()
+    try {
+      const first = await collect(h.adapter.stream({
+        provider: 'antigravity-acp', model: 'gemini-4-carbon', sessionId: 'session-image-2',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'save and show' }] }],
+        tools: [{ name: 'read_image', description: 'read an image', parameters: { type: 'object', properties: {} } }],
+      } as never))
+      const callId = first.callIds[0]!
+      const second = await collect(h.adapter.stream({
+        provider: 'antigravity-acp', model: 'gemini-4-carbon', sessionId: 'session-image-2',
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'save and show' }] },
+          { role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'read_image', arguments: '{}' }] },
+          {
+            role: 'tool',
+            content: [{
+              type: 'tool-result', toolCallId: callId, isError: false,
+              content: [
+                { type: 'text', text: 'file written to out.txt' },
+                IMAGE,
+                { type: 'image', attachment: { attachmentId: 'missing-attachment', mediaType: 'image/png', bytes: 10, width: 1, height: 1 } },
+              ],
+            }],
+          },
+        ],
+        tools: [{ name: 'read_image', description: 'read an image', parameters: { type: 'object', properties: {} } }],
+      } as never))
+      expect(second.text).toContain('file written to out.txt')
+      expect(second.text).toContain('image:image/png:')
+      expect(second.text).toContain('do not repeat it')
+    } finally {
+      await h.adapter.dispose()
+      h.dispose()
+    }
+  })
 })

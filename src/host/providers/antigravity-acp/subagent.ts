@@ -94,6 +94,7 @@ export interface AntigravityAcpSubagentOptions {
   /** This line's preferences (permission policy and default effort). */
   settings: AntigravityAcpSettingsStore
   /** Delegated runs allowed in flight at once. */
+  reserve?: () => () => void
   maxActiveRuns?: number
   spawnClient?(launch: AcpLaunch, cwd: string, handlers: AcpClientHandlers): AcpClient
 }
@@ -148,18 +149,22 @@ export function createProvider(options: AntigravityAcpSubagentOptions): Antigrav
       if (active >= cap) {
         throw acpError('ACP_SESSION_LIMIT', `${active} delegated runs are already in flight (limit ${cap}).`)
       }
+      const releaseSlot = options.reserve?.()
       active += 1
       let released = false
       const release = (): void => {
         if (released) return
         released = true
+        releaseSlot?.()
         active = Math.max(0, active - 1)
       }
       try {
         checkActive(request.signal)
         const launch = await options.resolveLaunch()
         checkActive(request.signal)
-        const run = startRun(launch, request.cwd, promptText(request.prompt), settings.permissionPolicy, options, request)
+        if (!(await options.settings.read()).enabled) throw new LlmError('The Antigravity (ACP) line is switched off.', 'ACP_DISABLED')
+        checkActive(request.signal)
+        const run = startRun(launch, request.cwd, promptText(request.prompt), options, request)
         void run.result.then(release, release)
         return run
       } catch (error) {
@@ -174,7 +179,6 @@ function startRun(
   launch: AcpLaunch,
   cwd: string,
   task: string,
-  permissionPolicy: 'reject' | 'allow',
   options: AntigravityAcpSubagentOptions,
   request: AntigravitySubagentStartRequest,
 ): AntigravitySubagentRun {
@@ -190,11 +194,16 @@ function startRun(
       if (signal.aborted || !sessionId || id !== sessionId || update.sessionUpdate !== 'agent_message_chunk') return
       text += messages.push(readChunkText(update))
     },
-    onPermissionRequest: async (id, params) => !signal.aborted && sessionId && id === sessionId
-      ? permissionOption(params, permissionPolicy === 'allow') : undefined,
+    onPermissionRequest: async (id, params) => {
+      if (signal.aborted || !sessionId || id !== sessionId) return undefined
+      // Standalone subagents have no DSH bridge: nativeToolPolicy is a main-model bridge rule, not a subagent gate.
+      const current = await options.settings.read()
+      const allow = current.enabled && current.permissionPolicy === 'allow'
+      return !signal.aborted && id === sessionId ? permissionOption(params, allow) : undefined
+    },
   }
   const client = options.spawnClient?.(launch, cwd, handlers)
-    ?? new AcpClient({ command: launch.command, args: launch.args, cwd }, handlers)
+    ?? new AcpClient({ command: launch.command, args: launch.args, proxyEnv: launch.proxyEnv, cwd }, handlers)
   let cleanup: Promise<void> | undefined
   const execute = async (): Promise<AntigravitySubagentResult> => {
     try {
@@ -204,7 +213,9 @@ function startRun(
       sessionId = textField(session?.sessionId)
       if (!sessionId) throw acpError('ACP_UNKNOWN_STOP')
       await configureModel(client, sessionId, textField(request.agentOptions?.model),
-        textField(request.agentOptions?.reasoningEffort), signal)
+        textField(request.agentOptions?.reasoningEffort), signal, session)
+      checkActive(signal)
+      if (!(await options.settings.read()).enabled) throw new LlmError('The Antigravity (ACP) line is switched off.', 'ACP_DISABLED')
       checkActive(signal)
       const cancel = () => client.notify('session/cancel', { sessionId })
       signal.addEventListener('abort', cancel, { once: true })

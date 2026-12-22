@@ -46,6 +46,7 @@ let buffer = ''
 process.stdin.setEncoding('utf8')
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n')
 const notify = (params) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params }) + '\\n')
+let registered = ''
 let promptId = null
 let toolName = ''
 process.stdin.on('data', (chunk) => {
@@ -57,7 +58,7 @@ process.stdin.on('data', (chunk) => {
     if (!line.trim()) continue
     const message = JSON.parse(line)
     if (message.method === 'initialize') { reply(message.id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } }, authMethods: [] }); continue }
-    if (message.method === 'session/new') { reply(message.id, { sessionId: 's1', models: { availableModels: [] }, configOptions: [] }); continue }
+    if (message.method === 'session/new') { registered = message.params.mcpServers[0]?.name; reply(message.id, { sessionId: 's1', models: { availableModels: [] }, configOptions: [] }); continue }
     if (message.method === 'session/set_config_option') { reply(message.id, {}); continue }
     if (message.method === 'session/prompt') {
       promptId = message.id
@@ -66,7 +67,7 @@ process.stdin.on('data', (chunk) => {
         jsonrpc: '2.0', id: 900, method: 'session/request_permission',
         params: {
           sessionId: 's1',
-          toolCall: { toolCallId: 'c1'${includeName ? ', name: ' + JSON.stringify(toolName) : ''}${extraFields} },
+          toolCall: { toolCallId: 'c1'${includeName ? ', name: ' + JSON.stringify(toolName).replace('dsh-bridge', '" + registered + "') : ''}${extraFields.replace('dsh-bridge', "' + registered + '")} },
           options: [
             { optionId: 'allow-1', kind: 'allow_once' },
             { optionId: 'deny-1', kind: 'reject_once' },
