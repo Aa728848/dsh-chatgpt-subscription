@@ -243,7 +243,7 @@ npx tsc -b --force
 npx tsc -p test/tsconfig.json --noEmit
 npx tsc -p scripts/tsconfig.json --noEmit
 
-# 2. 运行全量离线测试套件（Vitest；紧凑输出可用 --reporter=dot）
+# 2. 运行全量离线测试套件（Vitest；筛选器按名称子串匹配，紧凑输出可用 --reporter=dot）
 npm test
 
 # 3. 构建 TypeScript 声明与 ESM 宿主 / 浏览器 bundle

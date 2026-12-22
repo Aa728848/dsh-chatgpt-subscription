@@ -10,6 +10,8 @@
 | [供应线路指南](providers.md) | 全部 32 条供应线路的登录、模型能力、额度机制与合规说明 |
 | [配置与安全参考](configuration.md) | `cordis.patch.yml` 配置项、存储模式、代理、环境变量与安全不变量 |
 | [架构与开发指南](architecture.md) | 目录分层、共享抽象层、多入口导出、跨版本兼容与开发验证 |
+| [贡献者开发与文案约定](contributor-conventions.md) | 按需查阅：代码注释、文档归属、更新日志、UI 文案、三语同步、测试与提交约定 |
+| [运行时与防御性实现清单](runtime-invariants.md) | 按需查阅：流式热路径、有界遍历、数值边界、幂等状态机、尝试归因与可测时钟 |
 | [故障排查](troubleshooting.md) | 登录回调、密钥环、路由冲突、限流、代理、Code Mode 兼容与 MOSBRIDGE 排障 |
 | [线路协议验收矩阵](provider-protocol-test-matrix.md) | 近期接入线路的认证、目录、协议形状与离线/实测验证摘要 |
 | [调度预设说明](../presets/dispatch/README.md) | 随包 `dispatch` 编排预设规则与工作流 |

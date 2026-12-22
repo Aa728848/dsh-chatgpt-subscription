@@ -86,7 +86,7 @@ git status
 
 ### Step 3: Verification & Clean Build
 
-As noted in `AGENTS.md`, `lib/` is incremental and keeps declaration files of deleted sources. **Always clean before rebuilding**, and check `git status` for stray files (never commit `pnpm-lock.yaml` / `pnpm-workspace.yaml`):
+As noted in the architecture guide, `lib/` is incremental and keeps declaration files of deleted sources. **Always clean before rebuilding**, and check `git status` for stray files (never commit `pnpm-lock.yaml` / `pnpm-workspace.yaml`):
 
 ```powershell
 # 1. Force full TypeScript check (avoids stale .tsbuildinfo) + test/scripts check
@@ -184,3 +184,4 @@ npm publish --access public --tag alpha
 4. **BOM-Free Files & GitHub Release Edits**: Never save repo files with a UTF-8 BOM (`package-integrity.test.ts` fails). If editing a published GitHub Release via `gh release edit v<ver> --notes-file <file>` on Windows PowerShell, pass a BOM-free UTF-8 file rather than piping through PowerShell stdout (which can prepend `\uFEFF`).
 5. **Prerelease Tags**: npm 11+ refuses to publish prereleases without an explicit `--tag <dist-tag>`.
 6. **Automation Tokens vs Publish Tokens**: Always use an `Automation` token in `~/.npmrc` and CI secrets; `Publish` tokens require interactive 2FA OTP for write actions.
+7. **No Persistent `publishConfig.tag`**: `package.json#publishConfig` deliberately omits `tag`, so a stable release lands on npm `latest` immediately. Pass `--tag alpha` explicitly for a prerelease; never add a persistent prerelease tag to `publishConfig`.
