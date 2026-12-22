@@ -1,6 +1,7 @@
 /**
- * V4.1 Flash 进展治理：识别没有新证据、修改或任务完成的长程空转并分级纠偏。它只看
- * 行动是否推进，与看文本重复的推理坍塌守卫互补；最后一级要求就具体阻塞点提问。
+ * 无进展治理内核（默认绑定 V4.1 Flash，原参数与行为保持不变）：识别没有新证据、修改或任务完成的长程空转并分级纠偏。
+ * 它只看行动是否推进，与看文本重复的推理坍塌守卫互补；最后一级要求就具体阻塞点提问。
+ * enableStreamCut 为 false 时只被动累计推理长度并发送尾部软提醒，不取消请求、不截断流式输出。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
@@ -44,6 +45,18 @@ export interface ProgressGovernorOptions {
   readonly streamCutChars?: number
   readonly maxStreamCutsPerRequest?: number
   readonly maxNoticesPerRequest?: number
+  /** Route predicate; defaults to exact DeepSeek V4.1 Flash matching. */
+  readonly matchModel?: (model: unknown, provider?: unknown) => boolean
+  /** When false, reasoning chunks are only counted passively and never cut or steered. */
+  readonly enableStreamCut?: boolean
+  /** Header tag of emitted notices; constant per installation so prefixes never drift mid-session. */
+  readonly noticePrefix?: string
+  /** Summary label stored on emitted notice messages. */
+  readonly noticeSummary?: string
+  /** Model label used in host warning logs. */
+  readonly logLabel?: string
+  /** Cancellation reason when stream cutting is enabled. */
+  readonly cancelReason?: string
 }
 
 interface GovernorState {
@@ -183,9 +196,10 @@ export function renderProgressNotice(input: {
   readonly level: 1 | 2 | 3
   readonly steps: number
   readonly interrupted: boolean
+  readonly prefix?: string
 }): string {
   // 推理字符数只用于内部分级，不暴露给模型，避免被误读为推理或上下文额度。
-  const header = `${DEEPSEEK_V41_FLASH_PROGRESS_PREFIX} | level=${input.level} | steps=${input.steps}${input.interrupted ? ' | interrupted' : ''}]`
+  const header = `${input.prefix ?? DEEPSEEK_V41_FLASH_PROGRESS_PREFIX} | level=${input.level} | steps=${input.steps}${input.interrupted ? ' | interrupted' : ''}]`
   const lead = input.interrupted
     ? 'Your previous reasoning was stopped because the task has made no progress since the last check. '
     : 'No new evidence, edit, or completed task since the recent steps. '
@@ -197,13 +211,13 @@ export function renderProgressNotice(input: {
   return `${header}\n${lead}${body}`
 }
 
-function createNotice(text: string): unknown {
+function createNotice(text: string, summary = 'DeepSeek V4.1 Flash progress check'): unknown {
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: {
       kind: PLUGIN_MESSAGE_SOURCE_KIND,
       form: 'notice',
-      summary: boundContextSummary('DeepSeek V4.1 Flash progress check'),
+      summary: boundContextSummary(summary),
     },
   })
 }
@@ -218,6 +232,12 @@ export function installDeepSeekV41FlashProgressGovernor(
   const cutChars = options.streamCutChars ?? PROGRESS_STREAM_CUT_CHARS
   const maxCuts = options.maxStreamCutsPerRequest ?? DEFAULT_MAX_STREAM_CUTS
   const maxNotices = options.maxNoticesPerRequest ?? DEFAULT_MAX_NOTICES
+  const matchModel = options.matchModel ?? isDeepSeekV41Flash
+  const streamCutEnabled = options.enableStreamCut !== false
+  const noticePrefix = options.noticePrefix ?? DEEPSEEK_V41_FLASH_PROGRESS_PREFIX
+  const noticeSummary = options.noticeSummary ?? 'DeepSeek V4.1 Flash progress check'
+  const logLabel = options.logLabel ?? 'DeepSeek V4.1 Flash'
+  const cancelReason = options.cancelReason ?? 'deepseek-v41-flash-progress-governor'
   assertThresholds('stepThresholds', stepThresholds)
   assertThresholds('reasoningCharThresholds', charThresholds)
   assertPositive('streamCutChars', cutChars)
@@ -263,7 +283,7 @@ export function installDeepSeekV41FlashProgressGovernor(
     const decision = await next()
     if (decision === undefined || decision.kind === 'reject' || payload?.signal?.aborted === true || !enabled()) return decision
     const route = readScopeRoute(payload?.agent, payload?.modelSelection)
-    if (route.sessionId === undefined || !isDeepSeekV41Flash(route.model, route.provider)) return decision
+    if (route.sessionId === undefined || !matchModel(route.model, route.provider)) return decision
     const state = stateFor(route.sessionId)
     const incoming = Array.isArray(decision.messages) ? decision.messages : Array.isArray(payload?.messages) ? payload.messages : []
 
@@ -286,9 +306,10 @@ export function installDeepSeekV41FlashProgressGovernor(
       level: state.level as 1 | 2 | 3,
       steps: state.stepsSinceProgress,
       interrupted: false,
+      prefix: noticePrefix,
     })
     const existing = Array.isArray(decision.messages) ? decision.messages : []
-    return { ...decision, messages: [...existing, createNotice(text)] }
+    return { ...decision, messages: [...existing, createNotice(text, noticeSummary)] }
   }
 
   const onPostExecute = async (
@@ -299,7 +320,7 @@ export function installDeepSeekV41FlashProgressGovernor(
     const decision = await next()
     if (!enabled()) return decision
     const route = readScopeRoute(exec?.agent)
-    if (route.sessionId === undefined || !isDeepSeekV41Flash(route.model, route.provider)) return decision
+    if (route.sessionId === undefined || !matchModel(route.model, route.provider)) return decision
     const name = typeof exec?.name === 'string' ? exec.name : ''
     const failed = (isRecord(result) && result['isError'] === true) || (isRecord(decision) && decision['kind'] === 'block')
     if (failed || name.length === 0 || IGNORED_TOOLS.has(name)) return decision
@@ -314,14 +335,14 @@ export function installDeepSeekV41FlashProgressGovernor(
     state.level = level
     state.deliveredLevel = level
     state.noticesThisRequest += 1
-    const text = renderProgressNotice({ level, steps: state.stepsSinceProgress, interrupted: true })
-    warn(`DeepSeek V4.1 Flash progress governor stopped no-progress reasoning at level ${level} (cut ${state.cutsThisRequest}/${maxCuts}, session ${sessionId})`)
-    agent.cancel?.({ kind: 'hook', reason: 'deepseek-v41-flash-progress-governor' }, { keepInbox: true })
+    const text = renderProgressNotice({ level, steps: state.stepsSinceProgress, interrupted: true, prefix: noticePrefix })
+    warn(`${logLabel} progress governor stopped no-progress reasoning at level ${level} (cut ${state.cutsThisRequest}/${maxCuts}, session ${sessionId})`)
+    agent.cancel?.({ kind: 'hook', reason: cancelReason }, { keepInbox: true })
     queueMicrotask(() => {
       try {
-        agent.steer?.(createNotice(text))
+        agent.steer?.(createNotice(text, noticeSummary))
       } catch (error) {
-        warn(`DeepSeek V4.1 Flash progress governor could not queue the resume: ${error instanceof Error ? error.message : String(error)}`)
+        warn(`${logLabel} progress governor could not queue the resume: ${error instanceof Error ? error.message : String(error)}`)
       }
     })
   }
@@ -334,9 +355,9 @@ export function installDeepSeekV41FlashProgressGovernor(
     if (!enabled() || request?.purpose !== undefined || typeof sessionId !== 'string') return next()
     const agent = resolveRegisteredAgent(host, sessionId)
     const route = agent === undefined ? undefined : readScopeRoute(agent)
-    if (!isDeepSeekV41Flash(request?.model ?? route?.model, request?.provider ?? route?.provider)) return next()
+    if (!matchModel(request?.model ?? route?.model, request?.provider ?? route?.provider)) return next()
     const state = stateFor(sessionId)
-    const canCut = typeof agent?.cancel === 'function' && typeof agent.steer === 'function'
+    const canCut = streamCutEnabled && typeof agent?.cancel === 'function' && typeof agent.steer === 'function'
 
     return (async function* guarded(): AsyncIterable<StreamChunkLike> {
       let attempt = 0

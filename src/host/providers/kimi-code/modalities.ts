@@ -29,7 +29,7 @@ export function videoOmissionText(reason: VideoOmissionReason, label?: string): 
   const subject = label === undefined || label === '' ? 'the attached video' : label
   switch (reason) {
     case 'unsupported-model':
-      return '[video omitted: ' + subject + ' cannot be sent because the selected Kimi model does not accept video input; switch to k3 or kimi-for-coding, or ask the user to describe the video.]'
+      return '[video omitted: ' + subject + ' cannot be sent because the selected Kimi model does not accept video input; switch to k3, k3.1-pro, k3.2-flash or kimi-for-coding, or ask the user to describe the video.]'
     case 'unsupported-container':
       return '[video omitted: ' + subject + ' uses a container the Kimi coding endpoint does not accept; supported formats are ' + VIDEO_MEDIA_TYPES.join(', ') + '.]'
     case 'unreadable':

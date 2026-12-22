@@ -311,6 +311,9 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
     'k3-256k': 'standard',
     'k3.1-pro': 'standard',
     'k3.1-pro-highspeed': 'standard',
+    // Official max-effort launch table tracks DeepSeek V4.1 Flash 1214 (standard), e.g. Terminal-Bench 4.1
+    // 60.6 vs 61.1 and FrontierSWE v2 46.2 vs 39.7; below frontier models on long-horizon reasoning.
+    'k3.2-flash': 'standard',
     'kimi-for-coding': 'standard',
     'kimi-for-coding-highspeed': 'standard',
   }),

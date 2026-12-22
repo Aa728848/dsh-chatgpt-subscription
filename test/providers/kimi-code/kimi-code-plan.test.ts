@@ -191,6 +191,8 @@ describe('buildModelOptions capabilities', () => {
       // what K3 does) and 4x for the highspeed one (twice the regular version).
       'k3.1-pro': 2,
       'k3.1-pro-highspeed': 4,
+      // Official table states no multiplier for K3.2 Flash.
+      'k3.2-flash': null,
       'kimi-for-coding': 1,
       'kimi-for-coding-highspeed': 3,
     })

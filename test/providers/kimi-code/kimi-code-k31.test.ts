@@ -56,11 +56,19 @@ afterEach(async () => {
 })
 
 describe('the K3.1 Pro registry rows', () => {
-  it('appends both ids at the end of the shipped registry', () => {
-    // Appended, not inserted: the rows a user already has selected stay first in
-    // the order a picker built from this array renders.
-    expect(KIMI_CODE_MODELS.slice(-2).map((model) => model.id))
-      .toEqual(['k3.1-pro', 'k3.1-pro-highspeed'])
+  it('keeps both K3.1 ids after the original four and before later additions', () => {
+    // Appended after the original four, not inserted among them: the rows a user
+    // already had selected keep their relative picker order.
+    const ids = KIMI_CODE_MODELS.map((model) => model.id)
+    expect(ids.slice(0, 6)).toEqual([
+      'k3',
+      'k3-256k',
+      'kimi-for-coding',
+      'kimi-for-coding-highspeed',
+      'k3.1-pro',
+      'k3.1-pro-highspeed',
+    ])
+    expect(ids.slice(-1)).toEqual(['k3.2-flash'])
   })
 
   it('states k3.1-pro exactly as the official table does', () => {
@@ -231,6 +239,7 @@ describe('the chat-completions wire', () => {
       'kimi-for-coding-highspeed',
       'k3.1-pro',
       'k3.1-pro-highspeed',
+      'k3.2-flash',
     ]) {
       expect(wireForModel(id)).toBe('openai')
     }

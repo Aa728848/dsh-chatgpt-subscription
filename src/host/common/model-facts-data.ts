@@ -26,6 +26,7 @@ const COMMAND_CODE_MODEL_REGISTRY = 'https://api.commandcode.ai/provider/v1/mode
 const OPENDESIGN_MODEL_PRICES = 'https://amr-api.open-design.ai/api/v1/public/model-prices'
 const TENCENT_MINIMAX_DOC = 'https://cloud.tencent.com/document/product/1823/132246'
 const KIMI_CODE_MODEL_DOC = 'https://www.kimi.com/code/docs/en/kimi-code/models.html'
+const KIMI_K32_FLASH_BLOG = 'https://www.kimi.com/en/blog/kimi-k3-2-flash'
 const GLM_51_DOC = 'https://docs.z.ai/guides/llm/glm-5.1'
 const GLM_53_DOC = 'https://docs.z.ai/guides/llm/glm-5.3'
 const GLM_54_DOC = 'https://docs.z.ai/guides/llm/glm-5.4'
@@ -57,6 +58,7 @@ const AS_OF_OPEN_MODELS = '2026-12-08'
 const AS_OF_QODER_QCS = '2026-12-10'
 const AS_OF_VERCEL_TOKEN_PASS = '2026-12-17'
 const AS_OF_OPENDESIGN_FLASH_ECO_1214 = '2026-12-21'
+const AS_OF_K3_2_FLASH = '2026-12-22'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -495,6 +497,38 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
         KIMI_CODE_MODEL_DOC,
         'The Kimi Code entry defaults to high; the API documentation defaults to max.',
       ),
+      inputModalities: confirmedFact(['text', 'image', 'video'], KIMI_CODE_MODEL_DOC),
+    },
+  }),
+  defineModelFactsRecord({
+    id: 'k3.2-flash',
+    provider: 'kimi-code',
+    wireId: 'k3.2-flash',
+    identity: 'exact',
+    canonicalId: 'k3.2-flash',
+    resolvedVersion: 'K3.2 Flash',
+    asOf: AS_OF_K3_2_FLASH,
+    fields: {
+      // Weight files are announced for coming weeks but not downloadable as of asOf, so openWeights is left unrecorded.
+      architecture: notDisclosedFact(
+        KIMI_K32_FLASH_BLOG,
+        'Launch blog describes a smaller model for speed and cost efficiency without publishing parameter count or attention architecture.',
+      ),
+      contextWindowTokens: confirmedFact(
+        1_048_576,
+        KIMI_CODE_MODEL_DOC,
+        'Both the official model table and live /v1/models listing report 1048576 on legacy Andante / new Plus and above.',
+      ),
+      maxOutputTokens: notDisclosedFact(
+        KIMI_CODE_MODEL_DOC,
+        'The official model table publishes no maximum output token figure; local request budgeting derives the cap from the context window.',
+      ),
+      reasoningEfforts: confirmedFact(
+        ['low', 'high', 'max'],
+        KIMI_CODE_MODEL_DOC,
+        'Thinking cannot be disabled: none/disabled is rejected with HTTP 400.',
+      ),
+      defaultReasoningEffort: confirmedFact('high', KIMI_CODE_MODEL_DOC),
       inputModalities: confirmedFact(['text', 'image', 'video'], KIMI_CODE_MODEL_DOC),
     },
   }),

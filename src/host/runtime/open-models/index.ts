@@ -1,6 +1,6 @@
 /**
- * 开源模型运行时优化总成：按精确家族画像挂载静态纪律、观测头、状态锚、推理守卫与
- * 缓存保护。架构事实只决定画像，不直接推导任何行为策略。
+ * 已登记模型画像的运行时优化总成：按精确画像挂载静态纪律、观测头、状态锚、推理守卫、
+ * 无进展软提醒与缓存保护。架构事实只作元数据，不直接推导任何行为策略。
  */
 import {
   installReasoningCollapseGuard,
@@ -9,6 +9,7 @@ import {
   type ReasoningCollapseContext,
 } from '../reasoning-collapse-guard/index.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
+import { installDeepSeekV41FlashProgressGovernor } from '../deepseek-v41-flash/progress-governor.ts'
 import {
   OPEN_MODEL_DISCIPLINE_ORDER,
   installOpenModelDiscipline,
@@ -141,10 +142,14 @@ export function resolveOpenModelsStateAnchorMode(
   return raw === 'off' || raw === 'recovery' || raw === 'full' || raw === 'auto' ? raw : 'auto'
 }
 
+/** Advisory-only header used by profile-gated progress reminders (distinct from V4.1 Flash notices). */
+export const OPEN_MODEL_PROGRESS_PREFIX = '[Model Progress Check'
+
 export interface OpenModelsOptimizationOptions {
   readonly enabled?: () => boolean
   readonly runawayEnabled?: () => boolean
   readonly skipCollapseGuard?: boolean
+  readonly skipProgressGovernor?: boolean
   readonly collapseGuardOptions?: Omit<GuardOptions, 'matchRequest'>
   readonly stateAnchorOptions?: Omit<OpenModelStateAnchorOptions, 'enabled'>
   readonly observationMinChars?: number
@@ -234,6 +239,19 @@ export function installOpenModelsOptimizations(
       },
     })
     if (disposeCollapse !== undefined) disposers.push(disposeCollapse)
+  }
+
+  // Advisory-only: profiles opting into progressGovernor get ds1214's no-progress thresholds as
+  // soft pre-step notices, but never the 32k stream cut that could truncate a productive Max chain.
+  if (options.skipProgressGovernor !== true) {
+    disposers.push(installDeepSeekV41FlashProgressGovernor(ctx, {
+      enabled,
+      matchModel: (model, provider) => matchOpenModelProfile(model, provider)?.progressGovernor === true,
+      enableStreamCut: false,
+      noticePrefix: OPEN_MODEL_PROGRESS_PREFIX,
+      noticeSummary: 'Model profile progress check',
+      logLabel: 'Model profile',
+    }))
   }
 
   let disposed = false

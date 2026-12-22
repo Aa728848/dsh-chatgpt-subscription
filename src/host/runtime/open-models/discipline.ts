@@ -1,6 +1,6 @@
 /**
- * 开源模型家族静态尾部纪律注入器。仅在画像命中并声明了 `disciplineText` 时注入；
- * DeepSeek V4.1 Flash 与闭源模型保持原引用，零字节改动。正文随当前状态锚开关恒定。
+ * 已登记模型画像的静态尾部纪律注入器。仅在画像命中并声明了 `disciplineText` 时注入；
+ * DeepSeek V4.1 Flash（走专属模块）与未登记画像的模型保持原引用，零字节改动。正文随当前状态锚开关恒定。
  */
 import {
   matchOpenModelScope,

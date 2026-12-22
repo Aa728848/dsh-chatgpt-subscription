@@ -630,7 +630,7 @@ export interface Config {
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   minimaxM4ReasoningSeed?: Volatile<boolean>
-  /** 各主力开源模型家族的运行时专项优化总开关，按模型隔离，不影响闭源模型。 */
+  /** 已登记开源模型与特定型号画像的运行时专项优化总开关，按精确型号与线路隔离。 */
   openModelsOptimization?: Volatile<boolean>
   /** 开源模型尾部状态锚模式，默认按模型特性分层启用（热生效）。 */
   openModelsStateAnchor?: Volatile<OpenModelsStateAnchorSetting>
@@ -878,7 +878,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   minimaxM4ReasoningSeed: z.boolean().default(false).volatile()
     .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   openModelsOptimization: z.boolean().default(true).volatile()
-    .description('启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型）。'),
+    .description('为已登记的开源模型与特定型号提供运行时稳定性、执行引导与前缀缓存保护。'),
   openModelsStateAnchor: z.union([
     z.const('auto'),
     z.const('recovery'),
@@ -1422,9 +1422,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     reader: () => promptInjectionPresetReaderOf(ctx),
   })), 'dsh-chatgpt-subscription: prompt injection preset catalog')
 
-  // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
-  // Hunyuan、LongCat、Mistral、Nemotron、Muse Spark Open、openPangu、Ornith、Beam、
-  // Inkling、Laguna、Gemma 4、Ollama）的优化总成；严格按模型门控，排除 V4.1 Flash 与闭源模型。
+  // 已登记开源模型与特定型号画像（含 Kimi K3.2 Flash 等显式登记型号）的优化总成；严格按精确型号与线路
+  // 门控，DeepSeek V4.1 Flash 走上方专属总成，未登记模型零改动。
   // 不默认接入后台 goalSummary，避免在本地 Ollama、限流免费或按次计费线路产生额外请求。
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {

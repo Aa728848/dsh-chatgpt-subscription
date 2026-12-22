@@ -223,11 +223,17 @@
   - 开启后仅用成功主请求从首个输出片段到用量返回的时间测速。输出至少 256 token、历时至少 1 秒，排除超过 400 token/s 的异常样本。取最近三次有效速度的中位数，优先复用至少 65 token/s 的最快候选；跨天和重启不清空样本，后续正常回复持续复验。最近三次中有两次低于门槛时，不再向新会话推荐该键。
   - 已有绑定不因降速而重选。记录保存在本机私有文件 `storages/kimi-code-speed-affinity.json`，每个范围最多保留 32 个候选、512 个绑定。复用的是上游缓存提示，不代表能指定推理节点。
 - **模型、思考与协议特性**：
-  - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
-  - 严格遵循 K3 规范：思考档位仅发模型声明集合（`low` / `high` / `max`；`k3.1-pro` 系列强制开启思考），开启思考时历史 assistant 消息必带 `reasoning_content`，不发 `temperature`，`stop` 裁剪至 ≤5 条且每条 ≤32 字节；
+  - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`、`k3.2-flash`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
+  - **K3.2 Flash（`k3.2-flash`）**：旧 Andante／新 Plus 及以上套餐可用，统一提供最高 1M（1,048,576）上下文（无更小的 256K 变体），原生图片与视频输入，常规输出速度，`low` / `high` / `max` 思考默认 `high` 且不可关闭，支持消息级动态工具；官方未公布订阅额度相对倍率（卡片显示未公布，不猜为 1x）与最大输出 token 上限。官方博客说明 API 按量价将为 $0.30/M 输入、$1.20/M 输出、$0.006/M 缓存输入（与 DS V4.1 Flash 1214 输入/输出价相同），并承诺数周后开放权重（截至 2026-12-22 权重文件尚未发布，事实库不标记已确认开源权重）；
+  - **K3.2 Flash 运行画像（对标 DS V4.1 Flash 1214 策略）**：官方[发布博客](https://www.kimi.com/en/blog/kimi-k3-2-flash)基准图在 `max` 档评测（编码基准用 Claude Code harness，temp=1.0/top-p=0.95）直接对比 1214（1214 列数值亦与 DeepSeek 官方 HF README 逐项吻合）：Terminal-Bench 4.1 60.6 对 61.1、Terminal-Bench Science 47.1 对 46.5、FrontierSWE v2 46.2 对 39.7、SWE-marathon v1.2 48.3 对 46.7、SWE-sweep 13.8 对 13.1、ProgramBench 54.5 对 52.0、AA-Briefcase Elo 1747 对 1634、APEX-Agents 76.2 对 74.0、GPQA-Diamond 93.2 对 92.2；OSWorld v2.1 82.1 对 83.3。整体与 1214 同档（同时低于 Opus 5.5 等前沿模型，HLE-Diamond 39.0 对 67.9），故能力档位记 `standard`（软压缩水位偏移 0%，与 1214 一致），不因 Flash 命名归轻量档。针对官方三项已知局限挂载 `kimi-k32-flash` 画像（仅精确匹配 `kimi-code/k3.2-flash`，走「开源模型专项优化」热开关与 `scaffoldingMode`，`minimal` 下关闭，不扩大 `isDeepSeekV41Flash` 以免影响推理回放与示范）：
+    - **思考强度不改**：`low/high/max` 与默认 `high`、线上 `reasoning_effort` 全部原样发送，`max` 不被改写为低档；
+    - **过度思考（Max）**：静态尾部纪律引导用最小工具验证假设、证据足够即行动；挂接与 1214 同源的无进展分级软提醒（6/10/14 无进展步数或累计 24k/48k/80k 无进展推理字符），但采用**纯软提醒模式**（关闭 32K 硬断流，不取消请求、不截断正常 Max 长推理）；
+    - **超出任务范围**：纪律明确限定只查任务所需文件/目录并尊重沙箱/权限拒绝，只读连续探测 8 次（上下文 ≥200K 时 6 次）触发一次收敛提醒；
+    - **过度解释**：纪律要求严格匹配用户指定的长度与格式（一句话就只回一句，不套多余标题与列表）。另提供完整状态锚（`openModelsStateAnchor: auto` 下按 `full` 分层、按压力窗口比例派生水位）、观测头、画像级前缀缓存与 timeline/PTC-SDK 缓存保护；架构阵营记 `unknown`（参数与注意力结构未披露），不做未证实的 ANSI 清洗或推理示范。
+  - 严格遵循 K3 规范：思考档位仅发模型声明集合（`low` / `high` / `max`；`k3.1-pro` 系列与 `k3.2-flash` 仅支持思考模式、不可关闭思考，误传关闭时按线路规则提升为 `low`），开启思考时历史 assistant 消息必带 `reasoning_content`，不发 `temperature`，`stop` 裁剪至 ≤5 条且每条 ≤32 字节；
   - **跨模型切换**：从其他线路或模型切到 Kimi 后，历史中不属于当前 Kimi 模型的思考不再作为 Kimi 自己的思考回放；OpenAI 面以空思考字段、Anthropic 面以极简占位文本满足 Preserved Thinking 协议，回答正文与工具调用保持不变。
-  - 支持 `k3` 消息级动态工具声明（`dynamically_loaded_tools`），并在工具调用批次未闭合前自动缓冲中途插入的系统/用户消息，杜绝工具结果乱序 400；
-  - 支持视频输入（`k3`、`kimi-for-coding`、`k3.1-pro` 系列）；输入框直接添加的视频会自动作为视频输入发送，另注册 `kimi_attach_video` 工具用于指定本地路径或 http(s) 链接（视频预算 48 MiB base64）；
+  - 支持消息级动态工具声明（`dynamically_loaded_tools`：`k3`、`k3-256k`、`k3.1-pro` 系列、`k3.2-flash`、`kimi-for-coding` 声明支持，实时目录声明优先），并在工具调用批次未闭合前自动缓冲中途插入的系统/用户消息，杜绝工具结果乱序 400；
+  - 支持视频输入（`k3`、`k3.2-flash`、`k3.1-pro` 系列、`kimi-for-coding`、`kimi-for-coding-highspeed`）；输入框直接添加的视频会自动作为视频输入发送，另注册 `kimi_attach_video` 工具用于指定本地路径或 http(s) 链接（视频预算 48 MiB base64）；
   - **粘性双水位内联图片预算**：默认 20 MiB 高水位 / 10 MiB 低水位（`DSH_KIMI_CODE_MAX_IMAGE_BYTES` 可覆盖），只计量实际发送的 base64 字节；OpenAI 协议下成功上传的 `ms://` 图片引用不占该预算，上传失败回退为内联时重新计量。已淘汰旧图持久化记录，避免后续轮次反复重算打断前缀缓存；
   - **请求体守卫与自动压缩衔接**：1M 档模型默认上限 **24 MiB**、256K 档默认 **2 MiB**（`DSH_KIMI_CODE_MAX_BODY_BYTES` 可覆盖），超限抛出 `CONTEXT_WINDOW_EXCEEDED` 交由 DSH 自动压缩重试；另支持 `DSH_KIMI_CODE_BYTES_PER_TOKEN` 提前压缩折算；
   - **缓存预热与等待策略**：自动监测约 25 分钟前缀缓存存活窗口，配合 `cache-warmup` 子系统（大结果 `ref://` 预览 + `cache_warmup_result` 精确分页补读）、主代理等待子代理或后台任务期间的可选轻量续热（决策点为 TTL 前 5 分钟，默认 20 分钟），以及四段式重复工具调用刹车（`KIMI_CODE_REPEAT_BREAKER`）。

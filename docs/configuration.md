@@ -68,7 +68,7 @@
     completionBlockerMarkers: false       # 机器可读阻塞类别标记，全模型生效（热生效，建议新会话启用）
     mediaTools: true                      # 注册 17 个图像/音频/视频工具（重载插件或重启后生效）
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
-    openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
+    openModelsOptimization: true          # 已登记开源模型与特定型号画像的运行时稳定与前缀缓存保护（热生效）
     openModelsStateAnchor: auto           # 开源模型尾部状态锚模式：auto | recovery | full | off（热生效）
     scaffoldingMode: adaptive             # 运行时脚手架模式：adaptive | full | minimal（热生效）
     runtimeMeter: auto                    # 尾部客观资源仪表盘：auto | always | off（热生效）
@@ -128,8 +128,8 @@
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Sub2API 生图/编辑、Grok Imagine 生图与视频共 17 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
 | `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「运行增强 → 缓存与上下文」中切换） |
-| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「运行增强 → 缓存与上下文」中切换） |
-| `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
+| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 为已登记的开源模型与特定型号（如 Kimi K3.2 Flash）提供上下文稳定性、针对性执行纪律、按画像启用的无进展软提醒与前缀缓存保护（未登记的模型不受影响；亦可在「运行增强 → 缓存与上下文」中切换） |
+| `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3/K3.1 Pro 系列仅在压缩恢复与跨水位时提醒，K3.2 Flash 与其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
 | `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 运行时脚手架分层模式（亦可在「运行增强 → 脚手架与运行度量」中切换）：底层前缀缓存、安全与溢出护栏始终保留；`adaptive` 按精确模型画像与预设自适应启用认知提醒，`full` 保留全部认知增强，`minimal` 剥离周期状态锚、模型说教段与进展催促，适合前沿旗舰模型 |
 | `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「运行增强 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中、会话累计步数与本轮耗时；上下文以最近一次实际请求用量为基准，只补估之后新展示给模型的输出，`always` 每步附带，`off` 关闭 |
 | `pollingLoopGuard` | `boolean` | `true` | **热生效（volatile）** | 高频空轮询提醒（亦可在「运行增强 → 脚手架与运行度量」中切换）：同一后台任务或子代理在短窗口内连续多次无增量读取时，在工具结果尾部提示改用更大单次 `timeoutMs` 或等待完成通知 |

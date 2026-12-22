@@ -29,9 +29,10 @@ describe('the widening does not leak video into sibling routes', () => {
   })
 
   it('reports video only for the Kimi models documented to accept it', () => {
-    // Matches the official Kimi Code table: k3 and kimi-for-coding are
+    // Matches the official Kimi Code table: k3, k3.2-flash and kimi-for-coding are
     // "Image, video"; k3-256k is "Image only".
     expect(kimiCodeModalities('k3')).toContain('video')
+    expect(kimiCodeModalities('k3.2-flash')).toContain('video')
     expect(kimiCodeModalities('kimi-for-coding')).toContain('video')
     expect(kimiCodeModalities('kimi-for-coding-highspeed')).toContain('video')
     expect(kimiCodeModalities('k3-256k')).not.toContain('video')

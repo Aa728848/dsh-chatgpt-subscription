@@ -75,7 +75,7 @@ async function assertVideoCapableRoute(ctx: Context, exec: { signal?: AbortSigna
   const active = await llm.resolveModelInfo(provider, model, exec.signal)
   if (active.inputModalities === undefined || !active.inputModalities.includes('video')) {
     throw new HarnessError(
-      `cannot attach "${source}": model "${model}" does not accept video input; switch to k3, k3.1-pro, k3.1-pro-highspeed, kimi-for-coding or kimi-for-coding-highspeed`,
+      `cannot attach "${source}": model "${model}" does not accept video input; switch to k3, k3.1-pro, k3.1-pro-highspeed, k3.2-flash, kimi-for-coding or kimi-for-coding-highspeed`,
       'KIMI_VIDEO_MODEL_UNSUPPORTED',
     )
   }
@@ -173,7 +173,7 @@ export function createKimiVideoTool(ctx: Context, options: KimiVideoToolOptions 
     name: KIMI_VIDEO_TOOL_NAME,
     description:
       'Attach a video to the conversation for models that accept video input (Kimi k3, k3.1-pro, '
-      + 'kimi-for-coding and kimi-for-coding-highspeed). Use this when the user asks about a video file '
+      + 'k3.1-pro-highspeed, k3.2-flash, kimi-for-coding and kimi-for-coding-highspeed). Use this when the user asks about a video file '
       + 'or a video URL that is not already attached through the composer: pass an absolute local path '
       + 'or an http(s) URL. A video dropped into the composer is already sent automatically. The video is sent to the model '
       + 'on the next request; it does not work on image-only models such as k3-256k.',

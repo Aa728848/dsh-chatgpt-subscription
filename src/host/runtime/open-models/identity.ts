@@ -6,6 +6,7 @@ export type OpenModelFamily =
   | 'kimi-k28'
   | 'kimi-k3'
   | 'kimi-k31'
+  | 'kimi-k32-flash'
   | 'glm-4'
   | 'glm-5'
   | 'glm-52'
@@ -211,6 +212,7 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
     'k3-256k': 'kimi-k3',
     'k3.1-pro': 'kimi-k31',
     'k3.1-pro-highspeed': 'kimi-k31',
+    'k3.2-flash': 'kimi-k32-flash',
     'kimi-for-coding': 'kimi-k28',
     'kimi-for-coding-highspeed': 'kimi-k2',
   }),

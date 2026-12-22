@@ -3,7 +3,7 @@
  *
  * Transcribed from the official model table at
  * https://www.kimi.com/code/docs/en/kimi-code/models.html. Model version names
- * (K3, K2.8 Preview) are NOT valid request ids: only the ids below may appear in
+ * (K3, K3.2 Flash, K2.8 Preview) are NOT valid request ids: only the ids below may appear in
  * a request body, or the service answers 401 "Your model id does not exist".
  */
 
@@ -12,9 +12,9 @@ import { MAX_MESSAGE_BODY_BYTES } from '../../common/request-images.ts'
 
 /**
  * Request-body ceiling the 1M-context tier defaults to. The official kimi-cli ships no byte guard at
- * all, so the ceiling is this plugin's own safety net rather than a client requirement. 8 MiB is sized
+ * all, so the ceiling is this plugin's own safety net rather than a client requirement. 24 MiB is sized
  * so bytes never become the binding limit for a 1M session: that window's body is roughly 4 MB of
- * English or 4.5 MB of dense Chinese, so 8 MiB leaves nearly double the headroom.
+ * English or 4.5 MB of dense Chinese, so 24 MiB leaves ample headroom.
  */
 export const LONG_CONTEXT_MESSAGE_BODY_BYTES = 24 * 1024 * 1024
 
@@ -41,7 +41,7 @@ export interface KimiCodeCatalogModel {
   /**
    * Local default for the gateway request-body ceiling, graded by context tier. This is the per-model
    * default {@link maxRequestBodyBytesFor} returns when no environment override is set. It is NOT a
-   * documented gateway limit: the 1M tier's 8 MiB is a still-unmeasured upper bound (see {@link
+   * documented gateway limit: the 1M tier's 24 MiB is a local headroom bound (see {@link
    * LONG_CONTEXT_MESSAGE_BODY_BYTES}), and the 256K tier keeps the 2 MiB figure this line applied to
    * every model before the split.
    */
@@ -69,9 +69,9 @@ export interface KimiCodeCatalogModel {
   description: string
   /**
    * Whether the model accepts message-level tool declarations. Taken from the capability list the
-   * official client ships in its own managed model table, which is more specific than the wire
+   * official client and live listing ship for each model, which is more specific than the wire
    * documentation (that names K3 alone, because it describes the K3 request schema): k3, k3-256k,
-   * kimi-for-coding -> declared.
+   * kimi-for-coding, k3.1-pro, k3.1-pro-highspeed and k3.2-flash -> declared.
    */
   supportsDynamicTools: boolean
   /**
@@ -174,9 +174,8 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     quotaMultiplier: 3,
     speed: 'highspeed',
   },
-  // The K3.1 Pro pair is appended rather than inserted: the rows above are the
-  // ids a user already has selected, and their order is what a picker built
-  // from this array shows first.
+  // The K3.1 Pro pair follows the original four rather than being inserted among
+  // them: their relative order is what a picker built from this array shows first.
   {
     id: 'k3.1-pro',
     name: 'K3.1 Pro',
@@ -239,6 +238,31 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     // against k3-256k is 2 x 2 = 4.
     quotaMultiplier: 4,
     speed: 'highspeed',
+  },
+  {
+    id: 'k3.2-flash',
+    name: 'K3.2 Flash',
+    version: 'K3.2 Flash',
+    // The official table offers up to 1M on legacy Andante / new Plus and above with
+    // no smaller context variant, so the base window is already 1M.
+    contextWindow: 1_048_576,
+    maxContextWindow: null,
+    maxTokens: 32_768,
+    maxRequestBodyBytes: LONG_CONTEXT_MESSAGE_BODY_BYTES,
+    inputModalities: ['text', 'image', 'video'],
+    reasoningEfforts: ['low', 'high', 'max'],
+    defaultReasoningEffort: 'high',
+    // The official table states "Thinking cannot be disabled" (HTTP 400 for
+    // none/disabled); the live listing also declares thinking type "only".
+    thinkingType: 'only',
+    // Plan labels on this card use the legacy ladder; the description names both.
+    minimumPlan: 'Andante',
+    contextPlan: null,
+    description: 'A Flash model balancing speed, cost, and performance: 1M context window, native image and video input, and low/high/max thinking (default high; cannot be disabled). Available on legacy Andante / new Plus plans and above.',
+    supportsDynamicTools: true,
+    // The official table publishes no quota multiplier for this id.
+    quotaMultiplier: null,
+    speed: 'regular',
   },
 ]
 

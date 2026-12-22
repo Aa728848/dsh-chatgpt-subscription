@@ -204,6 +204,18 @@ describe('model fact records', () => {
     expect(confirmedValue(pro.fields.contextWindowTokens)).toBe(262_144)
     expect(confirmedValue(pro.fields.defaultReasoningEffort)).toBe('high')
     expect(pro.fields.defaultReasoningEffort?.notes).toContain('max')
+
+    const flash = requireRecord('kimi-code', 'k3.2-flash')
+    expect(flash.identity).toBe('exact')
+    expect(flash.canonicalId).toBe('k3.2-flash')
+    expect(flash.resolvedVersion).toBe('K3.2 Flash')
+    expect(flash.asOf).toBe('2026-12-22')
+    expect(confirmedValue(flash.fields.contextWindowTokens)).toBe(1_048_576)
+    expect(flash.fields.maxOutputTokens?.status).toBe('not-disclosed')
+    expect(confirmedValue(flash.fields.inputModalities)).toEqual(['text', 'image', 'video'])
+    expect(confirmedValue(flash.fields.reasoningEfforts)).toEqual(['low', 'high', 'max'])
+    expect(confirmedValue(flash.fields.defaultReasoningEffort)).toBe('high')
+    expect(flash.fields.openWeights).toBeUndefined()
   })
 
   it('records the GLM 5.1, 5.3 and 5.4 field-level facts', () => {

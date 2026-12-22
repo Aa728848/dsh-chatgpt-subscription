@@ -1,5 +1,5 @@
 /**
- * 开源模型共享的入库前观测头、Kimi 只读空转检测、真实 ESC ANSI 清洗与非受控线路
+ * 已登记模型画像共享的入库前观测头、只读空转检测、真实 ESC ANSI 清洗与非受控线路
  * 失控提醒。四项能力都经模型画像严格门控，其它模型零改动。
  */
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
@@ -117,7 +117,7 @@ interface SpinSessionState {
   remindedThisTurn: boolean
 }
 
-/** 安装观察头、Kimi 只读空转检测、ANSI 清洗与非受控线路失控提醒。 */
+/** 安装观察头、画像门控的只读空转检测、ANSI 清洗与非受控线路失控提醒。 */
 export function installOpenModelObservationGuard(
   ctx: unknown,
   options: OpenModelObservationGuardOptions = {},

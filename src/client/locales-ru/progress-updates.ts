@@ -213,7 +213,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsDeepSeekV41FlashOptimizationName: 'Оптимизация DeepSeek V4.1 Flash',
   settingsDeepSeekV41FlashOptimizationNote: 'Поддерживает стабильность контекста DeepSeek V4.1 Flash с якорями состояния по доле окна и защитой от повторов; действует только для этой модели',
   settingsOpenModelsOptimizationName: 'Оптимизация открытых моделей',
-  settingsOpenModelsOptimizationNote: 'Включает стабильность контекста и защиту префиксного кеша для поддерживаемых семейств открытых моделей; закрытые модели не затрагиваются',
+  settingsOpenModelsOptimizationNote: 'Обеспечивает стабильность контекста, целевые правила выполнения и защиту префиксного кеша для зарегистрированных открытых семейств и отдельных моделей; незарегистрированные модели не затрагиваются',
   settingsOpenModelsStateAnchorName: 'Якорь состояния открытых моделей',
   settingsOpenModelsStateAnchorNote: 'В долгих задачах отправляет краткие напоминания о цели, задачах и файлах по доле активного окна контекста; действует при включённой оптимизации открытых моделей',
   settingsOpenModelsStateAnchorAuto: 'Авто (по профилю модели)',

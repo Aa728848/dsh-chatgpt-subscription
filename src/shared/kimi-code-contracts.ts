@@ -107,10 +107,11 @@ export interface KimiCodeModelOption {
   /**
    * Quota this model consumes relative to the cheapest one on the line.
    *
-   * From the official model table: k3 is 2x, k3-256k and kimi-for-coding are
-   * 1x, kimi-for-coding-highspeed is 3x. `null` means the shipped registry has
-   * no record for this id — the live catalog publishes no multiplier, so a model
-   * it adds is reported as unknown rather than guessed at 1x.
+   * From the official model table and registry rulings: k3 is 2x, k3-256k and
+   * kimi-for-coding are 1x, kimi-for-coding-highspeed is 3x. `null` means no
+   * multiplier is recorded for this id (unpublished or absent from the registry) —
+   * the live catalog publishes none, so it is reported as unknown rather than
+   * guessed at 1x.
    */
   quotaMultiplier: number | null
 }

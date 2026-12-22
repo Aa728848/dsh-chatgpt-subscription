@@ -200,6 +200,7 @@ describe('each catalog row states its own request-body ceiling', () => {
       ['k3', 25_165_824],
       ['k3.1-pro', 25_165_824],
       ['k3.1-pro-highspeed', 25_165_824],
+      ['k3.2-flash', 25_165_824],
       ['kimi-for-coding', 25_165_824],
       ['k3-256k', 2_097_152],
       ['kimi-for-coding-highspeed', 2_097_152],
@@ -217,7 +218,7 @@ describe('each catalog row states its own request-body ceiling', () => {
 
   it('leaves headroom over both 1M body densities, so bytes are not the binding limit', () => {
     // A full 1M window is roughly 4 MB of English or 4.5 MB of dense Chinese. Both
-    // fit under 8 MiB with room to spare, which is the whole point of the number.
+    // fit under 24 MiB with room to spare, which is the whole point of the number.
     // what stops a 1M session is the model's token window (the service answers
     // "Your request exceeded model token limit", normalized to the same recovery
     // code), not this byte guard.
@@ -234,6 +235,7 @@ describe('each catalog row states its own request-body ceiling', () => {
 describe('maxRequestBodyBytesFor resolves env, then the model, then the shared floor', () => {
   it('reads the tier off the model row', () => {
     expect(maxRequestBodyBytesFor(kimiCodeModelDef('k3.1-pro'), env({}))).toBe(25_165_824)
+    expect(maxRequestBodyBytesFor(kimiCodeModelDef('k3.2-flash'), env({}))).toBe(25_165_824)
     expect(maxRequestBodyBytesFor(kimiCodeModelDef('k3'), env({}))).toBe(25_165_824)
     expect(maxRequestBodyBytesFor(kimiCodeModelDef('k3-256k'), env({}))).toBe(2_097_152)
     expect(maxRequestBodyBytesFor(kimiCodeModelDef('kimi-for-coding-highspeed'), env({}))).toBe(2_097_152)

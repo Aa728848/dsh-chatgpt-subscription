@@ -90,7 +90,7 @@ Kimi 的 `/compact` 即使紧接上一轮，也可能产生新的输入费用。
 | **开启滚动压缩但仍显示常规压缩，或没有效果统计** | 缓存已冷、近期命中不足、刚切换任务或已连续滚动三次都会恢复常规压缩。仅能计量并确认落地的本地压缩才有统计 | 在「运行增强 → 上下文透视与协同压缩」选择对应会话并刷新。手动 `/compact` 不会触发滚动压缩；远端独立完成的压缩不一定有本地记录。详见[滚动压缩与效果统计](configuration.md#滚动压缩与效果统计) |
 | **回答在中途停止并显示 `max-tokens`** | 触发了上游模型单次最大输出上限（注：`codex-chatgpt` 因上游拒收 `max_output_tokens` 参数，输出上限完全由服务端决定） | 让模型继续未完成的部分，或拆分单次生成任务粒度 |
 | **历史早期的截图被模型告知已省略** | 单次请求内联图片超过线路预算（Codex 2 MiB、Claude 8 MiB、Command Code 12 MiB、MiniMax 16 MiB、Kimi 粘性 20 MiB 高水位）时，按**最旧优先**替换为可见说明文本以防整轮请求体积超限失败 | 需要模型重新查看某张早期图片时，在当前轮次重新读取或附上该图即可；Codex / Kimi / MiniMax 支持通过对应 `DSH_*_MAX_IMAGE_BYTES` 环境变量调整预算 |
-| **Kimi / MiniMax 发送视频被降级为文字说明** | 当前所选模型不支持视频（如 `k3-256k`、`MiniMax-M2.7`）、容器格式不在白名单内，或 Kimi 当前走了无视频块规范的 Anthropic 协议分支 | Kimi 切换至 `k3` / `k3.1-pro` / `kimi-for-coding`（OpenAI 协议）；MiniMax 切换至 `MiniMax-M3` / `MiniMax-M3.1-Flash`，并使用标准 `.mp4` / `.mov` / `.webm` 容器 |
+| **Kimi / MiniMax 发送视频被降级为文字说明** | 当前所选模型不支持视频（如 `k3-256k`、`MiniMax-M2.7`）、容器格式不在白名单内，或 Kimi 当前走了无视频块规范的 Anthropic 协议分支 | Kimi 切换至 `k3.2-flash` / `k3` / `k3.1-pro` / `kimi-for-coding`（OpenAI 协议）；MiniMax 切换至 `MiniMax-M3` / `MiniMax-M3.1-Flash`，并使用标准 `.mp4` / `.mov` / `.webm` 容器 |
 
 ---
 

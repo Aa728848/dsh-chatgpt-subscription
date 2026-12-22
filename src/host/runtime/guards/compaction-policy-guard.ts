@@ -55,6 +55,7 @@ export const KIMI_CODE_MODELS: readonly string[] = Object.freeze([
   'k3-256k',
   'k3.1-pro',
   'k3.1-pro-highspeed',
+  'k3.2-flash',
 ])
 
 export interface CompactionPolicyGuardOptions {
