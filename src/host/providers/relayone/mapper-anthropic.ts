@@ -20,6 +20,7 @@ import {
   relayOneSystemText,
   relayOneTextOf,
   relayOneToolResult,
+  relayOneToolResultImages,
   relayOneValidArguments,
 } from './mapper-shared.ts'
 
@@ -90,7 +91,24 @@ export function buildRelayOneAnthropicRequest(
       const callId = String(toolResult.toolCallId)
       const output = relayOneTextOf(toolResult.content)
       if (knownCalls.has(callId)) {
-        content.push({ type: 'tool_result', tool_use_id: callId, content: output, ...(toolResult.isError === true ? { is_error: true } : {}) })
+        const imageBlocks: Record<string, unknown>[] = []
+        const imageNotes: string[] = []
+        if (entry.supportsImages) {
+          for (const image of relayOneToolResultImages(toolResult.content, images)) {
+            if ('unavailable' in image) imageNotes.push(image.unavailable)
+            else imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
+          }
+        }
+        // Keep string content for text-only results; images stay inside their own
+        // tool_result so parallel calls keep exact result-to-image attribution.
+        const resultContent = imageBlocks.length > 0
+          ? [
+              { type: 'text', text: output !== '' ? output : '(see attached image)' },
+              ...imageBlocks,
+              ...imageNotes.map(text => ({ type: 'text', text })),
+            ]
+          : (imageNotes.length > 0 ? [output, ...imageNotes].filter(Boolean).join('\n') : output)
+        content.push({ type: 'tool_result', tool_use_id: callId, content: resultContent, ...(toolResult.isError === true ? { is_error: true } : {}) })
       } else content.push({ type: 'text', text: 'Tool result for unavailable call ' + callId + ':\n' + output })
     } else {
       const text = relayOneTextOf(message.content.filter(block => block.type === 'text' || block.type === 'reasoning'))
@@ -101,6 +119,14 @@ export function buildRelayOneAnthropicRequest(
       else content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
     }
     pushMessage(rawMessages, 'user', content)
+  }
+  // Anthropic expects tool_result blocks ahead of ordinary user text/images;
+  // keep them adjacent when notes or images share the merged user turn.
+  for (const entry of rawMessages) {
+    if (entry.role !== 'user') continue
+    const results = entry.content.filter(block => block.type === 'tool_result')
+    if (results.length === 0 || results.length === entry.content.length) continue
+    entry.content = [...results, ...entry.content.filter(block => block.type !== 'tool_result')]
   }
   const messages = cleanOrphanedToolCalls(rawMessages, mergeMessages)
   const tools = (options.tools ?? []).map(tool => ({

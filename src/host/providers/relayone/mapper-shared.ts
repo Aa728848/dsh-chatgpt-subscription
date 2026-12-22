@@ -8,9 +8,12 @@ import {
 import {
   attachmentLabel,
   imageBlockToInline,
+  SUPPORTED_IMAGE_MEDIA_TYPES,
   unavailableImageText,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
+
+const MAX_RELAYONE_TOOL_RESULT_DEPTH = 64
 
 export function isRelayOneRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -30,13 +33,13 @@ export function relayOneValidArguments(value: string): boolean {
   const parsed = relayOneSafeJson(value === '' ? '{}' : value)
   return isRelayOneRecord(parsed)
 }
-export function relayOneTextOf(content: unknown): string {
+export function relayOneTextOf(content: unknown, depth = 0): string {
   if (typeof content === 'string') return content.replace(/\0/g, '')
-  if (!Array.isArray(content)) return ''
+  if (!Array.isArray(content) || depth >= MAX_RELAYONE_TOOL_RESULT_DEPTH) return ''
   return content.map(block => {
     if (!isRelayOneRecord(block)) return ''
     if ((block.type === 'text' || block.type === 'reasoning') && typeof block.text === 'string') return block.text.replace(/\0/g, '')
-    if (block.type === 'tool-result') return relayOneTextOf(block.content)
+    if (block.type === 'tool-result') return relayOneTextOf(block.content, depth + 1)
     if (block.type === 'image') return '[image: ' + (attachmentLabel(block) ?? 'attached image') + ']'
     return ''
   }).filter(Boolean).join('\n')
@@ -128,10 +131,32 @@ export function relayOneImageParts(
       continue
     }
     const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-    result.push(inline ?? { unavailable: unavailableImageText(block as unknown as Record<string, unknown>) })
+    result.push(inline !== undefined && SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)
+      ? inline
+      : { unavailable: unavailableImageText(block as unknown as Record<string, unknown>) })
   }
   return result
 }
+
+function collectRelayOneToolImageBlocks(content: unknown, out: ContentBlock[], depth: number): void {
+  if (!Array.isArray(content) || depth >= MAX_RELAYONE_TOOL_RESULT_DEPTH) return
+  for (const block of content) {
+    if (!isRelayOneRecord(block)) continue
+    if (block.type === 'image') out.push(block as unknown as ContentBlock)
+    else if (block.type === 'tool-result') collectRelayOneToolImageBlocks(block.content, out, depth + 1)
+  }
+}
+
+/** Images inside a tool result, including nested tool results; callers gate on model image support. */
+export function relayOneToolResultImages(
+  content: unknown,
+  images: ResolvedRequestImages,
+): Array<{ mediaType: string; data: string } | { unavailable: string }> {
+  const blocks: ContentBlock[] = []
+  collectRelayOneToolImageBlocks(content, blocks, 0)
+  return relayOneImageParts(blocks, images, true)
+}
+
 export function relayOneEffort(
   options: GenerateOptions,
   configured: string | null,

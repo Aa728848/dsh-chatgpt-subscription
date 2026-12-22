@@ -23,6 +23,7 @@ import {
   relayOneSystemText,
   relayOneTextOf,
   relayOneToolResult,
+  relayOneToolResultImages,
   relayOneValidArguments,
 } from './mapper-shared.ts'
 
@@ -97,6 +98,23 @@ export function buildRelayOneResponsesRequest(
 ): Record<string, unknown> {
   const input: Record<string, unknown>[] = []
   const knownCalls = new Set<string>()
+  // Responses tool outputs carry text only; tool images follow the contiguous
+  // batch in one user item so parallel tool outputs stay adjacent.
+  const pendingToolNotes: string[] = []
+  const pendingToolImages: Record<string, unknown>[] = []
+  const flushToolFollowUp = (): void => {
+    if (pendingToolNotes.length === 0 && pendingToolImages.length === 0) return
+    const notes = pendingToolNotes.splice(0)
+    const followUp = pendingToolImages.splice(0)
+    if (followUp.length === 0) {
+      for (const text of notes) input.push({ role: 'user', content: [{ type: 'input_text', text }] })
+      return
+    }
+    input.push({
+      role: 'user',
+      content: [...notes.map(text => ({ type: 'input_text', text })), ...followUp],
+    })
+  }
   const nativeCompaction = compactionScope === undefined
     ? null : latestRelayOneCompaction(options.messages, options.model, compactionScope)
   const { base, current, leadingEnd, developerInInstructions } = relayOneResponsesInstructions(options, entry)
@@ -107,17 +125,24 @@ export function buildRelayOneResponsesRequest(
     // original transcript for display, editing, key changes, and local fallback.
     if (nativeCompaction !== null && index < nativeCompaction.index && message.role !== 'developer') continue
     if (message.role === 'developer' && developerInInstructions) continue
+    const toolResult = message.role === 'system' || message.role === 'developer' ? undefined : relayOneToolResult(message)
+    if (toolResult === undefined) flushToolFollowUp()
     if (message.role === 'system' || message.role === 'developer') {
       const text = relayOneInstructionText(message)
       if (text !== '') input.push({ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] })
       continue
     }
-    const toolResult = relayOneToolResult(message)
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
       const output = relayOneTextOf(toolResult.content)
       if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
-      else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
+      else pendingToolNotes.push('Tool result for unavailable call ' + callId + ':\n' + output)
+      if (entry.supportsImages) {
+        for (const image of relayOneToolResultImages(toolResult.content, images)) {
+          if ('unavailable' in image) pendingToolImages.push({ type: 'input_text', text: image.unavailable })
+          else pendingToolImages.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
+        }
+      }
       continue
     }
     const replay = message.role === 'assistant'
@@ -151,6 +176,7 @@ export function buildRelayOneResponsesRequest(
       }
     }
   }
+  flushToolFollowUp()
   const tools = (options.tools ?? []).map(tool => ({
     type: 'function', name: tool.name, description: tool.description, strict: false,
     parameters: stripMetaSchema(tool.parameters),
@@ -204,19 +230,43 @@ export function buildRelayOneChatRequest(
   if (system !== '') messages.push({ role: 'system', content: system })
   const leadingEnd = relayOneLeadingInstructionEndIndex(options.messages)
   const knownCalls = new Set<string>()
+  // Chat tool messages cannot carry images; lift them into one user message after
+  // the contiguous tool batch so parallel results are never split by user items.
+  const pendingToolNotes: string[] = []
+  const pendingToolImages: Record<string, unknown>[] = []
+  const flushToolFollowUp = (): void => {
+    if (pendingToolNotes.length === 0 && pendingToolImages.length === 0) return
+    const notes = pendingToolNotes.splice(0)
+    const followUp = pendingToolImages.splice(0)
+    if (followUp.length === 0) {
+      for (const text of notes) messages.push({ role: 'user', content: text })
+      return
+    }
+    messages.push({
+      role: 'user',
+      content: [...notes.map(text => ({ type: 'text', text })), ...followUp],
+    })
+  }
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
     const message = options.messages[index]!
+    const toolResult = message.role === 'system' || message.role === 'developer' ? undefined : relayOneToolResult(message)
+    if (toolResult === undefined) flushToolFollowUp()
     if (message.role === 'system' || message.role === 'developer') {
       const text = relayOneInstructionText(message)
       if (text !== '') messages.push({ role: 'user', content: formatMidConversationSystemReminder(text) })
       continue
     }
-    const toolResult = relayOneToolResult(message)
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
       const output = relayOneTextOf(toolResult.content)
       if (knownCalls.has(callId)) messages.push({ role: 'tool', tool_call_id: callId, content: output })
-      else messages.push({ role: 'user', content: 'Tool result for unavailable call ' + callId + ':\n' + output })
+      else pendingToolNotes.push('Tool result for unavailable call ' + callId + ':\n' + output)
+      if (entry.supportsImages) {
+        for (const image of relayOneToolResultImages(toolResult.content, images)) {
+          if ('unavailable' in image) pendingToolImages.push({ type: 'text', text: image.unavailable })
+          else pendingToolImages.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
+        }
+      }
       continue
     }
     if (message.role === 'assistant') {
@@ -234,6 +284,7 @@ export function buildRelayOneChatRequest(
     }
     messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })
   }
+  flushToolFollowUp()
   const tools = (options.tools ?? []).map(tool => ({
     type: 'function', function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
   }))
