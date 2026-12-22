@@ -107,6 +107,31 @@ describe('子代理模型发现卡片', () => {
     expect(view.querySelector('.dshc-subagent-models-role-row')?.getAttribute('data-unavailable')).toBe('true')
   })
 
+  it('严格 Dispatch 输出只把已配置角色归入角色组，未配置角色不伪装成通用路由', async () => {
+    const { strictDispatchRoleNotice } = await import('../../src/host/runtime/guards/subagent-model-authorization.ts')
+    const text = strictDispatchRoleNotice(
+      { uiux: { provider: 'claude-api', model: 'claude-opus-5-5' }, reviewer: { provider: 'sub2api', model: 'gpt-6.3-astra' } },
+      { provider: 'ollama', model: 'default-child' },
+      [{ provider: 'claude-api', model: 'claude-opus-5-5' }],
+    )
+    const parsed = parseSubagentModelsOutput(text)
+    expect(parsed.known).toBe(true)
+    expect(parsed.routes).toEqual([])
+    expect(parsed.roles.map(row => [row.role, row.unavailable])).toEqual([
+      ['uiux', false],
+      ['reviewer', true],
+    ])
+    const view = render(resultProps(text))
+    expect(view.querySelectorAll('.dshc-subagent-models-role-row')).toHaveLength(2)
+    expect(view.querySelectorAll('.dshc-subagent-models-route-row')).toHaveLength(0)
+
+    const emptyRoles = parseSubagentModelsOutput(strictDispatchRoleNotice({}, undefined, undefined))
+    expect(emptyRoles.known).toBe(true)
+    expect(emptyRoles.roles).toEqual([])
+    const emptyView = render(resultProps(strictDispatchRoleNotice({}, undefined, undefined)))
+    expect(emptyView.textContent).toContain(zh.subagentModelsRoleHint)
+  })
+
   it('非结构化文本保留为原始输出，折叠时不显示正文', () => {
     const view = render(resultProps('plain custom text'))
     expect(view.querySelector('.dshc-subagent-models-raw-text')?.textContent).toBe('plain custom text')

@@ -62,7 +62,7 @@ describe('dispatch role routing', () => {
     expect(wrongRoleRoute).toContain('Dispatch role "reviewer"')
     expect(wrongRoleRoute).toContain('configured to use claude/claude-opus-4-6')
     expect(wrongRoleRoute).toContain('Pass provider "claude" and model "claude-opus-4-6"')
-    expect(wrongRoleRoute).toContain('generic pool is only the fallback')
+    expect(wrongRoleRoute).toContain('never substitute a generic-pool model')
     expect(delegationDenialReason(unrecordedAgent(), 'subagent',
       { prompt: mandatePrompt('executor'), ...OPUS }, pref, NO_SESSIONS)).toContain('not on the Session allowlist')
     expect(delegationDenialReason(unrecordedAgent(), 'subagent',

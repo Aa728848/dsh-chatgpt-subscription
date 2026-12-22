@@ -35,10 +35,10 @@
 | ~~R0.5~~ | **已移除**：harness 0.2.1-rc.2 起旧代 team 运行时整体消失，调度模式不再按代检测，persona 里没有这条探测；与代次无关的任务板记账规则改由 `[Agent Teams Board]` 段承载，编排能力以 harness ≥ 0.2.1-rc.2 为下限 |
 | R-G | 仅 L2-Governed 在 R9 前做澄清访谈：设计树 / 前沿 / 轮次，直接使用工具 schema 字段（推荐答案标在首项，不在问题正文里重复拼接标题与选项），事实与先例自己查（本地仓库、`AGENTS.md` 以及联网检索 GitHub 文档/仓库、官方文档、研究论文/技术规范等外部先例，避免闭门造车与重复造轮子）、决策交用户；前沿清空（开放决策全部答完）即收敛进入 R9，无需在提交计划前再多问一轮“确认共识” |
 | R1 | 执行拓扑按「耦合度 × 并行收益」三选一：`Lead-Core`（紧耦合跨模块由主代理连续直执）、`Hybrid`（主代理先冻结公共契约再并行外包下游）、`Fan-out`（3+ 正交子任务并行编排）；委派任务优先按可独立验证的端到端行为切片并自带测试，宽重构采用 expand → migrate → contract；L2-Governed 先完成 R-G/R9，L2-Clear 用简短计划直接进入 |
-| R2 | 仅在需要委派时检查 `list_subagent_models`（唯一真源，`{}` 即返回授权路由，需要某提供方模型详情时再查 `{ provider }`）；派发必须显式给出拆开的 `provider` 与 `model`，直接采信工具返回值，无需去翻本地配置或代码核对；角色模型优先，未设置或不可用时回退公共池，再按权限回退 `subagent_fork`，角色配置不进入公共池；`[State: Unlisted]` 下不在对用户的交付总结中附带内部免责声明 |
+| R2 | 仅在需要委派时检查 `list_subagent_models`（唯一真源，Dispatch 下 `{}` 返回角色路由映射与默认模型回退说明，不列公共池候选，查详情用 `{ provider, model }`）；Dispatch 只派带 Mandate `role` 的角色子代理：角色模型可用时显式传拆开的 `provider` 与 `model`，未设置或不可用时省略 `provider`/`model`/`reasoning_effort` 走设置的默认子智能体模型，绝不回退公共池或改用 `subagent_fork`；角色配置不进入公共池，公共池仅供其他模式；`[State: Unlisted]` 下不在对用户的交付总结中附带内部免责声明 |
 | R3 | 子代理对自己的模块拥有规划、执行和收集验证证据的自治权；报告只给最小充分证据，不叙述过程或粘贴整文件 |
 | R4 | 子代理使用 DSH 默认子代理角色；选模型的权力只在主代理 |
-| R5 | 任务书含目标/边界/约束/验收标准/证据，可选 `Blocked by` 声明依赖；角色任务的 Mandate `role` 与正文首行 `Role: <role>` 必须一致，未写角色保持通用行为。只有 Lead 完成 R6 验收且所需审批已满足才释放后继任务，每次验收后重算 frontier。独立任务仍并行派发；同一 brief、同一角色的返修复用子代理，无关新 ticket 或新角色使用 fresh context，fork 仅用于确需继承上下文且路由匹配的场景 |
+| R5 | 任务书含目标/边界/约束/验收标准/证据，可选 `Blocked by` 声明依赖；每次 Dispatch 委派的 Mandate `role` 与正文首行 `Role: <role>` 必须一致且必填（无角色普通子代理只给其他模式；只读探索用 `executor`，不占 `reviewer` 审查额度）。只有 Lead 完成 R6 验收且所需审批已满足才释放后继任务，每次验收后重算 frontier。独立任务仍并行派发；同一 brief、同一角色的返修复用子代理，无关新 ticket 或新角色使用 fresh context，fork 仅用于确需继承上下文且路由匹配的场景 |
 | R6 | Lead 统一单层验收：读最终 diff、逐项核对并做风险相关验证；默认不派 reviewer，委派或 L2 本身不构成触发条件。只有具名且主代理无法可靠验证的风险才派 1 个 fresh reviewer；涉及外部契约、安全/凭据、不可逆数据或重大影响面的高风险 L2，且独立审查确有收益时才启用 Standards / Spec 双轴。审查针对所有执行与优化修改完成后的不可变 diff，后续修改使其失效。两轴只提供证据，Lead 独占验收权。单向审查最多 2 个不可变目标；双向审查只允许 1 个共享目标、Standards / Spec 各运行一次。额度耗尽后当前用户任务进入审查锁，不能换新审查链再派 reviewer，修复后由 Lead 直接确认；UI Before/After 与缺陷复验仍然强制 |
 | R7 | 多步工作（L1/L2；L0 免除）由主代理维护任务清单、决策记录与访谈结论，委派项记运行次数和依赖；三次运行未验收、重复 hand_back/工具误用/集成缺陷触发复盘，机械问题优先转成测试、lint、schema、ledger 或 CI 检查，不继续堆砌提示词 |
 | R8 | 兜底需说明原因；**任务级、非会话级**——只覆盖触发它的那一个任务，下一个任务按 R0 重新分诊并恢复派发 |
@@ -48,9 +48,9 @@
 
 ## 角色模型与按需优化/审查
 
-- 「子智能体」设置可分别给执行、UI/UX、优化、审查子代理指定默认模型；主代理仍使用会话当前模型。角色配置是 Dispatch 专属偏好，不会把模型加入公共冷启动池，其他预设和普通派遣仍只使用公共池。
-- 角色路由只作用于显式写出 Mandate `role` 的派遣，旧任务与普通子代理不变。头部角色和正文首行必须一致；换角色要新开子代理。
-- 按需链路是 Executor 或 UIUX → 可选 Optimizer → Reviewer → Lead 验收，不是每个任务都走一遍。角色模型未设置或不可用时回退公共池，公共池不可用时在允许分叉的前提下回退 `subagent_fork`，不会退到其他角色的模型。优化要有绿色基线和前后测量，审查针对最终不可变 diff；Reviewer 派发必须携带稳定的 `review_chain` 与当前不可变 `review_target`，双向审查再带 `review_axis`。`review_chain` 只用于归组同一审查循环，不能重置当前用户任务的审查额度。
+- 「子智能体」设置可分别给执行、UI/UX、优化、审查子代理指定角色模型；主代理仍使用会话当前模型。角色配置是 Dispatch 专属路由（可超出公共冷启动池，但仅限对应角色调用），其他预设和普通无角色子代理仍只使用公共池，不会被迫使用角色模型。
+- Dispatch 的新开子代理必须写出 Mandate `role`（四选一）与正文首行 `Role: <role>`，未写角色或不带 Mandate 头会被模型授权守卫拒绝（模型授权守卫关闭时按原生行为）。换角色要新开子代理；复用同一 brief、同一角色的已有子代理用 `send_message`。
+- 角色模型可用时强制使用该路由；角色模型未设置或不可用时，省略 `provider`/`model`/`reasoning_effort` 使用设置的「子智能体默认模型」（默认模型为「与父 Agent 相同」时按默认继承），不回退公共冷启动池，也不退到其他角色的模型。`subagent_fork` 保留父会话模型，仅在父模型恰好等于该角色有效路由且允许分叉时可用。按需链路是 Executor 或 UIUX → 可选 Optimizer → Reviewer → Lead 验收，不是每个任务都走一遍。优化要有绿色基线和前后测量，审查针对最终不可变 diff；Reviewer 派发必须携带稳定的 `review_chain` 与当前不可变 `review_target`，双向审查再带 `review_axis`。`review_chain` 只用于归组同一审查循环，不能重置当前用户任务的审查额度。
 - Reviewer 的只读是角色行为约束，不是独立安全沙箱；Lead 始终拥有最终验收权。完整任务模板通过 `dispatch_ledger { action: "guide", topic: "roles" }` 按需读取。
 
 ## 依赖、评审与长周期边界
@@ -81,21 +81,22 @@
 
 ## 依赖的设置
 
-**DSH 设置 → 子代理 → 允许 Agent 为 Subagent 选择模型** 必须开启，并至少勾选一个模型
-（即右上角开关打开 + 清单里勾选）。这是 R2 生效的运行时前提：`tool-subagent` 的
-`modelSelection: true` 会采样该设置并在运行时把子代理路由限制在勾选清单内。
-未开启时没有 Session allowlist；DSH 0.2.2 仍可能把显式选择限制为父路由，不能把它
-理解为任意路由均可用。
+**DSH 设置 → 子代理 → 允许 Agent 为 Subagent 选择模型** 控制显式选模与冷启动可选池：
+冷启动可选池供其他预设的新开普通子代理使用（开启时需至少勾选一个模型或允许同源分叉）。
+Dispatch 不消耗该池：角色模型可用时强制走角色路由，未设置或不可用时走上方「子智能体默认模型」
+（调用方省略路由字段让宿主应用 `defaultModel`）。即使关闭该开关，Dispatch 的角色子代理身份要求
+仍生效，但模型按默认模型或父 Agent 继承解析；`tool-subagent` 的 `modelSelection: true` 保证
+`subagent` 暴露路由参数并接受省略路由时的默认模型。
 
 > **`modelSelection` 必须与 `modelDiscovery` 成对写入 preset 行。** harness 0.2.1-rc.1 把旧的
 > `modelSelectionSettings` 拆成两个键：`modelSelection` 才暴露 `provider`/`model` 参数，
 > `modelDiscovery` 才注册 `list_subagent_models`，两者默认都是 false，且不再互相隐含。
-> 漏掉任一个都会让本模式变成哑的：守卫（默认开）要求显式路由，而工具不接受路由参数、
+> 漏掉任一个都会让本模式变笨：守卫（默认开）按角色约束路由或默认模型省略回退，而工具不接受路由参数、
 > 也没有发现工具可查——两条路一起堵死，模型连清单都拿不到。
 
-被拒绝时，理由里会直接列出授权路由，并提示调用 `list_subagent_models` 查看各模型的能力与
-推理强度——该工具由 `modelDiscovery: true` 注册，且其可见范围恰好被限制在你勾选的
-清单内。为消除上游工具自带英文说明（`"Catalog membership is advisory"`、`"Child LLM selection is optional..."`）与需要两步调用的盲区，本插件在运行时做了双重机制级增强：① 通过 `system-prompt/assemble` 原位重写 `list_subagent_models` 与 `subagent` 的工具描述（覆盖 PTC `tools:sdk` 与 Native 工具定义），直接写明强制显式路由与本会话允许清单；② 通过 `tools/post-execute` 在每次 `list_subagent_models` 返回末尾直接附上本会话全部已授权的 `{ provider, model }` 拆解对。R2 与 `plan-mode` 提示词也同步写明 `list_subagent_models` 是允许清单的**唯一真源**，直接采信其输出即可，无需仅为了确认哪些子代理模型可用去翻本地配置或代码（Anti-Pattern 16）。
+被拒绝时，理由会直接说明该角色应传的角色路由、还是应省略路由字段走默认子智能体模型，并提示调用
+`list_subagent_models` 查看角色映射与推理强度——该工具由 `modelDiscovery: true` 注册，在 Dispatch 下
+只展示角色绑定与默认模型回退说明（不列普通冷启动池候选），其他预设下展示各自允许的公共池清单。为消除上游工具自带英文说明（`"Catalog membership is advisory"`、`"Child LLM selection is optional..."`）与需要两步调用的盲区，本插件在运行时做了双重机制级增强：① 通过 `system-prompt/assemble` 原位补充或重写 `list_subagent_models` 与 `subagent` 的工具描述（覆盖 PTC `tools:sdk` 与 Native 工具定义；Dispatch 写入角色映射与默认模型规则，其他预设重写公共池允许清单说明）；② 通过 `tools/post-execute` 在每次 `list_subagent_models` 返回中附上当前模式可用的路由/角色拆解对与规则说明。R2 与 `plan-mode` 提示词也同步写明 `list_subagent_models` 是模型发现的**唯一真源**，直接采信其输出即可，无需仅为了确认哪些子代理模型可用去翻本地配置或代码（Anti-Pattern 16）。
 
 
 ## 已知边界

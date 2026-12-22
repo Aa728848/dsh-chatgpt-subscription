@@ -60,7 +60,7 @@ function eventList(session: Record<string, unknown> | undefined): readonly unkno
 }
 
 /** Follow the host's identification order: mounted preset, selection event, projection, then session header. */
-function sessionAgentPreset(context: PromptInjectionContextLike | undefined): string {
+export function sessionAgentPreset(context: PromptInjectionContextLike | undefined): string {
   const agent = recordOf(context?.agent)
   const ctx = recordOf(agent?.ctx) ?? recordOf(context?.ctx)
   if (ctx !== undefined) {

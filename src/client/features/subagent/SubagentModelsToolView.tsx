@@ -158,6 +158,7 @@ export function parseSubagentModelsOutput(text: string): ParsedSubagentModelsOut
   const noGeneralRoutes = text.includes('Authorized child routes for this Session: (none)')
     || text.includes('Generic child routes for this Session: (none)')
   const known = hasAllowlist || resolvedRoutes.length > 0 || roles.length > 0 || fork !== null || hasEffortBlock
+    || text.includes('Dispatch role routes')
   return { providers, routes: resolvedRoutes, roles, fork, efforts, hasEffortBlock, hasAllowlist, noGeneralRoutes, known }
 }
 
@@ -309,7 +310,7 @@ export function SubagentModelsToolView(props: SubagentModelsToolViewProps): Reac
                 </section>
               )}
               {parsed.routes.length === 0 && parsed.roles.length === 0 && parsed.fork === null && parsed.efforts.length === 0 && (
-                <p className="dshc-subagent-models-hint">{t('subagentModelsEmpty')}</p>
+                <p className="dshc-subagent-models-hint">{text.includes('Dispatch role routes') ? t('subagentModelsRoleHint') : t('subagentModelsEmpty')}</p>
               )}
             </>
           )}

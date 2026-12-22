@@ -776,7 +776,8 @@ private enabled(): boolean {
     desired: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>,
   ): Partial<Record<SubagentRole, SubagentModelRoute>> {
     // Unknown catalogs must not tighten existing access. Once ready, an unavailable
-    // role preference stays editable but falls back instead of re-entering the Host upper bound.
+    // role preference stays editable but falls back to the default subagent model
+    // instead of re-entering the Host upper bound.
     if (this.catalogStatus !== 'ready') return cloneRoleModels(desired)
     const available = new Set(this.roleModelCandidates().filter(candidate => candidate.available).map(candidate => candidate.key))
     const out: Partial<Record<SubagentRole, SubagentModelRoute>> = {}
@@ -1356,11 +1357,10 @@ private limitField(
       : (this.draftActive !== undefined && maxActive.value !== String(readNumber(limitsSnapshot.value, 'maxActiveSubagents', 8)))
     const limitsDirty = depthDirty || activeDirty
 
-    // Empty generic pools are valid when a Dispatch role or an allowed fork can take over.
-    const hasRoleFallback = Object.keys(desiredRoleModels).length > 0
-    const emptyDefault = desiredDefault.length === 0 && !hasRoleFallback && !desiredDefaultFork
+    // Dispatch role models only serve Dispatch role subagents; other presets still need pool routes or fork.
+    const emptyDefault = desiredDefault.length === 0 && !desiredDefaultFork
     const emptyOverride = Object.entries(desiredOverrides).some(([target, list]) =>
-      list.length === 0 && !hasRoleFallback && !(desiredForkOverrides[target] ?? desiredDefaultFork))
+      list.length === 0 && !(desiredForkOverrides[target] ?? desiredDefaultFork))
     const invalid = maxDepth.invalid || maxActive.invalid
       || (enabled && (emptyDefault || emptyOverride))
 

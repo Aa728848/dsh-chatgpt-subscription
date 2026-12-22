@@ -6,6 +6,7 @@ import z from '@deepseek-ai/schemastery'
 import { hasRegister } from '../../common/settings-compat.ts'
 import { SUBAGENT_ROLE_IDS, type SubagentRole, type SubagentRoleModelsDto } from '../../../shared/contracts.ts'
 import { parseMandateHeader } from '../dispatch-ledger/header.ts'
+import { sessionAgentPreset } from '../prompt-injection.ts'
 
 export const SUBAGENT_MODEL_SELECTION_NAMESPACE = 'subagent-model-selection'
 
@@ -431,7 +432,41 @@ export function roleRouteRequiredReason(
   provider: string,
   model: string,
 ): string {
-  return `subagent model selection: Dispatch role "${role}" is configured to use ${route.provider}/${route.model}, which is available for this role in this Session. This call selected "${provider}/${model}" instead. Pass provider "${route.provider}" and model "${route.model}" for this role. The generic pool is only the fallback when the role is unset or its configured route is unavailable.`
+  return `subagent model selection: Dispatch role "${role}" is configured to use ${route.provider}/${route.model}, which is available for this role in this Session. This call selected "${provider}/${model}" instead. Pass provider "${route.provider}" and model "${route.model}" for this role; never substitute a generic-pool model or another role's model.`
+}
+
+function missingRoleRouteReason(role: SubagentRole, route: AllowedModelRoute): string {
+  return `subagent model selection: Dispatch role "${role}" is bound to an available role model. Pass provider "${route.provider}" and model "${route.model}" explicitly (omitting route fields would run the default subagent model instead).`
+}
+
+export function strictDispatchRoleNotice(
+  roleModels: Readonly<SubagentRoleModelsDto> | undefined,
+  defaultModel: AllowedModelRoute | undefined,
+  hostAllowed: readonly AllowedModelRoute[] | undefined,
+): string {
+  const lines: string[] = []
+  for (const role of SUBAGENT_ROLE_IDS) {
+    const route = roleModels?.[role]
+    if (route === undefined) {
+      lines.push(`${role}: unbound; omit provider, model, and reasoning_effort to use the default subagent model.`)
+      continue
+    }
+    const usable = hostAllowed !== undefined && routesInclude(hostAllowed, route.provider, route.model)
+    lines.push(`- ${role} -> provider: "${route.provider}", model: "${route.model}"`
+      + (usable ? '' : ' (unavailable for role routing; omit provider, model, and reasoning_effort to use the default subagent model)'))
+  }
+  const fallbackLabel = defaultModel === undefined
+    ? 'the parent route (no fixed default subagent model is set)'
+    : `${defaultModel.provider}/${defaultModel.model}`
+  const explicitDefault = defaultModel !== undefined && hostAllowed !== undefined
+    && routesInclude(hostAllowed, defaultModel.provider, defaultModel.model)
+  return 'Dispatch role routes (Dispatch delegates role subagents only; each subagent prompt must carry a Mandate role and matching Role: <role> first line):\n'
+    + lines.join('\n') + '\n'
+    + `Default subagent model fallback: ${fallbackLabel}. Only when your role line above is unbound or marked unavailable, omit provider, model, and reasoning_effort so that default applies`
+    + (explicitDefault && defaultModel !== undefined
+      ? ` (or pass provider "${defaultModel.provider}" and model "${defaultModel.model}" explicitly)`
+      : '')
+    + '. Never use generic-pool routes or another role\'s model; generic pool routes belong to other presets. subagent_fork is not a fallback: it keeps the parent route and is accepted only when that route matches the role\'s effective route.'
 }
 
 export function prefixedModelReason(
@@ -713,7 +748,15 @@ export function enrichListSubagentModelsOutput(
   fork?: ParentForkPosture,
   roleModels?: Readonly<SubagentRoleModelsDto>,
   hostAllowed?: readonly AllowedModelRoute[],
+  strictDispatch = false,
 ): string {
+  if (strictDispatch) {
+    const notice = strictDispatchRoleNotice(roleModels, defaultModel, hostAllowed)
+    if (output.includes('\nReasoning efforts:\n')) {
+      return appendReasoningEffortGuidance(appendRoleRoutesNotice(output, notice))
+    }
+    return appendReasoningEffortGuidance(notice)
+  }
   const roleNotice = dispatchRoleRoutesNotice(roleModels, allowed, hostAllowed, fork)
   if (allowed === undefined) {
     const enriched = output.includes(NO_ALLOWLIST_ROUTING_NOTICE)
@@ -1042,10 +1085,14 @@ export function dispatchRoleModelsFor(
   agent: AuthorizationAgent | undefined,
   preference: SubagentModelSelectionPreference | undefined,
 ): Readonly<SubagentRoleModelsDto> | undefined {
-  const preset = asString(agent?.session?.header?.agentPreset)
+  const preset = sessionAgentPreset({ agent })
   // Missing preset ids only occur in legacy/test sessions; a known non-Dispatch
   // preset must never inherit Dispatch-only role preferences.
-  return preset === undefined || preset === 'dispatch' ? preference?.roleModels : undefined
+  return preset === '' || preset === 'dispatch' ? preference?.roleModels : undefined
+}
+
+export function isDispatchRoleIsolationSession(agent: AuthorizationAgent | undefined): boolean {
+  return sessionAgentPreset({ agent }) === 'dispatch'
 }
 
 function configuredRoleRouteOf(
@@ -1108,6 +1155,68 @@ function discoveryAllowedRoutesFor(
   return result
 }
 
+/** Routes Dispatch may name explicitly: Host-allowed role bindings plus an explicitly selectable default model. */
+function dispatchExplicitDiscoveryRoutesFor(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  scope: AuthorizationScope,
+): readonly AllowedModelRoute[] | undefined {
+  const hostPolicy = hostRoutePolicyFor(agent, preference, sessions, scope)
+  if (hostPolicy === undefined) return undefined
+  const result: AllowedModelRoute[] = []
+  const push = (route: AllowedModelRoute | undefined): void => {
+    if (route === undefined || !routesInclude(hostPolicy.routes, route.provider, route.model)) return
+    if (!routesInclude(result, route.provider, route.model)) result.push(route)
+  }
+  const roleModels = dispatchRoleModelsFor(agent, preference)
+  for (const role of SUBAGENT_ROLE_IDS) push(roleModels?.[role])
+  push(preference?.defaultModel)
+  return result
+}
+
+function rewriteStrictDispatchPromptAssembly<T extends MutablePromptAssembly>(
+  assembly: T,
+  toolNames: readonly string[],
+  inheritToolNames: readonly string[],
+  notice: string,
+): T {
+  let sectionsChanged = false
+  const sections = Array.isArray(assembly.sections)
+    ? assembly.sections.map((section) => {
+        if (section?.name !== 'tools:sdk' || typeof section.text !== 'string') return section
+        const text = appendRoleRoutesNotice(section.text, notice)
+        if (text === section.text) return section
+        sectionsChanged = true
+        return { ...section, text }
+      })
+    : assembly.sections
+
+  const forkNote = inheritRouteNoticeSentence(toolNames, inheritToolNames, 'inherit')
+  let toolsChanged = false
+  const tools = Array.isArray(assembly.tools)
+    ? assembly.tools.map((tool) => {
+        const name = asString(tool?.name)
+        const explicit = name !== undefined && toolNames.includes(name)
+        const inherit = name !== undefined && inheritToolNames.includes(name)
+        if (!explicit && !inherit && name !== 'list_subagent_models') return tool
+        const original = typeof tool.description === 'string' ? tool.description : ''
+        let next = appendRoleRoutesNotice(original, notice)
+        if (inherit && forkNote.length > 0 && !next.includes(forkNote)) next = `${next}\n\n${forkNote}`
+        if (next === original && typeof tool.description === 'string') return tool
+        toolsChanged = true
+        return { ...tool, description: next }
+      })
+    : assembly.tools
+
+  if (!sectionsChanged && !toolsChanged) return assembly
+  return {
+    ...assembly,
+    ...(sectionsChanged ? { sections } : {}),
+    ...(toolsChanged ? { tools } : {}),
+  }
+}
+
 function roleRouteNativeAllowed(
   configured: ConfiguredRoleRoute,
   agent: AuthorizationAgent | undefined,
@@ -1117,6 +1226,166 @@ function roleRouteNativeAllowed(
 ): boolean {
   const hostPolicy = hostRoutePolicyFor(agent, preference, sessions, scope)
   return hostPolicy !== undefined && routesInclude(hostPolicy.routes, configured.route.provider, configured.route.model)
+}
+
+function nonEmptyField(value: unknown): string | undefined {
+  const text = asString(value)
+  return text !== undefined && text !== '' ? text : undefined
+}
+
+function allRouteFieldsOmitted(request: Record<string, unknown>): boolean {
+  return nonEmptyField(request['provider']) === undefined
+    && nonEmptyField(request['model']) === undefined
+    && nonEmptyField(request['reasoning_effort']) === undefined
+}
+
+function dispatchRoleRequestOf(args: unknown): { role?: SubagentRole; invalidReason?: string } {
+  const parsed = parseMandateHeader(asRecord(args)?.['prompt'])
+  if (parsed.state === 'invalid') return { invalidReason: parsed.reason ?? 'invalid Mandate header' }
+  if (parsed.state !== 'ok' || parsed.header?.kind !== 'dispatch') return {}
+  return parsed.header.role === undefined ? {} : { role: parsed.header.role }
+}
+
+function dispatchRoleRequiredReason(toolName: string, invalidReason?: string): string {
+  const detail = invalidReason === undefined ? '' : ` Its Mandate header is invalid (${invalidReason}).`
+  return 'subagent model selection: Dispatch delegates role-defined subagents only; generic unroled subagents belong to other presets.'
+    + detail
+    + ` On "${toolName}", start prompt with a kind "dispatch" dsh-mandate-v2 header (run dispatch_ledger {action:"self"} for the ready-to-send block) `
+    + 'with role set to executor, uiux, optimizer, or reviewer and first body line "Role: <role>".'
+}
+
+function dispatchDefaultFallbackReason(
+  role: SubagentRole,
+  defaultModel: AllowedModelRoute | undefined,
+  explicitDefaultAllowed: boolean,
+): string {
+  const label = defaultModel === undefined
+    ? 'the parent route (no fixed default subagent model is set)'
+    : `${defaultModel.provider}/${defaultModel.model}`
+  return `subagent model selection: Dispatch role "${role}" has no available role model (unconfigured or unavailable), so it uses the default subagent model: ${label}. `
+    + 'Omit provider, model, and reasoning_effort so the configured default applies; never pick from the generic pool or another role model.'
+    + (explicitDefaultAllowed && defaultModel !== undefined
+      ? ` You may also pass provider "${defaultModel.provider}" and model "${defaultModel.model}" explicitly.`
+      : '')
+}
+
+function explicitDefaultSelectable(
+  defaultModel: AllowedModelRoute | undefined,
+  hostPolicy: HostRoutePolicy | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  agent: AuthorizationAgent | undefined,
+): boolean {
+  if (defaultModel === undefined) return false
+  if (hostPolicy !== undefined) {
+    return routesInclude(hostPolicy.routes, defaultModel.provider, defaultModel.model)
+  }
+  if (preference?.enabled !== false) return false
+  const inherited = inheritedRouteOf(agent)
+  return inherited.provider === defaultModel.provider && inherited.model === defaultModel.model
+}
+
+function strictDispatchDelegationDenial(
+  agent: AuthorizationAgent | undefined,
+  toolName: string,
+  mode: DelegationToolMode,
+  request: Record<string, unknown>,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  toolNames: readonly string[],
+  scope: AuthorizationScope,
+  declaresRouteParameters: RouteParameterProbe | undefined,
+  lockSnapshot: boolean,
+  parentForkToolNames: readonly string[],
+): string | undefined {
+  const mandate = dispatchRoleRequestOf(request)
+  if (mandate.role === undefined) return dispatchRoleRequiredReason(toolName, mandate.invalidReason)
+  const role = mandate.role
+  const configuredRoute = preference?.roleModels?.[role]
+  const hostPolicy = hostRoutePolicyFor(agent, preference, sessions, scope)
+  const roleRouteAvailable = configuredRoute !== undefined
+    && hostPolicy !== undefined
+    && routesInclude(hostPolicy.routes, configuredRoute.provider, configuredRoute.model)
+  const requestedProvider = nonEmptyField(request['provider'])
+  const requestedModel = nonEmptyField(request['model'])
+
+  if (roleRouteAvailable && configuredRoute !== undefined) {
+    const allowed = [configuredRoute]
+    if (mode === 'inherit') {
+      if (requestedProvider !== undefined || requestedModel !== undefined) {
+        return inheritOverrideReason(toolName, requestedProvider ?? '', requestedModel ?? '', toolNames)
+      }
+      if (parentForkToolNames.includes(toolName)) {
+        const forkDenial = parentForkDenial(agent, toolName, allowed, preference, sessions, toolNames, lockSnapshot)
+        if (forkDenial !== undefined) return forkDenial
+      }
+      // parentForkDenial accepts any same-as-main fork; a role child must also match its effective route.
+      return inheritedRouteDenial(agent, toolName, allowed)
+    }
+    if (declaresRouteParameters?.(agent, toolName) === false) {
+      if (requestedProvider === undefined && requestedModel === undefined) {
+        return inheritedRouteDenial(agent, toolName, allowed)
+      }
+      if (requestedProvider === undefined || requestedModel === undefined) {
+        return routeFieldsUnavailableReason(toolName, inheritedRouteOf(agent), allowed)
+      }
+    }
+    if (requestedProvider === undefined || requestedModel === undefined) {
+      if (requestedProvider === undefined && requestedModel === undefined && allRouteFieldsOmitted(request)
+        && authorizedDefaultRoute(preference?.defaultModel, allowed) !== undefined) {
+        return undefined
+      }
+      if (requestedProvider === undefined && requestedModel === undefined) {
+        return missingRoleRouteReason(role, configuredRoute)
+      }
+      return partialRouteReason(
+        requestedProvider === undefined ? 'provider' : 'model',
+        requestedProvider ?? requestedModel ?? '',
+        allowed,
+      )
+    }
+    if (routesInclude(allowed, requestedProvider, requestedModel)) return undefined
+    const pair = explicitRoutePair(requestedProvider, requestedModel)
+    if (pair !== undefined && pair.model !== requestedModel && routesInclude(allowed, pair.provider, pair.model)) {
+      return prefixedModelReason(pair, allowed)
+    }
+    return roleRouteRequiredReason(role, configuredRoute, requestedProvider, requestedModel)
+  }
+
+  // Role model unbound or unavailable: use the settings default subagent model, never the generic pool.
+  const defaultModel = preference?.defaultModel
+  const defaultSelectable = explicitDefaultSelectable(defaultModel, hostPolicy, preference, agent)
+  if (mode === 'inherit') {
+    if (requestedProvider !== undefined || requestedModel !== undefined) {
+      return inheritOverrideReason(toolName, requestedProvider ?? '', requestedModel ?? '', toolNames)
+    }
+    const inherited = inheritedRouteOf(agent)
+    const matchesDefault = defaultModel === undefined
+      ? true
+      : inherited.provider === defaultModel.provider && inherited.model === defaultModel.model
+    if (!matchesDefault) {
+      const inheritedLabel = inherited.provider === undefined || inherited.model === undefined
+        ? "the parent's route"
+        : `"${inherited.provider}/${inherited.model}"`
+      return `subagent model selection: "${toolName}" keeps ${inheritedLabel}, but Dispatch role "${role}" currently falls back to the default subagent model ${defaultModel!.provider}/${defaultModel!.model}. `
+        + `Delegate through ${explicitToolsText(toolNames)} with provider, model, and reasoning_effort omitted so the default subagent model runs.`
+    }
+    if (parentForkToolNames.includes(toolName)) {
+      const forkAllowed = defaultModel !== undefined
+        ? [defaultModel]
+        : inherited.provider !== undefined && inherited.model !== undefined
+          ? [{ provider: inherited.provider, model: inherited.model }]
+          : []
+      return parentForkDenial(agent, toolName, forkAllowed, preference, sessions, toolNames, lockSnapshot)
+    }
+    return undefined
+  }
+
+  if (allRouteFieldsOmitted(request)) return undefined
+  if (defaultSelectable && defaultModel !== undefined
+    && requestedProvider === defaultModel.provider && requestedModel === defaultModel.model) {
+    return undefined
+  }
+  return dispatchDefaultFallbackReason(role, defaultModel, defaultSelectable)
 }
 
 export function delegationDenialReason(
@@ -1140,11 +1409,17 @@ export function delegationDenialReason(
     toolName,
   )
   if (mode === undefined) return undefined
+  const request = asRecord(args) ?? {}
+  if (isDispatchRoleIsolationSession(agent)) {
+    return strictDispatchDelegationDenial(
+      agent, toolName, mode, request, preference, sessions, toolNames, scope,
+      declaresRouteParameters, lockSnapshot, parentForkToolNames,
+    )
+  }
   // A denial is answered from the same routes the Session will keep: locking the
   // snapshot here is what stops the reason from advertising a list the next call
   // would not be judged against.
   let allowed = genericAllowedRoutes(agent, preference, sessions, scope, lockSnapshot)
-  const request = asRecord(args) ?? {}
   const requestedProvider = asString(request['provider'])
   const requestedModel = asString(request['model'])
   const configuredRole = configuredRoleRouteOf(request, preference, agent)
@@ -1153,8 +1428,8 @@ export function delegationDenialReason(
     ? configuredRole
     : undefined
   if (activeRole !== undefined) {
-    // A configured, Host-allowed role route is the only route for a matching
-    // Dispatch role; the generic pool is only its fallback when it is unavailable.
+    // Legacy sessions with no identifiable preset keep the old role-then-pool
+    // fallback; identified Dispatch sessions returned via strictDispatchDelegationDenial.
     if (mode === 'inherit') {
       allowed = allowed !== undefined && routesInclude(allowed, activeRole.route.provider, activeRole.route.model)
         ? allowed
@@ -1408,7 +1683,10 @@ export function installSubagentModelAuthorization(
       // Summary calls always reach the post-execute hook. Reject detail requests
       // outside the effective policy before the native tool consults its wider list.
       if (provider === undefined || provider.length === 0 || model === '') return undefined
-      const allowed = discoveryAllowedRoutesFor(agent, currentPreference(), sessions, scope)
+      const pref = currentPreference()
+      const allowed = isDispatchRoleIsolationSession(agent)
+        ? dispatchExplicitDiscoveryRoutesFor(agent, pref, sessions, scope)
+        : discoveryAllowedRoutesFor(agent, pref, sessions, scope)
       if (allowed === undefined) return undefined
       if (allowed.length === 0) return NO_COMPATIBLE_ROUTES_REASON
       if (model !== undefined) {
@@ -1453,16 +1731,18 @@ export function installSubagentModelAuthorization(
         sessions,
         scope,
       )?.routes
-      const allowed = genericAllowedRoutes(exec.agent as AuthorizationAgent | undefined, pref, sessions, scope, true)
+      const caller = exec.agent as AuthorizationAgent | undefined
+      const strictDispatch = isDispatchRoleIsolationSession(caller)
+      const allowed = strictDispatch ? undefined : genericAllowedRoutes(caller, pref, sessions, scope, true)
       // Both postures are stated: a governed Session gets its routes, and one
       // without a recorded allowlist gets that fact plus the host-policy caveat.
       const forkTool = DEFAULT_PARENT_FORK_TOOLS.find(name => inheritToolNames.includes(name))
-      const fork = allowed !== undefined && forkTool !== undefined
-        ? { tool: forkTool, available: parentForkAvailable(exec.agent as AuthorizationAgent | undefined, pref, sessions, true) }
+      const fork = !strictDispatch && allowed !== undefined && forkTool !== undefined
+        ? { tool: forkTool, available: parentForkAvailable(caller, pref, sessions, true) }
         : undefined
       const currentValue = decision.value !== undefined ? decision.value : result.value
       if (typeof currentValue === 'string') {
-        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel, fork, dispatchRoleModelsFor(exec.agent as AuthorizationAgent | undefined, pref), hostAllowed)
+        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel, fork, dispatchRoleModelsFor(caller, pref), hostAllowed, strictDispatch)
         if (enriched === currentValue) return decision
         return {
           kind: 'accept' as const,
@@ -1473,7 +1753,7 @@ export function installSubagentModelAuthorization(
       const currentContent = decision.content ?? result.content
       const firstBlock = Array.isArray(currentContent) ? currentContent[0] : undefined
       if (firstBlock?.type === 'text' && typeof firstBlock.text === 'string') {
-        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel, fork, dispatchRoleModelsFor(exec.agent as AuthorizationAgent | undefined, pref), hostAllowed)
+        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel, fork, dispatchRoleModelsFor(caller, pref), hostAllowed, strictDispatch)
         if (enriched === firstBlock.text) return decision
         return {
           kind: 'accept' as const,
@@ -1495,6 +1775,11 @@ export function installSubagentModelAuthorization(
       const assembled = await next()
       const agent = (context?.agent ?? context?.scope) as AuthorizationAgent | undefined
       const pref = currentPreference()
+      if (isDispatchRoleIsolationSession(agent)) {
+        const hostAllowed = hostRoutePolicyFor(agent, pref, sessions, scope)?.routes
+        const notice = strictDispatchRoleNotice(dispatchRoleModelsFor(agent, pref), pref?.defaultModel, hostAllowed)
+        return rewriteStrictDispatchPromptAssembly(assembled, toolNames, inheritToolNames, notice)
+      }
       const allowed = effectiveAllowedRoutes(agent, pref, sessions, scope, true)
       // The fork posture is locked per root Session like the route filter, so the
       // notice stays byte-stable for the Session's whole life.

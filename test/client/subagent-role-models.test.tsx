@@ -194,7 +194,7 @@ describe('subagent role model selectors', () => {
       expect(container.querySelector(`label[for="${select.id}"]`)?.textContent).toBe(labels[role])
       expect(select.labels?.[0]?.textContent).toBe(labels[role])
       expect(select.options[0]!.value).toBe('')
-      expect(select.options[0]!.textContent).toBe('由 Agent 选择')
+      expect(select.options[0]!.textContent).toBe('用默认子代理模型')
       expect(select.closest('.dsh-subagent-setting-row')!.querySelector('.dsh-subagent-hint')!.textContent)
         .toBe(descriptions[role])
       expect(optionValues(select)).toEqual(['', ...ROUTES.map(routeKey)])
@@ -206,19 +206,49 @@ describe('subagent role model selectors', () => {
     controller.dispose()
   })
 
-  it('keeps an explicit empty generic pool while adding role routes only to the Host upper bound', async () => {
+  it('keeps role routes in the Host upper bound without adding them to the generic pool', async () => {
     const { controller, face, models } = await renderCard({
+      roles: { reviewer: ROUTES[0]! },
+      defaultModels: [ROUTES[1]!],
+    })
+    expect(face.store.getSnapshot().defaultCount).toBe(1)
+    await act(async () => { face.editLimit('maxDepth', '2') })
+    await clickSave()
+    const allowedWrite = models.writes.flatMap(write => write.ops)
+      .find(op => op.path[0] === 'allowedModels')
+    expect(allowedWrite?.value).toEqual([ROUTES[1], ROUTES[0]])
+    expect(face.store.getSnapshot().defaultCount).toBe(1)
+    expect(face.store.getSnapshot().roleModels).toEqual({ reviewer: ROUTES[0] })
+    controller.dispose()
+  })
+
+  it('requires models or fork for an empty generic pool even when role models exist', async () => {
+    const { controller, face } = await renderCard({
       roles: { reviewer: ROUTES[0]! },
       defaultModels: [],
     })
-    expect(face.store.getSnapshot().defaultCount).toBe(0)
+    expect(face.store.getSnapshot().invalid).toBe(true)
+    expect(container.textContent).toContain(zh.subagentModelPerTargetRequired)
+    expect(saveButton().disabled).toBe(true)
+    controller.dispose()
+  })
+
+  it('allows an empty generic pool with same-model fork enabled and still writes only role routes to the Host bound', async () => {
+    const { controller, face, models } = await renderCard({
+      loadPreferences: async () => ({
+        subagentDefaultModels: [],
+        subagentModelsByMainModel: {},
+        subagentRoleModels: { reviewer: ROUTES[0]! },
+        subagentDefaultAllowParentFork: true,
+      }),
+    })
+    expect(face.store.getSnapshot().invalid).toBe(false)
     await act(async () => { face.editLimit('maxDepth', '2') })
     await clickSave()
     const allowedWrite = models.writes.flatMap(write => write.ops)
       .find(op => op.path[0] === 'allowedModels')
     expect(allowedWrite?.value).toEqual([ROUTES[0]])
     expect(face.store.getSnapshot().defaultCount).toBe(0)
-    expect(face.store.getSnapshot().roleModels).toEqual({ reviewer: ROUTES[0] })
     controller.dispose()
   })
 
@@ -240,9 +270,9 @@ describe('subagent role model selectors', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
     expect(Object.keys(ru).sort()).toEqual(Object.keys(zh).sort())
     expect(dictionaries.ru).toBe(ru)
-    expect(zh.subagentRoleModelInherit).toBe('由 Agent 选择')
-    expect(en.subagentRoleModelInherit).toBe('Let the agent choose')
-    expect(ru.subagentRoleModelInherit).toBe('Выбор агента')
+    expect(zh.subagentRoleModelInherit).toBe('用默认子代理模型')
+    expect(en.subagentRoleModelInherit).toBe('Use default Subagent model')
+    expect(ru.subagentRoleModelInherit).toBe('Модель субагента по умолчанию')
     expect(en.subagentRoleExecutor).toBe('Execution Subagent')
     expect(en.subagentRoleUiux).toBe('UI/UX Subagent')
     expect(en.subagentRoleOptimizer).toBe('Optimization Subagent')

@@ -443,7 +443,7 @@ export function enterResultText(result: PlanModeTransitionResult): string {
     + ' From your NEXT step, inside Plan Mode:'
     + ' (1) explore read-only — reads, searches and static checks only, preferring existing functions and patterns;'
     + ' never edit or write files, mutate config, or run formatters, codegen or any command that rewrites tracked files;'
-    + ' dispatch read-only subagents only on routes returned by list_subagent_models (R2).'
+    + ' role subagents per R2 (Mandate role executor, never reviewer; list_subagent_models routes).'
     + ' (2) write a decision-complete plan: goal and success criteria; changes grouped by subsystem;'
     + ' public API, schema and data-flow changes; boundaries and failure modes; test strategy;'
     + ' acceptance criteria; explicit assumptions — enough that an executor needs no further design decisions.'
