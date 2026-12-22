@@ -2118,15 +2118,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const antigravityAcpCooldown = new AntigravityAcpUpstreamCooldownStore()
     // Resolve the executable once: finding it reads disk and runs agy --version; the card,
     // badge and self-check share the cached answer. Download only on explicit action.
-    const acpProxy = () => acpProxyEnvironment(proxyManager, preferences.status().lineProxies?.['antigravity-acp']?.mode === 'custom')
+    const acpProxy = () => acpProxyEnvironment(proxyManager)
     const antigravityAcpBinary = new AcpBinaryCache(async (options) => {
       const settings = await antigravityAcpSettings.read()
       return resolveAcpBinary(settings.binaryPath, {
         download: options.download !== false,
-        fetchFn: (input, init) => {
-          acpProxy()
-          return proxyFetchFor('antigravity-acp')(input, init)
-        },
+        fetchFn: (input, init) => proxyFetchFor('antigravity-acp')(input, init),
       })
     })
     const resolveAntigravityLaunch = async (options: { download?: boolean } = {}) => {

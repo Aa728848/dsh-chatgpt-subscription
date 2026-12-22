@@ -27,8 +27,10 @@ export function isBridgeToolCall(record: Record<string, unknown> | undefined, br
     }
   }
   const title = typeof record.title === 'string' && record.title.length < 256 ? record.title : ''
-  const match = /^(dsh[-_]bridge(?:_[a-f0-9]{8})?):\s*(\S+)$/.exec(title)
-  if (match) {
+  // ACP MCP titles use "<server>: <tool>". Once any field identifies this bridge (or the title names it),
+  // a title naming a different server or tool is a conflict, not free prose to ignore.
+  const match = /^([^\s:]{1,80}):\s+(\S+)$/.exec(title)
+  if (match && (identified || match[1] === owner || match[1] === alias)) {
     if (match[1] !== owner && match[1] !== alias) return false
     if (tool !== undefined && tool !== match[2]) return false
     identified = true

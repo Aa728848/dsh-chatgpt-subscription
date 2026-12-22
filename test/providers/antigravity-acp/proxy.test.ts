@@ -6,7 +6,7 @@ it('launches with the selected line proxy and preserves local MCP access', () =>
   const env = acpProxyEnvironment({
     resolveActiveProxyUrl: line => line === 'antigravity-acp' ? url : null,
     getNoProxyList: () => 'example.invalid',
-  }, true)
+  })
   expect(env).toMatchObject({ HTTPS_PROXY: url, http_proxy: url, ALL_PROXY: url })
   expect(env.NO_PROXY).toContain('127.0.0.1')
   expect(env.no_proxy).toContain('example.invalid')
@@ -15,6 +15,10 @@ it('launches with the selected line proxy and preserves local MCP access', () =>
   expect(parent.Https_Proxy).toBe(url)
 })
 
-it.each([null, 'https://proxy.invalid/path', 'http://localhost:0'])('rejects invalid explicit routes', url => {
-  expect(() => acpProxyEnvironment({ resolveActiveProxyUrl: () => url, getNoProxyList: () => '' }, true)).toThrow('Invalid Antigravity')
+it('treats an empty custom address as the shared direct-connection convention', () => {
+  expect(acpProxyEnvironment({ resolveActiveProxyUrl: () => null, getNoProxyList: () => '' })).toEqual({})
+})
+
+it.each(['https://proxy.invalid/path', 'http://localhost:0'])('rejects invalid explicit routes', url => {
+  expect(() => acpProxyEnvironment({ resolveActiveProxyUrl: () => url, getNoProxyList: () => '' })).toThrow('Invalid Antigravity')
 })

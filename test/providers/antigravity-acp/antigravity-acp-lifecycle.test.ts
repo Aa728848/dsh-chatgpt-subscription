@@ -422,7 +422,7 @@ describe('ACP lifecycle invariants', () => {
       if (method !== 'session/prompt') return
       return (async () => {
         const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }]
-        for (const toolCall of [{}, { name: 'call_mcp_tool' }, { name: 'mcp_dsh-bridge_unlisted' }, { name: 'mcp_' + owner + '_read_file' }]) {
+        for (const toolCall of [{}, { name: 'call_mcp_tool' }, { name: 'mcp_' + owner + '_unlisted' }, { name: 'mcp_dsh-bridge_read_file' }, { name: 'mcp_' + owner + '_read_file' }]) {
           outcomes.push(await handlers.onPermissionRequest?.('s1', { toolCall, options }))
         }
         outcomes.push(await handlers.onPermissionRequest?.('s2', { toolCall: { name: 'mcp_' + owner + '_read_file' }, options }))
@@ -432,7 +432,7 @@ describe('ACP lifecycle invariants', () => {
     try {
       h.settings.nativeToolPolicy = 'cancel'
       await h.run({ ...start, tools: [tool] })
-      expect(outcomes).toEqual(['no', 'no', 'no', 'yes', undefined])
+      expect(outcomes).toEqual(['no', 'no', 'no', 'no', 'yes', undefined])
     } finally { await h.adapter.dispose() }
   })
 

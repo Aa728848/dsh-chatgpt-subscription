@@ -33,19 +33,23 @@ export async function configureModel(
       checkActive(signal)
       const failure = asLlmError(error)
       if (required) {
-        if (error instanceof AcpError && error.code === undefined) throw failure
-        const message = error instanceof Error ? error.message : ''
-        const models = configOptionValues(session, 'model')
-        if (!models?.length || /\b(?:EOF|EPIPE|ECONNRESET|timeout|timed out|unavailable|502|503|504)\b/i.test(message)) {
+        // Keep explicit account/session/method refusals: misreporting them as catalogue errors hides the fix.
+        if (failure.code === 'ACP_AUTH_REQUIRED' || failure.code === 'ACP_SESSION_EXPIRED'
+          || failure.code === 'ACP_METHOD_UNSUPPORTED' || failure.code === 'ACP_UPSTREAM_BLOCKED') {
+          throw failure
+        }
+        const message = (error instanceof Error ? error.message : '').slice(0, 512)
+        if ((error instanceof AcpError && error.code === undefined)
+          || /\b(?:EOF|EPIPE|ECONNRESET|timeout|timed out)\b/i.test(message)) {
           throw acpError('ACP_MODEL_CATALOG_UNAVAILABLE')
         }
-        const published = asRecord(session?.models)?.availableModels ?? session?.availableModels
-        const known = models.includes(value) || asRecord(session?.models)?.currentModelId === value
-          || (Array.isArray(published) && published.some(m => asRecord(m)?.modelId === value))
-        if (!known && /(?:unknown|unsupported|invalid) model|model\b.*(?:not found|not supported|does not exist)/i.test(message)) {
+        const lower = message.toLowerCase()
+        if (lower.includes('unknown model') || lower.includes('unsupported model') || lower.includes('invalid model')
+          || (lower.includes('model') && (lower.includes('not found') || lower.includes('not supported') || lower.includes('does not exist')))) {
           throw new LlmError('Antigravity rejected the selected model.', 'UNSUPPORTED_OPTION')
         }
-        throw failure
+        if (!modelIdsOf(session).length) throw acpError('ACP_MODEL_CATALOG_UNAVAILABLE')
+        throw new LlmError(`Antigravity ACP rejected model "${value}".`, 'UNSUPPORTED_OPTION')
       }
       if (error instanceof AcpError && error.code === undefined) throw failure
       return undefined
@@ -179,6 +183,21 @@ export function asLlmError(error: unknown): LlmError {
   // code names the one thing the user can act on (retry vs install).
   if (/ENOENT|not found|cannot find/i.test(message)) return acpError('ACP_BINARY_UNAVAILABLE', message)
   return acpError('ACP_DISCONNECTED', message)
+}
+
+function modelIdsOf(session: Record<string, unknown> | undefined): string[] {
+  const ids = configOptionValues(session, 'model') ?? []
+  const out = [...ids]
+  const rawModels = asRecord(session?.models)?.availableModels ?? session?.availableModels
+  if (Array.isArray(rawModels)) {
+    for (const entry of rawModels) {
+      const id = typeof entry === 'string' ? entry : asRecord(entry)?.modelId
+      if (typeof id === 'string' && id.length > 0 && !out.includes(id)) out.push(id)
+    }
+  }
+  const current = asRecord(session?.models)?.currentModelId ?? session?.currentModelId
+  if (typeof current === 'string' && current.length > 0 && !out.includes(current)) out.push(current)
+  return out
 }
 
 function configOptionValues(result: Record<string, unknown> | undefined, configId: string): string[] | undefined {

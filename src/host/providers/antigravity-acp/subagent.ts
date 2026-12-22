@@ -13,7 +13,7 @@ import { AcpClient, closeAcpSession, initializeAcpClient, type AcpClientHandlers
 import { AcpPromptText, readChunkText } from './prompt-text.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { acpError } from './errors.ts'
-import { allowsNativeTools, type AntigravityAcpSettingsStore } from './settings.ts'
+import type { AntigravityAcpSettingsStore } from './settings.ts'
 import { checkActive, configureModel, promptFailure, terminalReason } from './turn-engine.ts'
 import { permissionOption } from './tool-policy.ts'
 import { asRecord } from '../../common/json-utils.ts'
@@ -149,7 +149,6 @@ export function createProvider(options: AntigravityAcpSubagentOptions): Antigrav
       if (active >= cap) {
         throw acpError('ACP_SESSION_LIMIT', `${active} delegated runs are already in flight (limit ${cap}).`)
       }
-      if (!allowsNativeTools(settings)) throw acpError('ACP_PERMISSION_DENIED')
       const releaseSlot = options.reserve?.()
       active += 1
       let released = false
@@ -163,7 +162,7 @@ export function createProvider(options: AntigravityAcpSubagentOptions): Antigrav
         checkActive(request.signal)
         const launch = await options.resolveLaunch()
         checkActive(request.signal)
-        if (!allowsNativeTools(await options.settings.read())) throw acpError('ACP_PERMISSION_DENIED')
+        if (!(await options.settings.read()).enabled) throw new LlmError('The Antigravity (ACP) line is switched off.', 'ACP_DISABLED')
         checkActive(request.signal)
         const run = startRun(launch, request.cwd, promptText(request.prompt), options, request)
         void run.result.then(release, release)
@@ -197,7 +196,9 @@ function startRun(
     },
     onPermissionRequest: async (id, params) => {
       if (signal.aborted || !sessionId || id !== sessionId) return undefined
-      const allow = allowsNativeTools(await options.settings.read())
+      // Standalone subagents have no DSH bridge: nativeToolPolicy is a main-model bridge rule, not a subagent gate.
+      const current = await options.settings.read()
+      const allow = current.enabled && current.permissionPolicy === 'allow'
       return !signal.aborted && id === sessionId ? permissionOption(params, allow) : undefined
     },
   }
@@ -214,7 +215,7 @@ function startRun(
       await configureModel(client, sessionId, textField(request.agentOptions?.model),
         textField(request.agentOptions?.reasoningEffort), signal, session)
       checkActive(signal)
-      if (!allowsNativeTools(await options.settings.read())) throw acpError('ACP_PERMISSION_DENIED')
+      if (!(await options.settings.read()).enabled) throw new LlmError('The Antigravity (ACP) line is switched off.', 'ACP_DISABLED')
       checkActive(signal)
       const cancel = () => client.notify('session/cancel', { sessionId })
       signal.addEventListener('abort', cancel, { once: true })

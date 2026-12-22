@@ -167,6 +167,7 @@ export class McpBridge {
     this.receipts?.cancel()
     this.onWork = undefined
     this.parked.clear()
+    this.rpcOutcomes.clear()
     for (const callId of this.pendingResponses.keys()) {
       this.settle(callId, { text: 'This DSH tool turn has ended.', isError: true })
     }
@@ -281,6 +282,8 @@ export class McpBridge {
   }
 
   private readonly pendingResponses = new Map<string, (outcome: ToolCallOutcome) => void>()
+  /** In-flight and settled outcomes for this lease's MCP request ids, so a transport retry never runs the tool twice. */
+  private readonly rpcOutcomes = new Map<string, Promise<ToolCallOutcome | undefined>>()
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (request.method !== 'POST') {
@@ -429,12 +432,37 @@ export class McpBridge {
       }))
       return
     }
+    const rpcKey = typeof id === 'string' || typeof id === 'number' ? `${typeof id}:${String(id)}` : undefined
+    if (rpcKey !== undefined) {
+      const inFlight = this.rpcOutcomes.get(rpcKey)
+      if (inFlight !== undefined) {
+        const prior = await inFlight
+        if (prior !== undefined) {
+          this.sendOutcome(id, response, prior)
+        } else {
+          respond(response, 200, jsonRpcResult(id, {
+            content: [{ type: 'text', text: 'Earlier call with this request ID did not confirm delivery. Check the original action before retrying; it was not run again.' }],
+            isError: true,
+          }))
+        }
+        return
+      }
+    }
     if (this.pendingResponses.size >= BRIDGE_MAX_PENDING) {
       respond(response, 200, jsonRpcResult(id, {
         content: [{ type: 'text', text: 'Too many pending tool calls; wait for the running ones to finish.' }],
         isError: true,
       }))
       return
+    }
+    const gate = Promise.withResolvers<ToolCallOutcome | undefined>()
+    if (rpcKey !== undefined) {
+      this.rpcOutcomes.set(rpcKey, gate.promise)
+      while (this.rpcOutcomes.size > 512) {
+        const oldest = this.rpcOutcomes.keys().next().value
+        if (oldest === undefined || oldest === rpcKey) break
+        this.rpcOutcomes.delete(oldest)
+      }
     }
     const callId = `acp-${randomBytes(8).toString('hex')}`
     const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
@@ -465,6 +493,7 @@ export class McpBridge {
       for (const wake of [...this.waiters]) wake()
       this.waiters.clear()
     })
+    gate.resolve(outcome)
     if (outcome) this.sendOutcome(id, response, outcome)
   }
 

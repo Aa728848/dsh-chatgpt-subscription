@@ -546,9 +546,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }
   const tool = withToolEnvironment(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
-    description: ADVISOR_TOOL_DESCRIPTION + ' If a consultationId is pending, query that ID until complete. Do not submit the same question again.',
+    description: ADVISOR_TOOL_DESCRIPTION + ' On ACP main models, a submission returns a consultationId to poll or cancel with (repeat only that lookup while running); on other main models it runs synchronously and returns advice directly.',
     parameters: {
-      consultationId: { type: 'string', description: 'Retrieve this consultation by ID or latest within the current session. Omit all submission fields.' },
+      consultationId: { type: 'string', description: 'ACP main-model task ID (or latest) to retrieve or cancel within this session. Omit submission fields. Only ACP main-model submissions return IDs.' },
       waitSeconds: { type: 'integer', description: 'Time to wait per lookup, 0 through 50 seconds.' },
       cancel: { type: 'boolean', description: 'Cancel the specified consultation.' },
       question: { type: 'string', description: 'The specific decision, risk, or completion question for the advisor.' },

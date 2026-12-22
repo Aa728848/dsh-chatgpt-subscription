@@ -1,9 +1,10 @@
 import type { ProxyManager } from '../../infra/network/proxy-manager.ts'
 
 /** The route belongs to a launch, never to process.env or a global provider instance. */
-export function acpProxyEnvironment(manager: Pick<ProxyManager, 'resolveActiveProxyUrl' | 'getNoProxyList'>, custom: boolean): Record<string, string> {
+export function acpProxyEnvironment(manager: Pick<ProxyManager, 'resolveActiveProxyUrl' | 'getNoProxyList'>): Record<string, string> {
   const url = manager.resolveActiveProxyUrl('antigravity-acp')
-  if (!url && !custom) return {}
+  // Shared convention: direct mode or a custom entry with no address is a direct connection.
+  if (!url) return {}
   try {
     if (url && /^(?:https?|socks5?):\/\/[^\s/?#\\]+\/?$/i.test(url)) {
       const parsed = new URL(url)

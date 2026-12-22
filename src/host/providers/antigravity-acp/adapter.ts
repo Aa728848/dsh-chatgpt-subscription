@@ -612,6 +612,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const queue = new TurnEvents()
     const bridge = parked?.bridge ?? new McpBridge(options.tools ?? [])
     bridge.suspend()
+    bridge.receipts = undefined
     if (scope.reusable && scope.toolMode === 'bridge' && bridge.canUseReceipts) {
       bridge.receipts = new ToolReceipts(scope.connection, this.receipts)
     }
@@ -1376,27 +1377,22 @@ function collectToolResults(
         .filter((part) => part !== '')
         .join('\n')
       const carried: ToolCallImage[] = []
+      let omitted = 0
       let budget = ACP_MAX_INLINE_IMAGE_BYTES
       for (const entry of result.content) {
         if (entry.type !== 'image') continue
         const inline = imageBlockToInline(entry as unknown as Record<string, unknown>, images)
-        if (!inline?.data) {
-          results.set(result.toolCallId, { text: 'Could not resolve a tool image.', isError: true })
-          break
+        // Over budget or unreadable images are described, never dropped silently or turned into tool failure.
+        if (!inline?.data || Math.ceil(inline.data.length * 0.75) > budget) {
+          omitted += 1
+          continue
         }
-        const bytes = Math.ceil(inline.data.length * 0.75)
-        // Over budget means the picture is described, not silently dropped: the
-        // agent has to know something was there and did not fit.
-        if (bytes > budget) {
-          results.set(result.toolCallId, { text: 'Tool images exceed the inline budget.', isError: true })
-          break
-        }
-        budget -= bytes
+        budget -= Math.ceil(inline.data.length * 0.75)
         carried.push({ mediaType: inline.mediaType, data: inline.data })
       }
-      if (results.has(result.toolCallId)) continue
+      const note = omitted === 0 ? '' : `\n\n[${omitted} tool image(s) were not attached inline (unreadable or over the inline budget). The action above already ran; do not repeat it to recover an image.]`
       results.set(result.toolCallId, {
-        text,
+        text: text + note,
         ...(carried.length === 0 ? {} : { images: carried }),
         isError: result.isError === true,
       })

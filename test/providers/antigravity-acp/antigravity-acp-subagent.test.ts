@@ -51,6 +51,43 @@ function harness(): { options: never; dispose(): void } {
   }
 }
 
+const PERMISSION_SERVER = String.raw`
+let buffer = ''
+let promptId = null
+process.stdin.setEncoding('utf8')
+const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+const notify = (params) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params }) + '\n')
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\n')) >= 0) {
+    const line = buffer.slice(0, index)
+    buffer = buffer.slice(index + 1)
+    if (!line.trim()) continue
+    const message = JSON.parse(line)
+    if (message.method === 'initialize') { reply(message.id, { protocolVersion: 1, authMethods: [] }); continue }
+    if (message.method === 'session/new') { reply(message.id, { sessionId: 's1', configOptions: [] }); continue }
+    if (message.method === 'session/set_config_option') { reply(message.id, {}); continue }
+    if (message.method === 'session/prompt') {
+      promptId = message.id
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0', id: 900, method: 'session/request_permission',
+        params: { sessionId: 's1', toolCall: { toolCallId: 'c1', title: 'run' }, options: [{ optionId: 'allow-1', kind: 'allow_once' }, { optionId: 'deny-1', kind: 'reject_once' }] },
+      }) + '\n')
+      continue
+    }
+    if (message.id === 900 && promptId !== null) {
+      const outcome = (message.result && message.result.outcome) || {}
+      notify({ sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PERMISSION=' + (outcome.optionId || 'none') } } })
+      reply(promptId, { stopReason: 'end_turn' })
+      promptId = null
+      continue
+    }
+    if (message.id !== undefined) reply(message.id, {})
+  }
+})
+`
+
 describe('Antigravity subagent provider', () => {
   it('advertises the one start-time capability it can honour', () => {
     const space = harness()
@@ -177,6 +214,29 @@ describe('registerAntigravityAcpSubagent', () => {
       expect(registerAntigravityAcpSubagent(ctx as never, space.options)).toBeUndefined()
     } finally {
       space.dispose()
+    }
+  })
+
+  it('runs standalone subagents under nativeToolPolicy cancel and answers native permissions by permissionPolicy', async () => {
+    for (const [permissionPolicy, expectedChoice] of [['reject', 'deny-1'], ['allow', 'allow-1']] as const) {
+      const dir = mkdtempSync(join(tmpdir(), 'acp-sub-perm-'))
+      const server = join(dir, 'server.mjs')
+      writeFileSync(server, PERMISSION_SERVER, 'utf8')
+      const settings = new AntigravityAcpSettingsStore(join(dir, 'settings.json'))
+      await settings.update({ nativeToolPolicy: 'cancel', permissionPolicy })
+      const provider = createProvider({
+        resolveLaunch: async () => ({ command: process.execPath, args: [server] }),
+        settings,
+      })
+      try {
+        const run = await provider.start({ cwd: process.cwd(), prompt: [{ type: 'text', text: 'inspect' }] } as never)
+        const result = await run.result
+        expect(result.stopReason).toBe('completed')
+        expect(JSON.stringify(result.output)).toContain('PERMISSION=' + expectedChoice)
+        await run.dispose()
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     }
   })
 })
