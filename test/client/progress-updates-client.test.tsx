@@ -345,7 +345,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsReasoningSeedName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
     expect(container.textContent).toContain(zh.settingsHint)
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(9)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(10)
     expect(container.querySelectorAll('.dsh-progress-card [role="switch"]')).toHaveLength(0)
 
     await openProgressSettings()
@@ -402,7 +402,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     } as never)))
 
     const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('.dsh-progress-card[data-nav]'))
-    expect(rows).toHaveLength(9)
+    expect(rows).toHaveLength(10)
     expect(rows.every((row) => row.tagName === 'BUTTON' && row.type === 'button')).toBe(true)
     expect(rows.every((row) => row.querySelectorAll('button').length === 0)).toBe(true)
 
@@ -485,7 +485,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(0)
     expect(container.querySelector('[data-dsh-part="settings-search-empty"]')?.textContent).toBe(zh.settingsSearchEmpty)
     await type('')
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(9)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(10)
   })
 
   it('顾问配置通过二级页进入，全局开关在二级页内，返回后主列表恢复', async () => {

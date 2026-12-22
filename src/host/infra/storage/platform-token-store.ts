@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { isRecord } from '../../common/json-utils.ts'
 import type { CredentialStore, TokenStore } from './token-store.ts'
 import { SecretServiceCredentialStore } from './credential-store-secret-service.ts'
+import { platformCredentialRecordKey, SelectableCredentialStore } from './credential-store-selected.ts'
+import { poolStorageMode } from '../../common/pool-storage.ts'
 import { LinuxFileTokenStore } from './token-store-linux.ts'
 import { MacKeychainCredentialStore, MacKeychainTokenStore } from './token-store-macos.ts'
 import { WindowsDpapiCredentialStore, WindowsDpapiTokenStore } from './token-store-windows.ts'
@@ -22,8 +24,9 @@ export function credentialAccountDigest(filePath: string): string {
 }
 
 export function describePlatformCredentialPath(filePath: string, service: string, account?: string): string {
-  if (process.platform === 'win32') return `${filePath}.dpapi`
   const key = account ?? credentialAccountDigest(filePath)
+  if (poolStorageMode() === 'credentials') return `credentials://${platformCredentialRecordKey(service, key)}`
+  if (process.platform === 'win32') return `${filePath}.dpapi`
   return `${process.platform === 'darwin' ? 'Keychain: ' : 'Secret Service: '}${service}/${key}`
 }
 
@@ -36,14 +39,16 @@ export interface PlatformCredentialStoreOptions<T> {
   readonly platform?: NodeJS.Platform
 }
 
-/** Select the platform-native encrypted store (DPAPI, Keychain, or Linux Secret Service). */
+/** Select the native store or DSH credentials according to the global storage choice. */
 export function createPlatformCredentialStore<T>(options: PlatformCredentialStoreOptions<T>): CredentialStore<T> {
   const platform = options.platform ?? process.platform
-  if (platform === 'win32') return new WindowsDpapiCredentialStore(`${options.filePath}.dpapi`, options.parse)
   const account = options.account ?? credentialAccountDigest(options.filePath)
-  if (platform === 'darwin') return new MacKeychainCredentialStore(options.service, account, options.parse)
-  if (platform === 'linux') return new SecretServiceCredentialStore(options.service, account, options.parse)
-  throw new Error(options.unsupportedMessage)
+  let native: CredentialStore<T>
+  if (platform === 'win32') native = new WindowsDpapiCredentialStore(`${options.filePath}.dpapi`, options.parse)
+  else if (platform === 'darwin') native = new MacKeychainCredentialStore(options.service, account, options.parse)
+  else if (platform === 'linux') native = new SecretServiceCredentialStore(options.service, account, options.parse)
+  else throw new Error(options.unsupportedMessage)
+  return new SelectableCredentialStore(native, platformCredentialRecordKey(options.service, account), options.parse)
 }
 
 const sharedFileOperations = new Map<string, Promise<void>>()

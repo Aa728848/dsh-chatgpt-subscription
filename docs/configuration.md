@@ -97,7 +97,7 @@
 
 | 字段 | 类型 | 默认值 | 生效方式 | 说明 |
 | --- | --- | --- | --- | --- |
-| `poolStorage` | `'keyring' \| 'credentials'` | `'keyring'` | 重载插件（Web 设置卡切换则即时生效并优先） | 多账号池与单 Key 线路共用的凭据后端 |
+| `poolStorage` | `'keyring' \| 'credentials'` | `'keyring'` | 重载插件（在「设置 → 运行增强 → 凭据存储位置」切换则即时生效并优先） | 插件平台凭据共用的后端（号池、单 Key 线路、Kimi Code 等） |
 | `fetchProvider` | `'auto' \| 'plugin' \| 'dsh'` | `'auto'` | 重载插件 | `web_fetch` 抓取后端选择策略 |
 | `fetchMaxBodyChars` | 正安全整数 | `100000` | 重载插件 | 插件抓取解码后交给工具的最大字符数 |
 | `fetchMaxResponseBytes` | 正安全整数 | `2097152` | 重载插件 | 插件抓取解码前截断的响应字节上限 |
@@ -273,21 +273,22 @@ promptCacheOverrides:
 
 ---
 
-## 2. 号池与单 Key 凭据存储（`poolStorage`）
+## 2. 插件凭据存储（`poolStorage`）
 
 ### 两种凭据后端对比
 
 | 模式 | 存储介质 | 静态加密 | 适用环境 |
 | --- | --- | --- | --- |
 | `keyring`（默认） | Windows：CurrentUser DPAPI（`*.dpapi`）<br>macOS：登录钥匙串（Keychain）<br>Linux：Secret Service（`libsecret` / `secret-tool`） | **是** | 个人桌面工作站（Windows / macOS / 带解锁桌面钥匙环的 Linux） |
-| `credentials` | `$DSH_HOME/.credentials.yaml`（经 DSH `dsh-credentials-local` 管理；号池键为 `dsh-chatgpt-subscription/pool-<sha256>`，单 Key 键为 `dsh-chatgpt-subscription/single-key-<sha256(解析路径)>`） | **否**（POSIX 强制 `0600`，Windows 依赖用户目录 ACL） | **无头 Linux 服务器**、容器、SSH 远程部署（无需安装 `gnome-keyring`） |
+| `credentials` | `$DSH_HOME/.credentials.yaml`（经 DSH `dsh-credentials-local` 管理；号池键为 `dsh-chatgpt-subscription/pool-<sha256>`，单 Key 键为 `dsh-chatgpt-subscription/single-key-<sha256(解析路径)>`，其他平台凭据键为 `dsh-chatgpt-subscription/platform-<sha256>`） | **否**（POSIX 强制 `0600`，Windows 依赖用户目录 ACL） | **无头 Linux 服务器**、容器、SSH 远程部署（无需安装或解锁 Secret Service） |
 
 **设计约束**：
 - **不设 `auto` 自动切换**：避免钥匙环锁定时静默切换到另一处存储，造成用户误以为“已登录账号全部丢失”；
 - **Linux 密钥环的临时故障**：`secret-tool` 读取会限制并发，并在超时、启动失败或被信号终止时做有界重试；只有确认密钥环不可用时才标记为缺少密钥环，临时无应答不会停用已选密钥环，也不会自动切换存储；
-- **不做跨存储自动搬迁**：在「设置 → 订阅服务 → ChatGPT → 账号存储位置」切换后端后立刻写入 `<dshHome>/storages/dsh-chatgpt-subscription-pool-storage.json` 并即时重解析全部号池，原后端中的账号原封不动保留在原处，切回即可恢复；
+- **全局入口在「运行增强」**：在「设置 → 运行增强 → 凭据存储位置」切换后立刻写入 `<dshHome>/storages/dsh-chatgpt-subscription-pool-storage.json`，所选后端会即时生效，无需重启；各线路卡片不再重复提供这个全局选择器；
+- **不做跨存储自动搬迁**：原后端中的账号和密钥原封不动保留在原处，切回即可恢复；切换后只读取新后端，首次切到 `credentials` 需要在新的存储中重新登录或保存 API Key；
+- **Kimi Code 与其他平台凭据同样遵循选择**：Kimi Code、Claude 等通过平台凭据工厂保存的登录令牌与旧凭据回写共用同一个 `poolStorage`。选择 `credentials` 后，在 Linux 上即使未安装 `secret-tool`、没有 D-Bus 会话或密钥环未解锁，这些路径也只读写 DSH 凭据记录，不会尝试启动 `secret-tool`；宿主未提供凭据库服务时明确报错，不会静默回退到密钥环；
 - **单 Key 线路同样显式选择**：千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼与 Vercel Token Pass 的 API Key 遵循同一个 `poolStorage`。选择 `credentials` 后写入上述 `single-key-` grant record；选择 `keyring` 时仍使用各平台密钥环，Secret Service 不可用会明确失败并提示切换，不会自动改用凭据库；
-- **单 Key 同样不迁移**：切换后只读取新后端，旧 keyring 凭据留在原处；首次切换到 `credentials` 后需要在所选后端重新保存 API Key；
 - **单凭据文件清理位置**（若卸载前未点击注销需手工清理）：
   - Windows：`%DSH_HOME%\storages\`（默认 `%USERPROFILE%\.dsh\storages\`）下的 `dsh-chatgpt-subscription\oauth.dpapi` 及各线路 `*.dpapi`；
   - macOS：登录钥匙串条目（如 `security delete-generic-password -s dsh-chatgpt-subscription -a oauth`）；

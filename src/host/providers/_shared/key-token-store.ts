@@ -7,9 +7,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import { poolStorageFile } from './key-pool.ts'
 
@@ -136,17 +134,12 @@ export function createPlatformCredentialBackend<TCredentials>(
   label: string,
   parse: (value: unknown) => TCredentials,
 ): CredentialStore<TCredentials> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parse)
-  }
-  const account = sha256Hex(path.resolve(filePath))
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(service, account, parse)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(service, account, parse)
-  }
-  throw new Error(`${label} credential storage requires Windows, macOS, or Linux.`)
+  return createPlatformCredentialStore({
+    filePath,
+    service,
+    parse,
+    unsupportedMessage: `${label} credential storage requires Windows, macOS, or Linux.`,
+  })
 }
 
 /** Encrypted single-credential store backed by the platform keyring or DPAPI. */

@@ -91,8 +91,9 @@ import { SearchProviderSwitcher } from './host/infra/network/search-provider-swi
 import { startWebProviderReconciler } from './host/infra/network/web-provider-reconciler.ts'
 import { UsageService } from './host/providers/codex-chatgpt/usage-service.ts'
 import { registerWidgetBoard, type WidgetBoardContext } from './host/runtime/widget-board/provider.ts'
-import { configurePoolStorage } from './host/common/pool-storage.ts'
+import { configurePoolStorage, describePoolStorageChoice } from './host/common/pool-storage.ts'
 import { PoolStorageSettings } from './host/common/pool-storage-settings.ts'
+import { makeCredentialStorageRoute } from './host/runtime/credential-storage/routes.ts'
 import { asCredentialsSeam } from './host/common/credentials-compat.ts'
 import { CommandCodeAdapter, resolveZeroDataRetention } from './host/providers/command-code/adapter.ts'
 import { CommandCodeAccountPool } from './host/providers/command-code/account-pool.ts'
@@ -1007,6 +1008,24 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     credentials: () => asCredentialsSeam(ctx.get('credentials')),
     logger: ctx.logger,
   })
+  const readCredentialStorage = async () => {
+    await poolStorageSettings.hydrate().catch(() => undefined)
+    const mode = poolStorageSettings.effective(pluginConfig.poolStorage)
+    let credentialsAvailable = false
+    try {
+      credentialsAvailable = asCredentialsSeam(ctx.get('credentials')) !== undefined
+    } catch {
+      // An unavailable optional service is reported as such, not used to hide the setting.
+    }
+    return describePoolStorageChoice(mode, process.platform, credentialsAvailable)
+  }
+  ctx.effect(() => ctx.webServer.register(makeCredentialStorageRoute({
+    read: readCredentialStorage,
+    update: async (mode) => {
+      await poolStorageSettings.update(mode)
+      return readCredentialStorage()
+    },
+  })), 'dsh-chatgpt-subscription: credential storage setting route')
   // Newer harnesses register presets from the plugin row; older ones read the
   // harness-home copy, which remains the fallback.
   if (pluginConfig.syncAgentPresets !== false) {

@@ -6,7 +6,7 @@
 
 > [跨线路运行增强](configuration.md#跨线路的长任务与工具结果)按实际模型识别能力。OpenDesign 的 `claude-fable-5.1`、RelayOne 的 Gemini 4 按次型号和价格标记、Ollama 已登记的尺寸标签仅在对应线路生效。Gemini 3.8、3.7、3.6、3.5 Flash 和 3.5、3.1 Flash Lite 使用轻量档，Gemini Helium 使用标准档。请求仍使用原始模型名。
 
-> `poolStorage` 同时决定多账号池与单 Key 线路的凭据后端。`keyring` 使用 Windows DPAPI、macOS Keychain 或 Linux Secret Service；显式选择 `credentials` 后，千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼与 Vercel Token Pass 的 API Key 写入 DSH 凭据库。两种后端之间不会自动迁移、复制或回退，切换后只读取新选择；Linux 无 Secret Service 时应显式选择 `credentials`。
+> `poolStorage` 是插件级全局设置，统一决定多账号池、单 Key 线路以及 Kimi Code 等平台凭据的后端，入口在「设置 → 运行增强 → 凭据存储位置」。`keyring` 使用 Windows DPAPI、macOS Keychain 或 Linux Secret Service；显式选择 `credentials` 后，共享账号池、千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼与 Vercel Token Pass 的 API Key，以及 Kimi Code 和其他通过平台凭据工厂保存的令牌都写入 DSH 凭据库，在 Linux 上完全不需要 Secret Service。两种后端之间不会自动迁移、复制或回退，切换后只读取新选择；缺少可用桌面密钥环时应显式选择 `credentials`。
 
 ---
 

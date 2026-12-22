@@ -19,6 +19,8 @@ import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import { IDLE_WARMUP_DEFAULTS } from '../../../shared/kimi-code-idle.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
 import type { RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
+import type { PoolStorageDto, PoolStorageMode } from '../../../shared/contracts.ts'
+import type { CredentialStorageLoader, CredentialStorageUpdater } from './credential-storage.ts'
 import {
   ContextInspectorDetail,
   type CompactHandoffUpdater,
@@ -44,6 +46,8 @@ export interface ProgressUpdatesSettingsInjected {
   loadPromptInjectionPresets?: () => Promise<readonly PromptInjectionPresetOption[]>
   loadContextBreakdown?: ContextBreakdownLoader
   updateCompactAfterTurn?: CompactHandoffUpdater
+  loadCredentialStorage?: CredentialStorageLoader
+  updateCredentialStorage?: CredentialStorageUpdater
 }
 
 export interface SettingsShellProps {
@@ -522,7 +526,10 @@ function CardRow(props: {
 }
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, loadReasoningSeedRoutes, loadPromptInjectionPresets, loadContextBreakdown, updateCompactAfterTurn, t } = props
+  const {
+    openPanel, close, settings, loadReasoningSeedRoutes, loadPromptInjectionPresets,
+    loadContextBreakdown, updateCompactAfterTurn, loadCredentialStorage, updateCredentialStorage, t,
+  } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
@@ -576,7 +583,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'advisorRetry'
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; each opens from the main list and returns there.
-  const [detailView, setDetailView] = useState<'progress' | 'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | null>(null)
+  const [detailView, setDetailView] = useState<'progress' | 'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | 'credentialStorage' | null>(null)
   // Main-list filter; it also matches setting names inside each subpage.
   const [settingsQuery, setSettingsQuery] = useState('')
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
@@ -595,6 +602,9 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [promptInjectionExcludePresetsDraft, setPromptInjectionExcludePresetsDraft] = useState<string | undefined>(undefined)
   const [promptInjectionExcludeSessionsDraft, setPromptInjectionExcludeSessionsDraft] = useState<string | undefined>(undefined)
   const [promptInjectionPresetSaving, setPromptInjectionPresetSaving] = useState(false)
+  const [credentialStorage, setCredentialStorage] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error', value?: PoolStorageDto }>({ status: 'idle' })
+  const [credentialStorageSaving, setCredentialStorageSaving] = useState(false)
+  const [credentialStorageError, setCredentialStorageError] = useState<string | undefined>(undefined)
   const toggleSeedGroup = (provider: string): void => {
     const id = provider.trim().toLowerCase()
     setExpandedSeedGroups((current) => {
@@ -604,6 +614,47 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       return next
     })
   }
+
+  const loadCredentialStorageStatus = async (): Promise<void> => {
+    if (loadCredentialStorage === undefined) {
+      setCredentialStorage({ status: 'error' })
+      setCredentialStorageError(translate('settingsCredentialStorageUnavailable'))
+      return
+    }
+    setCredentialStorage((current) => ({ status: 'loading', ...(current.value === undefined ? {} : { value: current.value }) }))
+    setCredentialStorageError(undefined)
+    try {
+      setCredentialStorage({ status: 'ready', value: await loadCredentialStorage() })
+    } catch (error) {
+      setCredentialStorage({ status: 'error' })
+      setCredentialStorageError(error instanceof Error && error.message !== '' ? error.message : translate('settingsCredentialStorageUnavailable'))
+    }
+  }
+  const openCredentialStorageDetail = (): void => {
+    setDetailView('credentialStorage')
+    if (credentialStorage.status !== 'loading') void loadCredentialStorageStatus()
+  }
+  const changeCredentialStorage = async (mode: PoolStorageMode): Promise<void> => {
+    if (credentialStorageSaving || updateCredentialStorage === undefined) {
+      if (updateCredentialStorage === undefined) setCredentialStorageError(translate('settingsCredentialStorageSaveFailed'))
+      return
+    }
+    setCredentialStorageSaving(true)
+    setCredentialStorageError(undefined)
+    try {
+      const next = await updateCredentialStorage(mode)
+      setCredentialStorage({ status: 'ready', value: next })
+    } catch (error) {
+      setCredentialStorageError(error instanceof Error && error.message !== '' ? error.message : translate('settingsCredentialStorageSaveFailed'))
+    } finally {
+      setCredentialStorageSaving(false)
+    }
+  }
+  useEffect(() => {
+    if (loadCredentialStorage !== undefined && credentialStorage.status === 'idle') void loadCredentialStorageStatus()
+    // Read once on entry; opening the detail refreshes and save returns the authoritative value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const value = snapshot.value ?? {}
   // No form channel, no answer yet, or a non-writable document: read-only.
@@ -1005,6 +1056,65 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       </CardRow>
     </>
   )
+
+  const credentialStorageBackendLabel = (storage: PoolStorageDto): string => {
+    switch (storage.backend) {
+      case 'credentials': return translate('settingsCredentialStorageBackendCredentials')
+      case 'dpapi': return translate('settingsCredentialStorageBackendDpapi')
+      case 'keychain': return translate('settingsCredentialStorageBackendKeychain')
+      default: return translate('settingsCredentialStorageBackendKeyring')
+    }
+  }
+
+  const renderCredentialStorageRows = (): ReactNode => {
+    const storage = credentialStorage.value
+    const busy = credentialStorageSaving || credentialStorage.status === 'loading'
+    return (
+      <>
+        <CardRow
+          part="settings-row-credential-storage"
+          brand="#87643c"
+          mark={<CacheWarmupMark />}
+          name={translate('settingsCredentialStorageGroupName')}
+          note={credentialStorageError ?? translate('settingsCredentialStorageNote')}
+          danger={credentialStorageError !== undefined}
+          enabled={storage?.backend === 'credentials'}
+        >
+          <select
+            className="dsh-progress-select"
+            data-dsh-part="settings-credential-storage-select"
+            aria-label={translate('settingsCredentialStorageGroupName')}
+            value={storage?.mode ?? 'keyring'}
+            disabled={busy || storage === undefined}
+            onChange={(event) => { void changeCredentialStorage(event.currentTarget.value as PoolStorageMode) }}
+          >
+            <option value="keyring">{translate('settingsCredentialStorageKeyringOption')}</option>
+            <option value="credentials">{translate('settingsCredentialStorageCredentialsOption')}</option>
+          </select>
+        </CardRow>
+        {storage === undefined ? null : (
+          <>
+            <p className="dsh-progress-hint" data-dsh-part="settings-credential-storage-option-hint">
+              {translate(storage.mode === 'keyring'
+                ? 'settingsCredentialStorageKeyringHint'
+                : 'settingsCredentialStorageCredentialsHint')}
+            </p>
+            <p className="dsh-progress-hint" data-dsh-part="settings-credential-storage-effective">
+              {translate('settingsCredentialStorageEffective').replace('{storage}', credentialStorageBackendLabel(storage))}
+            </p>
+            {storage.unavailable === 'no-credentials-service' ? (
+              <p className="dsh-progress-hint dsh-progress-note-danger" role="alert" data-dsh-part="settings-credential-storage-unavailable">
+                {translate('settingsCredentialStorageUnavailable')}
+              </p>
+            ) : null}
+            <p className="dsh-progress-hint" data-dsh-part="settings-credential-storage-warning">
+              {translate('settingsCredentialStorageSwitchWarning')}
+            </p>
+          </>
+        )}
+      </>
+    )
+  }
 
   const renderCacheRows = (): ReactNode => (
     <>
@@ -1709,6 +1819,30 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
         loadContextBreakdown={loadContextBreakdown}
         updateCompactAfterTurn={updateCompactAfterTurn}
       />
+    )
+  }
+
+  if (detailView === 'credentialStorage') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-credential-storage-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-credential-storage-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsCredentialStorageGroupName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsCredentialStorageGroupNote')}</p>
+        </div>
+
+        <div className="dsh-progress-cards dsh-progress-cards-detail">
+          {renderCredentialStorageRows()}
+        </div>
+      </div>
     )
   }
 
@@ -2460,6 +2594,32 @@ if (detailView === 'advisor') {
         'settingsPlanModePipelineName', 'settingsDispatchExecutionGuardName', 'settingsToolRunawayGuardName',
         'settingsCompletionObservationName', 'settingsCompletionCheckName', 'settingsCompletionQuestionCheckName',
         'settingsCompletionBlockerMarkersName',
+      ],
+    },
+    {
+      section: 'runtime',
+      part: 'settings-row-credential-storage-group',
+      configurePart: 'settings-credential-storage-configure',
+      brand: '#87643c',
+      mark: <CacheWarmupMark />,
+      name: translate('settingsCredentialStorageGroupName'),
+      note: credentialStorageError ?? (credentialStorage.value?.unavailable === 'no-credentials-service'
+        ? translate('settingsCredentialStorageUnavailable')
+        : translate('settingsCredentialStorageGroupNote')),
+      danger: credentialStorageError !== undefined || credentialStorage.value?.unavailable === 'no-credentials-service',
+      chips: credentialStorage.value === undefined
+        ? chip(translate('settingsCredentialStorageChipGlobal'), 'info')
+        : chip(
+          credentialStorage.value.mode === 'credentials'
+            ? translate('settingsCredentialStorageCredentialsOption')
+            : translate('settingsCredentialStorageKeyringOption'),
+          credentialStorage.value.unavailable === undefined ? 'info' : 'warn',
+        ),
+      action: translate('settingsGroupConfigure'),
+      onOpen: openCredentialStorageDetail,
+      subKeys: [
+        'settingsCredentialStorageKeyringOption', 'settingsCredentialStorageCredentialsOption',
+        'settingsCredentialStorageKeyringHint', 'settingsCredentialStorageCredentialsHint',
       ],
     },
     {

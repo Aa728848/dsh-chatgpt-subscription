@@ -289,6 +289,24 @@ export function poolStorageBackendForPlatform(platform: NodeJS.Platform): PoolSt
   return 'keyring'
 }
 
+/** The selected backend without touching a credential, for the global runtime settings page. */
+export function describePoolStorageChoice(
+  mode: PoolStorageMode,
+  platform: NodeJS.Platform = process.platform,
+  credentialsAvailable = true,
+): PoolStorageDto {
+  if (mode === 'credentials') {
+    return {
+      mode,
+      backend: 'credentials',
+      encrypted: false,
+      ...(credentialsAvailable ? {} : { unavailable: 'no-credentials-service' as const }),
+    }
+  }
+  const backend = poolStorageBackendForPlatform(platform)
+  return { mode, backend, encrypted: poolStorageEncrypted(backend) }
+}
+
 function resolved<T>(
   store: CredentialStore<T>,
   mode: PoolStorageMode,

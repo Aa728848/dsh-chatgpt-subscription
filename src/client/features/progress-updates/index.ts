@@ -14,6 +14,7 @@ import { createProgressSettingsForm, type ProgressSettingsForm } from './setting
 import { fetchReasoningSeedRoutes, type ReasoningSeedCatalogFetchOptions } from './reasoning-seed-catalog.ts'
 import { NS_PROGRESS_UPDATES, zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 import { fetchPromptInjectionPresets } from './prompt-injection-presets.ts'
+import { fetchCredentialStorage, saveCredentialStorage, type CredentialStorageLoader, type CredentialStorageUpdater } from './credential-storage.ts'
 
 /** Tab id, also the key for the keyed slot registrations. */
 export const PANEL_TAB_ID = '@eddyskywalker/dsh-chatgpt-subscription/progress-updates'
@@ -32,6 +33,9 @@ export interface ProgressUpdatesClientOptions {
   source?: ProgressSnapshotSource
   openPanel?: (kind: string) => void
   settings?: ProgressSettingsForm
+  /** Explicit host adapters for tests and replacement implementations. */
+  loadCredentialStorage?: CredentialStorageLoader
+  updateCredentialStorage?: CredentialStorageUpdater
 }
 
 /** Optional session-panel slot; narrowed to inject/register because merging its owner into SlotMap conflicts with the official declaration. */
@@ -283,7 +287,9 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
             return fetchReasoningSeedRoutes(undefined, options)
           }
           const loadPromptInjectionPresets = () => fetchPromptInjectionPresets()
-          const injected = { openPanel, loadReasoningSeedRoutes, loadPromptInjectionPresets }
+          const loadCredentialStorage = options.loadCredentialStorage ?? (() => fetchCredentialStorage())
+          const updateCredentialStorage = options.updateCredentialStorage ?? ((mode) => saveCredentialStorage(mode))
+          const injected = { openPanel, loadReasoningSeedRoutes, loadPromptInjectionPresets, loadCredentialStorage, updateCredentialStorage }
           return currentSettings === undefined ? injected : { ...injected, settings: currentSettings }
         },
       }, ProgressUpdatesSettingsSection))
