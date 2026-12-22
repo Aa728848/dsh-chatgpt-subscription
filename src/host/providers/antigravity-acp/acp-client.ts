@@ -1,3 +1,4 @@
+import { launchEnvironment } from './proxy.ts'
 /**
  * Minimal ACP v1 client over stdio JSON-RPC. The needed protocol surface is small and
  * stable, so this avoids a second implementation and an unjustified runtime dependency.
@@ -31,6 +32,7 @@ export interface AcpSpawnOptions {
   /** Working directory for the agent process. */
   cwd: string
   /** Extra environment entries layered over a scrubbed copy of this process's environment. */
+  proxyEnv?: Record<string, string> | undefined
   env?: Readonly<Record<string, string>>
   /** Parent for this process's private temporary directory; defaults to DSH's ACP cache. */
   tempRoot?: string
@@ -190,7 +192,7 @@ export class AcpClient {
       child = spawn(options.command, [...(options.args ?? [])], {
         cwd: options.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...this.temp.environment, ...options.env },
+        env: { ...launchEnvironment(this.temp.environment, options.proxyEnv), ...options.env },
         windowsHide: true,
       }) as ChildProcessWithoutNullStreams
     } catch (error) {

@@ -6,11 +6,13 @@
  * bearer token, bound to 127.0.0.1 only, `Host` validated, browser `Origin` refused, `POST /mcp` only, and a 1 MiB body cap. A caller that fails any of those is answered 403/413 and never reaches a tool.
  */
 
+import { ToolReceipts, WAIT_DESCRIPTION, WAIT_SCHEMA, WAIT_TOOL } from './receipts.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
+import { asRecord } from '../../common/json-utils.ts'
 import { bearerTokenMatches, isLoopbackAuthority } from '../../common/same-origin.ts'
 
 /** One tool call the agent asked the bridge to perform, parked until DSH answers. */
@@ -93,10 +95,22 @@ const GATEWAY_SCHEMA = {
  */
 export class McpBridge {
   private server: http.Server | undefined
+  // A shared ACP process can retain previous server registrations.
+  private readonly serverName = BRIDGE_SERVER_NAME + '_' + randomBytes(4).toString('hex')
+
+  get registeredName(): string | undefined {
+    return this.closed ? undefined : this.descriptor?.name
+  }
+
   private descriptor: BridgeDescriptor | undefined
   private readonly token = randomBytes(32).toString('base64url')
   private readonly exposed: ExposedTool[]
   private gateway = false
+  receipts?: ToolReceipts
+
+  get canUseReceipts(): boolean {
+    return this.hasTools && !this.exposed.some(t => t.name === WAIT_TOOL || t.exposedName === WAIT_TOOL)
+  }
   private readonly parked = new Map<string, ParkedToolCall>()
   private readonly waiters = new Set<() => void>()
   private onWork: (() => void) | undefined
@@ -125,7 +139,7 @@ export class McpBridge {
     })
     const address = server.address() as AddressInfo
     this.descriptor = {
-      name: BRIDGE_SERVER_NAME,
+      name: this.serverName,
       type: 'http',
       url: `http://127.0.0.1:${address.port}/mcp`,
       headers: [{ name: 'Authorization', value: `Bearer ${this.token}` }],
@@ -138,7 +152,7 @@ export class McpBridge {
   }
 
   accepts(name: string): boolean {
-    return this.gateway ? name === GATEWAY_TOOL_NAME : this.exposed.some(tool => tool.exposedName === name)
+    return this.gateway ? name === GATEWAY_TOOL_NAME : (!!this.receipts && name === WAIT_TOOL) || this.exposed.some(tool => tool.exposedName === name)
   }
 
   activate(wake: () => void): void {
@@ -150,6 +164,7 @@ export class McpBridge {
   suspend(): void {
     this.suspended = true
     this.lease++
+    this.receipts?.cancel()
     this.onWork = undefined
     this.parked.clear()
     for (const callId of this.pendingResponses.keys()) {
@@ -179,7 +194,8 @@ export class McpBridge {
     const entries = [
       `Use the ${GATEWAY_TOOL_NAME} MCP tool for every DSH action. Pass the exact original tool name in "tool" and an object in "arguments". The following entries are the complete DSH catalogue; do not truncate or infer missing schemas.`,
     ]
-    let used = Buffer.byteLength(entries[0]!) + 2
+    if (this.receipts) entries.push(WAIT_DESCRIPTION + ' Use dsh_call with tool="dsh_wait_result" and arguments={"receipt":"ID"}.')
+    let used = Buffer.byteLength(entries.join('\n\n')) + 2
     for (const tool of this.exposed) {
       const entry = [
         `Tool: ${tool.name}`,
@@ -260,6 +276,10 @@ export class McpBridge {
   }
 
   /** Responses parked on their MCP request, keyed by call id. */
+  hasPending(callId: string): boolean {
+    return this.pendingResponses.has(callId)
+  }
+
   private readonly pendingResponses = new Map<string, (outcome: ToolCallOutcome) => void>()
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -288,6 +308,7 @@ export class McpBridge {
       respond(response, 400, { error: 'Request body could not be read.' })
       return
     }
+    if (response.destroyed || response.writableEnded) return
     const text = Buffer.concat(chunks).toString('utf8')
     if (text === '') {
       respond(response, 202, undefined)
@@ -331,27 +352,27 @@ export class McpBridge {
         return {
           protocolVersion: '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: BRIDGE_SERVER_NAME, version: '1.0.0' },
+          serverInfo: { name: this.serverName, version: '1.0.0' },
         }
       case 'initialize':
         return {
           protocolVersion: '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: BRIDGE_SERVER_NAME, version: '1.0.0' },
+          serverInfo: { name: this.serverName, version: '1.0.0' },
         }
       case 'tools/list':
         return {
           tools: this.gateway ? [{
             name: GATEWAY_TOOL_NAME,
-            description: 'Call any DSH tool from the complete session catalogue by its original name.',
+            description: 'Call any DSH tool from the complete session catalogue by its original name.' + (this.receipts ? ' ' + WAIT_DESCRIPTION : ''),
             inputSchema: GATEWAY_SCHEMA,
-          }] : this.exposed.map((tool) => ({
+          }] : [...this.exposed.map((tool) => ({
             name: tool.exposedName,
             description: tool.exposedName === tool.name
               ? tool.definition.description
               : `${tool.definition.description ?? ''}${tool.definition.description ? '\n\n' : ''}DSH tool name: ${tool.name}`,
             inputSchema: tool.definition.parameters,
-          })),
+          })), ...(this.receipts ? [{ name: WAIT_TOOL, description: WAIT_DESCRIPTION, inputSchema: WAIT_SCHEMA }] : [])],
         }
       case 'ping':
         return {}
@@ -365,6 +386,17 @@ export class McpBridge {
       ? params as Record<string, unknown>
       : {}
     const exposedName = typeof record.name === 'string' ? record.name : ''
+    if (this.receipts) {
+      const request = this.gateway ? asRecord(record.arguments) : record
+      const lookup = this.gateway
+        ? exposedName === GATEWAY_TOOL_NAME && request?.tool === WAIT_TOOL
+        : exposedName === WAIT_TOOL
+      if (lookup || this.receipts.outstanding) {
+        const outcome = lookup ? await this.receipts.poll(request?.arguments, response) : this.receipts.blocked()
+        this.sendOutcome(id, response, outcome)
+        return
+      }
+    }
     let tool: ExposedTool | undefined
     let args: unknown
     if (this.gateway) {
@@ -406,32 +438,53 @@ export class McpBridge {
     }
     const callId = `acp-${randomBytes(8).toString('hex')}`
     const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
-    this.parked.set(callId, { callId, name: tool.name, argumentsText })
-    this.onWork?.()
-    for (const wake of [...this.waiters]) wake()
-    this.waiters.clear()
-    // The MCP request stays open until the harness answers. `settle` is called from
-    // the next generation's adapter run, so the agent's turn is genuinely paused
-    // while the tool executes - not racing it.
-    await new Promise<ToolCallOutcome>((resolve) => {
-      this.pendingResponses.set(callId, resolve)
-    }).then((outcome) => {
-      const images = outcome.images ?? []
-      // MCP carries a result as a list of content blocks, so an image result is a
-      // text block plus the image blocks - never an empty list. A result with no
-      // text at all still gets one, because an empty `content` array is what an
-      // agent reports as "the tool returned nothing".
-      const content: Record<string, unknown>[] = images.length > 0 && outcome.text === ''
-        ? [{ type: 'text', text: '[tool result carried an image]' }]
-        : [{ type: 'text', text: outcome.text }]
-      for (const image of images) {
-        content.push({ type: 'image', data: image.data, mimeType: image.mediaType })
+    // Register before waking the consumer: an in-process tool can answer synchronously.
+    const outcome = await new Promise<ToolCallOutcome | undefined>((resolve) => {
+      const receipts = this.receipts
+      const handoff = receipts && setTimeout(() => {
+        if (response.destroyed || response.writableEnded || !this.pendingResponses.has(callId)) return
+        response.off('close', disconnect)
+        this.pendingResponses.set(callId, receipts.park(callId))
+        resolve(receipts.pending(callId))
+      }, 100_000)
+      handoff?.unref()
+      const disconnect = () => {
+        clearTimeout(handoff)
+        if (!this.pendingResponses.delete(callId)) return
+        this.parked.delete(callId)
+        resolve(undefined)
       }
-      respond(response, 200, jsonRpcResult(id, {
-        content,
-        ...(outcome.isError ? { isError: true } : {}),
-      }))
+      this.pendingResponses.set(callId, result => {
+        clearTimeout(handoff)
+        response.off('close', disconnect)
+        resolve(result)
+      })
+      response.once('close', disconnect)
+      this.parked.set(callId, { callId, name: tool.name, argumentsText })
+      this.onWork?.()
+      for (const wake of [...this.waiters]) wake()
+      this.waiters.clear()
     })
+    if (outcome) this.sendOutcome(id, response, outcome)
+  }
+
+  private sendOutcome(id: unknown, response: ServerResponse, outcome: ToolCallOutcome) {
+    if (response.destroyed || response.writableEnded) return
+    const images = outcome.images ?? []
+    // MCP carries a result as a list of content blocks, so an image result is a
+    // text block plus the image blocks - never an empty list. A result with no
+    // text at all still gets one, because an empty `content` array is what an
+    // agent reports as "the tool returned nothing".
+    const content: Record<string, unknown>[] = images.length > 0 && outcome.text === ''
+      ? [{ type: 'text', text: '[tool result carried an image]' }]
+      : [{ type: 'text', text: outcome.text }]
+    for (const image of images) {
+      content.push({ type: 'image', data: image.data, mimeType: image.mediaType })
+    }
+    respond(response, 200, jsonRpcResult(id, {
+      content,
+      ...(outcome.isError ? { isError: true } : {}),
+    }))
   }
 
   private authorized(request: IncomingMessage): boolean {

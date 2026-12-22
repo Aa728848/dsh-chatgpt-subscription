@@ -1,24 +1,40 @@
 import { asRecord } from '../../common/json-utils.ts'
-import { BRIDGE_SERVER_NAME, type McpBridge } from './mcp-bridge.ts'
+import type { McpBridge } from './mcp-bridge.ts'
 
 /** Verify the server identity and the tool actually advertised on this bridge. */
 export function isBridgeToolCall(record: Record<string, unknown> | undefined, bridge: McpBridge): boolean {
-  if (!record || !bridge.hasTools) return false
-  const name = typeof record.name === 'string' ? record.name : ''
-  const prefix = `mcp_${BRIDGE_SERVER_NAME}_`
-  if (name.startsWith(prefix)) return bridge.accepts(name.slice(prefix.length))
-  if (name !== '' && name !== 'call_mcp_tool') return false
+  const owner = bridge.registeredName
+  if (!owner || !record || !bridge.hasTools) return false
+  const alias = owner.replace('-', '_')
+  const name = record.name ?? ''
+  if (typeof name !== 'string') return false
+  const prefix = [owner, alias].map(id => 'mcp_' + id + '_').find(p => name.startsWith(p))
+  if (!prefix && name !== '' && name !== 'call_mcp_tool') return false
+  let identified = !!prefix
+  let tool = prefix ? name.slice(prefix.length) : undefined
   for (const fields of [asRecord(record.rawInput), asRecord(record._meta)]) {
-    const server = fields?.ServerName ?? fields?.serverName ?? fields?.server_name ?? fields?.mcpServerName ?? fields?.mcp_server_name
-    if (server === undefined) continue
-    if (server !== BRIDGE_SERVER_NAME && server !== 'dsh_bridge') return false
-    const tool = fields?.ToolName ?? fields?.toolName ?? fields?.tool_name
-    return tool === undefined || (typeof tool === 'string' && bridge.accepts(tool))
+    if (!fields) continue
+    for (const key of ['ServerName', 'serverName', 'server_name', 'mcpServerName', 'mcp_server_name']) {
+      if (fields[key] === undefined) continue
+      if (fields[key] !== owner && fields[key] !== alias) return false
+      identified = true
+    }
+    for (const key of ['ToolName', 'toolName', 'tool_name']) {
+      const value = fields[key]
+      if (value === undefined) continue
+      if (typeof value !== 'string' || (tool !== undefined && tool !== value)) return false
+      tool = value
+    }
   }
-  // Some CLI versions emit the fully qualified title instead of name and rawInput.
   const title = typeof record.title === 'string' && record.title.length < 256 ? record.title : ''
-  const tool = /^dsh[-_]bridge:\s*(\S+)$/.exec(title)?.[1]
-  return tool !== undefined && bridge.accepts(tool)
+  const match = /^(dsh[-_]bridge(?:_[a-f0-9]{8})?):\s*(\S+)$/.exec(title)
+  if (match) {
+    if (match[1] !== owner && match[1] !== alias) return false
+    if (tool !== undefined && tool !== match[2]) return false
+    identified = true
+    tool = match[2]
+  }
+  return identified && tool !== undefined && bridge.accepts(tool)
 }
 
 export function permissionOption(params: Record<string, unknown>, allow: boolean): string | undefined {

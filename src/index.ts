@@ -109,7 +109,8 @@ import { registerOllamaRoutes } from './host/providers/ollama/routes.ts'
 import { OllamaAccountPool } from './host/providers/ollama/account-pool.ts'
 import { PROVIDER_ID as OLLAMA_PROVIDER_ID, PROVIDER_NAME as OLLAMA_PROVIDER_NAME } from './host/providers/ollama/types.ts'
 import { FileCredentialStore as OllamaCredentialStore, FileModelSettingsStore as OllamaModelSettingsStore } from './host/providers/ollama/token-store.ts'
-import { AntigravityAcpAdapter } from './host/providers/antigravity-acp/adapter.ts'
+import { acpProxyEnvironment } from './host/providers/antigravity-acp/proxy.ts'
+import { AntigravityAcpAdapter, type AcpLaunch } from './host/providers/antigravity-acp/adapter.ts'
 import { sessionDirectory } from './host/providers/antigravity-acp/session-identity.ts'
 import { AntigravityAcpSettingsStore } from './host/providers/antigravity-acp/settings.ts'
 import { AntigravityAcpSessionStateStore } from './host/providers/antigravity-acp/session-state.ts'
@@ -2117,20 +2118,27 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const antigravityAcpCooldown = new AntigravityAcpUpstreamCooldownStore()
     // Resolve the executable once: finding it reads disk and runs agy --version; the card,
     // badge and self-check share the cached answer. Download only on explicit action.
+    const acpProxy = () => acpProxyEnvironment(proxyManager, preferences.status().lineProxies?.['antigravity-acp']?.mode === 'custom')
     const antigravityAcpBinary = new AcpBinaryCache(async (options) => {
       const settings = await antigravityAcpSettings.read()
-      return resolveAcpBinary(settings.binaryPath, { download: options.download !== false })
+      return resolveAcpBinary(settings.binaryPath, {
+        download: options.download !== false,
+        fetchFn: (input, init) => {
+          acpProxy()
+          return proxyFetchFor('antigravity-acp')(input, init)
+        },
+      })
     })
     const resolveAntigravityLaunch = async (options: { download?: boolean } = {}) => {
       const resolved = await antigravityAcpBinary.read({ download: options.download !== false })
       if (resolved.binary === undefined) {
         throw new Error(resolved.diagnostics.error ?? 'No usable Antigravity CLI (agy) was found.')
       }
-      return { command: resolved.binary.path, args: acpLaunchArgs(resolved.binary), version: resolved.binary.version }
+      return { proxyEnv: acpProxy(), command: resolved.binary.path, args: acpLaunchArgs(resolved.binary), version: resolved.binary.version }
     }
     const antigravityAcpCatalog = new AcpCatalog(
       resolveAntigravityLaunch,
-      (launch) => new AcpClient({ command: launch.command, args: launch.args, cwd: process.cwd() }),
+      (launch) => new AcpClient({ command: launch.command, args: launch.args, proxyEnv: launch.proxyEnv, cwd: process.cwd() }),
       'default',
     )
     const antigravityAcpAdapter = new AntigravityAcpAdapter({
@@ -2163,6 +2171,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       return {
         command: resolved.binary.path,
         args: acpLaunchArgs(resolved.binary),
+        proxyEnv: acpProxy(),
         version: resolved.binary.version,
       }
     }))
@@ -2287,7 +2296,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
             : { path: resolved.binary.path, version: resolved.binary.version, kind: resolved.binary.kind }
         },
         resolveLaunch: resolveAntigravityLaunch,
-        spawnClient: (launch) => new AcpClient({ command: launch.command, args: launch.args, cwd: process.cwd() }),
+        spawnClient: (launch) => new AcpClient({ command: launch.command, args: launch.args, proxyEnv: launch.proxyEnv, cwd: process.cwd() }),
         readCatalog: (client) => readCatalogFrom(client),
         probeAuth: (client) => probeAuth(client),
       }),
@@ -2296,6 +2305,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // Subagent registration only where a subagents service exists; older generations
     // and the main-model line are unaffected.
     const disposeAntigravityAcpSubagent = registerAntigravityAcpSubagent(ctx, {
+      reserve: () => antigravityAcpAdapter.reserveDelegation(),
       resolveLaunch: resolveAntigravityLaunch,
       settings: antigravityAcpSettings,
     })
@@ -3819,12 +3829,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
 /** Bounded CLI sign-in probe that always cleans up; the overview asks every card at once. */
 async function probeAuthWithLaunch(
-  resolveLaunch: () => Promise<{ command: string; args: string[]; version?: string }>,
+  resolveLaunch: () => Promise<AcpLaunch>,
 ): Promise<{ authenticated: boolean; method?: string; tier?: { id: string; name: string } }> {
   let client: AcpClient | undefined
   try {
     const launch = await resolveLaunch()
-    client = new AcpClient({ command: launch.command, args: launch.args, cwd: process.cwd() })
+    client = new AcpClient({ command: launch.command, args: launch.args, proxyEnv: launch.proxyEnv, cwd: process.cwd() })
     return await probeAuth(client, AbortSignal.timeout(AUTH_PROBE_BUDGET_MS))
   } finally {
     await client?.dispose().catch(() => undefined)

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { LineProxySection } from '../../common/LineProxySection.tsx'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
 import { OAuthMoreNotes } from '../../common/OAuthPoolLineSection.tsx'
 import { formatTokens, InfoRow, PrefSelectRow, useNullableModelPool } from '../../common/SimplePoolSection.tsx'
@@ -701,6 +702,8 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         )}
         <OAuthMoreNotes prefix="dshagy" summary={t.usageHintSummary} paragraphs={[t.usageHint]} />
       </div>
+
+      <LineProxySection line="antigravity-acp" />
 
       <div className="dsha-group">
         <div className="dsha-grouphead">

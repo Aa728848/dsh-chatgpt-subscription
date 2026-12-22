@@ -68,7 +68,7 @@ process.stdin.on('data', (chunk) => {
           } }),
         })
         const answered = await response.json()
-        if (mixed) report({ sessionUpdate: 'tool_call_update', toolCallId: 'bridge', title: 'dsh-bridge: dsh_call' })
+        if (mixed) report({ sessionUpdate: 'tool_call_update', toolCallId: 'bridge', title: bridge.name + ': dsh_call' })
         const content = (((answered.result || {}).content) || []).map((block) => String(block.text || '')).join('\n')
         if (text.trimEnd().endsWith('TEXT_400')) {
           notify(sessionId, '⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.')

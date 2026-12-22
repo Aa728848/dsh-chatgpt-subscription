@@ -41,7 +41,7 @@ export interface AdvisorStateDto {
   limits: AdvisorLimits
   usage: AdvisorUsage
 }
-export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'budget-exhausted'
+export type AdvisorResultStatus = 'running' | 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'budget-exhausted'
 export interface AdvisorTokenUsage {
   inputTokens?: number
   outputTokens?: number
@@ -49,6 +49,7 @@ export interface AdvisorTokenUsage {
   cacheWriteTokens?: number
 }
 export interface AdvisorResult {
+  consultationId?: string
   status: AdvisorResultStatus
   advice: string
   advisor?: AdvisorRoute

@@ -18,6 +18,7 @@ export function checkActive(signal?: AbortSignal): void {
 /** Setup RPCs follow the consumer deadline. A dispatched prompt is cancelled only by session/cancel. */
 export async function configureModel(
   client: AcpClient, sessionId: string, model: string | undefined, effort: string | undefined, signal?: AbortSignal,
+  session?: Record<string, unknown>,
 ): Promise<Record<string, unknown> | undefined> {
   let latest: Record<string, unknown> | undefined
   const configure = async (configId: string, value: string, required: boolean) => {
@@ -30,8 +31,23 @@ export async function configureModel(
       return reply
     } catch (error) {
       checkActive(signal)
-      if (error instanceof AcpError && error.code === undefined) throw asLlmError(error)
-      if (required) throw new LlmError(`Antigravity ACP rejected ${configId} "${value}".`, 'UNSUPPORTED_OPTION')
+      const failure = asLlmError(error)
+      if (required) {
+        if (error instanceof AcpError && error.code === undefined) throw failure
+        const message = error instanceof Error ? error.message : ''
+        const models = configOptionValues(session, 'model')
+        if (!models?.length || /\b(?:EOF|EPIPE|ECONNRESET|timeout|timed out|unavailable|502|503|504)\b/i.test(message)) {
+          throw acpError('ACP_MODEL_CATALOG_UNAVAILABLE')
+        }
+        const published = asRecord(session?.models)?.availableModels ?? session?.availableModels
+        const known = models.includes(value) || asRecord(session?.models)?.currentModelId === value
+          || (Array.isArray(published) && published.some(m => asRecord(m)?.modelId === value))
+        if (!known && /(?:unknown|unsupported|invalid) model|model\b.*(?:not found|not supported|does not exist)/i.test(message)) {
+          throw new LlmError('Antigravity rejected the selected model.', 'UNSUPPORTED_OPTION')
+        }
+        throw failure
+      }
+      if (error instanceof AcpError && error.code === undefined) throw failure
       return undefined
     }
   }

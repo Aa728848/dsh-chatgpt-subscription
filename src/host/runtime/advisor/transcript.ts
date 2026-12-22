@@ -3,6 +3,7 @@ import { ADVISOR_SOURCE_SYSTEM_CLOSE, ADVISOR_SOURCE_SYSTEM_OPEN, estimateAdviso
 import { LANGUAGE_NOTICE_SOURCE_KIND } from '../progress-updates/prompt.ts'
 
 export interface AdvisorTranscriptProjection {
+  imageCount?: number
   messages: Message[]
   sourceSystem: string
   omittedMessages: number
