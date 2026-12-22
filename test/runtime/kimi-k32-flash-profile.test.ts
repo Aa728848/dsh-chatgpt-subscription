@@ -120,7 +120,7 @@ describe('Kimi K3.2 Flash runtime profile registration', () => {
       family: 'kimi-k32-flash',
       camp: 'unknown',
       stateAnchor: true,
-      stateAnchorMode: 'full',
+      stateAnchorMode: 'recovery',
       collapseGuard: true,
       progressGovernor: true,
       observationHeader: true,
@@ -132,7 +132,10 @@ describe('Kimi K3.2 Flash runtime profile registration', () => {
       prefixCacheGuard: true,
       cacheWarmup: true,
     })
-    expect(resolveEffectiveOpenModelAnchorMode(profile!, 'auto')).toBe('full')
+    expect(profile!.anchorRuleLine).toBe(OPEN_MODEL_PROFILES['kimi-k31']!.anchorRuleLine)
+    expect(profile!.anchorRuleLine).not.toContain('Stay within the requested files')
+    expect(resolveEffectiveOpenModelAnchorMode(profile!, 'auto')).toBe('recovery')
+    expect(resolveEffectiveOpenModelAnchorMode(profile!, 'full')).toBe('full')
     expect(resolveEffectiveOpenModelAnchorMode(profile!, 'off')).toBe('off')
     expect(isKimiOpenModel('k3.2-flash', 'kimi-code')).toBe(true)
     expect(isKimiK31OpenModel('k3.2-flash', 'kimi-code')).toBe(false)

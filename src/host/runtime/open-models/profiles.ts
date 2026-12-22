@@ -233,10 +233,10 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
   'kimi-k32-flash': defineProfile('kimi-k32-flash', 'Kimi-K3.2-Flash', 'unknown', 1_048_576, {
-    // Official max-effort benchmarks track DeepSeek V4.1 Flash 1214 (standard tier), so this profile
-    // mirrors ds1214's full-anchor + observation + progress-governor bundle in advisory-only form.
-    stateAnchorMode: 'full',
-    anchorRuleLine: 'RULE: Stay within the requested files and scope; verify facts with tools and act once evidence is sufficient',
+    // Benchmarks track ds1214, so keep its advisory-only progressGovernor; K3.2 attention holds well over
+    // long horizons, so share Kimi's recovery-only anchor (no periodic anchors) and RULE line instead of DS's.
+    stateAnchorMode: 'recovery',
+    anchorRuleLine: KIMI_RULE_LINE,
     readOnlySpinGuard: true,
     readOnlySpinThreshold: 8,
     readOnlySpinHighContextThreshold: 6,

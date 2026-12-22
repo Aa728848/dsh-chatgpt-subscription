@@ -596,6 +596,52 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     dispose()
   })
 
+  it('Kimi K3.2 Flash 默认采用与 K3.1 一致的 recovery 锚（无周期锚、Kimi RULE 行），可热切 full', async () => {
+    let mode: 'auto' | 'recovery' | 'full' | 'off' = 'auto'
+    let tokens = 10_000
+    const host = createFakeHost()
+    const dispose = installOpenModelStateAnchor(host.ctx, {
+      stateAnchorMode: () => mode,
+      stepIntervalOverride: 2,
+      minPeriodicTokensOverride: 0,
+      resolveContextWindow: () => 256_000,
+      estimateContextTokens: () => tokens,
+    })
+
+    const k32 = createFakeAgent({ provider: 'kimi-code', model: 'k3.2-flash', sessionId: 'k32-recovery' })
+    const userMsg = { role: 'user', content: [{ type: 'text', text: 'Refactor router' }] }
+    await host.runWaterfall('agent/pre-step', [{ agent: k32, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
+    for (let s = 0; s < 6; s += 1) {
+      const res = await host.runWaterfall('agent/pre-step', [{ agent: k32, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      expect(res.messages).toHaveLength(0)
+    }
+
+    // 压缩恢复锚仍按 recovery 触发，且使用 Kimi 规则行而非 DS 规则行
+    for (const listener of host.listeners.get('session/event') ?? []) {
+      listener({ id: 'k32-recovery' }, { type: 'compaction/end' })
+    }
+    const compactRes = await host.runWaterfall('agent/pre-step', [{ agent: k32, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(compactRes.messages).toHaveLength(1)
+    const recoveryText = compactRes.messages[0]!.content[0]!.text
+    expect(recoveryText).toContain('trigger=compaction')
+    expect(recoveryText).toContain('Reference exact file paths/symbols')
+    expect(recoveryText).not.toContain('Stay within the requested files')
+
+    // 显式全局切为 full 时仍尊重用户设置发周期锚
+    mode = 'full'
+    await host.runWaterfall('agent/pre-step', [{ agent: k32, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const periodic = await host.runWaterfall('agent/pre-step', [{ agent: k32, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(periodic.messages).toHaveLength(1)
+    expect(periodic.messages[0]!.content[0]!.text).toContain('trigger=periodic')
+
+    mode = 'off'
+    tokens = 240_000
+    const offRes = await host.runWaterfall('agent/pre-step', [{ agent: k32, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(offRes.messages).toHaveLength(0)
+    expect(resolveEffectiveOpenModelAnchorMode(OPEN_MODEL_PROFILES['kimi-k32-flash'], 'auto')).toBe('recovery')
+    dispose()
+  })
+
   it('同回合插话保留原目标与最新补充，新回合则开启独立目标', async () => {
     const host = createFakeHost()
     const dispose = installOpenModelStateAnchor(host.ctx, {
