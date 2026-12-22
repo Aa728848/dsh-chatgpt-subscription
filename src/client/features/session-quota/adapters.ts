@@ -5,7 +5,7 @@ import type { ClinePassWebStatus } from '../../../shared/cline-pass-contracts.ts
 import type { CommandCodeWebStatus } from '../../../shared/command-code-contracts.ts'
 import type { PluginStatusDto } from '../../../shared/contracts.ts'
 import { GLM_CODING_PLAN_PROVIDER_ID, type GlmStatusDto } from '../../../shared/glm-coding-plan-contracts.ts'
-import type { KimiCodeWebStatus } from '../../../shared/kimi-code-contracts.ts'
+import type { KimiCodeUsageWindow, KimiCodeWebStatus } from '../../../shared/kimi-code-contracts.ts'
 import type { MinimaxCodeWebStatus } from '../../../shared/minimax-code-contracts.ts'
 import { OPENCODE_GO_PROVIDER_ID, OPENCODE_GO_ROUTE_PREFIX, type OpenCodeGoWebStatus } from '../../../shared/opencode-go-contracts.ts'
 import type { OpenDesignWebStatus } from '../../../shared/opendesign-contracts.ts'
@@ -212,6 +212,15 @@ export function claudeToSnapshot(
   }
 }
 
+/** The two monthly pools share a 30-day duration but draw from different allowances, so their labels cannot come from duration alone. */
+function kimiWindowLabel(win: KimiCodeUsageWindow, dict: SessionQuotaDict): string {
+  if (win.id === 'limit_month_total' || win.id === 'monthTotal') return dict.windowKimiMonthlyMembership
+  if (win.id === 'limit_month_code' || win.id === 'monthCode') return dict.windowKimiMonthlyCode
+  if (win.label === 'Monthly (membership)') return dict.windowKimiMonthlyMembership
+  if (win.label === 'Monthly (Kimi Code)') return dict.windowKimiMonthlyCode
+  return formatWindowDurationLabel(win.windowDurationMins, win.label, dict)
+}
+
 export function kimiToSnapshot(
   status: KimiCodeWebStatus,
   _modelId: string | undefined,
@@ -226,7 +235,7 @@ export function kimiToSnapshot(
     const remaining = clampPercent(100 - win.usedPercent)
     return {
       key: win.id,
-      label: formatWindowDurationLabel(win.windowDurationMins, win.label, dict),
+      label: kimiWindowLabel(win, dict),
       remainingPercent: remaining,
       resetText: formatResetCountdown(win.resetsAt, dict, nowMs),
       level: quotaLevel(remaining),

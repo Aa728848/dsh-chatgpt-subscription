@@ -14,6 +14,8 @@ export const dictionary: Record<SessionQuotaLocaleKey, string> = {
   windowFiveHour: 'Лимит на 5 часов',
   windowWeekly: 'Недельный лимит',
   windowMonthly: 'Месячный лимит',
+  windowKimiMonthlyMembership: 'Месячный лимит подписки',
+  windowKimiMonthlyCode: 'Месячный лимит Kimi Code',
   windowHours: 'Лимит на {count} ч',
   windowDays: 'Лимит на {count} д',
   windowMinutes: 'Лимит на {count} мин',
