@@ -26,6 +26,10 @@ import {
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET, ADVISOR_STATE_PATH } from '../../src/shared/advisor-contracts.ts'
 import { translate } from '../../src/host/common/i18n/index.ts'
 import { mountTestSessionData } from './_helpers/create-test-session.ts'
+import { ComposioAdapter } from '../../src/host/providers/composio/adapter.ts'
+import { ComposioConversationStore } from '../../src/host/providers/composio/conversation-store.ts'
+import type { ComposioCredentialStore, ComposioSettingsStore } from '../../src/host/providers/composio/token-store.ts'
+import { defaultComposioSettings } from '../../src/host/providers/composio/token-store.ts'
 
 const files: string[] = []
 afterEach(async () => {
@@ -2322,3 +2326,63 @@ describe('projectAdvisorTranscript', () => {
     expect(result.omittedMessages).toBe(0)
   })
 })
+
+describe('requestAdvisor with Composio provider', () => {
+  it('consults a composio model over a transcript carrying prior reasoning and tool pairs', async () => {
+    const bodies: Array<{ conversationId?: unknown; model?: unknown; message?: { parts?: Array<{ text?: string }> } }> = []
+    const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      const events = [
+        { type: 'text-delta', id: 't1', delta: 'Reviewed: keep the invariant.' },
+        { type: 'finish', finishReason: 'stop', messageMetadata: { usage: { input_tokens: 40, output_tokens: 8 } } },
+      ]
+      const sse = events.map((event) => 'data: ' + JSON.stringify(event)).join('\n\n') + '\n\ndata: [DONE]\n\n'
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream', 'x-conversation-id': 'arc_advisor' } })
+    }) as typeof fetch
+    const credential = JSON.stringify({ orgSlug: 'demo-workspace', cookie: 'wos-session=test-session-value' })
+    const storePath = path.join(os.tmpdir(), `dsh-composio-advisor-${randomUUID()}.json`)
+    files.push(storePath)
+    const adapter = new ComposioAdapter(
+      { read: async () => ({ apiKey: credential, authenticatedAt: 1 }) } as unknown as ComposioCredentialStore,
+      { read: async () => defaultComposioSettings() } as unknown as ComposioSettingsStore,
+      { fetchFn, conversationStore: new ComposioConversationStore(storePath) },
+    )
+    const callId = 'call-advisor-1'
+    const history = [
+      user('Fix the bug'),
+      createAssistantMessage({
+        content: [
+          { type: 'reasoning', text: 'HIDDEN_PRIMARY_REASONING' },
+          { type: 'tool-call', id: callId as never, name: 'read', arguments: '{"path":"a.ts"}' },
+        ],
+        source: { provider: 'kimi-code', model: 'k3' },
+      }),
+      createToolResultMessage({ callId: callId as never, content: [{ type: 'text', text: 'file body' }], isError: false }),
+      createAssistantMessage({ content: [{ type: 'reasoning', text: 'MORE_HIDDEN_REASONING' }], source: { provider: 'kimi-code', model: 'k3' } }),
+    ]
+    const transcript = projectAdvisorTranscript(history, { contextTokenBudget: 50_000, maxTokens: 4096, includeImages: true })
+    const result = await requestAdvisor({
+      llm: { stream: (opts) => adapter.stream(opts) },
+      route: { provider: 'composio', model: 'google/gemini-4-neon', reasoningEffort: 'medium' },
+      transcript,
+      maxTokens: 4096,
+      timeoutMs: 5_000,
+      maxRetries: 0,
+      sessionId: 'session-composio-advisor' as never,
+      question: 'Is the fix sound?',
+      signal: new AbortController().signal,
+    })
+    expect(result.status).toBe('ok')
+    expect(result.advice).toBe('Reviewed: keep the invariant.')
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]!.conversationId).toBeNull()
+    expect(bodies[0]!.model).toBe('google/gemini-4-neon')
+    const sentText = (bodies[0]!.message?.parts ?? []).map((part) => part.text ?? '').join('\n')
+    expect(sentText).toContain('Fix the bug')
+    expect(sentText).toContain('<dsh_local_tool_call>{"name":"read","arguments":{"path":"a.ts"}}</dsh_local_tool_call>')
+    expect(sentText).toContain('file body')
+    expect(sentText).not.toContain('HIDDEN_PRIMARY_REASONING')
+    expect(sentText).not.toContain('MORE_HIDDEN_REASONING')
+  })
+})
+

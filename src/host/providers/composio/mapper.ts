@@ -50,6 +50,9 @@ function textFromContent(content: readonly any[], role: string, state: PromptBui
     if (typeof block === 'string') { parts.push(block); continue }
     if (!isRecord(block)) throw new LlmError(PROVIDER_NAME + ' only accepts textual conversation content.', 'INVALID_REQUEST')
     if (block.type === 'text' && typeof block.text === 'string') { parts.push(block.text); continue }
+    // Prior thinking is model-specific and never replayed into the text bridge; non-image files leave a text marker.
+    if (block.type === 'reasoning') continue
+    if (block.type === 'file') { parts.push('[file]'); continue }
     if (block.type === 'image') {
       if (!state.acceptsImages) throw new LlmError(PROVIDER_NAME + ' does not accept image input for the selected model.', 'INVALID_REQUEST')
       const inline = imageBlockToInline(block, state.resolvedImages ?? new Map())

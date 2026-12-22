@@ -235,6 +235,23 @@ describe('Composio normalization, budgets, and identity', () => {
     expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'tool-call', id: 'x', name: 'x', arguments: '{}' }] }] } as unknown as PromptOptions)).toThrow(/only text, images, and local tool history/)
     expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'image', text: 'x' }] }] } as unknown as PromptOptions)).toThrow(/does not accept image input/)
   })
+  it('omits prior reasoning and marks file blocks while preserving text and local tool history', () => {
+    const prompt = buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, tools: [{ name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }], messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Inspect ' }, { type: 'file' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'PRIVATE_CHAIN_OF_THOUGHT' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'Let me check locally.' }, { type: 'text', text: 'Checking.' }, { type: 'tool-call', id: 'c1', name: 'local_echo', arguments: '{"text":"hi"}' }] },
+      { role: 'tool', toolCallId: 'c1', isError: false, content: [{ type: 'reasoning', text: 'nested private thought' }, { type: 'text', text: 'RESULT_OK' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'FINAL_PRIVATE_THOUGHT' }, { type: 'text', text: 'Conclusion' }] },
+    ] } as unknown as PromptOptions)
+    for (const hidden of ['PRIVATE_CHAIN_OF_THOUGHT', 'Let me check locally.', 'nested private thought', 'FINAL_PRIVATE_THOUGHT']) {
+      expect(prompt).not.toContain(hidden)
+    }
+    expect(prompt).toContain('[user]\nInspect [file]')
+    expect(prompt).toContain('[assistant]\nChecking.<dsh_local_tool_call>{"name":"local_echo","arguments":{"text":"hi"}}</dsh_local_tool_call>')
+    expect(prompt).toContain('[local tool result id="c1" error="false"]\nRESULT_OK')
+    expect(prompt).toContain('[assistant]\nConclusion')
+    expect(prompt.split('\n\n').some(section => section === '[assistant]')).toBe(false)
+  })
   it('projects resolved attachments into ordered image files without putting base64 into prompt text', () => {
     const resolved = new Map([['img-1', { kind: 'inline' as const, mediaType: 'IMAGE/PNG', data: 'AQID' }], ['img-2', { kind: 'inline' as const, mediaType: 'image/jpeg', data: 'BAUG' }]])
     const first = { role: 'user', content: [{ type: 'text', text: 'Look ' }, { type: 'image', attachment: { attachmentId: 'img-1' } }, { type: 'text', text: ' please' }] }
