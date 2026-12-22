@@ -5,27 +5,15 @@ import { t } from '../../common/i18n/index.ts'
 import { SUPPORTED_IMAGE_MEDIA_TYPES } from '../../common/request-images.ts'
 import { COMPOSIO_ARENA_DEFAULT_MODEL, type ComposioReasoningEffort } from '../../../shared/composio-contracts.ts'
 import { PROVIDER_NAME } from './types.ts'
+import {
+  COMPOSIO_ARENA_ORIGIN, parseComposioArenaCredentials,
+  type ComposioArenaCredentials,
+} from './credentials.ts'
 
-export const COMPOSIO_ARENA_ORIGIN = 'https://dashboard.composio.dev'
-export interface ComposioArenaCredentials { orgSlug: string; cookie: string }
+export { parseComposioArenaCredentials, type ComposioArenaCredentials } from './credentials.ts'
 export interface ComposioArenaImage { readonly mediaType: string; readonly data: string; readonly filename?: string }
 export type ComposioFinish = 'stop' | 'max-tokens'
 export interface ComposioRunResult { readonly text: string; readonly usage?: TokenUsage; readonly finishReason: ComposioFinish; readonly conversationId?: string }
-
-/** Credential format stored in the existing encrypted single-key slot. Never log the raw value. */
-export function parseComposioArenaCredentials(raw: string): ComposioArenaCredentials {
-  let value: unknown
-  try { value = JSON.parse(raw) } catch { value = undefined }
-  if (!isRecord(value) || typeof value.orgSlug !== 'string' || typeof value.cookie !== 'string') {
-    throw new LlmError('Composio Arena credentials are missing. Save the Dashboard session and organization slug.', 'INVALID_CREDENTIAL')
-  }
-  const orgSlug = value.orgSlug.trim()
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(orgSlug)) throw new LlmError('Composio Arena organization slug is invalid.', 'INVALID_CREDENTIAL')
-  let cookie = value.cookie.trim()
-  if (!cookie.startsWith('wos-session=')) cookie = 'wos-session=' + cookie
-  if (cookie.length <= 'wos-session='.length || /[\r\n]/.test(cookie)) throw new LlmError('Composio Arena session cookie is invalid.', 'INVALID_CREDENTIAL')
-  return { orgSlug, cookie }
-}
 
 function redact(text: string, raw: string, credentials: ComposioArenaCredentials): string {
   const secret = credentials.cookie.slice('wos-session='.length)
@@ -120,7 +108,7 @@ export async function runComposioArena(
         'x-trpc-source': 'nextjs-react',
         'x-org-slug': credentials.orgSlug,
         origin: COMPOSIO_ARENA_ORIGIN,
-        referer: COMPOSIO_ARENA_ORIGIN + '/' + credentials.orgSlug + '/~/chat',
+        referer: COMPOSIO_ARENA_ORIGIN + '/' + encodeURIComponent(credentials.orgSlug) + '/~/chat',
         'user-agent': 'Mozilla/5.0',
       },
       body: JSON.stringify(payload),

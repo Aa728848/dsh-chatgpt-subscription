@@ -69,6 +69,7 @@ export interface UseApiKeyLineSectionOptions<Status extends ApiKeyLineStatusBase
   poll?: boolean
   refreshSignal?: number
   saveKeyMethod?: 'PUT' | 'POST'
+  saveKeyPath?: string
   buildSaveKeyBody?: (apiKey: string) => Record<string, string>
   onKeySaved?: () => void
   clearConnectionOnKeyChange?: boolean
@@ -94,7 +95,7 @@ export function useApiKeyLineSection<
 >(options: UseApiKeyLineSectionOptions<Status>) {
   const {
     onModelChange, seedContextDrafts = true, poll = true, refreshSignal,
-    saveKeyMethod = 'PUT', clearConnectionOnKeyChange = true, connectionPath = '/connection',
+    saveKeyMethod = 'PUT', saveKeyPath = '/credentials', clearConnectionOnKeyChange = true, connectionPath = '/connection',
     resetAllContextBusyLabel = 'context', modelsBusyLabel = 'models', skipEmptyModelGroup = true,
   } = options
 
@@ -175,9 +176,10 @@ export function useApiKeyLineSection<
     if (apiKey === '') return
     await runAction('key', async () => {
       const body = optsRef.current.buildSaveKeyBody ? optsRef.current.buildSaveKeyBody(apiKey) : { apiKey }
+      const path = optsRef.current.saveKeyPath ?? '/credentials'
       const next = saveKeyMethod === 'POST'
-        ? await optsRef.current.api.post<Status>('/credentials', body)
-        : await optsRef.current.api.request<Status>('/credentials', { method: 'PUT', body: JSON.stringify(body) })
+        ? await optsRef.current.api.post<Status>(path, body)
+        : await optsRef.current.api.request<Status>(path, { method: 'PUT', body: JSON.stringify(body) })
       adopt(next)
       setKeyValue('')
       optsRef.current.onKeySaved?.()

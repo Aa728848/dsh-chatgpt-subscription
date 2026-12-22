@@ -119,6 +119,8 @@ export interface SingleKeyRoutesConfig<
   readQuota?: () => Promise<unknown>
   keyPair?: KeyPairRouteConfig<TCreds>
   onCredentialsSaved?: (credentials: TCreds) => void
+  /** Saved credential text limit; default 4096 characters. */
+  maxCredentialLength?: number
   /** Optional provider-specific route handler; returns `true` when it handled the response. */
   extraRoute?: (
     subpath: string,
@@ -182,7 +184,7 @@ export function registerSingleKeyRoutes<
           if (!requireSameOrigin(request, response)) return
           const body = await readRequestJson(request)
           const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
-          if (apiKey === '' || apiKey.length > 4096) throw new Error(config.invalidApiKeyError())
+          if (apiKey === '' || apiKey.length > (config.maxCredentialLength ?? 4096)) throw new Error(config.invalidApiKeyError())
           const credentials = config.buildCredentials(apiKey, body)
           await config.store.write(credentials)
           config.resetCacheStats()

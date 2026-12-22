@@ -231,6 +231,8 @@ export interface ApiKeyLineSectionProps<
   view: ApiKeyLineSectionView<Status, Connection>
   hasKey?: boolean
   disableTestWithoutKey?: boolean
+  hideRemoveKey?: boolean
+  keyMultiline?: boolean
   storagePathPosition?: 'beforeKeyRow' | 'afterKeyRow'
   beforeKeyState?: React.ReactNode
   afterKeyState?: React.ReactNode
@@ -249,8 +251,8 @@ export interface ApiKeyLineSectionProps<
 
 /** Shared settings card shell for single-key API-key lines; preserves each line's own `.${prefix}-*` classes and slots. */
 export function ApiKeyLineSection<Status extends ApiKeyLineStatusBase, Connection extends ApiKeyLineConnectionBase>({
-  provider, prefix, labels: t, view, hasKey, disableTestWithoutKey = true,
-  storagePathPosition = 'beforeKeyRow', beforeKeyState, afterKeyState, afterKeyRow,
+  provider, prefix, labels: t, view, hasKey, disableTestWithoutKey = true, hideRemoveKey = false,
+  keyMultiline = false, storagePathPosition = 'beforeKeyRow', beforeKeyState, afterKeyState, afterKeyRow,
   accountFooter, protocolSlot, afterAccount, sectionOrder = 'thinking-first', thinking, modelsSlot, vision, cacheStats, afterCache,
 }: ApiKeyLineSectionProps<Status, Connection>): React.JSX.Element {
   const { status, busy } = view
@@ -328,7 +330,7 @@ export function ApiKeyLineSection<Status extends ApiKeyLineStatusBase, Connectio
             <button className="dsha-btn" disabled={busy !== null || (disableTestWithoutKey && !status?.authenticated)} onClick={() => void view.testConnection()}>
               {busy === 'connection' ? t.testingConnection : t.testConnection}
             </button>
-            {keyPresent && (
+            {keyPresent && !hideRemoveKey && (
               <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.removeKey()}>
                 {busy === 'remove-key' ? t.removingKey : t.removeKey}
               </button>
@@ -341,7 +343,22 @@ export function ApiKeyLineSection<Status extends ApiKeyLineStatusBase, Connectio
         {afterKeyState}
         {storagePathPosition === 'beforeKeyRow' && storagePathRow}
         <div className={`${prefix}-key-row`}>
-          <input className="dsha-select" type="password" autoComplete="off" aria-label={t.keySection} placeholder={t.keyPlaceholder} value={view.keyValue} disabled={busy !== null} onChange={e => view.setKeyValue(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') void view.saveKey() }} />
+          {keyMultiline ? (
+            <textarea
+              className="dsha-select"
+              autoComplete="off"
+              spellCheck={false}
+              rows={5}
+              aria-label={t.keySection}
+              placeholder={t.keyPlaceholder}
+              value={view.keyValue}
+              disabled={busy !== null}
+              style={{ minHeight: '6em', resize: 'vertical', WebkitTextSecurity: 'disc' } as React.CSSProperties}
+              onChange={e => view.setKeyValue(e.currentTarget.value)}
+            />
+          ) : (
+            <input className="dsha-select" type="password" autoComplete="off" aria-label={t.keySection} placeholder={t.keyPlaceholder} value={view.keyValue} disabled={busy !== null} onChange={e => view.setKeyValue(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') void view.saveKey() }} />
+          )}
           <button className="dsha-btn dsha-btn-primary" disabled={busy !== null || view.keyValue.trim() === ''} onClick={() => void view.saveKey()}>
             {busy === 'key' ? t.savingKey : t.saveKey}
           </button>

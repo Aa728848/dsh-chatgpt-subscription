@@ -6,7 +6,8 @@
 
 ## 认证与调用
 
-- 主机加密的单 Key 槽位保存 JSON：`{"orgSlug":"...","cookie":"wos-session=..."}`。会话 Cookie 与组织只保存在主机。
+- 主机加密的账号池保存规范化凭据 `{"orgSlug":"...","cookie":"wos-session=..."}`，旧的单 Key 槽位作为兼容来源自动迁移；当前主账号会回写到旧槽位，删除最后一个账号时同步清理。会话 Cookie 与组织只保存在主机，状态接口只返回 `orgSlug`、别名和冷却/失效状态。
+- 设置页接受旧会话 JSON、裸 `wos-session` 值、从浏览器复制的 `/api/arena` 完整 HTTP 请求头，以及 JSON 批量导入。批量为数组或 `{accounts:[...]}`，条目支持 `{orgSlug,cookie}`、`{apiKey}`、`{request}`、字符串或完整请求头，可附带 `alias`/`name`；重复项去重，整批验证通过后才写入，超出容量时不会留下部分账号。请求头导入只提取 `wos-session`，组织标识优先取 `Referer` 路径首段和 `x-org-slug`，两者冲突则拒绝；其余 Cookie 与请求头不会保存。组织 slug 使用安全黑名单而非狭窄白名单：拒绝空白、控制字符及 `/ ? # \`，允许 `.`、`+` 等正常符号，构造请求 `Referer` 时逐段编码。
 - 首轮以包含文本段与可选图片文件段的消息 POST `https://dashboard.composio.dev/api/arena`，`conversationId:null` 建立会话并从响应头 `x-conversation-id` 记录 ID；后续沿用该 ID 并仅发送新增本地消息及新增图片。body 还包含实际 `model`、可选 `reasoningEffort`、`toolChoice:'none'` 和 AI SDK `message`。请求带 Dashboard Cookie、`x-org-slug` 与 `x-trpc-source: nextjs-react`。
 - 响应为 AI SDK UI SSE。线路收集 `text-delta` 的最终文本，从 `message-metadata` / `finish.messageMetadata.usage` 读取用量，接受 `stop` 与 `length`；拒绝未知结束原因、空正文、缺失结束事件或流内 `error`。上游发来原生服务端工具事件时明确报错，不把它们的执行或结果并入本地工具调用。
 - 上游 Dashboard Bench 的条款由用户自行接受；未在界面同意的账号会收到 403「Accept the Bench terms before sending a message.」，线路保留该提示并脱敏会话内容。
@@ -27,7 +28,7 @@
 
 ## 同会话续聊
 
-- 实测已有 `conversationId` 的后续消息能够引用前文；仅发送新问题即可取回先前提供的代码词，带图首轮后的纯文本追问与新增图片也沿用同一会话。主对话把 `sessionId` 映射保存到主机私有状态（最多 256 条、保留 30 天），键值不含 Cookie，只有本地消息摘要、远端 ID、模型/档位、规范化工具目录 Fingerprint 及完整协议是否已注入的标记。
+- 实测已有 `conversationId` 的后续消息能够引用前文；仅发送新问题即可取回先前提供的代码词，带图首轮后的纯文本追问与新增图片也沿用同一会话。主对话把 `sessionId` 映射保存到主机私有状态（最多 256 条、保留 30 天），键值不含 Cookie，只有本地消息摘要、远端 ID、模型/档位、规范化工具目录 Fingerprint 及完整协议是否已注入的标记。账号切换、组织或 Cookie 变化会使凭据作用域不匹配，旧映射随即丢弃，下一账号以完整本地上下文和完整工具协议新建会话。
 - 正常续聊跳过本地已保存的上一条助手回复，只投影新增结果或用户消息；工具目录 Fingerprint 只看协议实际发送的名称、说明与 JSON Schema，忽略传输元数据差异或顺序变化。目录未变时不重发工具 Schema；完整 `[local_tool_protocol]` 仅在首次提供本地工具时注入一次，后续目录变化在同一远端会话追加 `[local_tool_update]` 与替换目录，清空工具则发送停用通知，不重复整段协议。只有服务端明确返回 404 才删除映射并以完整上下文与历史图片新建会话。其他错误保留映射供下一次尝试继续使用原会话，避免一次请求因重试产生多个远端会话。前缀变化、模型/档位切换或映射校验失败仍按原规则新建会话。辅助请求不单独占用主对话映射。
 
 ## 响应与用量
@@ -35,7 +36,7 @@
 - 纯文本回复合成一个 text 块；模型输出符合本地协议的调用标签时，合成 text（如有）及一个或多个 DSH `tool-call` 块，以 `tool-calls` 结束。不提供图片、视频或原生结构化输出。
 - 本地工具结果由 DSH 执行后以 `tool-result` 进入下一轮提示词；插件投影为 `[local tool result ...]`，保留失败状态，不将结果当作新的用户指令。
 - `inputTokens = input_tokens - cached_input_tokens`，`outputTokens = output_tokens`，`totalTokens = input_tokens + output_tokens`；缓存读取和推理 token 仅在有效非负计数下上报。
-- 401 映射 `INVALID_CREDENTIAL`（会话过期）、403 同样凭证错误并保留条款提示、429 `RATE_LIMIT`、5xx `SERVER`、400 `INVALID_REQUEST`、网络失败 `TRANSPORT`、取消 `ABORTED`。错误与传输异常按完整 Cookie 与 secret 值脱敏。
+- 401 映射 `INVALID_CREDENTIAL`（会话过期）、403 同样凭证错误并保留条款提示、429 `RATE_LIMIT`、5xx `SERVER`、400 `INVALID_REQUEST`、网络失败 `TRANSPORT`、取消 `ABORTED`。错误与传输异常按完整 Cookie 与 secret 值脱敏。号池中 401/403 标记当前账号失效、429 冷却并切换到下一可用账号；5xx 或流解析失败只按原错误返回，不切换账号。一次生成尝试始终使用同一账号快照，工具纠正循环不跨账号。
 
 ## 本地工具桥接
 
@@ -46,6 +47,6 @@
 
 ## 验证
 
-- 当前已用真实 Dashboard 会话验证：模型列表返回 13 项；GPT-6.1 Sol、Claude Opus 5.5、Gemma 4 31B 分别经完整适配器返回 `OK`、正确 usage 与 stop。另以一张写有 `K7Q2` 的合成 PNG 经 `/api/arena` 的 `{type:'file', mediaType:'image/png', filename, url:data:...}` 部件发出，GPT-6.1 Sol 实际返回 `K7Q2`，证明该线路的图片部件被上游视觉链路接收，而不仅是 HTTP 接受。更新后的完整适配器随后以 `google/gemma-4-31b-it` 经同一附件解析与流式路径读取同一张合成图，返回 `K7Q2`、`stop` 与 usage。其余 10 个视觉模型的图片能力来自上述公开目录声明，尚未逐个进行付费识图探测；DeepSeek V4 Pro 的纯文本声明与线路本地拒绝有离线测试。
+- 当前已用真实 Dashboard 会话验证：模型列表返回 13 项；GPT-6.1 Sol、Claude Opus 5.5、Gemma 4 31B 分别经完整适配器返回 `OK`、正确 usage 与 stop。另以一张写有 `K7Q2` 的合成 PNG 经 `/api/arena` 的 `{type:'file', mediaType:'image/png', filename, url:data:...}` 部件发出，GPT-6.1 Sol 实际返回 `K7Q2`，证明该线路的图片部件被上游视觉链路接收，而不仅是 HTTP 接受。更新后的完整适配器随后以 `google/gemma-4-31b-it` 经同一附件解析与流式路径读取同一张合成图，返回 `K7Q2`、`stop` 与 usage。其余 10 个视觉模型的图片能力来自上述公开目录声明，尚未逐个进行付费识图探测；DeepSeek V4 Pro 的纯文本声明与线路本地拒绝有离线测试。账号池另有离线测试覆盖请求头解析、点号/加号 slug、旧单 Key 迁移、去重回写、401 失效切换、429 冷却切换、5xx 不切换、切换账号后丢弃旧会话并以完整上下文重建；尚未对真实双账号做付费上游切换探测。
 - 本地工具桥接已用 GPT-6.1 Sol 实际两轮验证：第一轮输出 `local_echo` 调用并得到 `tool-calls`；模拟 DSH 返回本地结果 `PING-7429` 后，第二轮正确引用该结果并正常结束。离线测试覆盖工具声明投影、单会话只注入一次完整协议及目录更新、传输元数据不触发重注入、未声明 `apply_patch` 在同一会话经纠正为已声明调用且不泄漏可执行块、拒绝轮次 usage 合并、重复错误最多纠正两次后失败、畸形标签拒绝、原生服务端工具拒绝、非 404 错误保留续聊映射与规范化 `tool-result` 回放。图片测试覆盖附件解析、编号、嵌套工具结果、严格错误、续聊不重发、DeepSeek 拒绝与流式 usage；真实上游探测只证明协议通路，不等同于对全部模型的端到端识图验收。
 - 原有 Tool Router `invoke_llm` 路径的模块与测试仍保留作历史对照但不再被适配器调用；正式路径为 `arena-client.ts`。
