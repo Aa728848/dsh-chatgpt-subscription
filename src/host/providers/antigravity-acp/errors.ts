@@ -7,6 +7,9 @@ import { LlmError } from '../../common/llm-compat.ts'
 
 /** Every failure code this line raises. */
 export const ACP_ERROR_CODES = {
+  ACP_PERMISSION_DENIED: 'The current Antigravity tool policy denied the operation.',
+  ACP_UNCONFIRMED_TOOL_RESULT: 'Tool delivery was not confirmed. Check the original result before taking further action.',
+  ACP_MODEL_CATALOG_UNAVAILABLE: 'The current model catalogue could not be verified. Check connectivity and refresh the catalogue.',
   /** No cached credentials; the official process asked for a sign-in. */
   ACP_AUTH_REQUIRED: 'The Antigravity CLI is not signed in. Run `agy acp --login` or use the sign-in button in this card.',
   /** The executable is missing or cannot be started. */

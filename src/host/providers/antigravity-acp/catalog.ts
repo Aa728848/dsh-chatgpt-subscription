@@ -47,6 +47,7 @@ export interface AcpCatalogRead {
 export class AcpCatalog {
   private epoch = 0
   private cached: AcpCatalogRead | undefined
+  get refreshFailed(): boolean { return this.failedAt !== undefined }
   private failedAt: number | undefined
   private inflight: Promise<AcpCatalogRead | undefined> | undefined
   private readonly snapshotName: string
@@ -78,13 +79,16 @@ export class AcpCatalog {
       if (current !== undefined && this.now() - current.fetchedAt < CATALOG_TTL_MS) return current
       if (this.failedAt !== undefined && this.now() - this.failedAt < CATALOG_FAILURE_TTL_MS) return current
     }
-    if (this.inflight !== undefined) return this.inflight
+    if (this.inflight !== undefined) {
+      const result = await this.inflight
+      return options.force && this.refreshFailed ? undefined : result
+    }
     const epoch = this.epoch
     this.inflight = this.refresh(options.signal, options.force === true, epoch)
       .catch(() => {
         if (epoch !== this.epoch) return undefined
         this.failedAt = this.now()
-        return current
+        return options.force ? undefined : current
       })
       .finally(() => {
         if (epoch === this.epoch) this.inflight = undefined
@@ -109,6 +113,7 @@ export class AcpCatalog {
     try {
       const result = await withTimeout(readCatalogFrom(client, signal), CATALOG_TIMEOUT_MS)
       if (epoch !== this.epoch) return undefined
+      if (!result.models.length || result.models.some(model => !model.id.trim())) throw new Error('Empty ACP model catalogue')
       const read: AcpCatalogRead = {
         models: result.models,
         ...(result.tier === undefined ? {} : { tier: result.tier }),

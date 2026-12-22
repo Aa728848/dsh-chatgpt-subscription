@@ -143,6 +143,7 @@ export const DEFAULT_DORMANT_SESSION_TIMEOUT_MS = 300_000
 
 /** Where the executable comes from. */
 export interface AcpLaunch {
+  proxyEnv?: Record<string, string>
   /** Absolute path of the executable. */
   command: string
   /** Arguments that select ACP stdio mode (`acp` plus any flags). */
@@ -282,6 +283,13 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private generation = 0
   private readonly imagesByModel = new Map<string, boolean>()
   private activeTurns = 0
+
+  /** Delegated and foreground turns draw from the same process budget. */
+  reserveDelegation(): () => void {
+    if (this.activeTurns >= (this.options.maxActiveTurns ?? DEFAULT_MAX_ACTIVE_TURNS)) throw acpError('ACP_SESSION_LIMIT')
+    this.activeTurns++
+    return () => { this.activeTurns-- }
+  }
   private lastUsage: AntigravityAcpUsageDto | undefined
   private lastToolActivity: ToolActivity | undefined
   /** Latest user-actionable recovery decision, without session or prompt data. */
@@ -496,6 +504,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         else if (live) {
           // Finish the prompt that owns an outstanding result. New routing takes effect at
           // the next prompt; each permission request still reads the current policy.
+          if (scope.proxyKey !== live.scope.proxyKey) {
+            await this.closeTurn(live)
+            throw acpError('ACP_PROMPT_INTERRUPTED', 'Connection settings changed during a tool call.')
+          }
           if (scope.turnIdentity === live.scope.turnIdentity && generation === live.scope.generation
             && live.model === options.model && live.effort === effort) {
             if (live.detached && live.covered === options.messages.length
@@ -546,7 +558,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       return this.recoveryStream(await this.open(call), 'replay', 'interrupted')
     }
     if (parked) {
-      if (parked.client.alive && parked.scope.identity === scope.identity && parked.scope.generation === scope.generation
+      if (parked.client.alive && parked.scope.identity === scope.identity && parked.scope.proxyKey === scope.proxyKey && parked.scope.generation === scope.generation
         && !parked.lossy && canContinue(options.messages, parked.covered, parked.fingerprint)) {
         this.dormant.delete(id)
         clearTimeout(parked.timer)
@@ -629,7 +641,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       binding.acpSessionId = sessionId
       client.rebind(handlers)
       if (!parked || parked.model !== options.model || parked.effort !== effort) {
-        const configured = await configureModel(client, sessionId, options.model, effort, signal)
+        recovering = false
+        const configured = await configureModel(client, sessionId, options.model, effort, signal, session)
         if (scope.toolMode === 'auto' && (!parked || configured)) {
           autoMode = await configureAutoMode(client, sessionId, session, configured, signal, parked?.autoMode)
         }
@@ -733,7 +746,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private spawn(scope: SessionScope, handlers: AcpClientHandlers): AcpClient {
     const { cwd, launch } = scope
     if (this.options.spawnClient !== undefined) return this.options.spawnClient(launch, cwd, handlers)
-    return new AcpClient({ command: launch.command, args: launch.args, cwd }, handlers)
+    return new AcpClient({ command: launch.command, args: launch.args, cwd, proxyEnv: launch.proxyEnv }, handlers)
   }
 
   private handlers(queue: TurnEvents, activity: Call['activity'], binding: SessionBinding): AcpClientHandlers {
@@ -1140,7 +1153,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     turn.replay = undefined
     turn.queue.close()
     turn.bridge.suspend()
-    if (!turn.settled) this.cancelTurn(turn)
+    if (!turn.settled) {
+      if (turn.surfaced.size || turn.toolActivity.bridge) turn.parkable = false
+      this.cancelTurn(turn)
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       if (turn.promptDone !== undefined && turn.settled === undefined && turn.client.alive) {

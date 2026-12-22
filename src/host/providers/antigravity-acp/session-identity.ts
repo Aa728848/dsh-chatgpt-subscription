@@ -11,6 +11,7 @@ export interface SessionScope {
   launch: AcpLaunch
   generation: number
   connection: string
+  proxyKey: string
   turnIdentity: string
   identity: string
   tools: string
@@ -55,7 +56,8 @@ export function sessionScope(
   // An anonymous generation owns a unique session. Metadata-only calls on the same DSH
   // session can share an initialized process, but never a conversation or a tool bridge.
   const owner = reusable ? id : options.sessionId || id
-  const connection = digest([owner, cwd, launch.command, launch.args, launch.version, generation, tools, system, toolMode])
+  const proxyKey = digest([launch.proxyEnv])
+  const connection = digest([owner, cwd, launch.command, launch.args, launch.version, generation, tools, system, toolMode, proxyKey])
   const auxiliary = options.purpose !== undefined && options.purpose !== 'assistant'
-  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, turnIdentity, identity, toolMode }
+  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, proxyKey, turnIdentity, identity, toolMode }
 }
