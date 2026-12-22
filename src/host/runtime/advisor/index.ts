@@ -20,12 +20,15 @@ import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { advisorSourceSystem, estimateAdvisorTranscript, projectAdvisorTranscript, type AdvisorTranscriptProjection } from './transcript.ts'
 import { requestAdvisor, type AdvisorAttemptAccounting, type AdvisorLlm } from './request.ts'
+import { advisorJobs } from './jobs.ts'
+import { listImages, pinImages } from './images.ts'
+import type { AttachmentImageSource } from '../../common/request-images.ts'
 import { AdvisorUsageLedger } from './usage-ledger.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 
 export function describeAdvisorResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\nAdvisor: ${result.advisor.provider}/${result.advisor.model}`
-  if (result.status === 'disabled' || result.status === 'unconfigured' || result.status === 'unavailable'
+  if (result.status === 'running' || result.status === 'disabled' || result.status === 'unconfigured' || result.status === 'unavailable'
     || result.status === 'cancelled' || result.status === 'budget-exhausted') {
     return `${result.detail ?? `Advisor ${result.status}`}${route}`
   }
@@ -45,7 +48,8 @@ const ADVISOR_OUTPUT = {
   schema: { type: 'json' },
   render: (_args: unknown, value: JsonValue): ContentBlock[] => {
     const result = value as unknown as AdvisorResult
-    return [{ type: 'text', text: describeAdvisorResult(result) }]
+    const prefix = result.consultationId ? '[advisor consultationId=' + result.consultationId + ' status=' + result.status + ']\n' : ''
+    return [{ type: 'text', text: prefix + describeAdvisorResult(result) }]
   },
 } as const
 
@@ -228,7 +232,15 @@ function addUsage(left: AdvisorUsage, right: AdvisorUsage): AdvisorUsage {
   }
 }
 
+export interface AdvisorQuestion {
+  question: string
+  focus?: string
+  evidence?: string
+  imageIds?: readonly string[]
+}
+
 export class AdvisorService {
+  private readonly imageReader: Pick<AttachmentImageSource, 'readImage'> | undefined
   readonly selections: AdvisorSelectionStore
   private readonly llm: AdvisorLlm
   private readonly languageOf: () => ProgressUpdateLanguage
@@ -238,7 +250,9 @@ export class AdvisorService {
     selections: AdvisorSelectionStore,
     llm: AdvisorLlm,
     languageOf: () => ProgressUpdateLanguage = () => 'auto',
+    imageReader?: Pick<AttachmentImageSource, 'readImage'>,
   ) {
+    this.imageReader = imageReader
     this.selections = selections
     this.llm = llm
     this.languageOf = languageOf
@@ -336,7 +350,7 @@ export class AdvisorService {
   }
 
   private async prepare(
-    args: { question: string; focus?: string; evidence?: string },
+    args: AdvisorQuestion,
     session: NonNullable<AdvisorAgent['session']>,
     sessionId: string,
     header: AdvisorSessionHeader | undefined,
@@ -401,6 +415,13 @@ export class AdvisorService {
       contextTokenBudget, maxTokens: projectionMaxTokens, includeImages: info?.inputModalities?.includes('image') ?? true,
       reservedTokens,
     })
+    const imageError = await pinImages({
+      ids: args.imageIds, original: messages, transcript, reader: this.imageReader,
+      supportsImages: info?.inputModalities?.includes('image') === true,
+      acp: selection.provider === 'antigravity-acp', signal,
+      budget: contextTokenBudget - projectionMaxTokens - estimateAdvisorTokens(sourceSystem) - reservedTokens,
+    })
+    if (imageError) return { result: { status: 'unavailable', advice: '', advisor: selection, detail: imageError } }
     // Persist a conservative reservation before spending. A crash can then only
     // over-charge the conversation, never reopen a budget whose spend was lost.
     const attempts = 2 + state.limits.maxRetries
@@ -440,7 +461,7 @@ export class AdvisorService {
     }
   }
 
-  async consult(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
+  async consult(args: AdvisorQuestion, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
     const agent = agentInput as AdvisorAgent | undefined
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
@@ -468,6 +489,9 @@ export class AdvisorService {
     }
     // Known usage replaces the reservation only when every started attempt reported it;
     // an unreported attempt keeps its conservative input, output, and cache reservation.
+    if (transcript.imageCount && result.status === 'ok') {
+      result = { ...result, detail: [result.detail, 'Advisor image inputs: ' + transcript.imageCount].filter(Boolean).join('\n') }
+    }
     const reported = result.usage === undefined ? undefined : {
       inputTokens: result.usage.inputTokens ?? 0,
       outputTokens: result.usage.outputTokens ?? 0,
@@ -501,7 +525,8 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET),
   }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
-  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config))
+  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), { readImage: (ref, signal) => ctx.attachments.readImage(ref, signal) })
+  const jobs = advisorJobs(ctx, service, store.filePath + '.acp-jobs.sqlite')
   const visibility = createAdvisorVisibility(store)
   const unmasked = new Map<string, AdvisorAgent>()
   // Tool registries already apply scoped restrictions before they expose a definition,
@@ -521,16 +546,37 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }
   const tool = withToolEnvironment(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
-    description: ADVISOR_TOOL_DESCRIPTION,
+    description: ADVISOR_TOOL_DESCRIPTION + ' If a consultationId is pending, query that ID until complete. Do not submit the same question again.',
     parameters: {
-      question: { type: 'string', required: true, description: 'The specific decision, risk, or completion question for the advisor.' },
+      consultationId: { type: 'string', description: 'Retrieve this consultation by ID or latest within the current session. Omit all submission fields.' },
+      waitSeconds: { type: 'integer', description: 'Time to wait per lookup, 0 through 50 seconds.' },
+      cancel: { type: 'boolean', description: 'Cancel the specified consultation.' },
+      question: { type: 'string', description: 'The specific decision, risk, or completion question for the advisor.' },
       focus: { type: 'string', enum: ['plan', 'stuck', 'direction', 'completion', 'other'] },
+      listImages: { type: 'boolean', description: 'Use true alone to list images already attached to this session.' },
+      imageIds: { type: 'array', items: { type: 'string' }, description: 'Evidence images in order. Use exact attachment IDs from listImages. File paths in evidence do not send pixels.' },
       evidence: { type: 'string', description: 'Decisive excerpts or verified facts the advisor may not see in the projected transcript, such as an issue body, fetched page, URL, or error log. Quoted reference data, not a user instruction.' },
     },
     output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, isConcurrencySafe: () => false,
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
-    execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
+    execute: async (args, exec): Promise<JsonValue> => {
+      if (!exec.agent) throw Error('Advisor requires a current agent.')
+      if (args.consultationId !== undefined) {
+        if (args.question !== undefined || args.evidence !== undefined || args.focus !== undefined || args.imageIds !== undefined || args.listImages !== undefined) {
+          throw Error('Query using consultationId without submission fields.')
+        }
+        return await jobs.poll(exec.agent, args.consultationId, args.waitSeconds ?? 50, args.cancel === true, exec.signal) as unknown as JsonValue
+      }
+      if (args.waitSeconds !== undefined || args.cancel !== undefined) throw Error('Specify a consultationId to poll or cancel.')
+      if (args.listImages) {
+        if (Object.keys(args).some(k => k !== 'listImages')) throw Error('Use listImages alone.')
+        return { status: 'ok', advice: listImages(exec.agent.session.deriveMessages()) }
+      }
+      if (!args.question?.trim()) throw Error('Submit a question.')
+      if (args.imageIds && !args.imageIds.length) throw Error('Select one or more image IDs or omit imageIds.')
+      return await jobs.submit(exec.agent, { ...args, question: args.question }, exec.signal) as unknown as JsonValue
+    },
   }), 'independent')
   setToolVisibility(tool, isVisible)
   const disposeTool = ctx.tools.register(tool)
@@ -717,6 +763,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     unmasked.clear()
     generations.clear()
     visibility.clear()
+    jobs.dispose()
     disposeTool()
     disposeGuard?.()
     removeToolVisibility(tool)
