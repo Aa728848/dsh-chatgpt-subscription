@@ -1235,7 +1235,11 @@ function tokenUsage(state: CommandCodeStreamState): TokenUsage {
 
 function finishReasonFor(state: CommandCodeStreamState): FinishReason {
   const reason = state.finishReason ?? ''
-  if (reason === 'length' || reason === 'max_tokens' || reason === 'max_output_tokens') return { kind: 'max-tokens' }
+  // Partial schema-failed output (possibly beside an unfinished tool call) must never run as tool calls.
+  if (reason === 'schema_enforcement_failed') {
+    return { kind: 'error', failure: { message: 'Command Code response failed schema enforcement (stop_reason: schema_enforcement_failed).', code: 'PROVIDER_ERROR' } }
+  }
+  if (reason === 'length' || reason === 'max_tokens' || reason === 'max_output_tokens' || reason === 'model_context_window_exceeded') return { kind: 'max-tokens' }
   if (state.hasToolCall || reason === 'tool_calls' || reason === 'tool_use') return { kind: 'tool-calls' }
   return { kind: 'stop' }
 }

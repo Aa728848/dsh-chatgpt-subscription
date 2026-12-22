@@ -24,6 +24,7 @@ import {
   MAX_CACHE_BREAKPOINTS,
   canonicalClaudeToolName,
   claudeBodyBindsThinking,
+  claudeBodyHasClearAt,
   clampReasoning,
   clampThinkingBudgetToAnswerRoom,
   claudeOriginalToolName,
@@ -50,7 +51,7 @@ import {
   type ClaudeStreamState,
   type ResolvedRequestImages,
 } from '../../../src/host/providers/claude/mapper.ts'
-import { claudeThinkingMode, maxOutputTokensFor, type ClaudeModelEntry } from '../../../src/host/providers/claude/model-catalog.ts'
+import { claudeThinkingMode, maxOutputTokensFor, resolveClaudeModel, type ClaudeModelEntry } from '../../../src/host/providers/claude/model-catalog.ts'
 import { DEFAULT_MAX_TOKENS, PROVIDER_ID } from '../../../src/host/providers/claude/types.ts'
 
 function options(overrides: Record<string, unknown> = {}): GenerateOptions {
@@ -2224,3 +2225,145 @@ describe('final max_tokens and caller ceilings', () => {
   })
 })
 
+
+describe('claude 5.6 series wire shape and stream guards', () => {
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+    it(id + ': adaptive thinking with prefix binding, server medium default preserved and no fast/temp', () => {
+      const b = body({ model: id, temperature: 0.4 }, { fastMode: true })
+      const th = thinkingOf(b)
+      expect(th).toMatchObject({ type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } })
+      expect(b.output_config).toBeUndefined()
+      expect(b.temperature).toBeUndefined()
+      expect(b.speed).toBeUndefined()
+      expect(claudeBodyBindsThinking(b)).toBe(true)
+
+      expect(body({ model: id, reasoningEffort: 'high' }).output_config).toEqual({ effort: 'high' })
+      expect(body({ model: id, reasoningEffort: 'low' }).output_config).toEqual({ effort: 'low' })
+
+      const off = thinkingOf(body({ model: id, reasoningEffort: 'none' }))
+      expect(off).toMatchObject({ type: 'adaptive' })
+      expect(off?.type).not.toBe('disabled')
+    })
+  }
+
+  it('treats schema_enforcement_failed as an error even beside an unclosed tool_use block', () => {
+    const state = createStreamState()
+    const chunks = feed([
+      ...eventLines({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_s', name: 'Bash', input: {} } }),
+      ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"comm' } }),
+      ...eventLines({ type: 'message_delta', delta: { stop_reason: 'schema_enforcement_failed' }, usage: { output_tokens: 9 } }),
+      ...eventLines({ type: 'message_stop' }),
+    ], state)
+    const fin = chunks.find(c => c.type === 'finish') as { reason?: { kind?: string; failure?: { code?: string } } } | undefined
+    expect(fin?.reason).toMatchObject({ kind: 'error', failure: { code: 'PROVIDER_ERROR' } })
+    expect(() => assertStreamComplete(state)).not.toThrow()
+  })
+
+  it('ignores empty thinking_delta heartbeats from non-streamed 5.6 summaries without losing the late summary text', () => {
+    const state = createStreamState()
+    const chunks = feed([
+      ...eventLines({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+      ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } }),
+      ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } }),
+      ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'summary at end' } }),
+      ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } }),
+      ...eventLines({ type: 'content_block_stop', index: 0 }),
+      ...eventLines({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+      ...eventLines({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'ok' } }),
+      ...eventLines({ type: 'content_block_stop', index: 1 }),
+      ...eventLines({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } }),
+      ...eventLines({ type: 'message_stop' }),
+    ], state)
+    const deltas = chunks.filter(c => c.type === 'reasoning-delta')
+    expect(deltas).toHaveLength(1)
+    expect(deltas[0]).toMatchObject({ text: 'summary at end' })
+    const fin = chunks.find(c => c.type === 'finish') as { reason?: { kind?: string } } | undefined
+    expect(fin?.reason?.kind).toBe('stop')
+    expect(() => assertStreamComplete(state)).not.toThrow()
+  })
+})
+
+describe('claude subscription turn-scoped clear_at messages', () => {
+  const u = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
+  const a = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] })
+  const notice = (kind: string, text = 'nudge text', extra: Record<string, unknown> = {}) => ({
+    role: 'user', content: [{ type: 'text', text }], source: { kind, ...extra },
+  })
+
+  it('converts one-shot tool reminders with clear_at, text-only blocks, and no cache_control', () => {
+    for (const kind of [
+      'progress-updates-nudge', 'kimi-repeat-breaker', 'minimax-direct-call-reminder',
+      'minimax-runaway-guard', 'deepseek-v41-flash-runaway', 'open-model-guard-notice',
+    ]) {
+      const b = body({ model: 'claude-opus-5-6', messages: [u('hi'), notice(kind), a('ok')], tools: [{ name: 'Bash', description: 'b', parameters: { type: 'object' } }] })
+      const msgs = b.messages as Array<Record<string, unknown>>
+      const found = msgs.find(m => m.clear_at !== undefined)
+      expect(found, kind).toEqual({ role: 'system', content: [{ type: 'text', text: 'nudge text' }], clear_at: 'next_user_message' })
+      expect(claudeBodyHasClearAt(b)).toBe(true)
+    }
+  })
+
+  it('converts tool-argument recovery summaries without touching other shared-source notices', () => {
+    const shared = (summary: string) => notice('dsh-chatgpt-subscription', 'recover', { summary })
+    const rec = body({ model: 'claude-sonnet-5-6', messages: [u('hi'), shared('Runaway tool arguments: retry once with fresh minimal JSON.'), a('ok')] })
+    expect((rec.messages as Array<Record<string, unknown>>).some(m => m.clear_at === 'next_user_message')).toBe(true)
+    const other = body({ model: 'claude-sonnet-5-6', messages: [u('hi'), shared('Turn completion check'), a('ok')] })
+    expect((other.messages as Array<Record<string, unknown>>).some(m => m.clear_at !== undefined)).toBe(false)
+  })
+
+  it('never clears persistent cross-turn guidance or state', () => {
+    for (const kind of ['team-board-notice', 'timeline-cache-notice', 'plan-mode-notice', 'deepseek-v41-flash-anchor', 'goal-summary', 'progress-updates-language']) {
+      const b = body({ model: 'claude-opus-5-6', messages: [u('hi'), notice(kind), a('ok')] })
+      expect((b.messages as Array<Record<string, unknown>>).some(m => m.clear_at !== undefined), kind).toBe(false)
+    }
+  })
+
+  it('keeps user fallback at illegal slots and when midConversationSystem is off or overridden', () => {
+    const followedByUser = body({ model: 'claude-opus-5-6', messages: [u('u1'), notice('open-model-guard-notice'), u('u2'), a('ok')] })
+    expect((followedByUser.messages as Array<Record<string, unknown>>).some(m => m.clear_at !== undefined)).toBe(false)
+    expect(JSON.stringify(followedByUser.messages)).toContain('nudge text')
+
+    const sonnet46 = body({ model: 'claude-sonnet-4-6', messages: [u('u1'), notice('open-model-guard-notice'), a('ok')] })
+    expect((sonnet46.messages as Array<Record<string, unknown>>).some(m => m.clear_at !== undefined)).toBe(false)
+
+    const overrideCatalog: ClaudeModelEntry[] = [{ ...resolveClaudeModel('claude-opus-5-6'), midConversationSystem: false }]
+    const folded = buildClaudeRequestBody(options({ model: 'claude-opus-5-6', messages: [u('u1'), notice('open-model-guard-notice'), a('ok')] }), undefined, { catalog: overrideCatalog })
+    expect((folded.messages as Array<Record<string, unknown>>).some(m => m.clear_at !== undefined)).toBe(false)
+    expect(claudeBodyHasClearAt(folded)).toBe(false)
+  })
+
+  it('keeps cleared entries byte-identical in later turns and keeps the user history breakpoint when trailing', () => {
+    const hist = [u('u1'), notice('kimi-repeat-breaker'), a('ans')]
+    const b1 = body({ model: 'claude-opus-5-6', messages: hist })
+    const b2 = body({ model: 'claude-opus-5-6', messages: [...hist, u('next turn'), a('ans2')] })
+    const m1 = (b1.messages as Array<Record<string, unknown>>).find(m => m.clear_at !== undefined)
+    const m2 = (b2.messages as Array<Record<string, unknown>>).find(m => m.clear_at !== undefined)
+    expect(m1).toBeDefined()
+    expect(m2).toEqual(m1)
+    expect(JSON.stringify(m2)).not.toContain('cache_control')
+
+    const trailing = body({ model: 'claude-opus-5-6', messages: [u('u1'), notice('kimi-repeat-breaker')] })
+    const tMsgs = trailing.messages as Array<Record<string, unknown>>
+    expect(tMsgs.at(-1)?.clear_at).toBe('next_user_message')
+    expect(JSON.stringify(tMsgs[0])).toContain('cache_control')
+  })
+
+  it('mixed history: only turn-scoped reminders get clear_at while persistent rules stay in user form', () => {
+    const msgs = [
+      u('q1'),
+      notice('progress-updates-nudge'),
+      a('r1'),
+      u('q2'),
+      notice('team-board-notice', 'board policy stays'),
+      a('r2'),
+    ]
+    const b = body({ model: 'claude-opus-5-6', messages: msgs })
+    const out = b.messages as Array<Record<string, unknown>>
+    const scoped = out.filter(m => m.clear_at !== undefined)
+    expect(scoped).toHaveLength(1)
+    expect(JSON.stringify(scoped[0])).toContain('nudge text')
+    expect(JSON.stringify(scoped[0])).not.toContain('board policy stays')
+    expect(JSON.stringify(out)).toContain('board policy stays')
+    expect(claudeBodyHasClearAt(b)).toBe(true)
+  })
+})

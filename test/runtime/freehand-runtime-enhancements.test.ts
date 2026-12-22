@@ -631,6 +631,11 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveModelCapabilityTier('claude-fable-5-2', 'claude')).toBe('frontier')
     expect(resolveModelCapabilityTier('claude-fable-5.2', 'opendesign')).toBe('frontier')
     expect(resolveModelCapabilityTier('claude-opus-5-5', 'claude')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-opus-5-6', 'claude')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-sonnet-5-6', 'claude-api')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-opus-5-6', 'command-code')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-opus-5.6', 'relayone')).toBe('frontier')
+    expect(resolveModelCapabilityTier('claude-sonnet-5.6', 'relayone')).toBe('frontier')
     expect(resolveModelCapabilityTier('claude-opus-5.5', 'opendesign')).toBe('frontier')
     expect(resolveModelCapabilityTier('claude-opus-4-8', 'claude')).toBe('frontier')
     expect(resolveModelCapabilityTier('anthropic/claude-sonnet-5-5[1m]', 'claude-api')).toBe('frontier')
@@ -681,6 +686,9 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
 
     // 禁止靠前缀或剥离未知后缀做推断
     expect(resolveModelCapabilityTier('claude-opus-99-unknown', 'claude')).toBeUndefined()
+    for (const bad of ['claude-opus-5-6-fast', 'claude-opus-5-6:free', 'claude-opus-5-60', 'claude-opus-5.6:free', 'claude-sonnet-5-6-preview']) {
+      expect(resolveModelCapabilityTier(bad, 'claude')).toBeUndefined()
+    }
     expect(resolveModelCapabilityTier('gpt-6-astra:free', 'openai')).toBeUndefined()
     expect(resolveModelCapabilityTier('gemini-helium-latest', 'antigravity-acp')).toBeUndefined()
     expect(resolveModelCapabilityTier('gemini-4-helium', 'antigravity-acp')).toBeUndefined()

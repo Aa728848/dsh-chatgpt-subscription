@@ -144,7 +144,7 @@ function knownClaudeAdaptiveThinking(model: string): AdaptiveThinkingPolicy | un
   if (/^claude-(?:(?:opus|sonnet)-5|haiku-5-5)$/.test(model)) {
     return { efforts: DISABLEABLE_ADAPTIVE_REASONING, enabledByDefault: true, allowsTemperatureWhenOff: false }
   }
-  if (/^claude-(?:(?:opus|sonnet)-5-5|(?:fable|mythos)-5(?:-[12])?)$/.test(model)) {
+  if (/^claude-(?:(?:opus|sonnet)-5-[56]|(?:fable|mythos)-5(?:-[12])?)$/.test(model)) {
     return { efforts: ADAPTIVE_REASONING, enabledByDefault: true, allowsTemperatureWhenOff: false }
   }
   if (model === 'claude-mythos-preview') {
@@ -181,7 +181,7 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
   if (model.startsWith('claude-')) {
     const adaptive = protocol === 'anthropic' ? relayOneClaudeAdaptiveThinking(model) : undefined
     const reasoningEfforts = adaptive?.efforts ?? DEFAULT_REASONING
-    if (/^claude-(?:(?:opus|sonnet)-5(?:-5)?|haiku-5-5|(?:fable|mythos)-5(?:-[12])?)$/.test(model)) {
+    if (/^claude-(?:(?:opus|sonnet)-5(?:-[56])?|haiku-5-5|(?:fable|mythos)-5(?:-[12])?)$/.test(model)) {
       return { contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts }
     }
     if (/^claude-haiku-4-5(?:-\d{8})?$/.test(model)) {

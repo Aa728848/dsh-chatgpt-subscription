@@ -184,6 +184,11 @@ function tokenUsage(state: ClaudeApiStreamState): ClaudeApiTokenUsage {
 export function closeClaudeApiStream(state: ClaudeApiStreamState): StreamChunk[] {
   if (state.finished) return []
   state.finished = true
+  if (state.finishReason === 'schema_enforcement_failed') {
+    // Unclosed tool blocks lack content_block_stop: discard rather than validate partial JSON.
+    for (const tool of state.tools.values()) state.replayBlocks[tool.replayIndex] = null
+    state.tools.clear()
+  }
   const out = flushOpen(state)
   if (state.sawUsage) out.push({ type: 'usage', usage: tokenUsage(state) })
   // 'compaction' finishes normally: the summary is the answer of an auxiliary call.
@@ -191,7 +196,9 @@ export function closeClaudeApiStream(state: ClaudeApiStreamState): StreamChunk[]
     ? { kind: 'max-tokens' as const }
     : state.finishReason === 'refusal' || state.finishReason === 'sensitive'
       ? { kind: 'error' as const, failure: { message: state.stopExplanation ?? 'Claude API declined to respond.', code: 'PROVIDER_ERROR' } }
-      : state.hasToolCall || state.finishReason === 'tool_use' ? { kind: 'tool-calls' as const } : { kind: 'stop' as const }
+      : state.finishReason === 'schema_enforcement_failed'
+        ? { kind: 'error' as const, failure: { message: state.stopExplanation ?? 'Claude API response failed schema enforcement (stop_reason: schema_enforcement_failed).', code: 'PROVIDER_ERROR' } }
+        : state.hasToolCall || state.finishReason === 'tool_use' ? { kind: 'tool-calls' as const } : { kind: 'stop' as const }
   out.push({
     type: 'finish', reason,
     replayState: {

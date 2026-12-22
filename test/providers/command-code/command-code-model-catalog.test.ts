@@ -146,7 +146,7 @@ describe('Command Code model catalog against the official registry', () => {
 
   it('offers every visible model in the offline fallback', () => {
     const visible = fixture.models.filter((model) => !model.hidden).map((model) => model.id)
-    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast', 'google/gemini-helium'])
+    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast', 'google/gemini-helium', 'claude-sonnet-5-6', 'claude-opus-5-6'])
   })
 
   it('describes the live-only Gemini Helium row without inventing an output cap', () => {
@@ -163,6 +163,24 @@ describe('Command Code model catalog against the official registry', () => {
     expect(reasoningEffortsFor('google/gemini-helium')).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
     expect(declaredMaxOutputTokens('google/gemini-helium')).toBeUndefined()
     expect(FALLBACK_MODELS.find((model) => model.id === 'google/gemini-helium')?.contextWindow).toBe(1000000)
+  })
+
+  it('declares the live-only Claude 5.6 rows from the public listing and vendor model page without inventing a cap', () => {
+    for (const [id, name] of [['claude-sonnet-5-6', 'Claude Sonnet 5.6'], ['claude-opus-5-6', 'Claude Opus 5.6']] as const) {
+      expect(fixture.models.some((model) => model.id === id)).toBe(false)
+      expect(commandCodeModelDef(id)).toMatchObject({
+        name,
+        inputModalities: ['text', 'image'],
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        contextWindow: 1000000,
+        maxTokens: null,
+        hidden: false,
+      })
+      expect(inputModalitiesFor(id)).toEqual(['text', 'image'])
+      expect(reasoningEffortsFor(id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(declaredMaxOutputTokens(id)).toBeUndefined()
+      expect(FALLBACK_MODELS.find((model) => model.id === id)?.contextWindow).toBe(1000000)
+    }
   })
 
   it('uses the official CLI registry capabilities for the live-only DeepSeek Ultrafast row', () => {

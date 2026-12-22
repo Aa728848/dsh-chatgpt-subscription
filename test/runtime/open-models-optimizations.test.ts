@@ -274,6 +274,9 @@ describe('开源模型精准识别与隔离矩阵', () => {
     for (const closed of [
       ['claude-opus-5-5', 'claude'],
       ['claude-sonnet-5-5', 'command-code'],
+      ['claude-opus-5-6', 'claude'],
+      ['claude-sonnet-5-6', 'claude-api'],
+      ['claude-sonnet-5-6', 'command-code'],
       ['gpt-6-astra', 'codex-chatgpt'],
       ['gpt-5.4', 'command-code'],
       ['o3', 'opendesign'],

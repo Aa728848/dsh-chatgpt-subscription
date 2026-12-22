@@ -62,8 +62,11 @@ export const CLAUDE_API_MODELS: readonly ClaudeApiModelEntry[] = Object.freeze([
     supportsTemperature: true, preservedThinking: false, thinkingMode: 'budget', reasoningEfforts: [],
     canDisableThinking: true, midConversationSystem: false, fastMode: null, serverCompaction: false, contextEditing: false,
   }),
+  // 5.6 matches CURRENT: adaptive always-on, medium server default, prefix-bound, no first-party fast mode.
+  row('claude-opus-5-6', 'Claude Opus 5.6'),
   row('claude-opus-5-5', 'Claude Opus 5.5', { fastMode: 'ga' }),
   row('claude-opus-5', 'Claude Opus 5', { canDisableThinking: true, preservedThinking: false, fastMode: 'beta' }),
+  row('claude-sonnet-5-6', 'Claude Sonnet 5.6'),
   row('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
   row('claude-sonnet-5', 'Claude Sonnet 5', { supportsTemperature: true, canDisableThinking: true, midConversationSystem: false, preservedThinking: false }),
   row('claude-haiku-5-5', 'Claude Haiku 5.5', { canDisableThinking: true }),

@@ -526,3 +526,28 @@ describe('Command Code Anthropic stream decoding', () => {
     expect(stopped).toContainEqual({ type: 'block-end', index: 0, block: { type: 'text', text: 'hi' } })
   })
 })
+
+describe('command-code 5.6 anthropic stop reasons', () => {
+  it('maps schema_enforcement_failed to error beside tool_use and model_context_window_exceeded to max-tokens', async () => {
+    const { createStreamState: createState, processAnthropicStreamLine: processLine } = await import('../../../src/host/providers/command-code/mapper.ts')
+    const feedAll = (events: unknown[]) => {
+      const st = createState('anthropic')
+      const out: Array<{ type: string; reason?: { kind?: string } }> = []
+      for (const ev of events) out.push(...(processLine('data: ' + JSON.stringify(ev), st) as unknown as typeof out))
+      return out.find(c => c.type === 'finish')?.reason
+    }
+    const base = [
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name: 'Bash', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"x":' } },
+    ]
+    expect(feedAll([
+      ...base,
+      { type: 'message_delta', delta: { stop_reason: 'schema_enforcement_failed' } },
+      { type: 'message_stop' },
+    ])).toMatchObject({ kind: 'error' })
+    expect(feedAll([
+      { type: 'message_delta', delta: { stop_reason: 'model_context_window_exceeded' } },
+      { type: 'message_stop' },
+    ])).toEqual({ kind: 'max-tokens' })
+  })
+})

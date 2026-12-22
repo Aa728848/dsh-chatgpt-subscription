@@ -62,8 +62,8 @@ export const CLAUDE_API_BETA_FAST_MODE = 'fast-mode-2026-02-01'
 export const CLAUDE_API_CATALOG_TTL_MS = 5 * 60_000
 export const CLAUDE_API_MAX_REQUEST_IMAGE_BYTES = 32 * 1024 * 1024
 
-/** Message source kinds rendered as turn-scoped system messages (clear_at). A user decision; see the plan. */
-export const CLAUDE_API_TURN_SCOPED_SOURCE_KINDS: readonly string[] = Object.freeze(['progress-updates-nudge', 'kimi-repeat-breaker'])
+/** Message source kinds rendered as turn-scoped system messages (clear_at). Shared with the subscription line. */
+export { TURN_SCOPED_REMINDER_SOURCE_KINDS as CLAUDE_API_TURN_SCOPED_SOURCE_KINDS } from '../_claude-shared/turn-scoped-reminders.ts'
 
 /** Remove a credential echoed by an upstream error before truncating its public detail. */
 export function claudeApiSafeDetail(value: unknown, apiKey?: string, limit = 1000): string {

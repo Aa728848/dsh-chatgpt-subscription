@@ -3,7 +3,7 @@ import type { ContentBlock, GenerateOptions, Message } from '../../../src/host/c
 import { NO_RESOLVED_IMAGES } from '../../../src/host/common/request-images.ts'
 import { toToolCallId } from '../../../src/host/common/brand-compat.ts'
 import { TEST_FIRST_PARTY_CONTEXT } from './claude-api-fixtures.ts'
-import { resolveClaudeApiModel, type ClaudeApiModelEntry } from '../../../src/host/providers/claude-api/model-catalog.ts'
+import { claudeApiModelOptions, resolveClaudeApiModel, type ClaudeApiModelEntry } from '../../../src/host/providers/claude-api/model-catalog.ts'
 import { defaultClaudeApiSettings, type ClaudeApiSettings } from '../../../src/host/providers/claude-api/token-store.ts'
 import {
   buildClaudeApiRequest,
@@ -415,8 +415,11 @@ describe('claude-api cache breakpoints and speed', () => {
 
 describe('claude-api turn-scoped system messages', () => {
   const nudge = (kind: string) => userText('nudge text', { kind })
-  it('converts both turn-scoped source kinds at a legal position', () => {
-    for (const kind of ['progress-updates-nudge', 'kimi-repeat-breaker']) {
+  it('converts every turn-scoped reminder source kind at a legal position', () => {
+    for (const kind of [
+      'progress-updates-nudge', 'kimi-repeat-breaker', 'minimax-direct-call-reminder',
+      'minimax-runaway-guard', 'deepseek-v41-flash-runaway', 'open-model-guard-notice',
+    ]) {
       const body = build(options([userText('u'), nudge(kind), assistantText('a')]))
       expect(messagesOf(body)[1]).toEqual({ role: 'system', content: [{ type: 'text', text: 'nudge text' }], clear_at: 'next_user_message' })
       expect(deriveClaudeApiBetas(body, fable())).toContain(CLAUDE_API_BETA_CLEAR_AT)
@@ -530,5 +533,78 @@ describe('claude-api placement after the compaction block', () => {
   it('still converts a nudge after a checkpoint that stayed in text form', () => {
     const body = build(options([checkpoint(), userText('nudge text', { kind: 'progress-updates-nudge' }), assistantText('a')]), fable(), {}, { compactionBlocks: { lookup: () => undefined } })
     expect(messagesOf(body).some(m => m.clear_at !== undefined)).toBe(true)
+  })
+})
+
+describe('claude-api 5.6 catalog and request shape', () => {
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+    it(id + ': CURRENT capability row without first-party fast mode and with medium server default', () => {
+      const entry = resolveClaudeApiModel(id)
+      expect(entry).toMatchObject({
+        id, known: true, contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true,
+        supportsTemperature: false, thinkingMode: 'adaptive', canDisableThinking: false,
+        midConversationSystem: true, preservedThinking: true, fastMode: null,
+        serverCompaction: true, contextEditing: true,
+      })
+      expect(entry.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+
+      const opts = claudeApiModelOptions([entry], defaultClaudeApiSettings(), false)
+      expect(opts[0]?.supportsFastMode).toBe(false)
+      expect(opts[0]?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+
+      const b = build(options([userText('u')], { reasoningEffort: effort('high'), temperature: 0.7 }), entry, { fastMode: true })
+      expect(b.thinking).toMatchObject({ type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } })
+      expect(b.output_config).toEqual({ effort: 'high' })
+      expect(b.temperature).toBeUndefined()
+      expect(b.speed).toBeUndefined()
+      expect(deriveClaudeApiBetas(b, entry)).toContain(CLAUDE_API_BETA_THINKING_BINDING)
+      expect(deriveClaudeApiBetas(b, entry)).not.toContain(CLAUDE_API_BETA_FAST_MODE)
+
+      const unset = build(options([userText('u')]), entry)
+      expect(unset.output_config).toBeUndefined()
+      const none = build(options([userText('u')], { reasoningEffort: effort('none') }), entry)
+      expect(none.thinking).toMatchObject({ type: 'adaptive' })
+    })
+  }
+
+  it('inherits 5.6 [1m] alias capabilities and never binds unknown suffixes to the row', () => {
+    expect(resolveClaudeApiModel('claude-opus-5-6[1m]')).toMatchObject({ known: true, fastMode: null, canDisableThinking: false })
+    expect(resolveClaudeApiModel('claude-opus-5-6-fast').known).toBe(false)
+  })
+
+  it('honors expanded turn-scoped sources, recovery summaries, and midConversationSystem=false fallback', () => {
+    const rec = msg('user', [{ type: 'text', text: 'recover' }], {
+      kind: 'dsh-chatgpt-subscription', summary: 'Oversized tool arguments: retry once with a smaller payload.',
+    } as unknown as Message['source'])
+    const b = build(options([userText('u'), rec, assistantText('a')]), resolveClaudeApiModel('claude-opus-5-6'))
+    expect(messagesOf(b).some(m => m.clear_at === 'next_user_message')).toBe(true)
+
+    for (const kind of ['team-board-notice', 'timeline-cache-notice', 'plan-mode-notice', 'deepseek-v41-flash-anchor']) {
+      const body = build(options([userText('u'), userText('reminder', { kind } as Message['source']), assistantText('a')]), resolveClaudeApiModel('claude-sonnet-5-6'))
+      expect(messagesOf(body).some(m => m.clear_at !== undefined), kind).toBe(false)
+    }
+
+    const offEntry: ClaudeApiModelEntry = { ...resolveClaudeApiModel('claude-opus-5-6'), midConversationSystem: false }
+    const offBody = build(options([userText('u'), userText('n', { kind: 'open-model-guard-notice' }), assistantText('a')]), offEntry)
+    expect(messagesOf(offBody).some(m => m.clear_at !== undefined)).toBe(false)
+  })
+
+  it('mixed history: only turn-scoped reminders get clear_at, beta appears once and persistent text stays user-side', () => {
+    const entry = resolveClaudeApiModel('claude-sonnet-5-6')
+    const body = build(options([
+      userText('q1'),
+      userText('ts nudge', { kind: 'open-model-guard-notice' }),
+      assistantText('r1'),
+      userText('q2'),
+      userText('board policy stays', { kind: 'team-board-notice' }),
+      assistantText('r2'),
+    ]), entry)
+    const scoped = messagesOf(body).filter(m => m.clear_at !== undefined)
+    expect(scoped).toHaveLength(1)
+    expect(JSON.stringify(scoped[0])).toContain('ts nudge')
+    expect(JSON.stringify(scoped[0])).not.toContain('board policy stays')
+    expect(JSON.stringify(messagesOf(body))).toContain('board policy stays')
+    const betas = deriveClaudeApiBetas(body, entry).filter(b => b === CLAUDE_API_BETA_CLEAR_AT)
+    expect(betas).toHaveLength(1)
   })
 })

@@ -10,6 +10,7 @@ import {
   claudeCodeMetadataUserId,
   type ClaudeCodeFirstPartyContext,
 } from '../_claude-shared/claude-code-first-party.ts'
+import { isTurnScopedReminderSource } from '../_claude-shared/turn-scoped-reminders.ts'
 import {
   LlmError,
   extractSystemText,
@@ -805,7 +806,7 @@ function imageBlockFor(block: Record<string, unknown>, images: ResolvedRequestIm
 type AnthropicBlock = Record<string, unknown>
 
 /** Wire message entry; the role is widened for mid-conversation system messages. */
-type ClaudeWireEntry = { role: 'user' | 'assistant' | 'system'; content: AnthropicBlock[] }
+type ClaudeWireEntry = { role: 'user' | 'assistant' | 'system'; content: AnthropicBlock[]; clear_at?: 'next_user_message' }
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -866,6 +867,46 @@ function messagesForTheWire(options: GenerateOptions, catalog?: readonly ClaudeM
     if (reminder !== undefined) wire.push(reminder)
   }
   return wire
+}
+
+/**
+ * Turn-scoped reminder positions on the final wire. Pure function of history and catalog:
+ * a clear_at message renders only until the next user/tool_result turn and must stay verbatim.
+ */
+function claudeTurnScopedIndices(wire: readonly Message[], modelId: string, catalog?: readonly ClaudeModelEntry[]): ReadonlySet<number> {
+  const result = new Set<number>()
+  if (!claudeSupportsMidConversationSystemMessages(modelId, catalog)) return result
+  for (let index = 0; index < wire.length; index += 1) {
+    const message = wire[index]
+    if (message === undefined || message.role !== 'user' || !isTurnScopedReminderSource(message.source)) continue
+    if (!message.content.some(block => block.type === 'text' && typeof block.text === 'string' && block.text !== '')) continue
+    const previous = wire[index - 1]
+    const next = wire[index + 1]
+    // Only follow a user turn: tool changes and clear_at also must never sit after a paused assistant turn.
+    const followsUser = previous !== undefined && wireRoleOf(previous) === 'user'
+    const precedesAssistantOrEnds = next === undefined || wireRoleOf(next) === 'assistant'
+    if (followsUser && precedesAssistantOrEnds) result.add(index)
+  }
+  return result
+}
+
+/** clear_at carries text blocks only (no cache_control, tool blocks or output_config). */
+function claudeTurnScopedContent(message: Message): AnthropicBlock[] {
+  const blocks: AnthropicBlock[] = []
+  for (const block of message.content) {
+    if (block.type === 'text' && typeof block.text === 'string') {
+      const text = sanitizeText(block.text)
+      if (text !== '') blocks.push({ type: 'text', text })
+    }
+  }
+  return blocks
+}
+
+/** Read clear_at from the built body so the beta header follows the bytes. */
+export function claudeBodyHasClearAt(payload: Record<string, unknown>): boolean {
+  const messages = payload['messages']
+  if (!Array.isArray(messages)) return false
+  return (messages as Array<Record<string, unknown>>).some(message => isRecord(message) && message['clear_at'] !== undefined)
 }
 
 function isSameClaudeSubscriptionReplay(message: Message, targetModel?: string): boolean {
@@ -1010,15 +1051,17 @@ export function buildClaudeSystemBlocks(
  * block yields none rather than moving the marker to an earlier turn.
  */
 function lastCacheableUserBlocks(messages: ReadonlyArray<ClaudeWireEntry>): AnthropicBlock[] {
-  const lastMessage = messages[messages.length - 1]
+  let tail = messages.length - 1
+  while (tail >= 0 && messages[tail]?.clear_at !== undefined) tail -= 1
+  const lastMessage = tail >= 0 ? messages[tail] : undefined
   if (lastMessage === undefined || lastMessage.role !== 'user') return []
   const blocks: AnthropicBlock[] = []
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+  for (let index = tail; index >= 0; index -= 1) {
     const message = messages[index]
-    if (message?.role !== 'user') continue
+    if (message === undefined || message.role !== 'user' || message.clear_at !== undefined) continue
     const block = message.content[message.content.length - 1]
     const markable = block !== undefined && CACHE_MARKABLE_BLOCK_TYPES.has(String(block.type))
-    if (index === messages.length - 1 && !markable) return []
+    if (index === tail && !markable) return []
     if (markable) blocks.push(block)
     if (blocks.length === 2) break
   }
@@ -1418,7 +1461,7 @@ function mergeClaudeMessages(entries: ClaudeWireEntry[]): ClaudeWireEntry[] {
       last.content = [...last.content, ...entry.content]
       continue
     }
-    merged.push({ role: entry.role, content: [...entry.content] })
+    merged.push({ role: entry.role, content: [...entry.content], ...(entry.clear_at !== undefined ? { clear_at: entry.clear_at } : {}) })
   }
   return merged
 }
@@ -1486,8 +1529,14 @@ export function buildClaudeRequestBody(
 
   const entries: ClaudeWireEntry[] = []
   const wire = messagesForTheWire(options, catalog)
+  const turnScoped = claudeTurnScopedIndices(wire, options.model, catalog)
   for (let index = 0; index < wire.length; index += 1) {
     const message = wire[index] as Message
+    if (turnScoped.has(index)) {
+      const content = claudeTurnScopedContent(message)
+      if (content.length > 0) entries.push({ role: 'system', content, clear_at: 'next_user_message' })
+      continue
+    }
     // Keep a legal mid-conversation system message in place. Folding moves it to the
     // head, invalidating the cache and signed thinking blocks.
     if (message.role === 'system') {
@@ -1852,6 +1901,17 @@ function finishReasonFor(state: ClaudeStreamState): FinishReason {
   // from a truncated response, and it can only do that if it is told. The
   // vendor documents model_context_window_exceeded as "treat the response as
   // truncated", so it is the same verdict rather than a clean stop.
+  // Schema enforcement failed arrives with HTTP 200 and unfinished/partial output (possibly beside an
+  // unclosed tool_use). Report an error so partial tool calls never execute and no invalid JSON is accepted.
+  if (reason === 'schema_enforcement_failed') {
+    return {
+      kind: 'error',
+      failure: {
+        message: state.stopExplanation ?? 'Claude response stopped because schema enforcement failed (stop_reason: schema_enforcement_failed).',
+        code: 'PROVIDER_ERROR',
+      },
+    }
+  }
   if (reason === 'max_tokens' || reason === 'model_context_window_exceeded') return { kind: 'max-tokens' }
   if (state.hasToolCall || reason === 'tool_use') return { kind: 'tool-calls' }
   return { kind: 'stop' }
@@ -1861,6 +1921,11 @@ function finishReasonFor(state: ClaudeStreamState): FinishReason {
 export function closeStream(state: ClaudeStreamState): StreamChunk[] {
   if (state.finished) return []
   state.finished = true
+  if (state.finishReason === 'schema_enforcement_failed') {
+    // Never run or replay an unclosed tool call from a schema-failed response.
+    for (const open of state.toolCalls.values()) state.replayBlocks[open.index] = null
+    state.toolCalls.clear()
+  }
   const out = flushOpenBlocks(state)
   if (state.sawUsage) out.push({ type: 'usage', usage: tokenUsage(state) })
   out.push({

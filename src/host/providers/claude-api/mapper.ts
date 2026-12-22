@@ -40,10 +40,10 @@ import {
   CLAUDE_API_BETA_INLINE_TOOLS,
   CLAUDE_API_BETA_THINKING_BINDING,
   CLAUDE_API_IDENTITY_TEXT,
-  CLAUDE_API_TURN_SCOPED_SOURCE_KINDS,
   claudeApiMetadataUserId,
 } from './types.ts'
 import { extractCheckpointSummary } from './compaction.ts'
+import { isTurnScopedReminderSource } from '../_claude-shared/turn-scoped-reminders.ts'
 
 /** Everything one request build needs beyond the options and the resolved images. */
 export interface ClaudeApiRequestContext {
@@ -168,8 +168,7 @@ function turnScopedIndices(wire: readonly Message[], entry: ClaudeApiModelEntry)
   for (let index = 0; index < wire.length; index += 1) {
     const message = wire[index]
     if (message === undefined || message.role !== 'user') continue
-    const kind = message.source?.kind
-    if (typeof kind !== 'string' || !CLAUDE_API_TURN_SCOPED_SOURCE_KINDS.includes(kind)) continue
+    if (!isTurnScopedReminderSource(message.source)) continue
     if (!message.content.some(block => block.type === 'text' && typeof block.text === 'string' && block.text !== '')) continue
     // legalSystemSlot already excludes a directly following user turn (spec's extra clause).
     if (legalSystemSlot(wire, index)) result.add(index)

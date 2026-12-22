@@ -36,7 +36,9 @@ import {
 } from '../../../src/host/providers/relayone/mapper-openai.ts'
 import {
   buildRelayOneAnthropicRequest,
+  closeRelayOneAnthropicStream,
   createRelayOneAnthropicStreamState,
+  feedRelayOneAnthropicPayload,
   processRelayOneAnthropicLine,
 } from '../../../src/host/providers/relayone/mapper-anthropic.ts'
 import { RELAYONE_PROVIDER_ID } from '../../../src/shared/relayone-contracts.ts'
@@ -520,5 +522,48 @@ describe('RelayOne protocol preferences', () => {
     expect(mergedAccounts.accountProtocols).toEqual({ acc_a: 'auto', acc_b: 'inherit', acc_c: 'openai-responses' })
     expect(mergeRelayOneSettings(mergedAccounts, { accountProtocolRemovals: ['acc_a'] }).accountProtocols).toEqual({ acc_b: 'inherit', acc_c: 'openai-responses' })
     expect(mergeRelayOneSettings(mergedAccounts, { protocol: 'auto' }).protocol).toBe('auto')
+  })
+})
+
+describe('relayone Claude 5.6 capability and stream policy', () => {
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+    it(id + ' resolves vendor 1M/128K contract and non-disableable adaptive thinking on anthropic routes', () => {
+      const row = liveEntry(id, 'anthropic')
+      expect(row).toMatchObject({
+        contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      })
+      expect(liveEntry(id + '[1m] (0.1x)', 'anthropic')).toMatchObject({ contextWindow: 1_000_000, maxOutputTokens: 128_000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] })
+
+      const body = buildRelayOneAnthropicRequest(
+        { provider: 'relayone', model: id, messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], temperature: 0.5 } as never,
+        NO_RESOLVED_IMAGES,
+        row as unknown as Parameters<typeof buildRelayOneAnthropicRequest>[2],
+        defaultRelayOneSettings(),
+      )
+      expect(body.thinking).toMatchObject({ type: 'adaptive' })
+      expect(body.output_config).toBeUndefined()
+      expect(body.temperature).toBeUndefined()
+    })
+  }
+
+  it('does not extend 5.6 rules to unregistered -fast or point suffixes', () => {
+    for (const id of ['claude-opus-5-6-fast', 'claude-sonnet-5-7']) {
+      expect(liveEntry(id, 'anthropic')).toMatchObject({ contextWindow: 200_000, maxOutputTokens: 32_768 })
+    }
+  })
+
+  it('maps schema_enforcement_failed to error instead of tool-calls or stop', () => {
+    const state = createRelayOneAnthropicStreamState()
+    const events = [
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't1', name: 'Bash', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"a":' } },
+      { type: 'message_delta', delta: { stop_reason: 'schema_enforcement_failed' } },
+      { type: 'message_stop' },
+    ]
+    const chunks = events.flatMap(ev => feedRelayOneAnthropicPayload(state, ev))
+    const closed = chunks.some(c => c.type === 'finish') ? chunks : [...chunks, ...closeRelayOneAnthropicStream(state)]
+    const fin = closed.find(c => c.type === 'finish') as Extract<StreamChunk, { type: 'finish' }> | undefined
+    expect(fin?.reason).toMatchObject({ kind: 'error', failure: { code: 'PROVIDER_ERROR' } })
   })
 })

@@ -178,3 +178,36 @@ describe('claude-api stream', () => {
     })
   })
 })
+
+describe('claude-api 5.6 stream guards', () => {
+  it('reports schema_enforcement_failed as error rather than running an unclosed or closed tool call', () => {
+    const unclosed = run([
+      start(), blockStart(0, { type: 'tool_use', id: 'toolu_a', name: 'Bash', input: {} }),
+      delta(0, { type: 'input_json_delta', partial_json: '{"command":"ls' }),
+      messageDelta('schema_enforcement_failed', { output_tokens: 6 }), messageStop,
+    ])
+    expect(finishOf(unclosed.chunks).reason).toMatchObject({ kind: 'error', failure: { code: 'PROVIDER_ERROR' } })
+    expect(replayOf(unclosed.chunks).some(b => b?.type === 'tool_use')).toBe(false)
+    expect(unclosed.chunks.some(c => c.type === 'block-end' && (c as { block?: { type?: string } }).block?.type === 'tool-call')).toBe(false)
+    expect(() => assertClaudeApiStreamComplete(unclosed.state)).not.toThrow()
+
+    const closedTool = run([
+      start(), blockStart(0, { type: 'tool_use', id: 'toolu_b', name: 'Bash', input: {} }),
+      delta(0, { type: 'input_json_delta', partial_json: '{"command":"ls"}' }),
+      blockStop(0), messageDelta('schema_enforcement_failed', { output_tokens: 8 }), messageStop,
+    ])
+    expect(finishOf(closedTool.chunks).reason.kind).toBe('error')
+  })
+
+  it('emits no reasoning-delta for empty thinking heartbeats while completing cleanly', () => {
+    const { chunks, state } = run([
+      start(), blockStart(0, { type: 'thinking', thinking: '' }),
+      delta(0, { type: 'thinking_delta', thinking: '' }), delta(0, { type: 'thinking_delta', thinking: '' }),
+      delta(0, { type: 'thinking_delta', thinking: 'final summary' }), delta(0, { type: 'signature_delta', signature: 's' }),
+      blockStop(0), messageDelta('end_turn'), messageStop,
+    ])
+    expect(chunks.filter(c => c.type === 'reasoning-delta')).toEqual([{ type: 'reasoning-delta', index: 0, text: 'final summary' }])
+    expect(finishOf(chunks).reason).toEqual({ kind: 'stop' })
+    expect(() => assertClaudeApiStreamComplete(state)).not.toThrow()
+  })
+})

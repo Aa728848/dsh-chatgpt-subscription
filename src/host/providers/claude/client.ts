@@ -22,6 +22,7 @@ import {
 } from './types.ts'
 import {
   CLAUDE_CODE_BETA_CACHE_KEEPALIVE,
+  CLAUDE_CODE_BETA_CLEAR_AT,
   CLAUDE_CODE_BETA_FAST_MODE,
   CLAUDE_CODE_STAINLESS_HEADERS,
   buildClaudeCodeSystemBlocks,
@@ -102,6 +103,8 @@ export interface ClaudeHeaderOptions {
    * blocks are an unknown content type.
    */
   toolChanges?: boolean
+  /** Whether the body carries clear_at messages; licenses them on Haiku, deduped on non-Haiku. */
+  clearAt?: boolean
   /** HTTP method. `content-type` is emitted unless this is a GET. */
   method?: 'GET' | 'POST' | string
   /** Which product identity to report. Defaults to the Messages-API one. */
@@ -121,7 +124,7 @@ export interface ClaudeHeaderOptions {
 }
 
 /** One request's beta set in capture order; a stable order makes reordering visible in fixtures. */
-export function claudeBetas(options: Pick<ClaudeHeaderOptions, 'model' | 'cacheTtl' | 'toolChanges' | 'thinkingTokenCount' | 'cacheKeepalive' | 'fastMode'> = {}): string[] {
+export function claudeBetas(options: Pick<ClaudeHeaderOptions, 'model' | 'cacheTtl' | 'toolChanges' | 'clearAt' | 'thinkingTokenCount' | 'cacheKeepalive' | 'fastMode'> = {}): string[] {
   const base = claudeCodeFirstPartyBetas({
     auth: 'oauth',
     ...(options.model === undefined ? {} : { model: options.model }),
@@ -129,6 +132,7 @@ export function claudeBetas(options: Pick<ClaudeHeaderOptions, 'model' | 'cacheT
     thinkingTokenCount: options.thinkingTokenCount !== false,
   })
   return mergeClaudeCodeBetas(base, [
+    ...(options.clearAt === true ? [CLAUDE_CODE_BETA_CLEAR_AT] : []),
     ...(options.toolChanges === true ? [INLINE_TOOLS_BETA] : []),
     ...(options.cacheKeepalive === true && options.cacheTtl === '1h' ? [CLAUDE_CODE_BETA_CACHE_KEEPALIVE] : []),
     ...(options.fastMode === 'beta' ? [CLAUDE_CODE_BETA_FAST_MODE] : []),

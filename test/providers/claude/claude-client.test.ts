@@ -1002,3 +1002,13 @@ describe('failure classification', () => {
     expect(failure.accountScoped).toBe(false)
   })
 })
+
+describe('claudeBetas clear_at beta header', () => {
+  const CLEAR_AT_BETA = 'mid-conversation-system-clear-at-2026-08-21'
+  it('keeps non-Haiku base header once and adds it on Haiku only when clear_at is present', () => {
+    expect(claudeBetas({ model: 'claude-opus-5-6' })).toContain(CLEAR_AT_BETA)
+    expect(claudeBetas({ model: 'claude-opus-5-6', clearAt: true }).filter(b => b === CLEAR_AT_BETA)).toHaveLength(1)
+    expect(claudeBetas({ model: 'claude-haiku-5-5' })).not.toContain(CLEAR_AT_BETA)
+    expect(claudeBetas({ model: 'claude-haiku-5-5', clearAt: true })).toContain(CLEAR_AT_BETA)
+  })
+})

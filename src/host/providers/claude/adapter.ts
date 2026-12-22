@@ -71,6 +71,7 @@ import {
   buildClaudeRequestBody,
   MAX_REQUEST_IMAGE_BYTES,
   MAX_SINGLE_REQUEST_IMAGE_BYTES,
+  claudeBodyHasClearAt,
   claudeBodyHasToolChanges,
   claudeToolNames,
   closeStream,
@@ -581,6 +582,7 @@ export class ClaudeAdapter extends LlmAdapter {
             // Read off the body too: the blocks and the beta that licenses them
             // must come from the same request or neither is trustworthy.
             toolChanges: claudeBodyHasToolChanges(payload),
+            clearAt: claudeBodyHasClearAt(payload),
             // The header follows the tier the body just asked for.
             cacheTtl,
             method: 'POST',

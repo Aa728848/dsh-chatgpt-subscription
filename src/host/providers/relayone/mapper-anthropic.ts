@@ -231,13 +231,19 @@ function anthropicUsage(state: RelayOneAnthropicStreamState): TokenUsage {
 export function closeRelayOneAnthropicStream(state: RelayOneAnthropicStreamState): StreamChunk[] {
   if (state.finished) return []
   state.finished = true
+  if (state.finishReason === 'schema_enforcement_failed') {
+    for (const tool of state.tools.values()) state.replayBlocks[tool.index] = null
+    state.tools.clear()
+  }
   const out = flushAnthropic(state)
   if (state.sawUsage) out.push({ type: 'usage', usage: anthropicUsage(state) })
   const reason = state.finishReason === 'max_tokens' || state.finishReason === 'model_context_window_exceeded'
     ? { kind: 'max-tokens' as const }
     : state.finishReason === 'refusal' || state.finishReason === 'sensitive'
       ? { kind: 'error' as const, failure: { message: state.stopExplanation ?? 'MOSBRIDGE Claude declined to respond.', code: 'PROVIDER_ERROR' } }
-      : state.hasToolCall || state.finishReason === 'tool_use' ? { kind: 'tool-calls' as const } : { kind: 'stop' as const }
+      : state.finishReason === 'schema_enforcement_failed'
+        ? { kind: 'error' as const, failure: { message: state.stopExplanation ?? 'MOSBRIDGE Claude response failed schema enforcement (stop_reason: schema_enforcement_failed).', code: 'PROVIDER_ERROR' } }
+        : state.hasToolCall || state.finishReason === 'tool_use' ? { kind: 'tool-calls' as const } : { kind: 'stop' as const }
   out.push({
     type: 'finish', reason,
     replayState: { response: { provider: 'relayone', protocol: 'anthropic' }, blocks: Array.from(state.replayBlocks, block => block ?? null) },

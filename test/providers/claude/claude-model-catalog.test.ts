@@ -14,6 +14,7 @@ import {
   CLAUDE_MODEL_IDS,
   DEFAULT_VISIBLE_MODEL_IDS,
   FALLBACK_MODELS,
+  claudeFastModeFor,
   claudeMinCliVersionFor,
   claudeModelCanDisableThinking,
   claudeModelSupportsImage,
@@ -60,8 +61,10 @@ const LOCALLY_CURATED_MODEL_IDS: readonly string[] = [
   'claude-fable-5-2',
   'claude-haiku-5-5',
   'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-sonnet-4-5',
   'claude-sonnet-4-5-20250929',
+  'claude-sonnet-5-6',
 ]
 
 /**
@@ -871,8 +874,8 @@ describe('claude model catalog / lookups', () => {
   it('leads the default picker with the newest flagship', () => {
     // Order is pinned: it controls the first row a new user sees. The untouched-install comparison in
     // `resolveEnabledModelIds` is set-based, so reordering does not change which models are enabled.
-    expect(DEFAULT_VISIBLE_MODEL_IDS[0]).toBe('claude-opus-5-5')
-    expect(resolveClaudeModel(DEFAULT_VISIBLE_MODEL_IDS[0]).name).toBe('Claude Opus 5.5')
+    expect(DEFAULT_VISIBLE_MODEL_IDS[0]).toBe('claude-opus-5-6')
+    expect(resolveClaudeModel(DEFAULT_VISIBLE_MODEL_IDS[0]).name).toBe('Claude Opus 5.6')
   })
 })
 
@@ -889,7 +892,9 @@ describe('claude model catalog / mid-conversation system messages', () => {
       'claude-opus-4-8',
       'claude-opus-5',
       'claude-opus-5-5',
+      'claude-opus-5-6',
       'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
     ])
   })
 
@@ -919,5 +924,34 @@ describe('claude model catalog / mid-conversation system messages', () => {
     // "unknown" case.
     expect(claudeSupportsMidConversationSystemMessages('claude-not-here-yet')).toBe(true)
     expect(claudeSupportsMidConversationSystemMessages('vertex_ai/claude-sonnet-4-6')).toBe(true)
+  })
+})
+
+describe('claude model catalog / Claude 5.6 series', () => {
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6'] as const) {
+    it('carries ' + id + ' with documented 1M/128K, adaptive medium default and prefix binding', () => {
+      expect(CLAUDE_MODEL_IDS).toContain(id)
+      expect(FALLBACK_MODELS.some(model => model.id === id)).toBe(true)
+      expect(DEFAULT_VISIBLE_MODEL_IDS).toContain(id)
+      expect(defaultContextWindowFor(id)).toBe(1_000_000)
+      expect(maxOutputTokensFor(id)).toBe(128_000)
+      expect(claudeModelSupportsImage(id)).toBe(true)
+      expect(claudeModelSupportsTemperature(id)).toBe(false)
+      expect(claudeThinkingMode(id)).toBe('adaptive')
+      expect(claudeReasoningEfforts(id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(claudeModelCanDisableThinking(id)).toBe(false)
+      expect(resolveClaudeModel(id).bindsThinkingToPrefix).toBe(true)
+      expect(claudeFastModeFor(id)).toBeNull()
+      expect(claudeSupportsMidConversationSystemMessages(id)).toBe(true)
+      // No observed upstream version floor; never inferred from the CLI release date.
+      expect(claudeMinCliVersionFor(id)).toBeUndefined()
+    })
+  }
+
+  it('does not leak the 5.6 curated row to unregistered suffixes or point versions', () => {
+    for (const id of ['claude-opus-5-6-fast', 'claude-sonnet-5-6:free', 'claude-opus-5-7', 'claude-sonnet-5-60']) {
+      expect(resolveClaudeModel(id).name).toBe(id)
+      expect(FALLBACK_MODELS.some(model => model.id === id)).toBe(false)
+    }
   })
 })

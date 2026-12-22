@@ -223,6 +223,22 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     /** Documented prefix-check model; mid-convo already sends the binding. */
     bindsThinkingToPrefix: true,
   },
+  {
+    id: 'claude-opus-5-6',
+    name: 'Claude Opus 5.6',
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    supportsImage: true,
+    /** Non-default sampling parameters are a 400; omit them. */
+    supportsTemperature: false,
+    /** Default effort is medium: adaptive keeps it, whereas mid-convo would force high. */
+    thinkingMode: 'adaptive',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    /** disabled, manual budget and between_tools are all rejected. */
+    canDisableThinking: false,
+    /** Strict prefix check is on by default; no version floor observed. First-party fast mode is not offered. */
+    bindsThinkingToPrefix: true,
+  },
   /** Standard 200K window; this adapter does not request the 1M beta here. */
   {
     id: 'claude-sonnet-4-5',
@@ -293,6 +309,20 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     /** Documented prefix-check model; mid-convo already sends the binding. */
     bindsThinkingToPrefix: true,
   },
+  {
+    id: 'claude-sonnet-5-6',
+    name: 'Claude Sonnet 5.6',
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    supportsImage: true,
+    supportsTemperature: false,
+    /** Default effort moved from high (5.5) to medium; adaptive preserves it. */
+    thinkingMode: 'adaptive',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    /** Always-on adaptive thinking: disabled, budget and between_tools are 400s. */
+    canDisableThinking: false,
+    bindsThinkingToPrefix: true,
+  },
 ] as const) as readonly ClaudeModelEntry[]
 
 /** Every id the fallback table knows, in declaration order. */
@@ -310,9 +340,9 @@ export const FALLBACK_MODELS: readonly ClaudeModelEntry[] = CLAUDE_MODELS
  * also changes onboarding for existing installs still on the default.
  */
 export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = [
-  'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-opus-4-6',
-  'claude-sonnet-4-6',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
   'claude-opus-4-5',
 ]
@@ -380,9 +410,11 @@ export const CLAUDE_MID_CONVERSATION_SYSTEM_MESSAGE_MODEL_IDS: readonly string[]
   'claude-fable-5',
   'claude-mythos-preview',
   'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-opus-4-8',
   'claude-opus-5',
   'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
 ])
 

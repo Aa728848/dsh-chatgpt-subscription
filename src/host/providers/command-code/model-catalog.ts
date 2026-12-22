@@ -1052,6 +1052,25 @@ export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = 
     maxTokens: null,
     hidden: false,
   },
+  {
+    id: 'claude-sonnet-5-6',
+    name: 'Claude Sonnet 5.6',
+    // Live-only id: public /provider/v1/models serves it with context_length 1M; ladder and image input follow Anthropic's model page.
+    inputModalities: ['text', 'image'],
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    contextWindow: 1000000,
+    maxTokens: null,
+    hidden: false,
+  },
+  {
+    id: 'claude-opus-5-6',
+    name: 'Claude Opus 5.6',
+    inputModalities: ['text', 'image'],
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    contextWindow: 1000000,
+    maxTokens: null,
+    hidden: false,
+  },
 ]
 
 /** Registry entry for one model id, or undefined when it describes no such model. */
@@ -1073,6 +1092,14 @@ export interface ShippedDefaultMigration {
 
 /** Default-selection deltas recognized by `resolveEnabledModelIds` in `./routes.ts`. */
 export const SHIPPED_DEFAULT_MIGRATIONS: readonly ShippedDefaultMigration[] = [
+  {
+    version: '1.100.1',
+    added: [
+      'claude-sonnet-5-6',
+      'claude-opus-5-6',
+    ],
+    retired: [],
+  },
   {
     version: '1.88.7',
     added: [
