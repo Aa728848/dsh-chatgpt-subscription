@@ -625,6 +625,10 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
     if (typeof value.quickQuotaVisible !== 'boolean') throw new PreferenceError('quickQuotaVisible must be a boolean.')
     patch.quickQuotaVisible = value.quickQuotaVisible
   }
+  if ('dotsEnabled' in value) {
+    if (typeof value.dotsEnabled !== 'boolean') throw new PreferenceError('dotsEnabled must be a boolean.')
+    patch.dotsEnabled = value.dotsEnabled
+  }
   if ('fastMode' in value) {
     if (typeof value.fastMode !== 'boolean') throw new PreferenceError('fastMode must be a boolean.')
     patch.fastMode = value.fastMode

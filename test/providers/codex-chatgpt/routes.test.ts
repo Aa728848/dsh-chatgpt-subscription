@@ -175,6 +175,7 @@ describe('host routes', () => {
       headers: { 'content-type': 'application/json', origin },
       body: JSON.stringify({
         fastMode: true,
+        dotsEnabled: true,
         outputVerbosity: 'high',
         reasoningSummary: 'concise',
         visibleModelIds: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.4-mini'],
@@ -189,6 +190,7 @@ describe('host routes', () => {
       ok: true,
       value: {
         fastMode: true,
+        dotsEnabled: true,
         outputVerbosity: 'high',
         reasoningSummary: 'concise',
         visibleModelIds: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.4-mini'],
@@ -208,6 +210,13 @@ describe('host routes', () => {
     })
     expect(unrelatedPreferences.status).toBe(200)
     expect(emit).not.toHaveBeenCalled()
+
+    const rejectedDots = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ dotsEnabled: 'yes' }),
+    })
+    expect(rejectedDots.status).toBe(400)
 
     const compactionRead = await fetch(`${origin}${ROUTE_PREFIX}/compaction/routes`)
     expect(await compactionRead.json()).toEqual({ ok: true, value: { writable: true } })
