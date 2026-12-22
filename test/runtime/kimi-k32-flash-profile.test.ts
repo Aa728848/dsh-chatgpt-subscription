@@ -183,6 +183,11 @@ describe('Kimi K3.2 Flash static discipline tail section', () => {
     expect(first.sections[1]!.text).toContain('sandbox')
     expect(first.sections[1]!.text).toContain('max effort')
     expect(first.sections[1]!.text).toContain('length and format')
+    expect(first.sections[1]!.text).toContain('real breakthroughs')
+    expect(first.sections[1]!.text).toContain('visible assistant text')
+    expect(first.sections[1]!.text).toContain('in the same turn without stopping')
+    expect(first.sections[1]!.text).toContain('progress_update')
+    expect(first.sections[1]!.text).toContain('not after every tool call')
     expect(first.sections[1]!.text).toContain(OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE)
     dispose()
 
