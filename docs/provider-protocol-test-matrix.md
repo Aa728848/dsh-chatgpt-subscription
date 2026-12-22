@@ -2,6 +2,8 @@
 
 本表记录新线路接入时的协议与验收证据；既有线路保持原有记录，新增行只追加。
 
+MOSBRIDGE 工具图片：[离线请求映射](../test/providers/relayone/relayone-tool-images.test.ts)覆盖 Responses、Chat 和 Anthropic 的图像载荷、并行调用顺序、无法匹配的调用、缺失附件及纯文本降级。不代表线上网关验证。
+
 AWS Quick 虚拟 outpost 与额度调度（2026-12-20）：离线模拟 QBS `putOutpost`／`unregisterOutpost` 请求、租户主机校验、`mcp__client_tools` 能力与 `preload_skills`、工具别名解析和外部账号承载工具，并验证并行调用、同连接回传、去重及归属拒绝。账号池验证 `profile/usage` 数值归一化、额度耗尽冷却到重置、百分比展示与额度接口失败不影响健康线路。未用真实账号验证虚拟设备注册、预加载事件、工具执行或额度接口兼容性。
 
 AWS Quick 原生工具并行步（2026-12-20）：离线模拟 `tool_start`／`tool_arguments` 公告、`turn_usage` 生成结束与多个 `tool_call`，验证 DSH 只收到一次 `tool-calls` 结束、重复调用 ID 被忽略、多个结果按 ID 回传到原连接，以及声明其他 `outpost_id` 的调用被拒绝。账号池离线验证 HTTP 429 与 `RATE_LIMIT` 冷却，普通 400 不冷却。以上为聊天事件级模拟，未验证真实 Quick 账号的并行工具执行、实际限流返回形态或上游版本兼容性。

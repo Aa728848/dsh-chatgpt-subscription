@@ -3,7 +3,7 @@ import { LlmError, formatMidConversationSystemReminder } from '../../common/llm-
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
-import type { ResolvedRequestImages } from '../../common/request-images.ts'
+import type { InlineImage, ResolvedRequestImages } from '../../common/request-images.ts'
 import { relayOneClaudeAdaptiveThinking, type RelayOneModelEntry } from './model-catalog.ts'
 import type { RelayOneSettings } from './token-store.ts'
 import {
@@ -19,6 +19,8 @@ import {
   relayOneString,
   relayOneSystemText,
   relayOneTextOf,
+  relayOneToolOutput,
+  type RelayOneToolPart,
   relayOneToolResult,
   relayOneValidArguments,
 } from './mapper-shared.ts'
@@ -59,6 +61,14 @@ function assistantContent(message: Message, replayProvider: string, targetModel?
   return content
 }
 
+function anthropicImage(image: InlineImage) {
+  return { type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } }
+}
+
+function anthropicToolPart(part: RelayOneToolPart): Record<string, unknown> {
+  return part.type === 'image' ? anthropicImage(part.image) : { type: 'text', text: part.text }
+}
+
 /** Anthropic Messages request, including signed thinking replay when this line produced it. */
 export function buildRelayOneAnthropicRequest(
   options: GenerateOptions,
@@ -70,38 +80,57 @@ export function buildRelayOneAnthropicRequest(
 ): Record<string, unknown> {
   const leadingEnd = relayOneLeadingInstructionEndIndex(options.messages)
   const rawMessages: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> = []
-  const knownCalls = new Set<string>()
+  const pendingCalls = new Set<string>()
+  const deferred: Record<string, unknown>[] = []
+  // Anthropic requires every tool_result at the start of the next user content.
+  // Hold interleaved text and unsolicited results until the whole call group answers.
+  const addUser = (content: Record<string, unknown>[]): void => {
+    if (pendingCalls.size > 0) deferred.push(...content)
+    else pushMessage(rawMessages, 'user', content)
+  }
+  const flushContext = (): void => {
+    for (const block of deferred) pushMessage(rawMessages, 'user', [block])
+    deferred.length = 0
+  }
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
     const message = options.messages[index]!
     if (message.role === 'system' || message.role === 'developer') {
       const text = relayOneInstructionText(message)
-      if (text !== '') pushMessage(rawMessages, 'user', [{ type: 'text', text: formatMidConversationSystemReminder(text) }])
+      if (text !== '') addUser([{ type: 'text', text: formatMidConversationSystemReminder(text) }])
       continue
     }
     if (message.role === 'assistant') {
+      flushContext()
+      pendingCalls.clear()
       const content = assistantContent(message, replayProvider, options.model)
-      for (const block of content) if (block.type === 'tool_use' && typeof block.id === 'string') knownCalls.add(block.id)
+      for (const block of content) if (block.type === 'tool_use' && typeof block.id === 'string') pendingCalls.add(block.id)
       pushMessage(rawMessages, 'assistant', content)
       continue
     }
     const toolResult = relayOneToolResult(message)
-    const content: Record<string, unknown>[] = []
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
-      const output = relayOneTextOf(toolResult.content)
-      if (knownCalls.has(callId)) {
-        content.push({ type: 'tool_result', tool_use_id: callId, content: output, ...(toolResult.isError === true ? { is_error: true } : {}) })
-      } else content.push({ type: 'text', text: 'Tool result for unavailable call ' + callId + ':\n' + output })
-    } else {
-      const text = relayOneTextOf(message.content.filter(block => block.type === 'text' || block.type === 'reasoning'))
-      if (text !== '') content.push({ type: 'text', text })
+      const { text, inline, parts } = relayOneToolOutput(toolResult.content, images, entry.supportsImages)
+      if (pendingCalls.delete(callId)) {
+        const output = inline.length ? parts.map(anthropicToolPart) : text
+        pushMessage(rawMessages, 'user', [{ type: 'tool_result', tool_use_id: callId, content: output, ...(toolResult.isError === true ? { is_error: true } : {}) }])
+        if (pendingCalls.size === 0) flushContext()
+      } else {
+        const prefix = 'Tool result for unavailable call ' + callId + ':\n'
+        addUser(inline.length ? [{ type: 'text', text: prefix }, ...parts.map(anthropicToolPart)] : [{ type: 'text', text: prefix + text }])
+      }
+      continue
     }
+    const content: Record<string, unknown>[] = []
+    const text = relayOneTextOf(message.content.filter(block => block.type === 'text' || block.type === 'reasoning'))
+    if (text !== '') content.push({ type: 'text', text })
     for (const image of relayOneImageParts(message.content, images, entry.supportsImages)) {
       if ('unavailable' in image) content.push({ type: 'text', text: image.unavailable })
-      else content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
+      else content.push(anthropicImage(image))
     }
-    pushMessage(rawMessages, 'user', content)
+    addUser(content)
   }
+  flushContext()
   const messages = cleanOrphanedToolCalls(rawMessages, mergeMessages)
   const tools = (options.tools ?? []).map(tool => ({
     name: tool.name, description: tool.description, input_schema: stripMetaSchema(tool.parameters),

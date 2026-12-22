@@ -6,9 +6,11 @@ import {
   type Message,
 } from '../../common/llm-compat.ts'
 import {
+  MAX_TOOL_RESULT_DEPTH,
   attachmentLabel,
   imageBlockToInline,
   unavailableImageText,
+  type InlineImage,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
 
@@ -31,12 +33,20 @@ export function relayOneValidArguments(value: string): boolean {
   return isRelayOneRecord(parsed)
 }
 export function relayOneTextOf(content: unknown): string {
+  return contentText(content, 0)
+}
+
+function contentText(
+  content: unknown,
+  depth: number,
+): string {
+  if (depth >= MAX_TOOL_RESULT_DEPTH) return ''
   if (typeof content === 'string') return content.replace(/\0/g, '')
   if (!Array.isArray(content)) return ''
   return content.map(block => {
     if (!isRelayOneRecord(block)) return ''
     if ((block.type === 'text' || block.type === 'reasoning') && typeof block.text === 'string') return block.text.replace(/\0/g, '')
-    if (block.type === 'tool-result') return relayOneTextOf(block.content)
+    if (block.type === 'tool-result') return contentText(block.content, depth + 1)
     if (block.type === 'image') return '[image: ' + (attachmentLabel(block) ?? 'attached image') + ']'
     return ''
   }).filter(Boolean).join('\n')
@@ -115,20 +125,56 @@ export function relayOneReplayBlocks(
   if (!originModelMatches(message, response, expectedModel)) return null
   return replay.blocks.map(block => isRelayOneRecord(block) ? structuredClone(block) : null)
 }
+function imagePart(block: Record<string, unknown>, images: ResolvedRequestImages, accepted: boolean) {
+  if (!accepted) return { unavailable: '[image omitted: the selected MOSBRIDGE model does not declare image input]' }
+  return imageBlockToInline(block, images) ?? { unavailable: unavailableImageText(block) }
+}
+
+/** Tool content starts one level below the message, just as in request image budgeting. */
+export type RelayOneToolPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; image: InlineImage; text: string }
+
+export function relayOneToolOutput(content: readonly ContentBlock[], images: ResolvedRequestImages, accepted: boolean) {
+  const parts: RelayOneToolPart[] = []
+  const inline: InlineImage[] = []
+  const walk = (value: unknown, depth: number): void => {
+    if (depth >= MAX_TOOL_RESULT_DEPTH) return
+    if (typeof value === 'string') {
+      const text = value.replace(/\0/g, '')
+      if (text !== '') parts.push({ type: 'text', text })
+      return
+    }
+    if (!Array.isArray(value)) return
+    for (const block of value) {
+      if (!isRelayOneRecord(block)) continue
+      if ((block.type === 'text' || block.type === 'reasoning') && typeof block.text === 'string') {
+        const text = block.text.replace(/\0/g, '')
+        if (text !== '') parts.push({ type: 'text', text })
+      } else if (block.type === 'tool-result') walk(block.content, depth + 1)
+      else if (block.type === 'image') {
+        const part = imagePart(block, images, accepted)
+        if ('unavailable' in part) parts.push({ type: 'text', text: part.unavailable })
+        else {
+          inline.push(part)
+          parts.push({ type: 'image', image: part, text: '[image: ' + (attachmentLabel(block) ?? 'attached image') + ']' })
+        }
+      }
+    }
+  }
+  walk(content, 1)
+  return { parts, inline, text: parts.map(part => part.text).join('\n') }
+}
+
 export function relayOneImageParts(
   content: readonly ContentBlock[],
   images: ResolvedRequestImages,
   accepted: boolean,
-): Array<{ mediaType: string; data: string } | { unavailable: string }> {
-  const result: Array<{ mediaType: string; data: string } | { unavailable: string }> = []
+): Array<InlineImage | { unavailable: string }> {
+  const result: Array<InlineImage | { unavailable: string }> = []
   for (const block of content) {
     if (block.type !== 'image') continue
-    if (!accepted) {
-      result.push({ unavailable: '[image omitted: the selected MOSBRIDGE model does not declare image input]' })
-      continue
-    }
-    const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-    result.push(inline ?? { unavailable: unavailableImageText(block as unknown as Record<string, unknown>) })
+    result.push(imagePart(block as unknown as Record<string, unknown>, images, accepted))
   }
   return result
 }

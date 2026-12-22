@@ -3,7 +3,7 @@ import { LlmError, formatMidConversationSystemReminder } from '../../common/llm-
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { gatewayGptId, gatewayReasoning } from '../_shared/gateway-responses.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
-import type { ResolvedRequestImages } from '../../common/request-images.ts'
+import type { InlineImage, ResolvedRequestImages } from '../../common/request-images.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
 import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { isRelayOneOpenAIModel, relayOneGatewayModelId, type RelayOneModelEntry } from './model-catalog.ts'
@@ -21,7 +21,8 @@ import {
   relayOneSafeJson,
   relayOneString,
   relayOneSystemText,
-  relayOneTextOf,
+  relayOneToolOutput,
+  type RelayOneToolPart,
   relayOneToolResult,
   relayOneValidArguments,
 } from './mapper-shared.ts'
@@ -70,6 +71,14 @@ function relayOneResponsesInstructions(options: GenerateOptions, entry: RelayOne
   }
 }
 
+function responseImage(image: InlineImage) {
+  return { type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data }
+}
+
+function responseToolPart(part: RelayOneToolPart): Record<string, unknown> {
+  return part.type === 'image' ? responseImage(part.image) : { type: 'input_text', text: part.text }
+}
+
 function responseMessageContent(
   message: Message,
   images: ResolvedRequestImages,
@@ -82,7 +91,7 @@ function responseMessageContent(
   if (text !== '') parts.push({ type: textType, text })
   for (const image of relayOneImageParts(message.content, images, accepted)) {
     if ('unavailable' in image) parts.push({ type: 'input_text', text: image.unavailable })
-    else parts.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
+    else parts.push(responseImage(image))
   }
   return parts
 }
@@ -97,6 +106,7 @@ export function buildRelayOneResponsesRequest(
 ): Record<string, unknown> {
   const input: Record<string, unknown>[] = []
   const knownCalls = new Set<string>()
+  const pendingCalls = new Set<string>()
   const nativeCompaction = compactionScope === undefined
     ? null : latestRelayOneCompaction(options.messages, options.model, compactionScope)
   const { base, current, leadingEnd, developerInInstructions } = relayOneResponsesInstructions(options, entry)
@@ -115,9 +125,13 @@ export function buildRelayOneResponsesRequest(
     const toolResult = relayOneToolResult(message)
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
-      const output = relayOneTextOf(toolResult.content)
-      if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
-      else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
+      const { text, inline, parts } = relayOneToolOutput(toolResult.content, images, entry.supportsImages)
+      const known = pendingCalls.delete(callId)
+      if (known) input.push({ type: 'function_call_output', call_id: callId, output: inline.length ? parts.map(responseToolPart) : text })
+      else {
+        const label = 'Tool result for unavailable call ' + callId + ':\n'
+        input.push({ role: 'user', content: inline.length ? [{ type: 'input_text', text: label }, ...parts.map(responseToolPart)] : [{ type: 'input_text', text: label + text }] })
+      }
       continue
     }
     const replay = message.role === 'assistant'
@@ -125,6 +139,8 @@ export function buildRelayOneResponsesRequest(
         || (nativeCompaction !== null && index === nativeCompaction.index)) ?? null
       : null
     const content = responseMessageContent(message, images, entry.supportsImages)
+    // Only the latest assistant turn can answer outstanding calls; late replies stay user context.
+    if (message.role === 'assistant') pendingCalls.clear()
     const hasReplayText = replay?.some(item => item.type === 'message' && Array.isArray(item.content) && item.content.some(part => {
       if (!isRelayOneRecord(part)) return false
       const text = part.type === 'output_text' ? relayOneString(part.text)
@@ -139,7 +155,10 @@ export function buildRelayOneResponsesRequest(
         replay.splice(firstCall === -1 ? replay.length : firstCall, 0, { role: 'assistant', content })
       }
       input.push(...replay)
-      for (const item of replay) if (item.type === 'function_call' && typeof item.call_id === 'string') knownCalls.add(item.call_id)
+      for (const item of replay) if (item.type === 'function_call' && typeof item.call_id === 'string') {
+        knownCalls.add(item.call_id)
+        pendingCalls.add(item.call_id)
+      }
     } else if (content.length > 0) input.push({ role: message.role, content })
     if (message.role === 'assistant') {
       for (const block of message.content) {
@@ -147,6 +166,7 @@ export function buildRelayOneResponsesRequest(
         const callId = String(block.id)
         if (knownCalls.has(callId)) continue
         knownCalls.add(callId)
+        pendingCalls.add(callId)
         input.push({ type: 'function_call', call_id: callId, name: block.name, arguments: relayOneArgsText(block.arguments) })
       }
     }
@@ -168,6 +188,14 @@ export function buildRelayOneResponsesRequest(
   }
 }
 
+function chatImage(image: InlineImage) {
+  return { type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } }
+}
+
+function chatToolPart(part: RelayOneToolPart): Record<string, unknown> {
+  return part.type === 'image' ? chatImage(part.image) : { type: 'text', text: part.text }
+}
+
 function chatContent(
   message: Message,
   images: ResolvedRequestImages,
@@ -181,7 +209,7 @@ function chatContent(
   if (text !== '') parts.push({ type: 'text', text })
   for (const image of imageParts) {
     if ('unavailable' in image) parts.push({ type: 'text', text: image.unavailable })
-    else parts.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
+    else parts.push(chatImage(image))
   }
   return parts
 }
@@ -203,27 +231,50 @@ export function buildRelayOneChatRequest(
   const system = relayOneGptSystemText(options, entry)
   if (system !== '') messages.push({ role: 'system', content: system })
   const leadingEnd = relayOneLeadingInstructionEndIndex(options.messages)
-  const knownCalls = new Set<string>()
+  // Chat tool messages are text-only. Never put a user turn between parallel replies.
+  const pending = new Set<string>()
+  const deferred: Record<string, unknown>[] = []
+  const user = (content: string | Record<string, unknown>[]): void => {
+    const target = pending.size ? deferred : messages
+    target.push({ role: 'user', content })
+  }
+  const flush = (): void => {
+    for (const turn of deferred) messages.push(turn)
+    deferred.length = 0
+  }
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
     const message = options.messages[index]!
     if (message.role === 'system' || message.role === 'developer') {
       const text = relayOneInstructionText(message)
-      if (text !== '') messages.push({ role: 'user', content: formatMidConversationSystemReminder(text) })
+      if (text !== '') user(formatMidConversationSystemReminder(text))
       continue
     }
     const toolResult = relayOneToolResult(message)
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
-      const output = relayOneTextOf(toolResult.content)
-      if (knownCalls.has(callId)) messages.push({ role: 'tool', tool_call_id: callId, content: output })
-      else messages.push({ role: 'user', content: 'Tool result for unavailable call ' + callId + ':\n' + output })
+      const { text, inline, parts } = relayOneToolOutput(toolResult.content, images, entry.supportsImages)
+      const known = pending.delete(callId)
+      if (known) {
+        messages.push({ role: 'tool', tool_call_id: callId, content: text })
+        if (pending.size === 0) flush()
+      }
+      if (!known || inline.length) {
+        const label = `Images from tool call ${callId}:`
+        if (known) user([{ type: 'text', text: label }, ...inline.map(chatImage)])
+        else {
+          const prefix = 'Tool result for unavailable call ' + callId + ':\n'
+          user(inline.length ? [{ type: 'text', text: prefix }, ...parts.map(chatToolPart)] : prefix + text)
+        }
+      }
       continue
     }
     if (message.role === 'assistant') {
+      flush()
+      pending.clear()
       const toolCalls = message.content.filter(block => block.type === 'tool-call').map(block => {
         if (block.type !== 'tool-call') throw new Error('unreachable')
         const id = String(block.id)
-        knownCalls.add(id)
+        pending.add(id)
         return { id, type: 'function', function: { name: block.name, arguments: relayOneArgsText(block.arguments) } }
       })
       const content = chatContent(message, images, false)
@@ -232,8 +283,9 @@ export function buildRelayOneChatRequest(
       if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
       continue
     }
-    messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })
+    user(chatContent(message, images, entry.supportsImages))
   }
+  flush()
   const tools = (options.tools ?? []).map(tool => ({
     type: 'function', function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
   }))

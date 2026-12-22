@@ -9,7 +9,7 @@ import { asString, isRecord } from './json-utils.ts'
 import type { ContentBlock, GenerateOptions } from "./llm-compat.ts"
 import type { AttachmentStore, ImageAttachmentRef } from "@deepseek-ai/dsh-attachment"
 
-const MAX_TOOL_RESULT_DEPTH = 64
+export const MAX_TOOL_RESULT_DEPTH = 64
 
 /** Structural, not instanceof: DSH's LlmError is not an Error subclass. */
 function isAbort(error: unknown, signal?: AbortSignal): boolean {
