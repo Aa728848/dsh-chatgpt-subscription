@@ -44,7 +44,8 @@ const CSS = `
 .dsh-swarm-criterion-state{flex:none;max-width:46%;font-size:10px;opacity:.58;text-align:right}
 .dsh-swarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:7px}
 .dsh-swarm-cell{display:flex;align-items:center;gap:8px;min-width:0;padding:8px;border:1px solid var(--dsh-swarm-border);border-radius:10px;background:color-mix(in srgb,var(--dsh-swarm-bg) 80%,transparent);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s ease,background .15s ease}
-.dsh-swarm-cell:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+.dsh-swarm-cell:not(.dsh-swarm-cell-static):hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+.dsh-swarm-cell-static{cursor:default}
 .dsh-swarm-cell[aria-pressed=true]{border-color:var(--dsh-swarm-accent);background:color-mix(in srgb,var(--dsh-swarm-accent) 8%,var(--dsh-swarm-bg))}
 .dsh-swarm-hex{flex:none;width:28px;height:25px;display:inline-flex;align-items:center;justify-content:center;clip-path:polygon(25% 2%,75% 2%,100% 50%,75% 98%,25% 98%,0 50%);background:color-mix(in srgb,var(--dsh-swarm-border) 70%,transparent);font:600 10px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.03em}
 .dsh-swarm-cell[data-status=running] .dsh-swarm-hex{background:var(--dsh-swarm-accent);color:#fff;animation:dsh-swarm-breathe 1.7s ease-in-out infinite}

@@ -8,7 +8,7 @@ import { SwarmSessionSection } from '../../src/client/features/swarm/SwarmSessio
 import { swarmRunDefinition, SWARM_RUN_NODE_KIND } from '../../src/client/features/swarm/swarm-chat-node.ts'
 import { installSwarmChatCard } from '../../src/client/features/swarm/index.ts'
 import { installSwarmStyles } from '../../src/client/features/swarm/styles.ts'
-import { SubagentSettingsController } from '../../src/client/features/subagent/subagent-card-controller.ts'
+import { SubagentSettingsController, readSubagentPreferences, writeSubagentPreferences, type SubagentModelPreferences } from '../../src/client/features/subagent/subagent-card-controller.ts'
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean | undefined }
 const STATE: SwarmState = {
@@ -32,21 +32,27 @@ function mount(element: ReturnType<typeof createElement>) {
 }
 
 describe('swarm chat UI', () => {
-  it('renders a persistent delivery-style artifact from its durable snapshot and switches member details', async () => {
+  it('renders a persistent overview without member returns, evidence or verdict prose', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
-    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: { snapshot: STATE } } }))
+    const richState: SwarmState = { ...STATE, acceptanceSummary: '主验收结论的详细正文不应进入摘要卡', tasks: STATE.tasks.map(task => task.id === 't1' ? { ...task, error: '成员错误详情不应进入摘要卡' } : task) }
+    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: { snapshot: richState } } }))
     await act(async () => { await Promise.resolve() })
     expect(container.querySelector('[data-swarm-artifact=true]')).not.toBeNull()
     expect(container.querySelector('.dsh-swarm-artifact-head')?.textContent).toContain('蜂窝运行')
     expect(container.querySelector('.dsh-swarm-emblem')).not.toBeNull()
     expect(container.textContent).toContain('ship the hive mode')
     expect(container.textContent).toContain('1/2 已完成')
+    expect(container.textContent).toContain('tests pass')
+    expect(container.textContent).toContain('主验收已核验')
     expect(container.querySelectorAll('.dsh-swarm-cell')).toHaveLength(2)
-    expect(container.querySelector('.dsh-swarm-detail')?.textContent).toContain('implement the swarm view')
-    const first = container.querySelectorAll('.dsh-swarm-cell')[0] as HTMLButtonElement
-    act(() => { first.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    expect(container.querySelector('.dsh-swarm-detail')?.textContent).toContain('Slots and routes mapped.')
-    expect(container.querySelector('.dsh-swarm-detail')?.textContent).toContain('pool-a/scout')
+    expect(container.querySelector('.dsh-swarm-cell')?.tagName).toBe('DIV')
+    expect(container.querySelector('.dsh-swarm-detail')).toBeNull()
+    expect(container.querySelector('.dsh-swarm-verdict')).toBeNull()
+    expect(container.querySelector('.dsh-swarm-criterion-copy small')).toBeNull()
+    expect(container.textContent).not.toContain('Slots and routes mapped.')
+    expect(container.textContent).not.toContain('vitest run swarm-tool')
+    expect(container.textContent).not.toContain('成员错误详情')
+    expect(container.textContent).not.toContain('主验收结论的详细正文')
     expect(container.querySelector('.dsh-swarm-row')).toBeNull()
   })
 
@@ -102,6 +108,11 @@ describe('swarm chat UI', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('api/dsh-swarm/board?session=s1')
     expect(view?.textContent).toContain('蜂窝运行')
     expect(view?.textContent).toContain('主验收已核验')
+    expect(view?.querySelector('.dsh-swarm-detail')).not.toBeNull()
+    const first = view?.querySelectorAll('.dsh-swarm-cell')[0] as HTMLButtonElement
+    act(() => { first.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(view?.querySelector('.dsh-swarm-detail')?.textContent).toContain('Slots and routes mapped.')
+    expect(view?.querySelector('.dsh-swarm-detail')?.textContent).toContain('pool-a/scout')
   })
 
   it('installs native plus Claude-skin scoped styles, with the skin keyed off the existing body marker', async () => {
@@ -180,5 +191,76 @@ describe('honeycomb subagent settings controller', () => {
     expect(second.inject().store.getSnapshot()).toMatchObject({ dirty: false, invalid: false, swarmMaxActiveMembers: { value: '9' }, swarmMaxDepth: { value: '3' } })
     second.dispose()
     expect(face.store.getSnapshot().maxDepth.value).toBe('1')
+  })
+  it('autosaves valid honeycomb limits on their own and keeps invalid input as a draft', async () => {
+    const route = { provider: 'pool-a', model: 'worker' }
+    const scope = <T,>(value: T) => ({ getSnapshot: () => ({ status: 'ready' as const, value, base: value, user: undefined, revision: 1, writable: true }), subscribe: () => () => undefined, mutate: async () => true })
+    const savePreferences = vi.fn(async (_patch: unknown) => undefined)
+    const controller = new SubagentSettingsController({
+      limits: scope({ maxDepth: 1, maxActiveSubagents: 8 }), modelSelection: scope({ enabled: true, allowedModels: [route], defaultModel: route }),
+      loadPreferences: async () => ({ subagentDefaultModels: [], subagentDefaultAllowParentFork: false, swarmMaxActiveMembers: 4, swarmMaxDepth: 2 }),
+      savePreferences, loadCatalog: async () => ({ ok: true, groups: [] }),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const face = controller.inject()
+    face.editSwarmLimit('maxActiveMembers', '9')
+    face.editSwarmLimit('maxDepth', '3')
+    face.discard()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(savePreferences).toHaveBeenCalledTimes(1)
+    expect(savePreferences).toHaveBeenCalledWith({ swarmMaxActiveMembers: 9, swarmMaxDepth: 3 })
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: false, failed: false, swarmMaxActiveMembers: { value: '9', invalid: false }, swarmMaxDepth: { value: '3', invalid: false } })
+    face.editSwarmLimit('maxActiveMembers', '33')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(savePreferences).toHaveBeenCalledTimes(1)
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: true, invalid: true, swarmMaxActiveMembers: { value: '33' } })
+    controller.dispose()
+  })
+
+  it('reloads autosaved honeycomb limits from the host and keeps them in the offline backup', async () => {
+    localStorage.clear()
+    let server: SubagentModelPreferences = { subagentDefaultModels: [], subagentModelsByMainModel: {}, subagentRoleModels: {}, subagentDefaultAllowParentFork: false, subagentAllowParentForkByMainModel: {}, swarmMaxActiveMembers: 6, swarmMaxDepth: 2 }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/preferences/update')) {
+        server = { ...server, ...JSON.parse(String(init?.body)) as SubagentModelPreferences }
+        return Response.json({ ok: true, value: server })
+      }
+      return Response.json({ ok: true, value: { preferences: server } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const scopes = () => {
+      const limits = { maxDepth: 1, maxActiveSubagents: 8 }
+      const modelSelection = { enabled: false, allowedModels: [] }
+      const scope = <T,>(value: T) => ({ getSnapshot: () => ({ status: 'ready' as const, value, base: value, user: undefined, revision: 1, writable: true }), subscribe: () => () => undefined })
+      return { limits: scope(limits), modelSelection: scope(modelSelection) }
+    }
+    const first = new SubagentSettingsController({ ...scopes(), loadPreferences: readSubagentPreferences, savePreferences: writeSubagentPreferences, loadCatalog: async () => ({ ok: true, groups: [] }) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const face = first.inject()
+    face.editSwarmLimit('maxActiveMembers', '12')
+    face.editSwarmLimit('maxDepth', '4')
+    face.discard()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(server.swarmMaxActiveMembers).toBe(12)
+    expect(server.swarmMaxDepth).toBe(4)
+    const backup = JSON.parse(localStorage.getItem('dsh-chatgpt-subscription:subagent-model-preferences') ?? '{}') as SubagentModelPreferences
+    expect(backup).toMatchObject({ swarmMaxActiveMembers: 12, swarmMaxDepth: 4 })
+    first.dispose()
+    const second = new SubagentSettingsController({ ...scopes(), loadPreferences: readSubagentPreferences, savePreferences: writeSubagentPreferences, loadCatalog: async () => ({ ok: true, groups: [] }) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(second.inject().store.getSnapshot()).toMatchObject({ dirty: false, invalid: false, swarmMaxActiveMembers: { value: '12' }, swarmMaxDepth: { value: '4' } })
+    second.dispose()
+    fetchMock.mockRejectedValue(new Error('offline'))
+    await expect(readSubagentPreferences()).resolves.toMatchObject({ swarmMaxActiveMembers: 12, swarmMaxDepth: 4 })
+    localStorage.clear()
+  })
+
+  it('rejects an update response that does not confirm persisted honeycomb limits', async () => {
+    localStorage.clear()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, value: {} })))
+    await expect(writeSubagentPreferences({ swarmMaxActiveMembers: 9, swarmMaxDepth: 3 })).rejects.toThrow('did not confirm the swarm limit preferences')
+    const backup = JSON.parse(localStorage.getItem('dsh-chatgpt-subscription:subagent-model-preferences') ?? '{}') as SubagentModelPreferences
+    expect(backup).toMatchObject({ swarmMaxActiveMembers: 9, swarmMaxDepth: 3 })
+    localStorage.clear()
   })
 })

@@ -90,6 +90,8 @@ describe('host routes', () => {
     // field the assertions below read back.
     let storedLineProxies: Record<string, unknown> = {}
     let storedMaxImageBytes: number | null = null
+    let storedSwarmActive = 6
+    let storedSwarmDepth = 2
     const preferences: SubscriptionPreferenceStore = {
       status: () => ({
         quickQuotaVisible: false,
@@ -106,6 +108,8 @@ describe('host routes', () => {
         customProxyUrl: null,
         noProxy: null,
         lineProxies: storedLineProxies,
+        swarmMaxActiveMembers: storedSwarmActive,
+        swarmMaxDepth: storedSwarmDepth,
         writable: true,
       }),
       update: async (patch) => {
@@ -113,6 +117,8 @@ describe('host routes', () => {
           storedLineProxies = mergeLineProxies(storedLineProxies, patch.lineProxies) ?? storedLineProxies
         }
         if (patch.maxImageBytes !== undefined) storedMaxImageBytes = patch.maxImageBytes
+        if (patch.swarmMaxActiveMembers !== undefined) storedSwarmActive = patch.swarmMaxActiveMembers
+        if (patch.swarmMaxDepth !== undefined) storedSwarmDepth = patch.swarmMaxDepth
         if (patch.contextWindowOverrides !== undefined) {
           for (const [model, value] of Object.entries(patch.contextWindowOverrides)) {
             if (value === null) delete overrides[model]
@@ -136,6 +142,8 @@ describe('host routes', () => {
           // The REAL store normalizes; this double answers what the store would,
           // so the route's raw forward stays observable here.
           lineProxies: patch.lineProxies !== undefined ? (mergeLineProxies(storedLineProxies, patch.lineProxies) ?? {}) : storedLineProxies,
+          swarmMaxActiveMembers: storedSwarmActive,
+          swarmMaxDepth: storedSwarmDepth,
           writable: true,
         }
       },
@@ -203,6 +211,23 @@ describe('host routes', () => {
 
     expect(emit).toHaveBeenCalledWith('llm/adapters-updated')
     emit.mockClear()
+    const swarmPreferences = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ swarmMaxActiveMembers: 13, swarmMaxDepth: 4 }),
+    })
+    expect(swarmPreferences.status).toBe(200)
+    expect(await swarmPreferences.json()).toMatchObject({ ok: true, value: { swarmMaxActiveMembers: 13, swarmMaxDepth: 4 } })
+    const swarmStatus = await (await fetch(`${origin}${ROUTE_PREFIX}/status`)).json()
+    expect(swarmStatus.value.preferences).toMatchObject({ swarmMaxActiveMembers: 13, swarmMaxDepth: 4 })
+    expect(emit).not.toHaveBeenCalled()
+    for (const invalid of [{ swarmMaxActiveMembers: 33 }, { swarmMaxDepth: 5 }]) {
+      const rejected = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(invalid),
+      })
+      expect(rejected.status).toBe(400)
+    }
+    expect(storedSwarmActive).toBe(13)
+    expect(storedSwarmDepth).toBe(4)
     const unrelatedPreferences = await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin },

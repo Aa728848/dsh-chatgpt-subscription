@@ -33,6 +33,7 @@ import {
   redactPreferencesForDto,
 } from '../../../shared/preferences.ts'
 import type { CompactionCandidatesDto } from '../../../shared/contracts.ts'
+import { isValidSwarmMaxActiveMembers, isValidSwarmMaxDepth } from '../../../shared/swarm-config.ts'
 import type { CodexAccountPool } from './codex-account-pool.ts'
 import { AccountPoolCapacityError } from '../../common/account-pool.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
@@ -685,6 +686,18 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
       throw new PreferenceError('subagentAllowParentForkByMainModel must map "provider/model" keys to booleans, or null to clear one.')
     }
     patch.subagentAllowParentForkByMainModel = value.subagentAllowParentForkByMainModel as SubscriptionPreferencesUpdateDto['subagentAllowParentForkByMainModel']
+  }
+  if ('swarmMaxActiveMembers' in value) {
+    if (!isValidSwarmMaxActiveMembers(value.swarmMaxActiveMembers)) {
+      throw new PreferenceError('swarmMaxActiveMembers must be an integer from 1 to 32.')
+    }
+    patch.swarmMaxActiveMembers = value.swarmMaxActiveMembers
+  }
+  if ('swarmMaxDepth' in value) {
+    if (!isValidSwarmMaxDepth(value.swarmMaxDepth)) {
+      throw new PreferenceError('swarmMaxDepth must be an integer from 1 to 4.')
+    }
+    patch.swarmMaxDepth = value.swarmMaxDepth
   }
   if ('contextWindowOverrides' in value) {
     if (!isRecord(value.contextWindowOverrides)) throw new PreferenceError('contextWindowOverrides must be an object.')

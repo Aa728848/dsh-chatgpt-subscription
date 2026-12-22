@@ -1,4 +1,4 @@
-/** State and actions for the subagent settings card that replaces the host's same-id card at priority -10. One save writes three stores: host `subagent` limits, host model-selection settings, and this plugin's per-primary-model preferences. */
+/** State for the subagent settings card. The form Save writes host limits, model selection and plugin model preferences together; the two swarm limits validate and autosave independently so a tab switch never drops them. */
 
 import { ROUTE_PREFIX } from '../../../compat.ts'
 import {
@@ -376,6 +376,8 @@ function readLocalBackup(): SubagentModelPreferences | undefined {
       subagentRoleModels: normalizeRoleModels(parsed.subagentRoleModels),
       subagentDefaultAllowParentFork: parsed.subagentDefaultAllowParentFork === true,
       subagentAllowParentForkByMainModel: normalizeForkOverrides(parsed.subagentAllowParentForkByMainModel),
+      ...(isValidSwarmMaxActiveMembers(parsed.swarmMaxActiveMembers) ? { swarmMaxActiveMembers: parsed.swarmMaxActiveMembers } : {}),
+      ...(isValidSwarmMaxDepth(parsed.swarmMaxDepth) ? { swarmMaxDepth: parsed.swarmMaxDepth } : {}),
     }
   } catch {
     return undefined
@@ -416,6 +418,10 @@ function writeLocalBackup(patch: SubagentModelPreferencesPatch): void {
         ? patch.subagentDefaultAllowParentFork
         : (prev?.subagentDefaultAllowParentFork === true),
       subagentAllowParentForkByMainModel: mergedForkOverrides,
+      ...(isValidSwarmMaxActiveMembers(patch.swarmMaxActiveMembers) ? { swarmMaxActiveMembers: patch.swarmMaxActiveMembers }
+        : (prev?.swarmMaxActiveMembers !== undefined ? { swarmMaxActiveMembers: prev.swarmMaxActiveMembers } : {})),
+      ...(isValidSwarmMaxDepth(patch.swarmMaxDepth) ? { swarmMaxDepth: patch.swarmMaxDepth }
+        : (prev?.swarmMaxDepth !== undefined ? { swarmMaxDepth: prev.swarmMaxDepth } : {})),
     }))
   } catch {
     // ignore storage errors
@@ -432,6 +438,8 @@ function rememberLocalPreferences(preferences: SubagentModelPreferences | undefi
       subagentRoleModels: normalizeRoleModels(preferences.subagentRoleModels),
       subagentDefaultAllowParentFork: preferences.subagentDefaultAllowParentFork === true,
       subagentAllowParentForkByMainModel: normalizeForkOverrides(preferences.subagentAllowParentForkByMainModel),
+      ...(isValidSwarmMaxActiveMembers(preferences.swarmMaxActiveMembers) ? { swarmMaxActiveMembers: preferences.swarmMaxActiveMembers } : {}),
+      ...(isValidSwarmMaxDepth(preferences.swarmMaxDepth) ? { swarmMaxDepth: preferences.swarmMaxDepth } : {}),
     }))
   } catch {
     // ignore storage errors
@@ -454,12 +462,17 @@ export async function readSubagentPreferences(): Promise<SubagentModelPreference
     const serverRoleModels = normalizeRoleModels(preferences.subagentRoleModels)
     const serverDefaultFork = preferences.subagentDefaultAllowParentFork === true
     const serverForkByMain = normalizeForkOverrides(preferences.subagentAllowParentForkByMainModel)
+    const localSwarmActive = isValidSwarmMaxActiveMembers(local?.swarmMaxActiveMembers) ? local.swarmMaxActiveMembers : undefined
+    const localSwarmDepth = isValidSwarmMaxDepth(local?.swarmMaxDepth) ? local.swarmMaxDepth : undefined
+    const serverSwarmActive = isValidSwarmMaxActiveMembers(preferences.swarmMaxActiveMembers) ? preferences.swarmMaxActiveMembers : localSwarmActive
+    const serverSwarmDepth = isValidSwarmMaxDepth(preferences.swarmMaxDepth) ? preferences.swarmMaxDepth : localSwarmDepth
     if (
       serverDefaults.length === 0
       && Object.keys(serverByMain).length === 0
       && Object.keys(serverRoleModels).length === 0
       && !serverDefaultFork
       && Object.keys(serverForkByMain).length === 0
+      && serverSwarmActive === undefined && serverSwarmDepth === undefined
       && local !== undefined
     ) {
       return rememberLocalPreferences(local)
@@ -470,6 +483,8 @@ export async function readSubagentPreferences(): Promise<SubagentModelPreference
       subagentRoleModels: serverRoleModels,
       subagentDefaultAllowParentFork: serverDefaultFork,
       subagentAllowParentForkByMainModel: serverForkByMain,
+      ...(serverSwarmActive !== undefined ? { swarmMaxActiveMembers: serverSwarmActive } : {}),
+      ...(serverSwarmDepth !== undefined ? { swarmMaxDepth: serverSwarmDepth } : {}),
     })
   } catch {
     return rememberLocalPreferences(local)
@@ -486,7 +501,7 @@ export async function writeSubagentPreferences(patch: SubagentModelPreferencesPa
   })
   const envelope = await response.json().catch(() => undefined) as {
     ok?: boolean
-    value?: { subagentRoleModels?: SubagentRoleModelsDto }
+    value?: { subagentRoleModels?: SubagentRoleModelsDto; swarmMaxActiveMembers?: number; swarmMaxDepth?: number }
     error?: { message?: string }
   } | undefined
   if (!response.ok || envelope?.ok === false) {
@@ -506,6 +521,18 @@ export async function writeSubagentPreferences(patch: SubagentModelPreferencesPa
       if (!sameDefaultModel(accepted[id], expectedRoute)) {
         throw new Error('The deployment did not confirm the subagent role model preferences.')
       }
+    }
+  }
+  const expectsSwarm = patch.swarmMaxActiveMembers !== undefined || patch.swarmMaxDepth !== undefined
+  if (expectsSwarm) {
+    if (typeof envelope?.value !== 'object' || envelope.value === null) {
+      throw new Error('The deployment did not confirm the swarm limit preferences.')
+    }
+    if (patch.swarmMaxActiveMembers !== undefined && envelope.value.swarmMaxActiveMembers !== patch.swarmMaxActiveMembers) {
+      throw new Error('The deployment did not confirm the swarm limit preferences.')
+    }
+    if (patch.swarmMaxDepth !== undefined && envelope.value.swarmMaxDepth !== patch.swarmMaxDepth) {
+      throw new Error('The deployment did not confirm the swarm limit preferences.')
     }
   }
 }
@@ -617,6 +644,9 @@ export class SubagentSettingsController {
   private disposed = false
   private catalogGeneration = 0
   private saveGeneration = 0
+  private swarmAutoSave: Promise<void> = Promise.resolve()
+  private swarmSaveScheduled = false
+  private pendingSwarmSave: SwarmLimits | undefined
 
   /** All dependencies are optional; without them the card is read-only. */
   constructor(options: SubagentSettingsControllerOptions = {}) {
@@ -909,6 +939,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     else this.draftSwarmDepth = value
     this.failed = false
     this.publish()
+    if (!this.swarmLimitField(field).invalid) this.scheduleSwarmAutoSave()
   }
 
   private resetSwarmLimit(field: SwarmLimitFieldName): void {
@@ -916,6 +947,57 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     const fallback = String(DEFAULT_SWARM_LIMITS[field])
     if (field === 'maxActiveMembers') this.draftSwarmActive = fallback
     else this.draftSwarmDepth = fallback
+    this.failed = false
+    this.publish()
+    this.scheduleSwarmAutoSave()
+  }
+
+  /** Autosave only the two swarm limits. They sit far above the form's Save button and must survive tab switches and reloads on their own. */
+  private scheduleSwarmAutoSave(): void {
+    if (this.disposed) return
+    const desired: SwarmLimits = {
+      maxActiveMembers: this.desiredSwarmLimit('maxActiveMembers'),
+      maxDepth: this.desiredSwarmLimit('maxDepth'),
+    }
+    const current = this.currentSwarmLimits()
+    if (desired.maxActiveMembers === current.maxActiveMembers && desired.maxDepth === current.maxDepth) return
+    this.pendingSwarmSave = desired
+    if (this.swarmSaveScheduled) return
+    this.swarmSaveScheduled = true
+    this.swarmAutoSave = this.swarmAutoSave
+      .then(async () => {
+        this.swarmSaveScheduled = false
+        await this.commitSwarmLimits()
+      })
+      .catch(() => {
+        this.swarmSaveScheduled = false
+        if (!this.disposed) { this.failed = true; this.publish() }
+      })
+  }
+
+  private async commitSwarmLimits(): Promise<void> {
+    if (this.disposed) return
+    const target = this.pendingSwarmSave
+    if (target === undefined) return
+    this.pendingSwarmSave = undefined
+    const current = this.currentSwarmLimits()
+    const patch: SubagentModelPreferencesPatch = {}
+    if (target.maxActiveMembers !== current.maxActiveMembers) patch.swarmMaxActiveMembers = target.maxActiveMembers
+    if (target.maxDepth !== current.maxDepth) patch.swarmMaxDepth = target.maxDepth
+    if (patch.swarmMaxActiveMembers === undefined && patch.swarmMaxDepth === undefined) return
+    try {
+      await this.savePreferences(patch)
+    } catch {
+      if (this.disposed) return
+      if (this.pendingSwarmSave === undefined) this.pendingSwarmSave = target
+      this.failed = true
+      this.publish()
+      return
+    }
+    if (this.disposed) return
+    this.preferences = { ...(this.preferences ?? {}), swarmMaxActiveMembers: target.maxActiveMembers, swarmMaxDepth: target.maxDepth }
+    if (this.draftSwarmActive?.trim() === String(target.maxActiveMembers)) this.draftSwarmActive = undefined
+    if (this.draftSwarmDepth?.trim() === String(target.maxDepth)) this.draftSwarmDepth = undefined
     this.failed = false
     this.publish()
   }
@@ -1212,6 +1294,9 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
 
 /** One save writes all three stores. */
   private async save(): Promise<void> {
+    if (this.disposed || this.saving) return
+    await this.swarmAutoSave
+    if (this.disposed || this.saving) return
     const state = this.store.getSnapshot()
     if (this.disposed || this.saving || !state.available || !state.writable || !state.dirty || state.invalid) return
     const desiredEnabled = this.enabled()

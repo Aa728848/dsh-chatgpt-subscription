@@ -1,4 +1,4 @@
-/** Shared swarm visual: collapsed tool rows and the session panel both render this interactive honeycomb board. */
+/** Shared swarm visual: the chat artifact renders the progress overview, while the session panel adds member details. */
 import { useState } from 'react'
 import type { SwarmRoute, SwarmStage, SwarmState, SwarmTask, SwarmTaskStatus } from '../../../shared/swarm-types.ts'
 import { zh, type SwarmLocaleKey } from './locales.ts'
@@ -32,17 +32,17 @@ function routeText(route: SwarmRoute | undefined, t: Translate): string {
   return route === undefined ? t('noRoute') : route.provider + '/' + route.model
 }
 
-export interface SwarmBoardViewProps { readonly state: SwarmState; readonly t?: Translate; readonly compact?: boolean }
+export interface SwarmBoardViewProps { readonly state: SwarmState; readonly t?: Translate; readonly detailed?: boolean }
 
-export function SwarmBoardView({ state, t = key => zh[key], compact = false }: SwarmBoardViewProps) {
+export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: SwarmBoardViewProps) {
   const [pickedId, setPickedId] = useState<string | undefined>(undefined)
   const done = state.tasks.filter(task => task.status === 'done').length
   const total = state.tasks.length
   const percent = total === 0 ? 0 : Math.round(done / total * 100)
-  const selected = state.tasks.find(task => task.id === pickedId) ?? state.tasks.find(task => task.status === 'running') ?? state.tasks[0]
+  const selected = detailed ? state.tasks.find(task => task.id === pickedId) ?? state.tasks.find(task => task.status === 'running') ?? state.tasks[0] : undefined
   const activeSlotCount = state.tasks.filter(task => task.status === 'running').length
   return (
-    <div className="dsh-swarm-board" data-compact={compact ? 'true' : 'false'} data-stage={state.stage}>
+    <div className="dsh-swarm-board" data-detailed={detailed ? 'true' : 'false'} data-stage={state.stage}>
       <div className="dsh-swarm-headline">
         <div className="dsh-swarm-goal-wrap">
           <span className="dsh-swarm-eyebrow">{t('goal')}</span>
@@ -58,48 +58,48 @@ export function SwarmBoardView({ state, t = key => zh[key], compact = false }: S
         <span className="dsh-swarm-progress-fill" style={{ width: percent + '%' }} />
       </div>
 
-      {!compact ? (
-        <section className="dsh-swarm-criteria" aria-label={t('criteria')}>
-          <h4>{t('criteria')}</h4>
-          <ul>
-            {state.criteria.map(item => (
-              <li key={item.id} data-verified={item.verified ? 'true' : 'false'}>
-                <span className="dsh-swarm-check" aria-hidden="true">{item.verified ? '✓' : '○'}</span>
-                <span className="dsh-swarm-criterion-copy">
-                  <span>{item.text}</span>
-                  {item.evidence ? <small>{item.evidence}</small> : null}
-                </span>
-                <span className="dsh-swarm-criterion-state">{t(item.verified ? 'verified' : 'pendingVerification')}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <section className="dsh-swarm-criteria" aria-label={t('criteria')}>
+        <h4>{t('criteria')}</h4>
+        <ul>
+          {state.criteria.map(item => (
+            <li key={item.id} data-verified={item.verified ? 'true' : 'false'}>
+              <span className="dsh-swarm-check" aria-hidden="true">{item.verified ? '✓' : '○'}</span>
+              <span className="dsh-swarm-criterion-copy">
+                <span>{item.text}</span>
+                {detailed && item.evidence ? <small>{item.evidence}</small> : null}
+              </span>
+              <span className="dsh-swarm-criterion-state">{t(item.verified ? 'verified' : 'pendingVerification')}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <section className="dsh-swarm-members" aria-label={t('members')}>
         <h4>{t('members')}</h4>
         <div className="dsh-swarm-grid">
-          {state.tasks.map((task, index) => (
-            <button
-              key={task.id}
-              type="button"
-              className="dsh-swarm-cell"
-              data-status={task.status}
-              aria-pressed={selected?.id === task.id}
-              title={task.title}
-              onClick={() => { setPickedId(task.id) }}
-            >
-              <span className="dsh-swarm-hex" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-              <span className="dsh-swarm-cell-copy">
-                <span className="dsh-swarm-cell-role">{t(roleKey(task.role))} · {t(statusKey(task.status))}</span>
-                <span className="dsh-swarm-cell-title">{task.title}</span>
-              </span>
-            </button>
-          ))}
+          {state.tasks.map((task, index) => {
+            const content = (
+              <>
+                <span className="dsh-swarm-hex" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                <span className="dsh-swarm-cell-copy">
+                  <span className="dsh-swarm-cell-role">{t(roleKey(task.role))} · {t(statusKey(task.status))}</span>
+                  <span className="dsh-swarm-cell-title">{task.title}</span>
+                </span>
+              </>
+            )
+            return detailed ? (
+              <button
+                key={task.id} type="button" className="dsh-swarm-cell" data-status={task.status}
+                aria-pressed={selected?.id === task.id} title={task.title} onClick={() => { setPickedId(task.id) }}
+              >{content}</button>
+            ) : (
+              <div key={task.id} className="dsh-swarm-cell dsh-swarm-cell-static" data-status={task.status} title={task.title}>{content}</div>
+            )
+          })}
         </div>
       </section>
 
-      {selected !== undefined ? (
+      {detailed && selected !== undefined ? (
         <section className="dsh-swarm-detail" aria-live="polite">
           <div className="dsh-swarm-detail-head">
             <strong>{selected.title}</strong>
@@ -120,7 +120,7 @@ export function SwarmBoardView({ state, t = key => zh[key], compact = false }: S
           ) : null}
         </section>
       ) : null}
-      {state.acceptanceSummary !== undefined ? (
+      {detailed && state.acceptanceSummary !== undefined ? (
         <section className="dsh-swarm-verdict">
           <h4>{t('acceptanceVerdict')}</h4>
           <p>{state.acceptanceSummary}</p>

@@ -23,7 +23,7 @@ export function SwarmRunCard(props: SwarmRunNodeProps) {
           <span className="dsh-swarm-artifact-meta">{countText(t('doneCount'), done, state.tasks.length)}</span>
         </span>
       </header>
-      <div className="dsh-swarm-body"><SwarmBoardView state={state} t={t} /></div>
+      <div className="dsh-swarm-body"><SwarmBoardView state={state} t={t} detailed={false} /></div>
     </article>
   )
 }
