@@ -176,13 +176,50 @@ describe('PAT 兑换与刷新', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('不是 pt- 开头的令牌在发网络请求之前就被拒（粘贴常见错误）', async () => {
-    const calls: string[] = []
-    const fetchFn = (async (input: RequestInfo | URL) => {
-      calls.push(String(input))
-      return Response.json({})
-    }) as unknown as typeof fetch
-    await expect(qoderCredentialsFromPat('"pt-quoted"', 'global', { fetchFn })).rejects.toThrow(/格式不对/)
+  it.each([
+    ['pt-test-token', 'pt-test-token'],
+    ['\u200Bpt-test-token', 'pt-test-token'],
+    ['p\u200Et-test-token', 'pt-test-token'],
+    ['  pt-test-token\n', 'pt-test-token'],
+    ['pt-test\ntoken', 'pt-testtoken'],
+    ['"pt-test-token"', 'pt-test-token'],
+    ['`pt-test-token`', 'pt-test-token'],
+    ['<pt-test-token>', 'pt-test-token'],
+    ['Bearer pt-test-token', 'pt-test-token'],
+    ['"Bearer pt-test-token"', 'pt-test-token'],
+    ['Bearer "pt-test-token"', 'pt-test-token'],
+    ['pt-test-token\u2060', 'pt-test-token'],
+  ])('清洗剪贴板包装后兑换，并让后续刷新继续使用清洗值：%j', async (input, expected) => {
+    const { fetchFn, calls } = fetchScript([
+      { status: 200, body: { token: 'jt-9', refresh_token: 'jrt-9' } },
+      { status: 200, body: { id: 'u-9' } },
+    ])
+    const credentials = await qoderCredentialsFromPat(input, 'cn', { fetchFn })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]!.body).toMatchObject({ personal_token: expected })
+    expect(credentials.personalToken).toBe(expected)
+
+    const refresh = fetchScript([
+      { status: 200, body: { token: 'jt-refreshed', refresh_token: 'jrt-refreshed' } },
+      { status: 200, body: { id: 'u-9' } },
+    ])
+    const refreshed = await refreshQoderCredential(credentials, refresh.fetchFn)
+    expect(refresh.calls[0]!.body).toMatchObject({ personal_token: expected })
+    expect(refreshed.personalToken).toBe(expected)
+  })
+
+  it.each(['qk-test-token', 'sk-test-token', 'PT-test-token', 'pt\u2013test-token', 'BearerBearer pt-test-token'])(
+    '清洗后仍不是 pt- 开头的令牌在发网络请求之前就被拒：%j',
+    async (input) => {
+      const { fetchFn, calls } = fetchScript([])
+      await expect(qoderCredentialsFromPat(input, 'global', { fetchFn })).rejects.toThrow(/格式不对/)
+      expect(calls).toHaveLength(0)
+    },
+  )
+
+  it.each(['', '  \n', '\u200B', '""', 'Bearer '])('清洗后为空的 PAT 报空令牌错误且不发请求：%j', async (input) => {
+    const { fetchFn, calls } = fetchScript([])
+    await expect(qoderCredentialsFromPat(input, 'global', { fetchFn })).rejects.toThrow(/PAT 是空的/)
     expect(calls).toHaveLength(0)
   })
 

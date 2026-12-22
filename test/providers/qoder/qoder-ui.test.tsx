@@ -105,6 +105,7 @@ let realFetch: typeof fetch | undefined
  */
 async function mountSection(payload: QoderStatusDto, options: {
   answered?: (input: { url: string; method: string }) => QoderStatusDto
+  failManual?: string
 } = {}): Promise<{
   node: HTMLDivElement
   calls: Array<{ url: string; method: string; body?: unknown }>
@@ -121,6 +122,9 @@ async function mountSection(payload: QoderStatusDto, options: {
     })
     if (url === PROXY_ROUTE) {
       return Response.json({ ok: true, value: { lineProxies: {}, noProxy: null, detectedProxy: null, activeProxies: {} } })
+    }
+    if (url === PREFIX + '/login/manual' && options.failManual !== undefined) {
+      return Response.json({ ok: false, error: options.failManual })
     }
     if (!url.startsWith(PREFIX)) throw new Error('unexpected request outside ' + PREFIX + ': ' + url)
     const value = options.answered?.({ url, method }) ?? payload
@@ -349,6 +353,41 @@ describe('Qoder 设置卡片', () => {
     const paste = node.querySelector<HTMLButtonElement>('.dshq-paste button[aria-expanded]')
     expect(paste).not.toBeNull()
     expect(paste!.closest('.dsha-grouphead')).toBeNull()
+  })
+
+  it('手动粘贴失败时，在账号区之前显示宿主返回的错误并清空输入', async () => {
+    const manualError = 'Qoder（订阅） 的 PAT 格式不对：它必须以 `pt-` 开头，且不能带其他认证前缀。'
+    const { node, calls } = await mountSection(status({
+      authenticated: false,
+      hasCredentials: false,
+      account: null,
+      accounts: [],
+      quota: null,
+      login: { status: 'idle' },
+    }), { failManual: manualError })
+
+    const toggle = node.querySelector<HTMLButtonElement>('.dshq-paste button[aria-expanded]')!
+    await act(async () => { toggle.click() })
+    const input = node.querySelector<HTMLInputElement>('.dshq-paste-body input')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(input, 'qk-invalid-token')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const submit = [...node.querySelectorAll<HTMLButtonElement>('.dshq-paste-body button')]
+      .find((button) => button.textContent === zh.manualPasteSubmit)!
+    expect(submit.disabled).toBe(false)
+    await act(async () => { submit.click() })
+
+    const manual = calls.find((call) => call.url === PREFIX + '/login/manual')
+    expect(manual?.body).toEqual({ region: 'global', token: 'qk-invalid-token' })
+    const alert = node.querySelector<HTMLElement>('[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(alert!.textContent).toBe(manualError)
+    expect(alert!.classList.contains('dsha-error')).toBe(true)
+    const accountActions = node.querySelector('.dsha-account-add-actions')!
+    expect(alert!.compareDocumentPosition(accountActions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(input.value).toBe('')
   })
 
   it('中国站没有浏览器登录按钮（它没有设备流），只剩导入', async () => {

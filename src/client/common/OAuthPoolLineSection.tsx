@@ -176,6 +176,8 @@ export function OAuthPoolLineSection<
         <OAuthMoreNotes prefix={prefix} summary={t.moreNotes} paragraphs={selector.notes} />
       </section>
 
+      {error !== null && <div className="dsha-error" role="alert">{error}</div>}
+
       <AccountPoolSection
         accounts={accounts}
         activeAccountId={status?.activeAccountId}
@@ -414,7 +416,6 @@ export function OAuthPoolLineSection<
 
       {afterQuota}
       <LineProxySection line={provider} />
-      {error !== null && <div className="dsha-error"><div>{error}</div></div>}
     </div>
   )
 }
