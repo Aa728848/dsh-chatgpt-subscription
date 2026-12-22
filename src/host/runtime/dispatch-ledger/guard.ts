@@ -38,6 +38,7 @@ import { auditedRoutesOf } from '../guards/subagent-route-audit.ts'
 export type DispatchDenialCode =
   | 'MANDATE_MALFORMED'
   | 'MANDATE_KIND'
+  | 'MANDATE_TOOL_ARGS_REQUIRED'
   | 'MANDATE_DUPLICATE'
   | 'MANDATE_BRIEF_BUSY'
   | 'MANDATE_REVIEW_TARGET_REQUIRED'
@@ -770,6 +771,13 @@ export function createDispatchLedgerGuard(
             `dispatch role ${header.role} requires the first body line to be exactly "Role: ${header.role}".`,
           )
         }
+      }
+      if (!asString(args['description'])?.trim()) {
+        return dispatchDenial(
+          'MANDATE_TOOL_ARGS_REQUIRED',
+          toolName + ' was not dispatched: the host requires a non-empty description string for display. '
+          + 'Retry the same call with description: "<3-5 word task label>" and the same header and ids.',
+        )
       }
       const session = sessionOfAgent(execution?.agent)
       const state = session === undefined ? initialDispatchLedgerState() : cache.fold(session)

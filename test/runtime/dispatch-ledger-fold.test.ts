@@ -13,6 +13,7 @@ import {
   bindChildMandates,
   dispatchLedgerCapacity,
   SUBAGENT_SELECTION_DENIAL_CODE,
+  TOOL_ARGUMENT_VALIDATION_DENIAL_CODE,
   detectGuardDenialCode,
   foldDispatchLedger,
   foldDispatchLedgerEvents,
@@ -665,6 +666,45 @@ describe('调度账本：派发前被模型选择守卫拒绝的尝试', () => {
   it('只认这族文案：普通工具失败仍记 tool_error', () => {
     expect(detectGuardDenialCode([{ type: 'text', text: selectionDenial }]))
       .toBe(SUBAGENT_SELECTION_DENIAL_CODE)
+    expect(detectGuardDenialCode([{ type: 'text', text: 'Error: boom' }])).toBeUndefined()
+  })
+})
+
+describe('调度账本：宿主参数校验在派发前拒绝的尝试', () => {
+  const invalidArgs = 'Error: invalid arguments: missing required property "description"'
+
+  it('缺 description 的 PTC 尝试记成派发前拒绝，而不是派发失败', () => {
+    const prompt = withHeader(dispatchFields())
+    const args = { prompt }
+    const state = fold([
+      { ...ptcStart(1, 'call:ptc:1', prompt), data: { rootCallId: 'root', parentCallId: 'root', subCallId: 'call:ptc:1', name: 'subagent', arguments: args } },
+      { ...ptcSettle(2, 'call:ptc:1', prompt, true, invalidArgs), data: { rootCallId: 'root', parentCallId: 'root', subCallId: 'call:ptc:1', name: 'subagent', arguments: args, isError: true, content: [{ type: 'text', text: invalidArgs }] } },
+    ])
+    const run = state.runs[nsOf('b-7f', 'r-1', 'i-1')]
+    expect(run?.state).toBe('denied')
+    expect(run?.attemptTotals).toMatchObject({ toolError: 0, guardDenied: 1 })
+    expect(run?.attempts[0]?.denialCode).toBe(TOOL_ARGUMENT_VALIDATION_DENIAL_CODE)
+  })
+
+  it('补上 description 后同一命名空间的修正尝试回到 booked', () => {
+    const prompt = withHeader(dispatchFields())
+    const corrected = withHeader(dispatchFields(), 'do the corrected work')
+    const state = fold([
+      nativeCall(1, 'call-1', prompt),
+      nativeResult(2, 'call-1', true, invalidArgs),
+      nativeCall(3, 'call-2', corrected),
+      nativeResult(4, 'call-2', false, 'done'),
+    ])
+    const run = state.runs[nsOf('b-7f', 'r-1', 'i-1')]
+    expect(run?.state).toBe('booked')
+    expect(run?.attemptTotals.guardDenied).toBe(1)
+    expect(run?.attemptTotals.toolError).toBe(0)
+  })
+
+  it('只认宿主参数校验的文案，普通错误仍记 tool_error', () => {
+    expect(detectGuardDenialCode([{ type: 'text', text: invalidArgs }]))
+      .toBe(TOOL_ARGUMENT_VALIDATION_DENIAL_CODE)
+    expect(detectGuardDenialCode([{ type: 'text', text: 'Error: invalid argument' }])).toBeUndefined()
     expect(detectGuardDenialCode([{ type: 'text', text: 'Error: boom' }])).toBeUndefined()
   })
 })

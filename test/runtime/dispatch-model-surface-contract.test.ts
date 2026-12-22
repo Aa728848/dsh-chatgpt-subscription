@@ -687,6 +687,7 @@ describe('the mandate protocol', () => {
     const expected = [
       'MANDATE_MALFORMED',
       'MANDATE_KIND',
+      'MANDATE_TOOL_ARGS_REQUIRED',
       'MANDATE_DUPLICATE',
       'MANDATE_BRIEF_BUSY',
       'MANDATE_REVIEW_TARGET_REQUIRED',

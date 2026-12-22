@@ -40,6 +40,8 @@ export const SUBAGENT_SELECTION_DENIAL_PREFIX = 'subagent model selection:'
 
 export const SUBAGENT_SELECTION_DENIAL_CODE = 'SUBAGENT_MODEL_SELECTION'
 
+export const TOOL_ARGUMENT_VALIDATION_DENIAL_CODE = 'TOOL_ARGUMENT_VALIDATION'
+
 export type AttemptOutcome = 'succeeded' | 'tool_error' | 'guard_denied' | 'unknown'
 
 export type RunState = 'booked' | 'completed' | 'blocked' | 'released' | 'denied'
@@ -334,6 +336,7 @@ export function classifyToolOutcome(
 
 const GUARD_DENIAL_RE = new RegExp('^(?:Error:\\s*)?' + DISPATCH_GUARD_DENIAL_PREFIX + ':([A-Z_]+)')
 const SUBAGENT_SELECTION_DENIAL_RE = new RegExp('^(?:Error:\\s*)?' + SUBAGENT_SELECTION_DENIAL_PREFIX)
+const TOOL_ARGUMENT_VALIDATION_RE = /^(?:Error:\s*)?invalid arguments:/
 
 export function detectGuardDenialCode(content: unknown): string | undefined {
   const texts = textBlocksOf(content)
@@ -341,6 +344,9 @@ export function detectGuardDenialCode(content: unknown): string | undefined {
   const joined = texts.join('\n').trim()
   const match = GUARD_DENIAL_RE.exec(joined)
   if (match?.[1] !== undefined) return match[1]
+  // Host argument validation rejects a call before its handler runs: no child was started.
+  // Count it as a pre-dispatch denial so the corrected retry can reuse the same mandate ids.
+  if (TOOL_ARGUMENT_VALIDATION_RE.test(joined)) return TOOL_ARGUMENT_VALIDATION_DENIAL_CODE
   // Recognize model-selection guard denials so corrected retries are not rejected as MANDATE_DUPLICATE.
   return SUBAGENT_SELECTION_DENIAL_RE.test(joined) ? SUBAGENT_SELECTION_DENIAL_CODE : undefined
 }

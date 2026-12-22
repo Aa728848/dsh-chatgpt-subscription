@@ -155,7 +155,7 @@ function harness(sessions: Record<string, DispatchLedgerSessionLike> = {}) {
 }
 
 function dispatch(prompt: string, session: DispatchLedgerSessionLike, callId: string): DispatchGuardExecution {
-  return { name: 'subagent', arguments: { prompt }, agent: { session }, callId }
+  return { name: 'subagent', arguments: { description: 'd', prompt }, agent: { session }, callId }
 }
 
 describe('调度账本守卫：派发', () => {
@@ -833,7 +833,7 @@ describe('调度账本守卫：派发前被拒的命名空间允许重试', () =
     const prompt = withHeader(dispatchFields())
     const forkOnly = makeSession('dispatcher-1', [nativeCall(1, 'call-fork', prompt, 'subagent_fork')])
     expect(guard({
-      name: 'subagent_fork', arguments: { prompt }, agent: { session: forkOnly }, callId: 'call-fork',
+      name: 'subagent_fork', arguments: { description: 'd', prompt }, agent: { session: forkOnly }, callId: 'call-fork',
     })).toBeUndefined()
     const afterDenial = makeSession('dispatcher-1', [
       nativeCall(1, 'call-fork', prompt, 'subagent_fork'),
@@ -875,5 +875,28 @@ describe('调度账本守卫：派发前被拒的命名空间允许重试', () =
       nativeResult(2, 'call-a', true, 'Error: boom'),
     ])
     expect(guard(dispatch(prompt, session, 'call-b'))).toContain('MANDATE_DUPLICATE')
+  })
+})
+
+describe('调度账本守卫：subagent 的必填 description', () => {
+  it('缺 description 时先给可执行纠偏，补上后同一命名空间可重试', () => {
+    const { guard } = harness()
+    const prompt = withHeader(dispatchFields())
+    const missing = guard({ name: 'subagent', arguments: { prompt }, agent: { session: makeSession('dispatcher-1', []) }, callId: 'call-1' })
+    expect(missing?.startsWith('DISPATCH_LEDGER_V2:MANDATE_TOOL_ARGS_REQUIRED:')).toBe(true)
+    expect(missing).toContain('description')
+    expect(missing).toContain('same header and ids')
+    expect(missing).toContain('was not dispatched')
+
+    const missingCall: DispatchLedgerEventLike = {
+      type: 'tool/call', seq: 1, time: 1001,
+      data: { turn: 1, step: 1, callId: 'call-1', name: 'subagent', arguments: JSON.stringify({ prompt }) },
+    }
+    const afterMissing = makeSession('dispatcher-1', [
+      missingCall,
+      nativeResult(2, 'call-1', true, 'Error: ' + String(missing)),
+      nativeCall(3, 'call-2', prompt),
+    ])
+    expect(guard(dispatch(prompt, afterMissing, 'call-2'))).toBeUndefined()
   })
 })
