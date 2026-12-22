@@ -1,6 +1,13 @@
 /** Managed worker adapter: pool routes first, then the default subagent model; worker presets follow remaining depth. */
 import { liveSubagentModelSelectionPreference, effectiveAllowedRoutes } from '../guards/subagent-model-authorization.ts'
+import { resolveSwarmOptions, sliceBound } from './model.ts'
 import type { SwarmState, SwarmTask, SwarmRoute } from './model.ts'
+
+export interface SwarmWorkerHooks {
+  memberId?: string
+  interrupt: () => boolean
+  dispose: () => void
+}
 
 export interface SwarmWorkerRequest {
   readonly agent: unknown
@@ -8,8 +15,10 @@ export interface SwarmWorkerRequest {
   readonly state: SwarmState
   readonly route: SwarmRoute
   readonly signal: AbortSignal
+  /** Called as soon as the activation handle exists so the board learns memberId and stop handles before settlement. */
+  readonly onStarted?: (hooks: SwarmWorkerHooks) => void
 }
-export interface SwarmWorkerOutcome { memberId?: string; summary: string; stopReason?: string }
+export interface SwarmWorkerOutcome { memberId?: string; summary: string; stopReason?: string; error?: string; partial?: boolean; summaryEmpty?: boolean }
 export type SwarmWorkerRunner = (request: SwarmWorkerRequest) => Promise<SwarmWorkerOutcome>
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -94,33 +103,80 @@ export function workerPreset(childDepth: number, state: SwarmState): { agentPres
   return { agentPreset: nestedAllowed ? 'swarm' : 'direct', nestedAllowed }
 }
 
-/** A normal worker is direct-only; a worker with remaining configured depth may lead its own nested swarm. */
+function roleBoundaryOf(role: SwarmTask['role']): string {
+  if (role === 'scout') return 'Role boundary (SCOUT, read-only): Do not create, edit, move, or delete files (write tools may be blocked by policy). Put all findings in your final message — downstream tasks receive that text, not report files.'
+  if (role === 'critic') return 'Role boundary (CRITIC, read-only review): Do not modify implementation files or apply fixes yourself. Return prioritized findings in your final message with severity, file:line, and concrete failure scenarios, plus what you verified.'
+  return 'Role boundary (BUILDER): Implement only your assigned scope inside writeScope and run relevant checks before reporting.'
+}
+
+function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
+  if (task.dependsOn.length === 0) return ['Prerequisites: none']
+  const opts = resolveSwarmOptions(state.options)
+  if (!opts.includePrerequisites) return [`Completed prerequisites: ${task.dependsOn.join(', ')}`]
+  const byId = new Map(state.tasks.map(item => [item.id, item]))
+  const lines = ['Prerequisite results (build on these; do not redo completed upstream work):']
+  let remaining = opts.prereqTotalChars
+  for (const depId of task.dependsOn) {
+    const dep = byId.get(depId)
+    if (dep === undefined) { lines.push(`- ${depId}: (missing task record)`); continue }
+    const head = `--- Prerequisite [${dep.id}] ${dep.title} (status=${dep.status}) ---`
+    const body = dep.summary !== undefined && dep.summary.trim() !== ''
+      ? dep.summary
+      : (dep.error !== undefined ? `(no summary; error: ${dep.error})` : '(no summary text)')
+    const textOut = sliceBound(body, Math.min(opts.prereqSummaryChars, Math.max(200, remaining)))
+    lines.push(head, textOut)
+    remaining = Math.max(0, remaining - textOut.length)
+  }
+  return lines
+}
+
+/** Prompt carries role boundaries, upstream digests, and prior retry context; output contract stays compact and self-contained. */
 export function workerPrompt(task: SwarmTask, state: SwarmState, nestedAllowed = false): string {
   const role = nestedAllowed
     ? 'You are a worker for the parent swarm and also the lead of any nested swarm you open in your own session. Use the assigned brief as the already-clarified scope: do not interview the user. You may call swarm_board inside your own session when a nested decomposition is genuinely useful; never mutate or accept the parent swarm. Keep nesting within the remaining configured depth; leaf workers must execute directly.'
     : 'You are a worker, not a lead. The swarm policy is disabled for this task and swarm_board is not available. Perform the task directly with your own tools and do not delegate or spawn another swarm or subagent.'
-  return [
+  const relevant = task.criteriaIds !== undefined && task.criteriaIds.length > 0
+    ? state.criteria.filter(item => task.criteriaIds!.includes(item.id))
+    : state.criteria
+  const writeScopeLine = task.writeScope.length > 0
+    ? `Write scope: ${task.writeScope.join(', ')}`
+    : (task.role === 'builder' ? 'Write scope: the paths named in the brief; do not widen it' : 'Write scope: none (read-only role)')
+  const lines = [
     '[Swarm worker task]',
     `Swarm: ${state.goal}`,
     `Task: ${task.id} — ${task.title}`,
     `Role: ${task.role}`,
     `Brief: ${task.brief}`,
-    task.dependsOn.length > 0 ? `Completed prerequisites: ${task.dependsOn.join(', ')}` : 'Prerequisites: none',
-    task.writeScope.length > 0 ? `Write scope: ${task.writeScope.join(', ')}` : 'Write scope: the paths named in the brief; do not widen it',
-    'Acceptance criteria for the whole swarm:',
-    ...state.criteria.map(item => `- [${item.id}] ${item.text}`),
-    '',
-    role,
-    'Do not overwrite files outside your write scope. Keep other workers\' edits intact.',
-    'Return a compact result: what you changed or found, commands/checks run, exact evidence paths or output, and any remaining risk. Do not claim an ancestor swarm is accepted; only its own lead can accept it.',
-  ].join('\n')
+    ...prerequisiteLines(task, state),
+    writeScopeLine,
+    task.criteriaIds !== undefined && task.criteriaIds.length > 0 ? 'Acceptance criteria relevant to this task:' : 'Acceptance criteria for the whole swarm:',
+    ...relevant.map(item => `- [${item.id}] ${item.text}`),
+  ]
+  if (task.priorAttempts !== undefined && task.priorAttempts.length > 0) {
+    const last = task.priorAttempts[task.priorAttempts.length - 1]!
+    lines.push('', `Previous attempt context (retry attempt #${task.attempts + 1}):`)
+    if (last.memberId !== undefined) lines.push(`Previous member session: ${last.memberId}`)
+    if (last.error !== undefined) lines.push(`Last error: ${sliceBound(last.error, 600)}`)
+    if (last.summary !== undefined) lines.push(`Partial progress already reached:${'\n'}${sliceBound(last.summary, 3000)}`)
+    lines.push('Check files and artifacts this attempt already produced on disk first; continue from existing progress instead of redoing finished work.')
+  }
+  lines.push('', roleBoundaryOf(task.role), role)
+  lines.push(task.role === 'builder'
+    ? "Do not overwrite files outside your write scope. Keep other workers' edits intact."
+    : 'Keep other workers\' files intact; read-only roles must not edit project files.')
+  if (process.platform === 'win32') {
+    lines.push('Environment tip: on Windows in code mode, shell inside code_run is tools.win_bash (tools.pwsh/tools.bash may be absent); list tools once with code_tools_list if unsure rather than retrying a missing name.')
+  }
+  lines.push('Return a compact, self-contained result: what you changed or found, exact file/evidence paths and line references, commands/checks run and their results, and any remaining risk. Only the swarm lead can verify criteria or accept it.')
+  return lines.join('\n')
 }
 
 export function createSwarmWorkerRunner(host: unknown, _fallbackRootSession?: string): SwarmWorkerRunner {
-  return async ({ agent, task, state, route, signal }) => {
+  return async ({ agent, task, state, route, signal, onStarted }) => {
     const subagents = safeGet(host, 'subagents') as {
       getProvider?: (name: string) => unknown
-      startActivation?: (spec: Record<string, unknown>) => Promise<{ childId?: unknown; name?: unknown; result?: Promise<unknown> }>
+      interrupt?: (targetSessionId: string, authority: { kind: 'ancestor'; agent: unknown }) => unknown
+      startActivation?: (spec: Record<string, unknown>) => Promise<{ childId?: unknown; name?: unknown; result?: Promise<unknown>; dispose?: () => unknown }>
     } | undefined
     if (subagents === undefined || typeof subagents.startActivation !== 'function' || typeof subagents.getProvider !== 'function') {
       throw new Error('swarm worker unavailable: this host does not expose the managed subagents service')
@@ -140,17 +196,40 @@ export function createSwarmWorkerRunner(host: unknown, _fallbackRootSession?: st
       maxDepth: state.limits.maxDepth,
     })
     if (started === undefined || started.result === undefined) throw new Error('swarm worker did not return a completion handle')
+    const memberId = typeof started.childId === 'string' ? started.childId : typeof started.name === 'string' ? started.name : undefined
+    if (onStarted !== undefined) {
+      onStarted({
+        ...(memberId !== undefined ? { memberId } : {}),
+        interrupt: () => {
+          // interrupt() is optional across supported DSH generations; signal abort still runs regardless.
+          if (typeof subagents.interrupt !== 'function' || memberId === undefined) return false
+          try { subagents.interrupt(memberId, { kind: 'ancestor', agent }); return true } catch { return false }
+        },
+        dispose: () => {
+          if (typeof started.dispose !== 'function') return
+          try { Promise.resolve(started.dispose()).catch(() => undefined) } catch { /* best-effort cleanup */ }
+        },
+      })
+    }
     const result = recordOf(await started.result) ?? {}
     const stopReason = typeof result.stopReason === 'string' ? result.stopReason : undefined
     const summary = outputText(result.output)
     const diagnostic = typeof result.diagnostic === 'string' ? result.diagnostic.trim() : ''
     if (stopReason !== undefined && stopReason !== 'completed') {
-      throw new Error(diagnostic || summary || `worker stopped with ${stopReason}`)
+      // Preserve partial text and identity on the board instead of throwing them away in an Error message.
+      return {
+        ...(memberId !== undefined ? { memberId } : {}),
+        summary,
+        ...(stopReason === undefined ? {} : { stopReason }),
+        error: (diagnostic || `worker stopped with ${stopReason}`).slice(0, 2000),
+        partial: summary.length > 0,
+      }
     }
     return {
-      ...(typeof started.childId === 'string' ? { memberId: started.childId } : typeof started.name === 'string' ? { memberId: started.name } : {}),
+      ...(memberId !== undefined ? { memberId } : {}),
       summary: summary || (diagnostic || '(worker returned no text)'),
       ...(stopReason === undefined ? {} : { stopReason }),
+      ...(summary === '' ? { summaryEmpty: true } : {}),
     }
   }
 }
