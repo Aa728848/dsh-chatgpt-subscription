@@ -27,16 +27,22 @@ function state(): AdvisorStateDto {
     inherited: true, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 },
   }
 }
-function directory(): { subscribe: (cb: () => void) => () => void; getSnapshot: () => ModelDirectoryState } {
-  const value: ModelDirectoryState = {
-    current: null, routable: null, groups: [{ id: 'kimi-code', name: 'Kimi Code', models: [{
+function directory(current: AdvisorRoute | null = null) {
+  let value: ModelDirectoryState = {
+    current: current as ModelDirectoryState['current'], routable: null, groups: [{ id: 'kimi-code', name: 'Kimi Code', models: [{
       id: 'k3', name: 'K3', description: '开放权重模型。', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] },
+    }, {
+      id: 'k4', name: 'K4', description: '另一款模型。', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }] },
     }] }], failures: [], status: 'ready', pending: null, error: null,
   }
   const listeners = new Set<() => void>()
   return {
     subscribe: (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb) } },
     getSnapshot: () => value,
+    setCurrent(next: AdvisorRoute | null) {
+      value = { ...value, current: next as ModelDirectoryState['current'] }
+      for (const listener of listeners) listener()
+    },
   }
 }
 
@@ -160,6 +166,43 @@ describe('Advisor composer entry', () => {
     expect(trigger.getAttribute('data-enabled')).toBe('true')
     expect(trigger.querySelector('.dshadv-trigger-caption')?.textContent).toBe('label')
     expect(trigger.querySelector('.dshadv-trigger-label')?.textContent).toBe('k3')
+  })
+
+  it('closes the advisor while the main route matches and restores it when either route changes', async () => {
+    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const dir = directory({ provider: 'kimi-code', model: 'k3' })
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<>
+        <AdvisorModelTrigger sessionId="s1" directory={dir} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorEffortTrigger sessionId="s1" directory={dir} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+      </>)
+    })
+    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-trigger')!
+    expect(trigger.getAttribute('data-enabled')).toBe('false')
+    expect(trigger.querySelector('.dshadv-trigger-label')).toBeNull()
+    expect(container.querySelector('.dshadv-effort-trigger')).toBeNull()
+    await act(async () => { trigger.click() })
+    let toggle = document.querySelector<HTMLButtonElement>('#dshadv-model-popover [role=switch]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(toggle.disabled).toBe(true)
+    expect(document.querySelector('#dshadv-model-popover .dshadv-off-hint')?.textContent).toBe('sameModelHint')
+    const choices = [...document.querySelectorAll<HTMLButtonElement>('#dshadv-model-popover [role=menuitemradio]')]
+    expect(choices.map((choice) => choice.getAttribute('aria-label'))).toEqual(['K3', 'K4'])
+    expect(choices.every((choice) => !choice.disabled)).toBe(true)
+
+    await act(async () => { dir.setCurrent({ provider: 'kimi-code', model: 'k4' }) })
+    expect(trigger.getAttribute('data-enabled')).toBe('true')
+    expect(trigger.querySelector('.dshadv-trigger-label')?.textContent).toBe('k3')
+    expect(container.querySelector('.dshadv-effort-trigger')?.textContent).toBe('High')
+    toggle = document.querySelector<HTMLButtonElement>('#dshadv-model-popover [role=switch]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.disabled).toBe(false)
+    expect(document.querySelector('#dshadv-model-popover .dshadv-off-hint')).toBeNull()
+
+    await act(async () => { dir.setCurrent({ provider: 'kimi-code', model: 'k3' }) })
+    expect(trigger.getAttribute('data-enabled')).toBe('false')
+    expect(container.querySelector('.dshadv-effort-trigger')).toBeNull()
   })
 
   it('gives the compact composer one menu button without removing effort access', () => {

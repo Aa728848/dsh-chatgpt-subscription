@@ -202,6 +202,7 @@ describe('advisor tool visibility', () => {
     id: string
     session: { id: string; header?: { parentSession: string }; deriveMessages: () => [] }
     ctx?: Context
+    model?: { current: () => { provider: string; model: string } | undefined }
   }
 
   async function optionalModule(name: string): Promise<Record<string, unknown> | undefined> {
@@ -320,6 +321,16 @@ describe('advisor tool visibility', () => {
     expect(visibility.isVisible({ id: 'child' })).toBe(true)
   })
 
+  it('observes an enabled advisor as off only while the live main route matches it', async () => {
+    const visibility = createAdvisorVisibility({
+      state: async () => ({ sessionId: 'same', enabled: true, selection: { provider: 'kimi-code', model: 'k3' } }),
+    } as unknown as AdvisorSelectionStore)
+    const withMain = (model: string) => ({ id: 'same', model: { current: () => ({ provider: 'kimi-code', model }) } })
+    expect(await visibility.observe(withMain('k3'))).toEqual({ sessionId: 'same', enabled: false })
+    expect(await visibility.observe(withMain('k4'))).toEqual({ sessionId: 'same', enabled: true })
+    expect(await visibility.observe({ id: 'same', model: { current: () => ({ provider: 'other-provider', model: 'k3' }) } })).toEqual({ sessionId: 'same', enabled: true })
+  })
+
   it('follows lineage and explicit choices, honors restrictions, and releases each lifecycle edge', async () => {
     const { ctx, scope } = await mountTools()
     const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
@@ -413,6 +424,33 @@ describe('advisor tool visibility', () => {
     const consultTool = ctx.tools.get('consult_advisor', sessionA)
     expect(consultTool).toBeDefined()
     expect(isToolVisible(consultTool, sessionA)).toBe(true)
+
+    // Same-route suppression follows the live model selection without erasing the stored switch.
+    const emitModel = (target: TestAgent, provider: string, model: string): void => {
+      ;(ctx.emit as unknown as (name: string, session: unknown, event: unknown) => void).call(
+        ctx, 'session/event',
+        { id: target.session.id, readonlyView: () => ({ header: {}, inheritedEventCount: 0, snapshotEvents: () => [] }) },
+        { seq: 1, type: 'model/selection', data: { provider, model } },
+      )
+    }
+    sessionA.model = { current: () => ({ provider: 'test-provider', model: 'test-model' }) }
+    emitModel(sessionA, 'test-provider', 'test-model')
+    await until(() => names(sessionA).every((name) => name === 'read'))
+    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(names(sessionB)).toEqual(['read'])
+    const sameModel = await consultTool!.execute(
+      { question: 'Review the same route' },
+      { agent: sessionA, signal: new AbortController().signal } as never,
+    ) as { status?: string; detail?: string }
+    expect(sameModel.status).toBe('disabled')
+    expect(sameModel.detail).toContain('same model as this conversation')
+    sessionA.model = { current: () => ({ provider: 'test-provider', model: 'other-model' }) }
+    emitModel(sessionA, 'test-provider', 'other-model')
+    await until(() => names(sessionA).includes('consult_advisor'))
+    expect(names(sessionA)).toEqual(['consult_advisor', 'read'])
+    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(true)
+    sessionA.model = undefined
 
     // A child's explicit choice survives both directions of its parent's switch.
     await setState('session-child', false)
@@ -1335,13 +1373,20 @@ describe('AdvisorService', () => {
     expect(result.detail).toContain('advisor tokens')
   })
 
-  it('warns when the advisor is the same model as the main model', async () => {
+  it('disables the advisor before any model call when it uses the same route as the main model', async () => {
     const selections = store()
-    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3' } })
-    const service = new AdvisorService(selections, { stream: () => success() })
-    const result = await service.consult({ question: 'review' }, agent(undefined, { provider: 'kimi-code', model: 'k3' }), new AbortController().signal)
-    expect(result.status).toBe('ok')
-    expect(result.detail).toContain('same model as the main model')
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
+    const stream = vi.fn(() => success())
+    const service = new AdvisorService(selections, { stream })
+    const main = { ...agent(undefined, { provider: 'kimi-code', model: 'k3' }), model: { current: () => ({ provider: 'kimi-code', model: 'k3', reasoningEffort: 'low' }) } }
+    const result = await service.consult({ question: 'review' }, main, new AbortController().signal)
+    expect(result.status).toBe('disabled')
+    expect(result.detail).toContain('same model as this conversation')
+    expect(stream).not.toHaveBeenCalled()
+    const state = await selections.state('session-a')
+    expect(state.usage.calls).toBe(0)
+    expect(state.selection).toMatchObject({ provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' })
+    expect(state.enabled).toBe(true)
   })
 
   it('isolates session selections and persists routes without transcript content', async () => {

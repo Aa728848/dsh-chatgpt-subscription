@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **[advisor] 运行模型与顾问模型同路时自动关闭顾问**：`shared/advisor-contracts.ts` 新增 `isSameAdvisorModel(main, advisor)`（按 provider + model 比较，忽略 reasoning effort）。`advisor/index.ts` 的 `mainRouteOf` 优先读取 `agent.model.current()`，再回退已记录 requestHeader 与创建选项；`createAdvisorVisibility.observe` 据此把同路计算为 `enabled: false`，`session/event` 的 `model/selection` 触发按新主模型重新观察并同步 scope mask（工具从原生与 Code Mode 清单隐藏）。`AdvisorService.prepare` 在用量预留、模型解析和请求前返回 `status: 'disabled'`；`consult_advisor` 执行入口先跑 `sameModelDisabled`，覆盖 ACP 异步入队前拦截。只暂停实际使用，不改写保存的 enabled 与 selection，换主模型或改选顾问即恢复。客户端 `AdvisorModelTrigger`、`AdvisorEffortTrigger` 与 compact pane 按 `directory.current` 计算有效启用状态：入口不再显示为开启、开关禁用并展示三语说明，但保留模型列表允许直接换路；替换原先“调用后才追加同模型警告”。
+  - **验证**：`advisor.test.ts` 覆盖模型调用前拦截（stream 未调用、usage.calls 为 0、偏好不变）、可见性观察、原生工具 mask 随 `model/selection` 关闭/恢复；`advisor-model-menu.test.tsx` 覆盖主模型切回同路/切走时入口、档位与开关即时变化。
+- **[Kimi K3.2 Flash / open-models] 过程文本从突破点短注改为按阶段输出整段**：`KIMI_K32_FLASH_DISCIPLINE` 移除 `real breakthroughs` 与 `1–2 plain sentences` 的零碎触发，明确工具调用阶段内保持安静，只在连贯阶段完成且将进入下一阶段时（调查定位完成待编辑、完整实现完成待验证、实质换路或遇阻需调整计划）输出一段普通可见 assistant 正文，通常 3–5 句，涵盖本阶段发现/改动、具体证据与下一阶段动作；同回合继续调用工具，禁止单次或少量工具后发一两句碎注、同阶段拆成多次 mini-update，也不得用 `progress_update` 或推理块替代可见正文。仅影响精确匹配的 `kimi-k32-flash` 画像，不新增轮询或工具。
+  - **验证**：`kimi-k32-flash-profile.test.ts` 锁定阶段段落、禁用碎注、普通可见正文与同回合继续调用等契约，并断言旧触发词不再存在。
+  - **门禁**：定向 3 个测试文件 125 项通过；`npx tsc -b --force`、`npm run typecheck`、`npm run check:models`、`npm run build`、全量离线 `npm test -- --reporter=dot`（722 passed / 3 skipped，10919 tests passed / 15 skipped）与 `npm pack --dry-run` 通过。未调用真实模型，不声称线上生成服从度；构建产物已生成，运行中的旧插件实例需重载后读取新提示词与前端代码。
+
 - **[OpenDesign / GitHub Copilot / OpenCode Zen] 同步 2026-12-22 新上架的 K3.2 Flash 与 Claude 5.6**：数据核实日 `asOf: 2026-12-22`。
   - **上游证据**：OpenDesign 公开 `GET https://amr-api.open-design.ai/api/v1/public/model-prices` 当时返回 61 条，新增 `kimi-k3.2-flash`（$0.30/$1.20）、`claude-opus-5.6`（$4/$20）、`claude-sonnet-5.6`（$2/$10）；OpenCode Zen 公开 `GET https://opencode.ai/zen/v1/models` 已含 `claude-opus-5-6`、`claude-sonnet-5-6`（1M/128K，五档 effort，仅 `api.messages`）；GitHub 官方 changelog《Claude Opus 5.6 and Claude Sonnet 5.6 in GitHub Copilot》与 `https://models.dev/api.json` 的 `github-copilot` 行确认两款可用、`reasoning_options` 为五档 effort。
   - **范围判断**：Command Code 公开目录与仓库上午的适配均已有两款 Claude 5.6，未重复改动；Vercel AI Gateway 目录虽含 5.6，但 Token Pass 仍只保留官方精选清单；Cline Pass `recommended-models.clinePass` 仍只有 K3 与 K3.1 Pro；OpenCode Go 列表没有新增项；MOSBRIDGE 公开 `/api/pricing` 仅见 Claude 5.5 与 Kimi K3.1 Pro，未将推测条目写入线路。Qoder 模型列表需要签名，未据猜测扩展。

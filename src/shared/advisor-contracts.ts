@@ -16,6 +16,15 @@ export interface AdvisorRoute {
   model: string
   reasoningEffort?: string
 }
+
+/** Whether the main model and the advisor name the same provider route; reasoning effort is irrelevant. */
+export function isSameAdvisorModel(
+  main: Pick<AdvisorRoute, 'provider' | 'model'> | null | undefined,
+  advisor: Pick<AdvisorRoute, 'provider' | 'model'> | null | undefined,
+): boolean {
+  return main !== null && main !== undefined && advisor !== null && advisor !== undefined
+    && main.provider === advisor.provider && main.model === advisor.model
+}
 export interface AdvisorLimits {
   maxTokens: number
   timeoutMs: number

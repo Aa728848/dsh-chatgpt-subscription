@@ -6,7 +6,7 @@ interface AdvisorDirectoryStore {
   subscribe(callback: () => void): () => void
   getSnapshot(): ModelDirectoryState
 }
-import { ADVISOR_STATE_PATH, type AdvisorRoute, type AdvisorStateDto } from '../../../shared/advisor-contracts.ts'
+import { ADVISOR_STATE_PATH, isSameAdvisorModel, type AdvisorRoute, type AdvisorStateDto } from '../../../shared/advisor-contracts.ts'
 import { canMountSkinEffortCard, mountSkinEffortCard, setSkinEffortDisabled, type AdvisorEffortDrive, type AdvisorEffortSource } from './skin-effort-card.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
 import { ADVISOR_COMPACT_MAX_WIDTH } from './styles.ts'
@@ -270,7 +270,9 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   if (state === null || state.sessionId !== sessionId) return null
   const selected = state.selection
   const selectedModel = selected === null ? undefined : directory.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
-  const embeddedSkin = compact && state.enabled && selected !== null && (selectedModel?.reasoning?.efforts.length ?? 0) > 0 && canMountSkinEffortCard()
+  const selectedSameModel = isSameAdvisorModel(directory.current, selected)
+  const active = state.enabled && !selectedSameModel
+  const embeddedSkin = compact && active && selected !== null && (selectedModel?.reasoning?.efforts.length ?? 0) > 0 && canMountSkinEffortCard()
   // Keep the advisor identity outside the model name so a compact seat can hide only the name.
   const modelLabel = selected === null ? t('enableFirst') : selected.model
   return <>
@@ -278,7 +280,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       ref={anchor}
       type="button"
       className="dshadv-trigger dshadv-group-start"
-      data-enabled={state.enabled}
+      data-enabled={active}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-description={t('privacy')}
@@ -291,16 +293,17 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       onPointerLeave={scheduleClose}
     >
       <span className="dshadv-trigger-caption">{t('label')}</span>
-      {state.enabled && <span className="dshadv-trigger-label">{modelLabel}</span>}
+      {active && <span className="dshadv-trigger-label">{modelLabel}</span>}
     </button>
     {open && createPortal(<div id="dshadv-model-popover" className={embeddedSkin ? 'dshadv-popover dsh-claude-popover-card dsh-claude-effort-popover' : 'dshadv-popover'} data-open={embeddedSkin ? 'true' : undefined} role="dialog" aria-label={t('model')} style={style}
       onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
       <div className="dshadv-popover-head">
         <span className="dshadv-popover-title">{t('label')}</span>
-        <button type="button" role="switch" className="dshadv-switch" aria-checked={state.enabled} aria-label={t('label')} disabled={pending} onClick={() => update({ enabled: !state.enabled })} />
+        <button type="button" role="switch" className="dshadv-switch" aria-checked={active} aria-label={t('label')} disabled={pending || selectedSameModel} onClick={() => update({ enabled: !state.enabled })} />
       </div>
-      {state.enabled && <AdvisorModelPane sessionId={sessionId} directory={props.directory} load={props.load} locked={locked || pending} reportFailure={reportFailure} t={t} api={api} compact={compact} />}
-      {!state.enabled && <p className="dshadv-off-hint">{t('enableHint')}</p>}
+      {selectedSameModel && <p className="dshadv-off-hint">{t('sameModelHint')}</p>}
+      {(state.enabled || selectedSameModel) && <AdvisorModelPane sessionId={sessionId} directory={props.directory} load={props.load} locked={locked || pending} reportFailure={reportFailure} t={t} api={api} compact={compact} />}
+      {!state.enabled && !selectedSameModel && <p className="dshadv-off-hint">{t('enableHint')}</p>}
     </div>, document.body)}
   </>
 }
@@ -408,7 +411,7 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   // The compact menu owns the only effort surface; discard a separate popover when the row shrinks.
   useEffect(() => { if (compact) close() }, [compact])
   const snapshot = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
-  if (state === null || state.sessionId !== sessionId || !state.enabled || state.selection === null) return null
+  if (state === null || state.sessionId !== sessionId || !state.enabled || state.selection === null || isSameAdvisorModel(snapshot.current, state.selection)) return null
   const selected = state.selection
   const model = snapshot.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
   const efforts = model?.reasoning?.efforts ?? []
@@ -490,8 +493,9 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
   const visibleGroups = directory.groups.map((group) => ({ ...group, models: group.models.filter((model: CatalogModel) => normalizedQuery === '' || `${group.name} ${model.name} ${model.id}`.toLowerCase().includes(normalizedQuery)) })).filter((group) => group.models.length > 0)
   const selectedModel = selection === null ? undefined : directory.groups.find((group) => group.id === selection.provider)?.models.find((model: CatalogModel) => model.id === selection.model)
   const hasReasoning = (selectedModel?.reasoning?.efforts.length ?? 0) > 0
+  const active = state.enabled && !isSameAdvisorModel(directory.current, selection)
   return <div className="dshadv-pane">
-    {props.compact === true && state.enabled && selection !== null && hasReasoning && <div className="dshadv-model-effort">
+    {props.compact === true && active && selection !== null && hasReasoning && <div className="dshadv-model-effort">
       <AdvisorReasoningControl selection={selection} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />
     </div>}
     <div className="dsh-claude-model-search dshadv-search-wrap">

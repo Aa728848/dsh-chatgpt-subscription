@@ -8,7 +8,7 @@ import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { t } from '../../common/i18n/index.ts'
 import {
   CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
-  ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET,
+  ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET, isSameAdvisorModel,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import {
@@ -61,6 +61,8 @@ interface AdvisorTools {
 interface AdvisorAgent {
   id?: unknown
   ctx?: { tools?: AdvisorTools; fiber?: { readonly state?: unknown } }
+  model?: { current?: () => { provider?: unknown; model?: unknown } | undefined }
+  options?: { provider?: unknown; model?: unknown }
   session?: {
     id?: unknown
     header?: AdvisorSessionHeader
@@ -107,14 +109,17 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
      * commits the snapshot only after its lifecycle generation still matches, so a
      * stale read cannot advertise the tool for a newer state.
      */
-    async observe(agent: unknown): Promise<AdvisorObservation | undefined> {
+    async observe(agent: unknown, main?: AdvisorRoute | null): Promise<AdvisorObservation | undefined> {
       const identity = advisorIdentityOf(agent)
       const revision = revisions.get(identity.id) ?? 0
       try {
         const state = await store.state(identity.id, identity.header)
         // A newer switch owns the cache; this read must not report or write its value.
         if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
-        return { sessionId: identity.id, enabled: state.enabled }
+        const currentMain = main === undefined ? mainRouteOf(agent as AdvisorAgent | undefined) : main
+        // Same-route consultation adds cost without an independent perspective, so it is
+        // effectively off without overwriting the stored preference for a later route change.
+        return { sessionId: identity.id, enabled: state.enabled && !isSameAdvisorModel(currentMain, state.selection) }
       } catch {
         // A broken preference read must not advertise a tool that may be disabled.
         if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
@@ -183,10 +188,25 @@ function progressLanguageOf(config: AdvisorHostConfig): ProgressUpdateLanguage {
 }
 
 function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
-  const config = agent?.session?.requestHeader?.()?.config
-  const provider = typeof config?.provider === 'string' ? config.provider : ''
-  const model = typeof config?.model === 'string' ? config.model : ''
-  return provider === '' || model === '' ? null : { provider, model }
+  let current: { provider?: unknown; model?: unknown } | undefined
+  let config: { provider?: unknown; model?: unknown } | undefined
+  try { current = agent?.model?.current?.() } catch { /* fall through to the recorded request */ }
+  try { config = agent?.session?.requestHeader?.()?.config } catch { /* fall through to creation options */ }
+  // The live model selection wins over the last request and creation defaults, so a
+  // pending switch to the advisor route suppresses the advisor before its next request.
+  for (const candidate of [current, config, agent?.options]) {
+    if (candidate === undefined) continue
+    const provider = typeof candidate.provider === 'string' ? candidate.provider : ''
+    const model = typeof candidate.model === 'string' ? candidate.model : ''
+    if (provider !== '' && model !== '') return { provider, model }
+  }
+  return null
+}
+
+const SAME_MODEL_DISABLED_DETAIL = 'Advisor is off because it uses the same model as this conversation. Choose a different advisor model to use the advisor.'
+
+function sameModelDisabledResult(selection: AdvisorRoute): AdvisorResult {
+  return { status: 'disabled', advice: '', advisor: selection, detail: SAME_MODEL_DISABLED_DETAIL }
 }
 
 function spentTokens(usage: AdvisorUsage): number {
@@ -349,11 +369,29 @@ export class AdvisorService {
     }
   }
 
+  /**
+   * Preflight for asynchronous submissions, before a job is queued: a matching main
+   * and advisor route is off without touching budgets, ledgers, or the model.
+   */
+  async sameModelDisabled(agentInput: unknown): Promise<AdvisorResult | undefined> {
+    const agent = agentInput as AdvisorAgent | undefined
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    if (sessionId === '') return undefined
+    try {
+      const state = await this.selections.state(sessionId, agent?.session?.header)
+      if (state.enabled && state.selection !== null && isSameAdvisorModel(mainRouteOf(agent), state.selection)) {
+        return sameModelDisabledResult(state.selection)
+      }
+    } catch { /* consult() reports storage failures with its own result */ }
+    return undefined
+  }
+
   private async prepare(
     args: AdvisorQuestion,
     session: NonNullable<AdvisorAgent['session']>,
     sessionId: string,
     header: AdvisorSessionHeader | undefined,
+    main: AdvisorRoute | null,
     signal: AbortSignal,
   ): Promise<Preparation> {
     if (!(await this.settleUsage())) {
@@ -362,6 +400,7 @@ export class AdvisorService {
     const state = await this.selections.state(sessionId, header)
     if (!state.enabled) return { result: { status: 'disabled', advice: '', detail: 'Advisor is disabled for this conversation.' } }
     if (state.selection === null) return { result: { status: 'unconfigured', advice: '', detail: 'Choose an advisor model in the conversation model menu first.' } }
+    if (isSameAdvisorModel(main, state.selection)) return { result: sameModelDisabledResult(state.selection) }
     const selection = state.selection
     const budgetSessionId = this.selections.budgetSessionId(sessionId, header)
     let active: AdvisorUsage
@@ -469,7 +508,7 @@ export class AdvisorService {
     }
     const session = agent.session
     const header = session.header
-    const preparation = await this.ledger.runExclusive(() => this.prepare(args, session, sessionId, header, signal))
+    const preparation = await this.ledger.runExclusive(() => this.prepare(args, session, sessionId, header, mainRouteOf(agent), signal))
     if ('result' in preparation) return preparation.result
     const { state, route, transcript, question, maxTokens, retryMaxTokens, retryTokenBudget, timeoutMs, maxRetries, language, focusKind, budgetSessionId, chargeId, reservedUsage, attemptInputTokens } = preparation.prepared
     let accounting: AdvisorAttemptAccounting | undefined
@@ -506,11 +545,6 @@ export class AdvisorService {
     }
     if (outcome.total !== undefined && state.limits.sessionTokenBudget > 0 && spentTokens(outcome.total) > state.limits.sessionTokenBudget) {
       return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}This consultation exhausted the conversation's advisor token budget.` }
-    }
-    const main = mainRouteOf(agent)
-    if (main !== null && result.advisor !== undefined && main.provider === result.advisor.provider && main.model === result.advisor.model) {
-      const warning = 'The advisor is the same model as the main model, so it adds cost without an independent perspective.'
-      return { ...result, detail: result.detail === undefined ? warning : `${result.detail}\n${warning}` }
     }
     return result
   }
@@ -575,6 +609,8 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       }
       if (!args.question?.trim()) throw Error('Submit a question.')
       if (args.imageIds && !args.imageIds.length) throw Error('Select one or more image IDs or omit imageIds.')
+      const disabled = await service.sameModelDisabled(exec.agent)
+      if (disabled !== undefined) return disabled as unknown as JsonValue
       return await jobs.submit(exec.agent, { ...args, question: args.question }, exec.signal) as unknown as JsonValue
     },
   }), 'independent')
@@ -724,13 +760,13 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       apply(agent, await visibility.observe(agent), generation)
     }))
   }
-  const observeAgent = (agent: unknown): void => {
+  const observeAgent = (agent: unknown, main?: AdvisorRoute | null): void => {
     const generation = advance(agent)
     const sessionId = advisorIdentityOf(agent).id
     // Existing Agents are masked until their stored state resolves, so a reload never
     // briefly advertises the advisor to a conversation that is actually off.
     apply(agent, { sessionId, enabled: false }, generation)
-    void visibility.observe(agent).then((observation) => apply(agent, observation, generation)).catch(() => undefined)
+    void visibility.observe(agent, main).then((observation) => apply(agent, observation, generation)).catch(() => undefined)
   }
 
   const disposeCreated = ctx.on('agent/created', (payload: { agent?: unknown }) => {
@@ -749,6 +785,18 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     releaseAgent(payload.agent)
   })
   for (const agent of agentRegistry()?.list?.() ?? []) observeAgent(agent)
+  const disposeSession = ctx.on('session/event', ((session: { id?: unknown }, event: { type?: unknown; data?: unknown }) => {
+    if (event?.type !== 'model/selection') return
+    const id = typeof session?.id === 'string' ? session.id : ''
+    if (id === '') return
+    const agent = agentRegistry()?.get?.(id)
+    if (agent === undefined || agent === null) return
+    const data = event.data as { provider?: unknown; model?: unknown } | undefined
+    const main = typeof data?.provider === 'string' && data.provider !== '' && typeof data?.model === 'string' && data.model !== ''
+      ? { provider: data.provider, model: data.model }
+      : undefined
+    observeAgent(agent, main)
+  }) as never)
 
   const disposeRoute = ctx.webServer?.register({
     kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store, applyState),
@@ -758,6 +806,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     disposeRoute?.()
     disposeCreated()
     disposeDisposed()
+    disposeSession()
     for (const active of masked.values()) active.release()
     masked.clear()
     unmasked.clear()
