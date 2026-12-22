@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 2.4.0 - 2026-12-22
+
 - **[OpenDesign] 接入 Kimi K3.2 Flash 与 Claude Opus 5.6／Sonnet 5.6**：可选用今天新上架的三款模型，并显示公开单价、上下文、输出上限和对应思考档位；K3.2 Flash 沿用 Kimi 系列的长对话保护与温和空转提醒。
 - **[GitHub Copilot] Claude 5.6 支持五档思考**：Claude Opus 5.6 与 Sonnet 5.6 现在可在设置页选择低／中／高、很高和最高档位，重启后也会保留；未选择时继续使用上游默认档位。
 - **[OpenCode Zen] Claude Opus 5.6／Sonnet 5.6 可离线预选**：冷启动模型目录补入两款原生 Messages 模型，刷新前也能看到；实时目录会保留它们的五档思考并原样发送 `xhigh`／`max`。
