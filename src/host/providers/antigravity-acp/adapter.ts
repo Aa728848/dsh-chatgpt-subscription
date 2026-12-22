@@ -44,6 +44,7 @@ import type {
   AntigravityAcpUsageDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
 import { AcpClient, AcpError, closeAcpSession, initializeAcpClient, type AcpClientHandlers, type AcpFeatures } from './acp-client.ts'
+import { ReceiptHistory, ToolReceipts } from './receipts.ts'
 import { McpBridge, type ToolCallImage, type ToolCallOutcome } from './mcp-bridge.ts'
 import { acpError } from './errors.ts'
 import { AcpPromptText, readChunkText } from './prompt-text.ts'
@@ -282,6 +283,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private epoch = new AbortController()
   private generation = 0
   private readonly imagesByModel = new Map<string, boolean>()
+  private readonly receipts = new ReceiptHistory()
   private activeTurns = 0
 
   /** Delegated and foreground turns draw from the same process budget. */
@@ -400,6 +402,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /** A changed login or launch configuration must never reissue a pointer from its predecessor. */
   async forgetConversations(): Promise<void> {
     this.generation++
+    this.receipts.clear()
     this.epoch.abort()
     this.epoch = new AbortController()
     this.lastRecovery = undefined
@@ -417,6 +420,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   async dispose(): Promise<void> {
+    this.receipts.clear()
     this.lifetime.abort()
     await Promise.all([this.pool.drain(true),
       ...[...this.dormant.values()].map(entry => this.closeDormant(entry, true)),
@@ -608,6 +612,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const queue = new TurnEvents()
     const bridge = parked?.bridge ?? new McpBridge(options.tools ?? [])
     bridge.suspend()
+    if (scope.reusable && scope.toolMode === 'bridge' && bridge.canUseReceipts) {
+      bridge.receipts = new ToolReceipts(scope.connection, this.receipts)
+    }
     const binding: SessionBinding = {}
     const handlers = this.handlers(queue, activity, binding)
     const warm = parked || restore ? undefined : this.pool.take(scope.connection)
@@ -987,6 +994,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
         const settled = turn.settled
         if (settled !== undefined) {
+          if (settled.status === 'completed' && turn.bridge.receipts?.outstanding) {
+            turn.parkable = false
+            throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+          }
           if (settled.usage !== undefined && !yieldedUsage) {
             yieldedUsage = true
             yield* emit({ type: 'usage', usage: settled.usage })

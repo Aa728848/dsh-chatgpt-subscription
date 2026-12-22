@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { McpBridge } from '../../../src/host/providers/antigravity-acp/mcp-bridge.ts'
 import { isBridgeToolCall } from '../../../src/host/providers/antigravity-acp/tool-policy.ts'
 
-const tool = { name: 'read_file', parameters: { type: 'object' } }
+const tool = { name: 'read_file', description: 'Read a file.', parameters: { type: 'object' } }
 
 it('requires an unambiguous live server identity and a published tool', async () => {
   const a = new McpBridge([tool])
