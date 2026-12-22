@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ComposioSection } from '../../../src/client/providers/composio/ComposioSection.tsx'
+import { en, ru } from '../../../src/client/providers/composio/locales.ts'
 import type { ComposioStatusDto } from '../../../src/shared/composio-contracts.ts'
 
 function makeStatus(): ComposioStatusDto {
@@ -56,6 +57,14 @@ async function render(): Promise<void> {
 }
 
 describe('Composio settings UI', () => {
+  it('uses localized account-pool labels for English and Russian', () => {
+    expect(en.accountPool).toBe('Account Management')
+    expect(en.deleteAccount).toBe('Delete')
+    expect(en.noAccounts).toContain('pool is empty')
+    expect(ru.accountPool).toBe('Аккаунты')
+    expect(ru.clearCooldown).toBe('Сбросить паузу')
+  })
+
   it('shows the shared account pool and a multiline request-header import field', async () => {
     await render()
     expect(container.querySelectorAll('.dsha-account-card')).toHaveLength(1)

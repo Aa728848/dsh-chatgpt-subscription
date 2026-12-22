@@ -1,6 +1,5 @@
 import React from 'react'
 import { AccountPoolSection } from '../../common/AccountPoolSection.tsx'
-import { accountPoolZh } from '../../common/account-pool-labels.ts'
 import { ApiKeyLineSection } from '../../common/ApiKeyLineSection.tsx'
 import { useLineDict } from '../../common/line-locale.ts'
 import type { ComposioReasoningEffort } from '../../../shared/composio-contracts.ts'
@@ -14,7 +13,6 @@ const EFFORT_KEYS: Record<ComposioReasoningEffort, ComposioLocaleKey> = {
 export function ComposioSection(props: ComposioSectionProps = {}): React.JSX.Element {
   const t = useLineDict(NS_COMPOSIO, zh)
   const view = useComposioSection(props)
-  const poolLabels = { ...accountPoolZh, noAccounts: t.noAccounts, needsRelogin: t.sessionNeedsRelogin }
   return (
     <ApiKeyLineSection
       provider="composio"
@@ -25,7 +23,7 @@ export function ComposioSection(props: ComposioSectionProps = {}): React.JSX.Ele
       keyMultiline
       beforeKeyState={
         <AccountPoolSection
-          labels={poolLabels}
+          labels={t}
           accounts={view.status?.accounts ?? []}
           activeAccountId={view.status?.activeAccountId}
           rotationStrategy={view.status?.rotationStrategy ?? 'sequential'}

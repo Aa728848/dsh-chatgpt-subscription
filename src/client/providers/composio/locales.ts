@@ -1,6 +1,10 @@
+import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
+import { accountPoolRu } from '../../locales-ru/account-pool.ts'
+
 export const NS_COMPOSIO = 'dsh-composio'
 
 export const zh = {
+  ...accountPoolZh,
   title: 'Composio Arena（实验）',
   pageDesc: 'Dashboard Arena 多模型，支持多账号池与 JSON 批量导入。',
   loading: '加载中…', testingConnection: '测试中…', testConnection: '测试连接', removingKey: '清理中…', removeKey: '停止使用',
@@ -9,7 +13,7 @@ export const zh = {
   storagePath: '凭据存储', keySection: 'Dashboard 请求头或会话', keyPlaceholder: '粘贴导出的请求头、wos-session，或 JSON 数组批量导入',
   savingKey: '保存中…', saveKey: '添加账号',
   noAccounts: '号池为空，粘贴下方的请求头、会话 JSON 或 JSON 数组添加账号。',
-  sessionNeedsRelogin: '会话失效', deleteAccountConfirm: '删除这个账号及其保存的会话？',
+  deleteAccountConfirm: '删除这个账号及其保存的会话？',
   routeConflict: '线路冲突：{detail}', routeOwned: '由 Dashboard Arena 提供模型。',
   connectionOk: '连接正常', latency: '耗时 {ms} ms', connectionFailed: '连接失败',
   thinkingSection: '推理', defaultEffort: '推理档位',
@@ -24,6 +28,7 @@ export const zh = {
 export type ComposioLocaleKey = keyof typeof zh
 
 export const en: Record<ComposioLocaleKey, string> = {
+  ...accountPoolEn,
   title: 'Composio Arena (experimental)',
   pageDesc: 'Multiple Dashboard Arena models with an account pool and JSON batch import.',
   loading: 'Loading…', testingConnection: 'Testing…', testConnection: 'Test connection', removingKey: 'Clearing…', removeKey: 'Stop using',
@@ -32,7 +37,7 @@ export const en: Record<ComposioLocaleKey, string> = {
   storagePath: 'Credential store', keySection: 'Dashboard request headers or session', keyPlaceholder: 'Paste exported request headers, wos-session, or a JSON array to import',
   savingKey: 'Saving…', saveKey: 'Add account',
   noAccounts: 'The pool is empty. Paste request headers, session JSON, or a JSON array below to add accounts.',
-  sessionNeedsRelogin: 'Session expired', deleteAccountConfirm: 'Delete this account and its saved session?',
+  deleteAccountConfirm: 'Delete this account and its saved session?',
   routeConflict: 'Route conflict: {detail}', routeOwned: 'Models are provided by Dashboard Arena.',
   connectionOk: 'Connected', latency: '{ms} ms', connectionFailed: 'Connection failed',
   thinkingSection: 'Reasoning', defaultEffort: 'Reasoning effort',
@@ -46,6 +51,7 @@ export const en: Record<ComposioLocaleKey, string> = {
 }
 
 export const ru: Record<ComposioLocaleKey, string> = {
+  ...accountPoolRu,
   title: 'Composio Arena (эксперимент)',
   pageDesc: 'Несколько моделей Dashboard Arena с пулом аккаунтов и пакетным импортом JSON.',
   loading: 'Загрузка…', testingConnection: 'Проверка…', testConnection: 'Проверить', removingKey: 'Очистка…', removeKey: 'Отключить',
@@ -54,7 +60,7 @@ export const ru: Record<ComposioLocaleKey, string> = {
   storagePath: 'Хранилище ключа', keySection: 'Заголовки запроса или сессия Dashboard', keyPlaceholder: 'Вставьте экспортированные заголовки запроса, wos-session или JSON-массив для пакетного импорта',
   savingKey: 'Сохранение…', saveKey: 'Добавить аккаунт',
   noAccounts: 'Пул пуст. Вставьте заголовки запроса, JSON сессии или JSON-массив ниже.',
-  sessionNeedsRelogin: 'Сессия истекла', deleteAccountConfirm: 'Удалить этот аккаунт и сохранённую сессию?',
+  deleteAccountConfirm: 'Удалить этот аккаунт и сохранённую сессию?',
   routeConflict: 'Конфликт маршрута: {detail}', routeOwned: 'Модели предоставляет Dashboard Arena.',
   connectionOk: 'Подключено', latency: '{ms} мс', connectionFailed: 'Ошибка подключения',
   thinkingSection: 'Рассуждение', defaultEffort: 'Уровень рассуждения',

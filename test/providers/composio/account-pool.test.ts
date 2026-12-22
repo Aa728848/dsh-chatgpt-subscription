@@ -109,6 +109,27 @@ describe('Composio account pool', () => {
     expect(() => parseComposioArenaCredentials(conflict)).toThrow(/different organizations/)
     expect(() => parseComposioArenaCredentials(JSON.stringify({ orgSlug: '../bad', cookie: 'x' }))).toThrow(/slug/)
     expect(() => parseComposioArenaCredentials('Cookie: wos-session=value')).toThrow(/organization/)
+    expect(() => parseComposioArenaCredentials(JSON.stringify({ orgSlug: 'team.one', cookie: 'Cookie: other=secret' }))).toThrow(/cookie/)
+  })
+
+  it('migrates legacy padded cookie values without retaining unrelated cookies', async () => {
+    const { singleBackend, singleStore, pool, settings } = fixture()
+    await singleBackend.save({ apiKey: JSON.stringify({ orgSlug: 'legacy.base64', cookie: 'YWJjZA==' }), authenticatedAt: 1 })
+    const migrated = await pool.listAccounts()
+    expect(migrated).toHaveLength(1)
+    expect(migrated[0]).toMatchObject({ orgSlug: 'legacy.base64' })
+    const status = await getComposioWebStatus(singleStore, settings, {}, pool)
+    expect(status).toMatchObject({ authenticated: true, poolInstalled: true })
+    expect(JSON.stringify(status)).not.toContain('YWJjZA==')
+    expect(parseComposioArenaCredentials(JSON.stringify({ orgSlug: 'legacy.base64', cookie: 'Cookie: other=secret; wos-session=YWJjZA==' })))
+      .toEqual({ orgSlug: 'legacy.base64', cookie: 'wos-session=YWJjZA==' })
+    expect(parseComposioCredentialBatch(JSON.stringify([
+      { orgSlug: 'legacy.base64', cookie: 'YWJjZA==' },
+      { cookie: 'YWJjZA==', referer: 'https://dashboard.composio.dev/legacy.base64/~/chat' },
+    ]))).toEqual([
+      { credentials: { orgSlug: 'legacy.base64', cookie: 'wos-session=YWJjZA==' } },
+      { credentials: { orgSlug: 'legacy.base64', cookie: 'wos-session=YWJjZA==' } },
+    ])
   })
 
   it('migrates the legacy single credential, deduplicates it, and mirrors the primary selection', async () => {

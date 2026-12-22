@@ -26,9 +26,11 @@ function normalizeOrgSlug(raw: string): string {
   return orgSlug
 }
 
-function normalizeCookie(raw: string): string {
+function normalizeCookie(raw: string, allowLegacyBare = false): string {
   if (raw.length > MAX_INPUT_LENGTH * 2) fail('Composio Arena session cookie is invalid.')
-  let input = raw.trim().replace(/^cookie\s*:\s*/i, '')
+  const trimmed = raw.trim()
+  const labelledHeader = /^cookie\s*:\s*/i.test(trimmed)
+  let input = trimmed.replace(/^cookie\s*:\s*/i, '')
   if (input.length === 0 || CONTROL_CHARACTER.test(input)) fail('Composio Arena session cookie is invalid.')
   let session: string | undefined
   for (const part of input.split(';')) {
@@ -39,8 +41,10 @@ function normalizeCookie(raw: string): string {
     }
   }
   if (session === undefined) {
-    // The old single-key format allowed the bare session value.
-    if (!input.includes('=') && !input.includes(';')) session = input
+    // Legacy JSON stored the whole cookie value, including base64 padding that ends in "=".
+    // A labelled Cookie header must still name wos-session; never forward its other cookies.
+    const bareValue = allowLegacyBare ? !labelledHeader : !input.includes('=')
+    if (bareValue && !input.includes(';')) session = input
     else fail('Composio Arena session cookie is invalid.')
   }
   if (session.length === 0 || session.length > MAX_COOKIE_LENGTH || CONTROL_CHARACTER.test(session)) {
@@ -70,7 +74,7 @@ function credentialsFromJson(raw: string): ComposioArenaCredentials | undefined 
   if (typeof orgSlug !== 'string' || typeof cookie !== 'string') {
     fail('Composio Arena credentials are missing. Include the organization slug and wos-session cookie.')
   }
-  return { orgSlug: normalizeOrgSlug(orgSlug), cookie: normalizeCookie(cookie) }
+  return { orgSlug: normalizeOrgSlug(orgSlug), cookie: normalizeCookie(cookie, true) }
 }
 
 function credentialsFromRequest(raw: string): ComposioArenaCredentials {
@@ -153,10 +157,10 @@ function credentialFromRecord(record: Record<string, unknown>): ComposioArenaCre
   const orgSlug = record.orgSlug ?? record.organizationSlug
   const cookie = record.cookie ?? record.cookieHeader
   if (typeof orgSlug === 'string' && typeof cookie === 'string') {
-    return { orgSlug: normalizeOrgSlug(orgSlug), cookie: normalizeCookie(cookie) }
+    return { orgSlug: normalizeOrgSlug(orgSlug), cookie: normalizeCookie(cookie, true) }
   }
   if (typeof record.cookie === 'string' && typeof record.referer === 'string') {
-    return credentialsFromRequest('Cookie: ' + record.cookie + '\nReferer: ' + record.referer)
+    return { orgSlug: orgSlugFromReferer(record.referer), cookie: normalizeCookie(record.cookie, true) }
   }
   for (const key of ['apiKey', 'request', 'raw'] as const) {
     if (typeof record[key] === 'string') return parseComposioArenaCredentials(record[key])
