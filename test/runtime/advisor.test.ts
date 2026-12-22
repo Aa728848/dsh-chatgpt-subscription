@@ -92,11 +92,13 @@ function success(text = 'Check the completion criteria.'): AsyncIterable<StreamC
 }
 
 async function until(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (predicate()) return
-    await new Promise((resolve) => setTimeout(resolve, 1))
+  // These checks wait on real async visibility refreshes; a fixed poll count flakes when the
+  // full suite starves timers. Keep a generous wall-clock ceiling so a real deadlock still fails.
+  const deadline = Date.now() + 5_000
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error('condition did not settle')
+    await new Promise((resolve) => setTimeout(resolve, 5))
   }
-  throw new Error('condition did not settle')
 }
 
 // The description is the only trigger the main model reads, so the boundary with
