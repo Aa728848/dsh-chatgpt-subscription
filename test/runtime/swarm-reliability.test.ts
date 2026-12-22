@@ -1,0 +1,428 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
+import { createSwarmWorkerRunner, workerPrompt, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
+import { installSwarmBoard, createSwarmReadOnlyGuard } from '../../src/host/runtime/swarm/index.ts'
+import { ensureSwarmRuntimeMaps, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
+import { touchSwarm, type SwarmState, type SwarmTask } from '../../src/host/runtime/swarm/model.ts'
+
+const ROOT = { session: { id: 'root-session', header: { origin: 'user' } } }
+
+function freshRegistry(): SwarmRegistry { return { boards: new Map(), controllers: new Map() } }
+function call(tool: ReturnType<typeof createSwarmBoardTool>, args: Record<string, unknown>, signal?: AbortSignal, agent: unknown = ROOT) {
+  return (tool as unknown as { execute(a: Record<string, unknown>, e: unknown): Promise<Record<string, unknown>> }).execute(args, { agent, signal: signal ?? new AbortController().signal })
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+async function flush(times = 20): Promise<void> {
+  for (let i = 0; i < times; i++) await Promise.resolve()
+}
+function stateBoard(registry: SwarmRegistry): SwarmState {
+  return registry.boards.get('root-session')!
+}
+
+const BASE_PLAN = {
+  action: 'open', goal: 'goal',
+  criteria: [{ id: 'c1', text: 'works' }, { id: 'c2', text: 'scoped' }],
+  tasks: [{ id: 'a', title: 'A', brief: 'do A' }, { id: 'b', title: 'B', brief: 'do B' }],
+}
+
+afterEach(() => { vi.useRealTimers() })
+
+describe('swarm board reliability and efficiency', () => {
+  it('never lets an old dispatch settlement overwrite a newer plan opened after stop', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const gates = new Map<string, ReturnType<typeof deferred<{ summary: string }>>>()
+    const runner: SwarmWorkerRunner = ({ task }) => {
+      const d = deferred<{ summary: string }>()
+      gates.set(task.id, d)
+      return d.promise
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, goal: 'OLD GOAL', tasks: [{ id: 'oldTask', title: 'Old', brief: 'old' }], options: { stopGraceMs: 100 } })
+    const dp = call(tool, { action: 'dispatch' })
+    await flush()
+    await call(tool, { action: 'stop' })
+    await call(tool, { ...BASE_PLAN, goal: 'NEW GOAL', tasks: [{ id: 'newTask', title: 'New', brief: 'new' }] })
+    expect(stateBoard(registry).goal).toBe('NEW GOAL')
+
+    await vi.advanceTimersByTimeAsync(200)
+    await flush()
+    const oldResult = await dp as Record<string, unknown>
+    expect(oldResult.cancelled).toBe(true)
+    // Even a very late worker promise resolution touches only the old state object.
+    gates.get('oldTask')!.resolve({ summary: 'late output' })
+    await flush()
+    expect(stateBoard(registry).goal).toBe('NEW GOAL')
+    expect(stateBoard(registry).tasks[0]!.id).toBe('newTask')
+  })
+
+  it('keeps partial summary and memberId when the default runner sees a non-completed stopReason', async () => {
+    const registry = freshRegistry()
+    const host = { get(name: string) {
+      if (name !== 'subagents') return undefined
+      return {
+        getProvider: (p: string) => p === 'spawn' ? {} : undefined,
+        startActivation: async () => ({
+          childId: 'child-partial-1',
+          result: Promise.resolve({ stopReason: 'max_tokens', output: [{ type: 'text', text: 'PARTIAL finding in src/a.ts:10' }] }),
+        }),
+      }
+    } }
+    const tool = createSwarmBoardTool({ host, registry, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'k', title: 'K', brief: 'k' }] })
+    await call(tool, { action: 'dispatch' })
+    const task = stateBoard(registry).tasks[0]!
+    expect(task.status).toBe('failed')
+    expect(task.summary).toContain('PARTIAL finding in src/a.ts:10')
+    expect(task.partial).toBe(true)
+    expect(task.memberId).toBe('child-partial-1')
+  })
+
+  it('publishes memberId during execution and stops an unresponsive worker via interrupt plus dispose grace', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const interrupts: Array<{ id: string; auth: unknown }> = []
+    let disposeCalls = 0
+    const host = { get(name: string) {
+      if (name !== 'subagents') return undefined
+      return {
+        getProvider: () => ({}),
+        startActivation: async () => ({ childId: 'child-live-1', result: new Promise(() => undefined), dispose: () => { disposeCalls += 1 } }),
+        interrupt: (id: string, auth: unknown) => { interrupts.push({ id, auth }) },
+      }
+    } }
+    const tool = createSwarmBoardTool({ host, registry, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'live', title: 'Live', brief: 'b' }], options: { stopGraceMs: 400 } })
+    let settled = false
+    const dp = call(tool, { action: 'dispatch' }).then(r => { settled = true; return r })
+    await flush()
+    const mid = await call(tool, { action: 'status' }) as { state: SwarmState }
+    expect(mid.state.tasks[0]!.memberId).toBe('child-live-1')
+    expect(settled).toBe(false)
+
+    await call(tool, { action: 'stop' })
+    expect(interrupts.some(entry => entry.id === 'child-live-1')).toBe(true)
+    expect(disposeCalls).toBe(0)
+    await vi.advanceTimersByTimeAsync(450)
+    await flush()
+    const result = await dp as { cancelled?: boolean; stage: string }
+    expect(settled).toBe(true)
+    expect(result.cancelled).toBe(true)
+    expect(disposeCalls).toBeGreaterThan(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('returns a partial snapshot on external caller abort and keeps done tasks across retry', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const runner: SwarmWorkerRunner = ({ task, signal }) => {
+      if (task.id === 'fast') return Promise.resolve({ summary: 'FAST DONE RESULT' })
+      return new Promise((_res, rej) => { signal.addEventListener('abort', () => rej(new Error('aborted mid-way')), { once: true }) })
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'fast', title: 'F', brief: 'f' }, { id: 'slow', title: 'S', brief: 's' }], options: { stopGraceMs: 100 } })
+    const ac = new AbortController()
+    const dp = call(tool, { action: 'dispatch' }, ac.signal)
+    await flush()
+    ac.abort(new Error('user cancelled'))
+    await vi.advanceTimersByTimeAsync(150)
+    const result = await dp as { ok: boolean; cancelled: boolean; stage: string; nextAction: string; state: SwarmState }
+    expect(result.ok).toBe(false)
+    expect(result.cancelled).toBe(true)
+    expect(result.stage).not.toBe('stopped')
+    expect(result.state.tasks[0]!.status).toBe('done')
+    expect(result.state.tasks[0]!.summary).toContain('FAST DONE RESULT')
+    expect(result.state.tasks[1]!.status).toBe('cancelled')
+    expect(typeof result.nextAction).toBe('string')
+
+    const retried = await call(tool, { action: 'retry' }) as { state: SwarmState }
+    expect(retried.state.tasks[0]!.status).toBe('done')
+    expect(retried.state.tasks[1]!.status).toBe('queued')
+  })
+
+  it('resumes a stopped plan through retry once workers settle', async () => {
+    const registry = freshRegistry()
+    let failFirst = true
+    const runner: SwarmWorkerRunner = async ({ signal }) => {
+      if (!failFirst) return { summary: 'recovered cleanly' }
+      return new Promise((_res, rej) => { signal.addEventListener('abort', () => rej(new Error('aborted by stop')), { once: true }) })
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a' }] })
+    const dp = call(tool, { action: 'dispatch' })
+    await flush()
+    await call(tool, { action: 'stop' })
+    await dp
+    expect(stateBoard(registry).stage).toBe('stopped')
+    const retried = await call(tool, { action: 'retry' }) as { state: SwarmState }
+    expect(retried.state.stage).toBe('planned')
+    failFirst = false
+    const done = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    expect(done.state.stage).toBe('review')
+    expect(done.state.tasks[0]!.summary).toBe('recovered cleanly')
+  })
+
+  it('injects upstream digests, role boundaries, filtered criteria, and prior attempts into worker prompts', () => {
+    const baseTask = (over: Partial<SwarmTask>): SwarmTask => ({
+      id: 'x', title: 'X', brief: 'brief', role: 'scout', dependsOn: [], writeScope: [], status: 'queued', attempts: 1, ...over,
+    })
+    const state: SwarmState = {
+      version: 1, id: 's', sessionId: 'root-session', goal: 'g', stage: 'planned', limits: { maxActiveMembers: 2, maxDepth: 2 },
+      criteria: [{ id: 'c1', text: 'CRIT_ONE_ONLY', verified: false }, { id: 'c2', text: 'CRIT_TWO_YES', verified: false }],
+      tasks: [baseTask({ id: 'up', title: 'Upstream', status: 'done', summary: 'FOUND module at lib/x.ts:77' })],
+      revision: 1, createdAt: 1, updatedAt: 1,
+    }
+    const scoutPrompt = workerPrompt(baseTask({
+      dependsOn: ['up'], criteriaIds: ['c2'],
+      priorAttempts: [{ attempt: 1, error: 'prev timeout', summary: 'draft at out/draft.md' }],
+    }), state, false)
+    expect(scoutPrompt).toContain('lib/x.ts:77')
+    expect(scoutPrompt).toContain('CRIT_TWO_YES')
+    expect(scoutPrompt).not.toContain('CRIT_ONE_ONLY')
+    expect(scoutPrompt).toContain('SCOUT')
+    expect(scoutPrompt).toContain('draft at out/draft.md')
+    expect(scoutPrompt).toContain('swarm_board is not available')
+    const builderPrompt = workerPrompt(baseTask({ role: 'builder', writeScope: ['src/a.ts'] }), state, true)
+    expect(builderPrompt).toContain('Write scope: src/a.ts')
+    expect(builderPrompt).toContain('may call swarm_board inside your own session')
+  })
+
+  it('blocks write tools for scout/critic sessions only and cleans workerRoles after settlement', async () => {
+    const registry = freshRegistry()
+    const guard = createSwarmReadOnlyGuard(registry)
+    const maps = ensureSwarmRuntimeMaps(registry)
+    maps.workerRoles.set('s-child', { role: 'scout', taskId: 's1' })
+    maps.workerRoles.set('c-child', { role: 'critic', taskId: 'c1' })
+    maps.workerRoles.set('b-child', { role: 'builder', taskId: 'b1' })
+    const scoutAgent = { session: { id: 's-child' } }
+    expect(guard({ name: 'write', agent: scoutAgent })).toBeDefined()
+    expect(guard({ name: 'edit', agent: scoutAgent })).toBeDefined()
+    expect(guard({ name: 'apply_patch', agent: scoutAgent })).toBeDefined()
+    expect(guard({ name: 'read', agent: scoutAgent })).toBeUndefined()
+    expect(guard({ name: 'write', agent: { session: { id: 'c-child' } } })).toBeDefined()
+    expect(guard({ name: 'write', agent: { session: { id: 'b-child' } } })).toBeUndefined()
+    expect(guard({ name: 'write', agent: ROOT })).toBeUndefined()
+
+    // Full mount through installSwarmBoard wires guard lifecycle onto the same shared workerRoles map.
+    const guards: Array<(e: unknown) => unknown> = []
+    const registered: unknown[] = []
+    const scoutResult = deferred<unknown>()
+    const fakeSubagents = {
+      getProvider: () => ({}),
+      startActivation: async () => ({ childId: 'scout-mounted-child', result: scoutResult.promise }),
+      interrupt: () => undefined,
+    }
+    const fakeHost = {
+      get(name: string) {
+        if (name === 'tools') return { register: (t: unknown) => { registered.push(t); return () => {} }, guard: (g: (e: unknown) => unknown) => { guards.push(g); return () => {} } }
+        if (name === 'subagents') return fakeSubagents
+        return undefined
+      },
+      logger: { info: () => {} },
+    }
+    const disposeInstall = installSwarmBoard(fakeHost)
+    expect(guards).toHaveLength(1)
+    const tool = registered[0] as ReturnType<typeof createSwarmBoardTool>
+    const shared = (globalThis as unknown as Record<PropertyKey, unknown>)[Symbol.for('@eddyskywalker/dsh-chatgpt-subscription/swarm-registry-v1')] as SwarmRegistry | undefined
+    const reg = shared!
+    expect(reg.workerRoles).toBeDefined()
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'sc', title: 'SC', brief: 'read', role: 'scout' }] })
+    const routedAgent = { session: { id: 'root-session', header: { origin: 'user', provider: 'p', model: 'm' } }, model: { current: () => ({ provider: 'p', model: 'm' }) } }
+    const dp = call(tool, { action: 'dispatch' }, undefined, routedAgent)
+    await flush(30)
+    expect(reg.workerRoles!.has('scout-mounted-child')).toBe(true)
+    expect(guards[0]!({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeDefined()
+    scoutResult.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'scout ok' }] })
+    await dp
+    expect(guards[0]?.({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeUndefined()
+    disposeInstall()
+  })
+
+  it('returns compact snapshots by default and full detail on demand', async () => {
+    const registry = freshRegistry()
+    const longSummary = 'S'.repeat(9000)
+    const longBrief = 'B'.repeat(1600)
+    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: longSummary }) })
+    await call(tool, { ...BASE_PLAN, tasks: [1, 2, 3, 4].map(i => ({ id: 't' + i, title: 'T' + i, brief: longBrief })) })
+    const d = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const compactText = JSON.stringify(d)
+    const compactRender = (tool as unknown as { output: { render(a: unknown, v: unknown): Array<{ text: string }> } }).output.render({}, d)[0]!.text
+    expect(compactRender).toBe(compactText)
+    expect(d.state.tasks[0]!.brief).toBeUndefined()
+    expect((d.state.tasks[0]!.summary ?? '').length).toBeLessThanOrEqual(2500)
+    expect((d.state.tasks[0]!.summary ?? '').length).toBeGreaterThan(0)
+
+    const full = await call(tool, { action: 'status', full: true }) as { state: SwarmState }
+    expect(full.state.tasks[0]!.brief).toBe(longBrief)
+    expect(full.state.tasks[0]!.summary).toBe(longSummary)
+    expect(JSON.stringify(full).length).toBeGreaterThan(compactText.length * 2)
+
+    const partialDetail = await call(tool, { action: 'status', taskIds: ['t2'] }) as { state: SwarmState }
+    expect(partialDetail.state.tasks[1]!.summary).toBe(longSummary)
+    expect((partialDetail.state.tasks[0]!.summary ?? '').length).toBeLessThan(3000)
+  })
+
+  it('reports no-progress blockers instead of silently looping dispatch and keeps touchSwarm stage consistent', async () => {
+    const registry = freshRegistry()
+    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async ({ task }) => {
+      if (task.id === 'up') throw new Error('upstream exploded')
+      return { summary: 'downstream ran' }
+    } })
+    await call(tool, { ...BASE_PLAN, tasks: [
+      { id: 'up', title: 'Up', brief: 'u' },
+      { id: 'down', title: 'Down', brief: 'd', dependsOn: ['up'] },
+    ] })
+    const d1 = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    expect(d1.state.stage).toBe('blocked')
+    expect(d1.state.tasks[1]!.status).toBe('queued')
+    const d2 = await call(tool, { action: 'dispatch' }) as { state: SwarmState; run: { dispatchedCount: number; blockedOn: Array<{ taskId: string }>; noProgressReason?: string }; nextAction: string }
+    expect(d2.run.dispatchedCount).toBe(0)
+    expect(d2.run.noProgressReason).toBe('prerequisite_failed_or_cancelled')
+    expect(d2.run.blockedOn[0]?.taskId).toBe('down')
+    expect(d2.nextAction).toContain('do NOT loop dispatch')
+
+    const synthetic = { stage: 'running', tasks: [{ id: 'a', status: 'done', dependsOn: [] }, { id: 'b', status: 'queued', dependsOn: ['a'] }], revision: 1, updatedAt: 0 } as unknown as SwarmState
+    touchSwarm(synthetic, 10)
+    expect(synthetic.stage).toBe('planned')
+  })
+
+  it('resets verified criteria on retry and supports explicit verify replacement', async () => {
+    const registry = freshRegistry()
+    let failB = true
+    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async ({ task }) => {
+      if (task.id === 'b' && failB) throw new Error('b failed')
+      return { summary: 'ok ' + task.id }
+    } })
+    await call(tool, { ...BASE_PLAN, criteria: [{ id: 'c1', text: 'all pass' }, { id: 'c2', text: 'b ok' }] })
+    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'old check' })
+    await expect(call(tool, { action: 'verify', criterionId: 'c1', evidence: 'rewrite' })).rejects.toThrow(/already verified/)
+    await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'updated check', replace: true })
+    expect(stateBoard(registry).criteria[0]!.evidence).toBe('updated check')
+
+    await call(tool, { action: 'retry' })
+    expect(stateBoard(registry).criteria[0]!.verified).toBe(false)
+    expect(stateBoard(registry).criteria[0]!.previousEvidence).toBe('updated check')
+    failB = false
+    await call(tool, { action: 'dispatch' })
+    await expect(call(tool, { action: 'accept', summary: 'premature' })).rejects.toThrow(/lead verification is missing/)
+    await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'fresh run checked' })
+    await call(tool, { action: 'verify', criterionId: 'c2', evidence: 'b verified' })
+    const acc = await call(tool, { action: 'accept', summary: 'accepted' }) as { state: SwarmState }
+    expect(acc.state.stage).toBe('accepted')
+  })
+
+  it('carries prior attempts into retry and applies updates atomically', async () => {
+    const registry = freshRegistry()
+    const prompts: string[] = []
+    let attempt = 0
+    const runner: SwarmWorkerRunner = async ({ task, state }) => {
+      attempt += 1
+      prompts.push(workerPrompt(task, state, false))
+      if (attempt === 1) throw new Error('section 3 failed')
+      return { summary: 'finished' }
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 't1', title: 'T', brief: 'write all sections' }] })
+    await call(tool, { action: 'dispatch' })
+    // Cyclic update is rejected before mutating any task.
+    await expect(call(tool, { action: 'retry', updates: { t1: { brief: 'cyclic bad', dependsOn: ['t1'] } } })).rejects.toThrow(/itself|cycle/)
+    expect(stateBoard(registry).tasks[0]!.brief).toBe('write all sections')
+
+    await call(tool, { action: 'retry', updates: { t1: { brief: 'NARROWED: only section 3' } } })
+    await call(tool, { action: 'dispatch' })
+    expect(prompts[1]).toContain('NARROWED: only section 3')
+    expect(prompts[1]).toContain('section 3 failed')
+    expect(prompts[1]).toContain('Check files and artifacts')
+  })
+
+  it('cancel_task stops only its target while sibling tasks finish cleanly', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const gates = new Map<string, ReturnType<typeof deferred<{ summary: string }>>>()
+    const runner: SwarmWorkerRunner = ({ task, signal }) => {
+      if (task.id === 'stuck') {
+        return new Promise((_res, rej) => { signal.addEventListener('abort', () => rej(new Error('cancelled stuck task')), { once: true }) })
+      }
+      const d = deferred<{ summary: string }>()
+      gates.set(task.id, d)
+      return d.promise
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getLimits: () => ({ maxActiveMembers: 3, maxDepth: 2 }), getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a' }, { id: 'stuck', title: 'S', brief: 's' }, { id: 'b', title: 'B', brief: 'b' }], options: { stopGraceMs: 200 } })
+    const dp = call(tool, { action: 'dispatch' })
+    await flush()
+    const cancelRes = await call(tool, { action: 'cancel_task', taskId: 'stuck' }) as { ok: boolean }
+    expect(cancelRes.ok).toBe(true)
+    gates.get('a')!.resolve({ summary: 'a result' })
+    gates.get('b')!.resolve({ summary: 'b result' })
+    await vi.advanceTimersByTimeAsync(250)
+    await flush()
+    const res = await dp as { state: SwarmState }
+    const byId = Object.fromEntries(res.state.tasks.map(t => [t.id, t]))
+    expect(byId.a!.status).toBe('done')
+    expect(byId.b!.status).toBe('done')
+    expect(byId.b!.summary).toBe('b result')
+    expect(byId.stuck!.status).toBe('cancelled')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cools down rate-limited pool routes and supports steer messaging via host sendMessage', async () => {
+    const registry = freshRegistry()
+    const usedModels: string[] = []
+    const steered: Array<{ targetId: string; text: string }> = []
+    const host = { get(name: string) {
+      if (name === 'subagents') return { sendMessage: async (_s: unknown, targetId: string, content: Array<{ text: string }>) => { steered.push({ targetId, text: content[0]!.text }); return 'm1' } }
+      return undefined
+    } }
+    const runner: SwarmWorkerRunner = async ({ route }) => {
+      usedModels.push(route.model)
+      if (route.model === 'bad') throw new Error('HTTP 429 rate limit exceeded')
+      return { summary: 'good result' }
+    }
+    const tool = createSwarmBoardTool({
+      host, registry, runWorker: runner, getLimits: () => ({ maxActiveMembers: 1, maxDepth: 1 }),
+      getRoutes: () => [{ provider: 'p', model: 'bad' }, { provider: 'p', model: 'good' }],
+    })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 't1', title: 'T1', brief: '1' }, { id: 't2', title: 'T2', brief: '2' }] })
+    const d = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    expect(usedModels).toEqual(['bad', 'good'])
+    expect(d.state.tasks[0]!.status).toBe('failed')
+    expect(d.state.tasks[1]!.status).toBe('done')
+    await call(tool, { action: 'retry' })
+    await call(tool, { action: 'dispatch' })
+    expect(usedModels).toEqual(['bad', 'good', 'good'])
+    expect(stateBoard(registry).tasks[0]!.status).toBe('done')
+
+    // Plant a running memberId to exercise steer delivery without live model calls.
+    stateBoard(registry).tasks[0]!.memberId = 'member-steer-1'
+    const s = await call(tool, { action: 'steer', taskId: 't1', message: 'focus on file Y' }) as { ok: boolean }
+    expect(s.ok).toBe(true)
+    expect(steered).toEqual([{ targetId: 'member-steer-1', text: 'focus on file Y' }])
+  })
+
+  it('validates criteriaIds and timeoutMs at open and keeps per-task timeout independent of siblings', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const tool = createSwarmBoardTool({ registry, getLimits: () => ({ maxActiveMembers: 2, maxDepth: 1 }), getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async ({ task, signal }) => {
+      if (task.id === 'slow') return new Promise((_res, rej) => { signal.addEventListener('abort', () => rej(new Error('timeout abort')), { once: true }) })
+      return { summary: 'fast ok' }
+    } })
+    await expect(call(tool, { ...BASE_PLAN, tasks: [{ id: 'x', title: 'X', brief: 'x', criteriaIds: ['missing'] }] })).rejects.toThrow(/unknown criterion/)
+    await expect(call(tool, { ...BASE_PLAN, tasks: [{ id: 'x', title: 'X', brief: 'x', timeoutMs: -5 }] })).rejects.toThrow(/timeoutMs/)
+
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'fast', title: 'F', brief: 'f' }, { id: 'slow', title: 'S', brief: 's', timeoutMs: 100 }], options: { stopGraceMs: 100 } })
+    const dp = call(tool, { action: 'dispatch' })
+    await vi.advanceTimersByTimeAsync(300)
+    await flush()
+    const res = await dp as { state: SwarmState }
+    expect(res.state.tasks[0]!.status).toBe('done')
+    expect(res.state.tasks[1]!.status).toBe('failed')
+    expect(res.state.tasks[1]!.error).toContain('task timeout')
+  })
+})

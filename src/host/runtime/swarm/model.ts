@@ -1,8 +1,13 @@
 /** Durable-shaped swarm board model: a lead plans, workers execute, the lead verifies criteria and accepts. */
+import { randomUUID } from 'node:crypto'
 import type { SwarmLimits } from '../../../shared/swarm-config.ts'
 
-import type { SwarmRoute, SwarmTask, SwarmStage, SwarmTaskStatus, SwarmRole, SwarmCriterion, SwarmState } from '../../../shared/swarm-types.ts'
-export type { SwarmRoute, SwarmTask, SwarmStage, SwarmTaskStatus, SwarmRole, SwarmCriterion, SwarmState } from '../../../shared/swarm-types.ts'
+import type {
+  SwarmAttemptRecord, SwarmCriterion, SwarmRole, SwarmRoute, SwarmRunOptions, SwarmStage, SwarmState, SwarmTask, SwarmTaskStatus,
+} from '../../../shared/swarm-types.ts'
+export type {
+  SwarmRoute, SwarmTask, SwarmStage, SwarmTaskStatus, SwarmRole, SwarmCriterion, SwarmState, SwarmRunOptions,
+} from '../../../shared/swarm-types.ts'
 
 export const SWARM_ROLES = ['scout', 'builder', 'critic'] as const
 
@@ -21,8 +26,59 @@ function recordOf(value: unknown): RawTask | undefined {
 }
 function text(value: unknown): string { return typeof value === 'string' ? value.trim() : '' }
 function stringList(value: unknown): string[] { return Array.isArray(value) ? value.map(text).filter(Boolean) : [] }
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max ? value : fallback
+}
+export function sliceBound(value: unknown, maxChars: number): string {
+  if (maxChars <= 0) return ''
+  const s = typeof value === 'string' ? value : String(value ?? '')
+  return s.length <= maxChars ? s : s.slice(0, maxChars)
+}
 
-function normalizedTask(raw: RawTask, index: number): SwarmTask {
+export interface ResolvedSwarmOptions {
+  summaryChars: number
+  unchangedSummaryChars: number
+  prereqSummaryChars: number
+  prereqTotalChars: number
+  taskTimeoutMs: number
+  wallClockMs: number
+  stopGraceMs: number
+  routeCooldownMs: number
+  includePrerequisites: boolean
+  enforceReadOnly: boolean
+}
+
+const DEFAULT_SWARM_OPTIONS: ResolvedSwarmOptions = {
+  summaryChars: 2500,
+  unchangedSummaryChars: 320,
+  prereqSummaryChars: 4500,
+  prereqTotalChars: 18000,
+  taskTimeoutMs: 0,
+  wallClockMs: 0,
+  stopGraceMs: 10000,
+  routeCooldownMs: 60000,
+  includePrerequisites: true,
+  enforceReadOnly: true,
+}
+
+/** Bounded numeric options; invalid, NaN, or infinite values fall back to defaults. */
+export function resolveSwarmOptions(raw?: SwarmRunOptions): ResolvedSwarmOptions {
+  const r = recordOf(raw) ?? {}
+  return {
+    summaryChars: clampInt(r.summaryChars, 200, 12000, DEFAULT_SWARM_OPTIONS.summaryChars),
+    unchangedSummaryChars: clampInt(r.unchangedSummaryChars, 0, 4000, DEFAULT_SWARM_OPTIONS.unchangedSummaryChars),
+    prereqSummaryChars: clampInt(r.prereqSummaryChars, 200, 12000, DEFAULT_SWARM_OPTIONS.prereqSummaryChars),
+    prereqTotalChars: clampInt(r.prereqTotalChars, 500, 60000, DEFAULT_SWARM_OPTIONS.prereqTotalChars),
+    taskTimeoutMs: clampInt(r.taskTimeoutMs, 0, 86_400_000, DEFAULT_SWARM_OPTIONS.taskTimeoutMs),
+    wallClockMs: clampInt(r.wallClockMs, 0, 86_400_000, DEFAULT_SWARM_OPTIONS.wallClockMs),
+    stopGraceMs: clampInt(r.stopGraceMs, 20, 120_000, DEFAULT_SWARM_OPTIONS.stopGraceMs),
+    routeCooldownMs: clampInt(r.routeCooldownMs, 1000, 1_800_000, DEFAULT_SWARM_OPTIONS.routeCooldownMs),
+    includePrerequisites: typeof r.includePrerequisites === 'boolean' ? r.includePrerequisites : DEFAULT_SWARM_OPTIONS.includePrerequisites,
+    enforceReadOnly: typeof r.enforceReadOnly === 'boolean' ? r.enforceReadOnly : DEFAULT_SWARM_OPTIONS.enforceReadOnly,
+  }
+}
+
+function normalizedTask(raw: RawTask, index: number, criterionIds: ReadonlySet<string>): SwarmTask {
   const title = text(raw.title)
   const brief = text(raw.brief)
   if (title === '' || brief === '') throw new SwarmError('INVALID_PLAN', `tasks[${index}] needs title and brief`)
@@ -30,12 +86,24 @@ function normalizedTask(raw: RawTask, index: number): SwarmTask {
   if (!(SWARM_ROLES as readonly string[]).includes(rawRole)) throw new SwarmError('INVALID_PLAN', `tasks[${index}] has unknown role ${rawRole}`)
   const id = text(raw.id) || `task-${index + 1}`
   if (/\s/.test(id) || id.length > 48) throw new SwarmError('INVALID_PLAN', `task id ${id} must be a short token without whitespace`)
-  return {
+  const task: SwarmTask = {
     id, title, brief, role: rawRole as SwarmRole,
     dependsOn: [...new Set(stringList(raw.dependsOn))],
     writeScope: stringList(raw.writeScope),
     status: 'queued', attempts: 0,
   }
+  const cIds = stringList(raw.criteriaIds)
+  if (cIds.length > 0) {
+    for (const cid of cIds) if (!criterionIds.has(cid)) throw new SwarmError('INVALID_PLAN', `task ${id} references unknown criterion ${cid}`)
+    task.criteriaIds = [...new Set(cIds)]
+  }
+  if (raw.timeoutMs !== undefined) {
+    if (typeof raw.timeoutMs !== 'number' || !Number.isSafeInteger(raw.timeoutMs) || raw.timeoutMs <= 0 || raw.timeoutMs > 86_400_000) {
+      throw new SwarmError('INVALID_PLAN', `task ${id} timeoutMs must be a positive integer up to 86400000`)
+    }
+    task.timeoutMs = raw.timeoutMs
+  }
+  return task
 }
 
 function assertAcyclic(tasks: readonly SwarmTask[]): void {
@@ -57,10 +125,12 @@ function assertAcyclic(tasks: readonly SwarmTask[]): void {
   for (const task of tasks) visit(task.id)
 }
 
-export interface OpenSwarmInput { goal: string; criteria: unknown; tasks: unknown; limits: SwarmLimits; now: number; sessionId: string }
+export interface OpenSwarmInput {
+  goal: string; criteria: unknown; tasks: unknown; limits: SwarmLimits; now: number; sessionId: string; options?: SwarmRunOptions
+}
 
 export function openSwarm(existing: SwarmState | undefined, input: OpenSwarmInput): SwarmState {
-  if (existing?.tasks.some(task => task.status === 'running')) throw new SwarmError('BUSY', 'a swarm is still running; wait for dispatch to settle before replacing the plan')
+  if (existing?.tasks.some(task => task.status === 'running')) throw new SwarmError('BUSY', 'a swarm is still running; wait for dispatch to settle or stop it before replacing the plan')
   const goal = input.goal.trim()
   if (goal === '') throw new SwarmError('INVALID_PLAN', 'open needs a goal')
   const rawCriteria = Array.isArray(input.criteria) ? input.criteria : []
@@ -77,14 +147,15 @@ export function openSwarm(existing: SwarmState | undefined, input: OpenSwarmInpu
   const rawTasks = Array.isArray(input.tasks) ? input.tasks : []
   if (rawTasks.length === 0) throw new SwarmError('INVALID_PLAN', 'open needs at least one worker task')
   if (rawTasks.length > 64) throw new SwarmError('INVALID_PLAN', 'a swarm supports at most 64 tasks')
-  const tasks = rawTasks.map((raw, index) => normalizedTask(recordOf(raw) ?? {}, index))
+  const criterionIds = new Set(criteria.map(item => item.id))
+  const tasks = rawTasks.map((raw, index) => normalizedTask(recordOf(raw) ?? {}, index, criterionIds))
   const seen = new Set<string>()
   for (const task of tasks) { if (seen.has(task.id)) throw new SwarmError('INVALID_PLAN', `duplicate task id ${task.id}`); seen.add(task.id) }
   assertAcyclic(tasks)
   const stamp = input.now
   return {
-    version: 1, id: `swarm-${input.sessionId || 'local'}`, sessionId: input.sessionId,
-    goal, stage: 'planned', limits: { ...input.limits }, criteria, tasks,
+    version: 1, id: `swarm-${input.sessionId || 'local'}`, instanceId: randomUUID(), sessionId: input.sessionId,
+    goal, stage: 'planned', limits: { ...input.limits }, options: resolveSwarmOptions(input.options) as SwarmRunOptions, criteria, tasks,
     revision: 1, createdAt: stamp, updatedAt: stamp,
   }
 }
@@ -100,27 +171,44 @@ export function readySwarmTasks(state: SwarmState): SwarmTask[] {
   return state.tasks.filter(task => task.status === 'queued' && task.dependsOn.every(dep => done.has(dep)))
 }
 
+/** Queued tasks that can never become ready because a prerequisite failed or was cancelled. */
+export function blockedSwarmPrerequisites(state: SwarmState): Array<{ taskId: string; blockedBy: string[] }> {
+  const byId = new Map(state.tasks.map(task => [task.id, task]))
+  const out: Array<{ taskId: string; blockedBy: string[] }> = []
+  for (const task of state.tasks) {
+    if (task.status !== 'queued') continue
+    const blockedBy = task.dependsOn.filter(dep => {
+      const status = byId.get(dep)?.status
+      return status === 'failed' || status === 'cancelled'
+    })
+    if (blockedBy.length > 0) out.push({ taskId: task.id, blockedBy })
+  }
+  return out
+}
+
 export function touchSwarm(state: SwarmState, now: number): SwarmState {
   state.revision += 1
   state.updatedAt = now
   if (state.stage !== 'stopped' && state.stage !== 'accepted') {
-    if (state.tasks.some(task => task.status === 'running')) state.stage = 'running'
-    else if (state.tasks.every(task => task.status === 'done')) state.stage = 'review'
-    else if (state.tasks.some(task => task.status === 'failed' || task.status === 'cancelled')) state.stage = 'blocked'
-    else if (state.tasks.every(task => task.status === 'queued')) state.stage = state.stage === 'blocked' ? 'blocked' : 'planned'
+    const counts = countSwarm(state)
+    if (counts.running > 0) state.stage = 'running'
+    else if (counts.total > 0 && counts.done === counts.total) state.stage = 'review'
+    else if (counts.failed > 0 || counts.cancelled > 0) state.stage = 'blocked'
+    else if (counts.queued > 0) state.stage = 'planned'
   }
   return state
 }
 
-export function verifySwarmCriterion(state: SwarmState, criterionId: string, evidence: string, now: number): SwarmState {
+export function verifySwarmCriterion(state: SwarmState, criterionId: string, evidence: string, now: number, allowReplace = false): SwarmState {
   if (state.stage === 'stopped' || state.stage === 'accepted') throw new SwarmError('INVALID_STAGE', `cannot change verification for a ${state.stage} swarm`)
   const criterion = state.criteria.find(item => item.id === criterionId)
   if (criterion === undefined) throw new SwarmError('UNKNOWN_CRITERION', `unknown criterion ${criterionId}`)
-  if (criterion.verified) throw new SwarmError('ALREADY_VERIFIED', `criterion ${criterionId} was already verified; open a new plan to reconsider it`)
+  if (criterion.verified && !allowReplace) throw new SwarmError('ALREADY_VERIFIED', `criterion ${criterionId} was already verified; pass replace:true to update evidence or open a new plan`)
   const body = evidence.trim()
   if (body === '') throw new SwarmError('INVALID_ACCEPTANCE', 'verify needs concrete evidence checked by the lead')
   criterion.verified = true
   criterion.evidence = body
+  criterion.verifiedAt = now
   return touchSwarm(state, now)
 }
 
@@ -140,4 +228,165 @@ export function acceptSwarm(state: SwarmState, summary: string, now: number): Sw
 
 export function cloneSwarmState(state: SwarmState): SwarmState {
   return JSON.parse(JSON.stringify(state)) as SwarmState
+}
+
+export interface RetrySwarmInput {
+  taskIds?: unknown
+  updates?: unknown
+  preserveEvidence?: boolean
+  force?: boolean
+}
+export interface RetrySwarmResult { requeuedIds: string[]; updatedBriefIds: string[]; resetCriteriaCount: number }
+
+/** Archive prior attempt results and requeue failed/cancelled work without discarding done tasks. */
+export function retrySwarm(state: SwarmState, input: RetrySwarmInput, now: number, busy = false): RetrySwarmResult {
+  if (state.stage === 'accepted') throw new SwarmError('INVALID_STAGE', 'cannot retry an accepted swarm; open a new plan instead')
+  if (busy || state.tasks.some(task => task.status === 'running')) {
+    throw new SwarmError('BUSY', 'cannot retry while workers are running; stop or wait for them to settle (Next: call stop first)')
+  }
+  const requestedIds = stringList(input.taskIds)
+  let targets: SwarmTask[]
+  if (requestedIds.length > 0) {
+    const byId = new Map(state.tasks.map(task => [task.id, task]))
+    for (const id of requestedIds) if (!byId.has(id)) throw new SwarmError('UNKNOWN_TASK', `unknown task ${id}`)
+    if (input.force !== true) {
+      const notRetryable = state.tasks.filter(task => requestedIds.includes(task.id) && task.status !== 'failed' && task.status !== 'cancelled')
+      if (notRetryable.length > 0) {
+        throw new SwarmError('INVALID_PLAN', `tasks not failed/cancelled: ${notRetryable.map(task => task.id + '(' + task.status + ')').join(', ')}`)
+      }
+      targets = state.tasks.filter(task => requestedIds.includes(task.id) && (task.status === 'failed' || task.status === 'cancelled'))
+    } else {
+      targets = state.tasks.filter(task => requestedIds.includes(task.id))
+    }
+  } else {
+    targets = state.tasks.filter(task => task.status === 'failed' || task.status === 'cancelled')
+  }
+
+  // Validate brief/dependency updates on drafts first so a rejected retry never half-mutates the board.
+  const draftById = new Map(state.tasks.map(task => [task.id, { ...task, dependsOn: [...task.dependsOn], writeScope: [...task.writeScope] }]))
+  const updates = recordOf(input.updates) ?? {}
+  const updatedBriefIds: string[] = []
+  for (const [tid, patchRaw] of Object.entries(updates)) {
+    const draft = draftById.get(tid)
+    if (draft === undefined) throw new SwarmError('UNKNOWN_TASK', `updates references unknown task ${tid}`)
+    const patch = recordOf(patchRaw)
+    if (patch === undefined) throw new SwarmError('INVALID_PLAN', `updates.${tid} must be an object`)
+    if (patch.brief !== undefined) {
+      const brief = text(patch.brief)
+      if (brief === '') throw new SwarmError('INVALID_PLAN', `updates.${tid}.brief cannot be empty`)
+      draft.brief = brief
+      updatedBriefIds.push(tid)
+    }
+    if (patch.title !== undefined) {
+      const title = text(patch.title)
+      if (title !== '') draft.title = title
+    }
+    if (patch.writeScope !== undefined) draft.writeScope = stringList(patch.writeScope)
+    if (patch.dependsOn !== undefined) draft.dependsOn = [...new Set(stringList(patch.dependsOn))]
+  }
+  const mergedDraft = state.tasks.map(task => draftById.get(task.id)!)
+  assertAcyclic(mergedDraft)
+
+  for (const task of state.tasks) {
+    const draft = draftById.get(task.id)!
+    task.brief = draft.brief
+    task.title = draft.title
+    task.writeScope = draft.writeScope
+    task.dependsOn = draft.dependsOn
+  }
+  const requeuedIds: string[] = []
+  for (const task of targets) {
+    if (task.attempts > 0 && task.status !== 'queued') {
+      const record: SwarmAttemptRecord = { attempt: task.attempts, status: task.status, route: task.route, memberId: task.memberId, finishedAt: task.finishedAt }
+      if (typeof task.summary === 'string') record.summary = task.summary.slice(0, 4000)
+      if (typeof task.error === 'string') record.error = task.error
+      task.priorAttempts = [...(task.priorAttempts ?? []), record].slice(-2)
+    }
+    task.status = 'queued'
+    delete task.error
+    delete task.partial
+    delete task.summaryEmpty
+    delete task.finishedAt
+    requeuedIds.push(task.id)
+  }
+  let resetCriteriaCount = 0
+  if (input.preserveEvidence !== true) {
+    for (const criterion of state.criteria) {
+      if (!criterion.verified) continue
+      criterion.verified = false
+      resetCriteriaCount += 1
+      if (criterion.evidence !== undefined) { criterion.previousEvidence = criterion.evidence; delete criterion.evidence }
+    }
+  }
+  state.stage = 'planned'
+  touchSwarm(state, now)
+  return { requeuedIds, updatedBriefIds, resetCriteriaCount }
+}
+
+export interface CompactSwarmTask {
+  id: string; title: string; role: SwarmRole; status: SwarmTaskStatus; dependsOn: string[]; attempts: number;
+  brief?: string; memberId?: string; route?: SwarmRoute; startedAt?: number; finishedAt?: number;
+  summary?: string; error?: string; partial?: boolean; summaryEmpty?: boolean; stopReason?: string; changed?: boolean;
+}
+export interface CompactSwarmState {
+  version: 1; id: string; instanceId?: string; sessionId: string; goal: string; stage: SwarmStage;
+  limits: { maxActiveMembers: number; maxDepth: number }; criteria: SwarmCriterion[]; tasks: CompactSwarmTask[];
+  revision: number; createdAt: number; updatedAt: number; acceptanceSummary?: string; acceptedAt?: number;
+}
+
+export interface SwarmSnapshotView {
+  full?: boolean
+  taskIds?: unknown
+  summaryChars?: unknown
+  briefChars?: unknown
+  includeBrief?: boolean
+  baseline?: ReadonlyMap<string, { status: SwarmTaskStatus; summary?: string; error?: string; attempts: number }>
+}
+
+/** Lead-facing board view: full clones by default via full:true; compact view avoids replaying old briefs. */
+export function compactSwarmState(state: SwarmState, view: SwarmSnapshotView = {}): SwarmState | CompactSwarmState {
+  if (view.full === true) return cloneSwarmState(state)
+  const opts = resolveSwarmOptions(state.options)
+  const summaryChars = clampInt(view.summaryChars, 200, 12000, opts.summaryChars)
+  const briefChars = clampInt(view.briefChars, 0, 8000, 0)
+  const taskIdFilter = new Set(stringList(view.taskIds))
+  const includeBrief = view.includeBrief === true || briefChars > 0
+  const baseline = view.baseline
+
+  const tasks: CompactSwarmTask[] = state.tasks.map(task => {
+    const wantDetail = taskIdFilter.has(task.id)
+    const prev = baseline?.get(task.id)
+    const changed = baseline === undefined || prev === undefined || prev.status !== task.status || prev.attempts !== task.attempts || prev.summary !== task.summary || prev.error !== task.error
+    const cap = wantDetail ? 12000 : (typeof view.summaryChars === 'number' || changed ? summaryChars : opts.unchangedSummaryChars)
+    const item: CompactSwarmTask = {
+      id: task.id, title: sliceBound(task.title, 200), role: task.role, status: task.status,
+      dependsOn: task.dependsOn, attempts: task.attempts,
+    }
+    if (task.memberId !== undefined) item.memberId = task.memberId
+    if (task.route !== undefined) item.route = task.route
+    if (task.startedAt !== undefined) item.startedAt = task.startedAt
+    if (task.finishedAt !== undefined) item.finishedAt = task.finishedAt
+    if (wantDetail) item.brief = task.brief
+    else if (includeBrief) item.brief = sliceBound(task.brief, briefChars)
+    if (task.summary !== undefined) item.summary = wantDetail ? task.summary : sliceBound(task.summary, cap)
+    if (task.error !== undefined) item.error = sliceBound(task.error, wantDetail ? 2000 : 600)
+    if (task.partial === true) item.partial = true
+    if (task.summaryEmpty === true) item.summaryEmpty = true
+    if (task.stopReason !== undefined && task.stopReason !== 'completed') item.stopReason = task.stopReason
+    if (baseline !== undefined) item.changed = changed
+    return item
+  })
+  const criteria: SwarmCriterion[] = state.criteria.map(c => {
+    const item: SwarmCriterion = { id: c.id, text: sliceBound(c.text, 220), verified: c.verified }
+    if (c.evidence !== undefined) item.evidence = sliceBound(c.evidence, 400)
+    return item
+  })
+  const out: CompactSwarmState = {
+    version: 1, id: state.id, sessionId: state.sessionId, goal: sliceBound(state.goal, 300), stage: state.stage,
+    limits: { ...state.limits }, criteria, tasks, revision: state.revision, createdAt: state.createdAt, updatedAt: state.updatedAt,
+  }
+  if (state.instanceId !== undefined) out.instanceId = state.instanceId
+  if (state.acceptanceSummary !== undefined) out.acceptanceSummary = sliceBound(state.acceptanceSummary, 800)
+  if (state.acceptedAt !== undefined) out.acceptedAt = state.acceptedAt
+  return out
 }
