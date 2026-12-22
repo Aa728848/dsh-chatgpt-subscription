@@ -17,6 +17,8 @@ export interface SwarmWorkerRoleRecord {
 /** Per-running-task control that interrupts only that child session. Never serialized onto state. */
 export interface SwarmTaskControl {
   cancel: (reason: string) => void
+  /** Current member session, only while its attempt is still live and not unwinding. */
+  activeMemberId: () => string | undefined
 }
 
 export interface SwarmActiveRun {

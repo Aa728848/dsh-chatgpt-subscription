@@ -44,6 +44,8 @@ interface TaskEntry {
   timeoutTimer?: ReturnType<typeof setTimeout>
   graceTimer?: ReturnType<typeof setTimeout>
   graceResolve: (winner: RunWinner) => void
+  interrupted?: boolean
+  disposed?: boolean
 }
 
 type RunWinner =
@@ -220,10 +222,24 @@ async function dispatchSwarm(options: {
     if (cur === state || (state.instanceId !== undefined && cur?.instanceId === state.instanceId)) registry.boards.set(sessionId, state)
   }
 
+  const interruptEntry = (entry: TaskEntry): void => {
+    const hooks = entry.hooks
+    if (hooks === undefined || entry.interrupted === true) return
+    entry.interrupted = true
+    try { hooks.interrupt() } catch { /* best-effort */ }
+  }
+
+  const disposeEntry = (entry: TaskEntry): void => {
+    const hooks = entry.hooks
+    if (hooks === undefined || entry.disposed === true) return
+    entry.disposed = true
+    try { hooks.dispose() } catch { /* best-effort */ }
+  }
+
   const cancelEntry = (entry: TaskEntry, reasonText: string): void => {
     if (entry.settled) return
     entry.cancelReason ??= reasonText
-    try { entry.hooks?.interrupt() } catch { /* best-effort */ }
+    interruptEntry(entry)
     if (!entry.taskController.signal.aborted) {
       try { entry.taskController.abort(new Error(entry.cancelReason)) } catch { entry.taskController.abort() }
     }
@@ -249,6 +265,7 @@ async function dispatchSwarm(options: {
     if (entry.timeoutTimer !== undefined) clearTimeout(entry.timeoutTimer)
     if (entry.graceTimer !== undefined) clearTimeout(entry.graceTimer)
     entries.delete(task.id)
+    runRecord.tasks.delete(task.id)
     const wasAborted = entry.taskController.signal.aborted
     const isTimeout = entry.cancelReason !== undefined && entry.cancelReason.includes('task timeout')
 
@@ -256,7 +273,7 @@ async function dispatchSwarm(options: {
       task.status = isTimeout ? 'failed' : 'cancelled'
       task.error = `${entry.cancelReason ?? 'cancelled'} (worker did not settle within ${opts.stopGraceMs}ms grace; disposed)`.slice(0, 2000)
       if (typeof task.summary === 'string' && task.summary !== '') task.partial = true
-      entry.hooks?.dispose()
+      disposeEntry(entry)
     } else if (winner.kind === 'outcome') {
       const outcome = winner.outcome
       task.memberId = outcome.memberId ?? task.memberId
@@ -312,13 +329,16 @@ async function dispatchSwarm(options: {
     touchSwarm(state, now())
     persist()
     entries.set(task.id, entry)
-    runRecord.tasks.set(task.id, { cancel: (reasonText: string) => cancelEntry(entry, reasonText) })
+    runRecord.tasks.set(task.id, {
+      cancel: (reasonText: string) => cancelEntry(entry, reasonText),
+      activeMemberId: () => !entry.settled && entry.cancelReason === undefined && task.status === 'running' ? task.memberId : undefined,
+    })
 
     const onTaskAbort = (): void => {
       if (entry.settled || entry.graceTimer !== undefined) return
       entry.graceTimer = setTimeout(() => {
         if (entry.settled) return
-        entry.hooks?.dispose()
+        disposeEntry(entry)
         entry.graceResolve({ kind: 'grace' })
       }, opts.stopGraceMs)
     }
@@ -332,14 +352,22 @@ async function dispatchSwarm(options: {
 
     const onStarted = (hooks: SwarmWorkerHooks): void => {
       entry.hooks = hooks
-      if (taskController.signal.aborted || entry.settled) { hooks.interrupt(); return }
-      if (task.status === 'running' && hooks.memberId !== undefined) {
+      if (entry.settled) {
+        // The grace/deadline path settled before this activation reported back; tear down the late child once.
+        interruptEntry(entry)
+        disposeEntry(entry)
+        return
+      }
+      if (hooks.memberId !== undefined) {
+        // Record the role before honoring a cancellation so an unwinding read-only child
+        // cannot issue write tools during the stop grace period.
         task.memberId = hooks.memberId
-        persist()
+        if (task.role !== 'builder') {
+          maps.workerRoles.set(hooks.memberId, { role: task.role, taskId: task.id, instanceId: state.instanceId })
+        }
+        if (task.status === 'running') persist()
       }
-      if (hooks.memberId !== undefined && task.role !== 'builder') {
-        maps.workerRoles.set(hooks.memberId, { role: task.role, taskId: task.id, instanceId: state.instanceId })
-      }
+      if (taskController.signal.aborted) interruptEntry(entry)
     }
 
     const runnerPromise = Promise.resolve()
@@ -514,16 +542,21 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
         if (taskId === '' || message === '') throw new SwarmError('INVALID_PLAN', 'steer needs taskId and non-empty message')
         const task = state.tasks.find(t => t.id === taskId)
         if (task === undefined) throw new SwarmError('UNKNOWN_TASK', `unknown task ${taskId}`)
+        // A completed/stopped/requeued task keeps its last memberId for display, but steering
+        // must never wake that idle child outside the current dispatch or bypass role guards.
+        const memberId = ensureSwarmRuntimeMaps(registry).runs.get(sessionId)?.tasks.get(taskId)?.activeMemberId()
+        if (memberId === undefined) {
+          return { ok: false, taskId, status: task.status, steered: false, error: `Task ${taskId} is not running in an active dispatch (status=${task.status}). Steering is only available for the current attempt.` }
+        }
         const subagents = safeGet(deps.host, 'subagents') as { sendMessage?: (sender: unknown, targetId: string, content: Array<{ type: 'text'; text: string }>, options: { signal: AbortSignal }) => Promise<unknown> } | undefined
         if (subagents === undefined || typeof subagents.sendMessage !== 'function') {
           return { ok: false, taskId, error: 'This host subagents service does not expose sendMessage for steering.' }
         }
-        if (task.memberId === undefined) return { ok: false, taskId, error: 'Task has no member session id yet (Next: check status once the worker starts).' }
         try {
-          await subagents.sendMessage(exec.agent, task.memberId, [{ type: 'text', text: message }], { signal: execSignal })
-          return { ok: true, taskId, memberId: task.memberId, steered: true }
+          await subagents.sendMessage(exec.agent, memberId, [{ type: 'text', text: message }], { signal: execSignal })
+          return { ok: true, taskId, memberId, steered: true }
         } catch (err) {
-          return { ok: false, taskId, memberId: task.memberId, steered: false, error: errorMessage(err) }
+          return { ok: false, taskId, memberId, steered: false, error: errorMessage(err) }
         }
       }
       if (action === 'dispatch') {

@@ -82,19 +82,27 @@ it('PBT: compactSwarmState never mutates board state and full clones are detache
   assertProperty(arbState, rows => {
     const tasks = rows.map((r, i) => ({
       id: 't' + i, title: 'T' + i, brief: 'b'.repeat(r.briefLen), role: 'builder' as const, dependsOn: [], writeScope: [],
-      status: 'done' as const, attempts: 1, summary: 's'.repeat(r.summaryLen),
+      status: 'done' as const, attempts: 1, summary: 's'.repeat(r.summaryLen), route: { provider: 'p', model: 'm' },
     }))
     const state: SwarmState = {
       version: 1, id: 's', sessionId: 's', goal: 'g', stage: 'review', limits: { maxActiveMembers: 4, maxDepth: 2 },
       criteria: [{ id: 'c', text: 'c', verified: true, evidence: 'evidence' }], tasks, revision: 1, createdAt: 1, updatedAt: 1,
     }
     const before = JSON.stringify(state)
-    const compact = compactSwarmState(state, {}) as { tasks: Array<{ brief?: string; summary?: string }> }
+    const compact = compactSwarmState(state, {}) as {
+      tasks: Array<{ brief?: string; summary?: string; dependsOn: string[]; route?: { provider: string; model: string } }>; limits: { maxActiveMembers: number }
+    }
     const full = compactSwarmState(state, { full: true }) as SwarmState
     expect(JSON.stringify(state)).toBe(before)
     expect(compact.tasks.every(t => t.brief === undefined && (t.summary?.length ?? 0) <= 2500)).toBe(true)
+    compact.tasks[0]!.dependsOn.push('poison')
+    compact.tasks[0]!.route!.model = 'poison'
+    compact.limits.maxActiveMembers = 99
     full.tasks[0]!.summary = 'mutated copy'
     expect(JSON.stringify(state)).toBe(before)
+    expect(state.tasks[0]!.dependsOn).toEqual([])
+    expect(state.tasks[0]!.route).toEqual({ provider: 'p', model: 'm' })
+    expect(state.limits.maxActiveMembers).toBe(4)
     expect(blockedSwarmPrerequisites(state)).toEqual([])
   }, { seed: 0xc0a7ec, numRuns: 200 })
 })

@@ -32,6 +32,24 @@ export function createSwarmReadOnlyGuard(registry: SwarmRegistry): (exec: { name
   }
 }
 
+/** Install on the host/root context so independently mounted `direct` leaf sessions inherit the gate too. */
+export function installSwarmReadOnlyGuard(host: unknown, registry: SwarmRegistry = swarmRegistry()): () => void {
+  let tools: Pick<ToolsRegistry, 'guard'> | undefined
+  try {
+    tools = (host as { tools?: Pick<ToolsRegistry, 'guard'> } | undefined)?.tools
+  } catch {
+    return () => undefined
+  }
+  if (tools === undefined || typeof tools.guard !== 'function') return () => undefined
+  let dispose: unknown
+  try {
+    dispose = tools.guard(createSwarmReadOnlyGuard(registry))
+  } catch {
+    return () => undefined
+  }
+  return typeof dispose === 'function' ? dispose as () => void : () => undefined
+}
+
 export function installSwarmBoard(host: SwarmHost): () => void {
   let tools: ToolsRegistry | undefined
   try { tools = host.get('tools') as ToolsRegistry | undefined } catch { tools = undefined }

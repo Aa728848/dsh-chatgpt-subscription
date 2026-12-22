@@ -264,11 +264,18 @@ export function retrySwarm(state: SwarmState, input: RetrySwarmInput, now: numbe
 
   // Validate brief/dependency updates on drafts first so a rejected retry never half-mutates the board.
   const draftById = new Map(state.tasks.map(task => [task.id, { ...task, dependsOn: [...task.dependsOn], writeScope: [...task.writeScope] }]))
+  const targetIds = new Set(targets.map(task => task.id))
   const updates = recordOf(input.updates) ?? {}
   const updatedBriefIds: string[] = []
   for (const [tid, patchRaw] of Object.entries(updates)) {
     const draft = draftById.get(tid)
     if (draft === undefined) throw new SwarmError('UNKNOWN_TASK', `updates references unknown task ${tid}`)
+    if (!targetIds.has(tid)) {
+      // An edited brief must describe work that will actually run again; otherwise old output
+      // could be accepted under a new scope without its worker ever seeing the change.
+      const forceHint = draft.status === 'failed' || draft.status === 'cancelled' ? '' : ' and force:true'
+      throw new SwarmError('INVALID_PLAN', `updates.${tid} targets a ${draft.status} task that is not selected for retry; include ${tid} in taskIds${forceHint} to rerun it with the new brief`)
+    }
     const patch = recordOf(patchRaw)
     if (patch === undefined) throw new SwarmError('INVALID_PLAN', `updates.${tid} must be an object`)
     if (patch.brief !== undefined) {
@@ -360,10 +367,10 @@ export function compactSwarmState(state: SwarmState, view: SwarmSnapshotView = {
     const cap = wantDetail ? 12000 : (typeof view.summaryChars === 'number' || changed ? summaryChars : opts.unchangedSummaryChars)
     const item: CompactSwarmTask = {
       id: task.id, title: sliceBound(task.title, 200), role: task.role, status: task.status,
-      dependsOn: task.dependsOn, attempts: task.attempts,
+      dependsOn: [...task.dependsOn], attempts: task.attempts,
     }
     if (task.memberId !== undefined) item.memberId = task.memberId
-    if (task.route !== undefined) item.route = task.route
+    if (task.route !== undefined) item.route = { ...task.route }
     if (task.startedAt !== undefined) item.startedAt = task.startedAt
     if (task.finishedAt !== undefined) item.finishedAt = task.finishedAt
     if (wantDetail) item.brief = task.brief

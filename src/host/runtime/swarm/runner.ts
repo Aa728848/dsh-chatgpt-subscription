@@ -116,17 +116,22 @@ function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
   const byId = new Map(state.tasks.map(item => [item.id, item]))
   const lines = ['Prerequisite results (build on these; do not redo completed upstream work):']
   let remaining = opts.prereqTotalChars
+  let omitted = 0
   for (const depId of task.dependsOn) {
+    if (remaining <= 0) { omitted += 1; continue }
     const dep = byId.get(depId)
     if (dep === undefined) { lines.push(`- ${depId}: (missing task record)`); continue }
     const head = `--- Prerequisite [${dep.id}] ${dep.title} (status=${dep.status}) ---`
     const body = dep.summary !== undefined && dep.summary.trim() !== ''
       ? dep.summary
       : (dep.error !== undefined ? `(no summary; error: ${dep.error})` : '(no summary text)')
-    const textOut = sliceBound(body, Math.min(opts.prereqSummaryChars, Math.max(200, remaining)))
+    // The total budget is shared across every prerequisite; never borrow extra characters
+    // for a later summary after the earlier ones have spent it.
+    const textOut = sliceBound(body, Math.min(opts.prereqSummaryChars, remaining))
     lines.push(head, textOut)
-    remaining = Math.max(0, remaining - textOut.length)
+    remaining -= textOut.length
   }
+  if (omitted > 0) lines.push(`(${omitted} prerequisite ${omitted === 1 ? 'summary' : 'summaries'} omitted: prereqTotalChars budget reached)`)
   return lines
 }
 

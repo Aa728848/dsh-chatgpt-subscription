@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
 import { createSwarmWorkerRunner, workerPrompt, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
-import { installSwarmBoard, createSwarmReadOnlyGuard } from '../../src/host/runtime/swarm/index.ts'
+import { installSwarmBoard, installSwarmReadOnlyGuard, createSwarmReadOnlyGuard } from '../../src/host/runtime/swarm/index.ts'
 import { ensureSwarmRuntimeMaps, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
 import { touchSwarm, type SwarmState, type SwarmTask } from '../../src/host/runtime/swarm/model.ts'
 
@@ -106,15 +106,75 @@ describe('swarm board reliability and efficiency', () => {
     expect(settled).toBe(false)
 
     await call(tool, { action: 'stop' })
-    expect(interrupts.some(entry => entry.id === 'child-live-1')).toBe(true)
+    expect(interrupts.filter(entry => entry.id === 'child-live-1')).toHaveLength(1)
     expect(disposeCalls).toBe(0)
     await vi.advanceTimersByTimeAsync(450)
     await flush()
     const result = await dp as { cancelled?: boolean; stage: string }
     expect(settled).toBe(true)
     expect(result.cancelled).toBe(true)
-    expect(disposeCalls).toBeGreaterThan(0)
+    expect(disposeCalls).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('tears down a worker handle that reports started after its grace deadline already settled', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    let lateStarted: ((hooks: { memberId: string; interrupt: () => boolean; dispose: () => void }) => void) | undefined
+    let interrupts = 0
+    let disposes = 0
+    const runner: SwarmWorkerRunner = ({ task, onStarted }) => {
+      expect(task.status).toBe('running')
+      lateStarted = hooks => onStarted?.(hooks)
+      return new Promise(() => undefined)
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'late', title: 'Late', brief: 'b', role: 'scout' }], options: { stopGraceMs: 50 } })
+    const dp = call(tool, { action: 'dispatch' })
+    await flush()
+    await call(tool, { action: 'stop' })
+    await vi.advanceTimersByTimeAsync(80)
+    await flush()
+    const result = await dp as { cancelled: boolean; state: SwarmState }
+    expect(result.cancelled).toBe(true)
+    expect(result.state.tasks[0]!.status).toBe('cancelled')
+
+    lateStarted!({ memberId: 'late-scout', interrupt: () => { interrupts += 1; return true }, dispose: () => { disposes += 1 } })
+    expect(interrupts).toBe(1)
+    expect(disposes).toBe(1)
+    const maps = ensureSwarmRuntimeMaps(registry)
+    expect(maps.workerRoles?.has('late-scout')).toBe(false)
+    expect(maps.runs?.has('root-session')).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('registers read-only roles reported during cancellation grace and removes them after disposal', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    let interrupts = 0
+    let disposes = 0
+    let reportStarted: ((hooks: { memberId: string; interrupt: () => boolean; dispose: () => void }) => void) | undefined
+    const runner: SwarmWorkerRunner = ({ onStarted }) => {
+      reportStarted = hooks => onStarted?.(hooks)
+      return new Promise(() => undefined)
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'unwind', title: 'Unwind', brief: 'b', role: 'critic' }], options: { stopGraceMs: 100 } })
+    const dp = call(tool, { action: 'dispatch' })
+    await flush()
+    await call(tool, { action: 'stop' })
+    const maps = ensureSwarmRuntimeMaps(registry)
+    reportStarted!({ memberId: 'critic-unwinding', interrupt: () => { interrupts += 1; return true }, dispose: () => { disposes += 1 } })
+    expect(interrupts).toBe(1)
+    expect(maps.workerRoles?.get('critic-unwinding')?.role).toBe('critic')
+    expect(createSwarmReadOnlyGuard(registry)({ name: 'write', agent: { session: { id: 'critic-unwinding' } } })).toBeDefined()
+    expect(maps.runs?.get('root-session')?.tasks.get('unwind')?.activeMemberId()).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(150)
+    await flush()
+    await dp
+    expect(disposes).toBe(1)
+    expect(interrupts).toBe(1)
+    expect(maps.workerRoles?.has('critic-unwinding')).toBe(false)
   })
 
   it('returns a partial snapshot on external caller abort and keeps done tasks across retry', async () => {
@@ -192,6 +252,24 @@ describe('swarm board reliability and efficiency', () => {
     expect(builderPrompt).toContain('may call swarm_board inside your own session')
   })
 
+  it('shares the prerequisite summary budget across every upstream task', () => {
+    const upstream = Array.from({ length: 10 }, (_, i) => ({
+      id: 'up' + i, title: 'Up ' + i, brief: 'brief', role: 'builder' as const, dependsOn: [], writeScope: [],
+      status: 'done' as const, attempts: 1, summary: '§'.repeat(1000),
+    }))
+    const target: SwarmTask = {
+      id: 'down', title: 'Down', brief: 'use upstream', role: 'builder', dependsOn: upstream.map(task => task.id), writeScope: [], status: 'queued', attempts: 0,
+    }
+    const state: SwarmState = {
+      version: 1, id: 's', sessionId: 'root-session', goal: 'g', stage: 'planned',
+      limits: { maxActiveMembers: 2, maxDepth: 2 }, criteria: [{ id: 'c1', text: 'works', verified: false }],
+      options: { prereqSummaryChars: 4500, prereqTotalChars: 500 }, tasks: [...upstream, target], revision: 1, createdAt: 1, updatedAt: 1,
+    }
+    const prompt = workerPrompt(target, state, false)
+    expect(prompt.match(/§/g)?.length).toBe(500)
+    expect(prompt).toContain('9 prerequisite summaries omitted: prereqTotalChars budget reached')
+  })
+
   it('blocks write tools for scout/critic sessions only and cleans workerRoles after settlement', async () => {
     const registry = freshRegistry()
     const guard = createSwarmReadOnlyGuard(registry)
@@ -241,6 +319,26 @@ describe('swarm board reliability and efficiency', () => {
     await dp
     expect(guards[0]?.({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeUndefined()
     disposeInstall()
+  })
+
+  it('installs the read-only gate on the host root so independently mounted direct leaves are covered', () => {
+    const registry = freshRegistry()
+    ensureSwarmRuntimeMaps(registry).workerRoles.set('direct-leaf', { role: 'critic', taskId: 'review' })
+    const guards: Array<(exec: { name?: unknown; agent?: unknown }) => { reason: string } | undefined> = []
+    let disposed = false
+    const rootCtx = { tools: { guard(guard: (typeof guards)[number]) { guards.push(guard); return () => { disposed = true } } } }
+    const dispose = installSwarmReadOnlyGuard(rootCtx, registry)
+    expect(guards).toHaveLength(1)
+    // Root guard evaluation does not depend on a child-preset guard layer: the direct leaf's
+    // session id is enough, whether it invokes native tools or code-only wrappers.
+    expect(guards[0]!({ name: 'apply_patch', agent: { session: { id: 'direct-leaf' } } })).toEqual({
+      reason: expect.stringContaining('read-only by policy'),
+    })
+    expect(guards[0]!({ name: 'read', agent: { session: { id: 'direct-leaf' } } })).toBeUndefined()
+    dispose()
+    expect(disposed).toBe(true)
+    expect(() => installSwarmReadOnlyGuard({ tools: {} }, registry)).not.toThrow()
+    expect(typeof installSwarmReadOnlyGuard(undefined, registry)).toBe('function')
   })
 
   it('returns compact snapshots by default and full detail on demand', async () => {
@@ -341,6 +439,49 @@ describe('swarm board reliability and efficiency', () => {
     expect(prompts[1]).toContain('Check files and artifacts')
   })
 
+  it('refuses to edit a completed task without explicitly rerunning it', async () => {
+    const registry = freshRegistry()
+    const prompts: string[] = []
+    const runner: SwarmWorkerRunner = async ({ task, state }) => {
+      prompts.push(workerPrompt(task, state, false))
+      return { summary: 'produced: ' + task.brief }
+    }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, {
+      ...BASE_PLAN, criteria: [{ id: 'c1', text: 'works' }],
+      tasks: [{ id: 'a', title: 'A', brief: 'do A', writeScope: ['a.ts'] }],
+    })
+    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'checked old A' })
+
+    await expect(call(tool, {
+      action: 'retry', preserveEvidence: true, updates: { a: { brief: 'unexecuted B', writeScope: ['b.ts'] } },
+    })).rejects.toThrow(/not selected for retry/)
+    const board = stateBoard(registry)
+    expect(board.tasks[0]).toMatchObject({
+      status: 'done', brief: 'do A', writeScope: ['a.ts'], attempts: 1, summary: 'produced: do A',
+    })
+    expect(board.stage).toBe('review')
+    expect(board.criteria[0]).toMatchObject({ verified: true, evidence: 'checked old A' })
+    expect(prompts).toHaveLength(1)
+
+    const forced = await call(tool, {
+      action: 'retry', taskIds: ['a'], force: true, preserveEvidence: true,
+      updates: { a: { brief: 'rerun B', writeScope: ['b.ts'] } },
+    }) as { meta: { requeuedIds: string[]; updatedBriefIds: string[] } }
+    expect(forced.meta.requeuedIds).toEqual(['a'])
+    expect(forced.meta.updatedBriefIds).toEqual(['a'])
+    expect(board.tasks[0]).toMatchObject({ status: 'queued', brief: 'rerun B', writeScope: ['b.ts'], attempts: 1 })
+    expect(board.tasks[0]!.priorAttempts).toHaveLength(1)
+    expect(board.stage).toBe('planned')
+
+    await call(tool, { action: 'dispatch' })
+    expect(board.tasks[0]).toMatchObject({ status: 'done', attempts: 2, summary: 'produced: rerun B' })
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('Brief: rerun B')
+    expect(prompts[1]).toContain('Write scope: b.ts')
+  })
+
   it('cancel_task stops only its target while sibling tasks finish cleanly', async () => {
     vi.useFakeTimers()
     const registry = freshRegistry()
@@ -359,6 +500,9 @@ describe('swarm board reliability and efficiency', () => {
     await flush()
     const cancelRes = await call(tool, { action: 'cancel_task', taskId: 'stuck' }) as { ok: boolean }
     expect(cancelRes.ok).toBe(true)
+    const unwinding = await call(tool, { action: 'steer', taskId: 'stuck', message: 'late nudge' }) as { ok: boolean; error: string }
+    expect(unwinding.ok).toBe(false)
+    expect(unwinding.error).toMatch(/not running in an active dispatch/)
     gates.get('a')!.resolve({ summary: 'a result' })
     gates.get('b')!.resolve({ summary: 'b result' })
     await vi.advanceTimersByTimeAsync(250)
@@ -399,11 +543,50 @@ describe('swarm board reliability and efficiency', () => {
     expect(usedModels).toEqual(['bad', 'good', 'good'])
     expect(stateBoard(registry).tasks[0]!.status).toBe('done')
 
-    // Plant a running memberId to exercise steer delivery without live model calls.
-    stateBoard(registry).tasks[0]!.memberId = 'member-steer-1'
-    const s = await call(tool, { action: 'steer', taskId: 't1', message: 'focus on file Y' }) as { ok: boolean }
-    expect(s.ok).toBe(true)
-    expect(steered).toEqual([{ targetId: 'member-steer-1', text: 'focus on file Y' }])
+    // A finished task keeps its id for display, but steering must never wake that idle child.
+    stateBoard(registry).tasks[0]!.memberId = 'member-steer-old'
+    const afterDone = await call(tool, { action: 'steer', taskId: 't1', message: 'focus on file Y' }) as { ok: boolean; error: string }
+    expect(afterDone.ok).toBe(false)
+    expect(afterDone.error).toMatch(/not running in an active dispatch/)
+    expect(steered).toEqual([])
+
+    // A forced requeue also drops steerability until a new attempt is actually running.
+    await call(tool, { action: 'retry', taskIds: ['t1'], force: true })
+    const queued = await call(tool, { action: 'steer', taskId: 't1', message: 'focus on file Y' }) as { ok: boolean; status: string }
+    expect(queued).toMatchObject({ ok: false, status: 'queued' })
+    expect(steered).toEqual([])
+  })
+
+  it('steers only the current live attempt, not a completed or accepted task', async () => {
+    const registry = freshRegistry()
+    const gate = deferred<{ summary: string; memberId: string }>()
+    const delivered: Array<{ targetId: string; text: string }> = []
+    const host = { get(name: string) {
+      if (name === 'subagents') return { sendMessage: async (_sender: unknown, targetId: string, content: Array<{ text: string }>) => { delivered.push({ targetId, text: content[0]!.text }); return 'message-1' } }
+      return undefined
+    } }
+    const runner: SwarmWorkerRunner = ({ onStarted }) => {
+      onStarted?.({ memberId: 'live-member', interrupt: () => false, dispose: () => undefined })
+      return gate.promise
+    }
+    const tool = createSwarmBoardTool({ host, registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    await call(tool, { ...BASE_PLAN, criteria: [{ id: 'c1', text: 'works' }], tasks: [{ id: 'a', title: 'A', brief: 'a' }] })
+    const dp = call(tool, { action: 'dispatch' })
+    await flush()
+
+    const live = await call(tool, { action: 'steer', taskId: 'a', message: 'focus on file Y' }) as { ok: boolean; memberId: string; steered: boolean }
+    expect(live).toMatchObject({ ok: true, memberId: 'live-member', steered: true })
+    expect(delivered).toEqual([{ targetId: 'live-member', text: 'focus on file Y' }])
+
+    gate.resolve({ summary: 'finished', memberId: 'live-member' })
+    await dp
+    const done = await call(tool, { action: 'steer', taskId: 'a', message: 'late nudge' }) as { ok: boolean; steered: boolean }
+    expect(done).toMatchObject({ ok: false, steered: false })
+    await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'checked output' })
+    await call(tool, { action: 'accept', summary: 'accepted' })
+    const accepted = await call(tool, { action: 'steer', taskId: 'a', message: 'late nudge' }) as { ok: boolean; steered: boolean }
+    expect(accepted).toMatchObject({ ok: false, steered: false })
+    expect(delivered).toHaveLength(1)
   })
 
   it('validates criteriaIds and timeoutMs at open and keeps per-task timeout independent of siblings', async () => {
