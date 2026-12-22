@@ -28,7 +28,6 @@ import {
 } from '../../common/llm-compat.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog } from '../../common/idle-watchdog.ts'
 import {
-  NO_RESOLVED_IMAGES,
   imageBlockToInline,
   resolveRequestImages,
   type AttachmentImageReader,
@@ -44,6 +43,7 @@ import type {
   AntigravityAcpUsageDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
 import { AcpClient, AcpError, closeAcpSession, initializeAcpClient, type AcpClientHandlers, type AcpFeatures } from './acp-client.ts'
+import { ImagePrompts, imageBatch } from './image-prompts.ts'
 import { ReceiptHistory, ToolReceipts } from './receipts.ts'
 import { McpBridge, type ToolCallImage, type ToolCallOutcome } from './mcp-bridge.ts'
 import { acpError } from './errors.ts'
@@ -236,6 +236,7 @@ interface BoundSession {
 }
 
 interface LiveTurn extends BoundSession {
+  imagePrompts?: ImagePrompts
   turnId: string
   journaled: boolean
   queue: TurnEvents
@@ -472,7 +473,6 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const toolMode = !auxiliary && allowsNativeTools(settings) ? (settings.autoMode ? 'auto' : 'cooperative') : 'bridge'
     const scope = sessionScope(projected, id, directory, launch, generation, reusable, toolMode)
     const images = await resolveRequestImages(options, this.options.attachments, signal)
-      .catch((): ResolvedRequestImages => NO_RESOLVED_IMAGES)
     const effort = options.reasoningEffort === undefined
       ? settings.defaultReasoningEffort ?? undefined
       : String(options.reasoningEffort)
@@ -792,7 +792,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
   }
 
-  /** Deliver results to the outstanding native prompt rather than issuing a second one. */
+  /** Deliver each pending tool result exactly once, even across an image handover. */
   private async continueTurn(
     turn: LiveTurn,
     options: GenerateOptions,
@@ -815,6 +815,31 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // messages and the harness's own notices/relay messages alike.
     const arrived = added.filter(isDeliverableMessage)
     const arrival = collectArrivals(arrived, images, Math.max(0, imageBudget))
+    if (lastResult && turn.imagePrompts) {
+      try {
+        const count = arrived.reduce((n, m) => n + m.content.filter(b => b.type === 'image').length, 0)
+        if (count !== (arrival?.images.length ?? 0)) throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+        const blocks = imageBatch(turn.surfaced, results, arrival?.images ?? [])
+        if (blocks.length) {
+          await turn.imagePrompts.append(blocks, signal)
+          checkActive(signal)
+          for (const id of turn.surfaced) {
+            if (!turn.bridge.hasPending(id) || turn.closing || turn.settled) throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+            const outcome = results.get(id)
+            if (outcome?.images?.length) {
+              outcome.text += '\n[Images delivered separately: ' + outcome.images.length + ']'
+              delete outcome.images
+            }
+          }
+          if (arrival) arrival.images = []
+        }
+      } catch {
+        turn.parkable = false
+        await this.closeTurn(turn)
+        checkActive(signal)
+        throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+      }
+    }
     if (arrival !== undefined && lastResult !== undefined) {
       lastResult[1].text = `${lastResult[1].text}${lastResult[1].text === '' ? '' : '\n\n'}${arrival.text}`
       lastResult[1].images = [...(lastResult[1].images ?? []), ...arrival.images]
@@ -1110,10 +1135,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private async sendPrompt(turn: LiveTurn, blocks: AcpPromptBlock[]): Promise<void> {
     const startedAt = this.now()
     try {
-      const result = asRecord(await turn.client.request('session/prompt', {
-        sessionId: turn.acpSessionId,
-        prompt: blocks,
-      }))
+      const send = (prompt: AcpPromptBlock[]) => turn.client.request('session/prompt', { sessionId: turn.acpSessionId, prompt })
+      // Only this verified CLI implements replacement while a bridge tool is open.
+      if (turn.features.image && turn.scope.toolMode === 'bridge' && turn.scope.launch.version === '1.6.1') {
+        turn.imagePrompts = new ImagePrompts(send)
+      }
+      const result = asRecord(await (turn.imagePrompts ? turn.imagePrompts.start(blocks) : send(blocks)))
       const stopReason = terminalReason(result)
       // Classify at RPC settlement, even when a timeout has detached the stream consumer.
       turn.queue.finishText(stopReason)
@@ -1353,14 +1380,21 @@ function collectToolResults(
       for (const entry of result.content) {
         if (entry.type !== 'image') continue
         const inline = imageBlockToInline(entry as unknown as Record<string, unknown>, images)
-        if (inline === undefined) continue
+        if (!inline?.data) {
+          results.set(result.toolCallId, { text: 'Could not resolve a tool image.', isError: true })
+          break
+        }
         const bytes = Math.ceil(inline.data.length * 0.75)
         // Over budget means the picture is described, not silently dropped: the
         // agent has to know something was there and did not fit.
-        if (bytes > budget) continue
+        if (bytes > budget) {
+          results.set(result.toolCallId, { text: 'Tool images exceed the inline budget.', isError: true })
+          break
+        }
         budget -= bytes
         carried.push({ mediaType: inline.mediaType, data: inline.data })
       }
+      if (results.has(result.toolCallId)) continue
       results.set(result.toolCallId, {
         text,
         ...(carried.length === 0 ? {} : { images: carried }),
