@@ -93,6 +93,13 @@ const GATEWAY_SCHEMA = {
  */
 export class McpBridge {
   private server: http.Server | undefined
+  // A shared ACP process can retain previous server registrations.
+  private readonly serverName = BRIDGE_SERVER_NAME + '_' + randomBytes(4).toString('hex')
+
+  get registeredName(): string | undefined {
+    return this.closed ? undefined : this.descriptor?.name
+  }
+
   private descriptor: BridgeDescriptor | undefined
   private readonly token = randomBytes(32).toString('base64url')
   private readonly exposed: ExposedTool[]
@@ -125,7 +132,7 @@ export class McpBridge {
     })
     const address = server.address() as AddressInfo
     this.descriptor = {
-      name: BRIDGE_SERVER_NAME,
+      name: this.serverName,
       type: 'http',
       url: `http://127.0.0.1:${address.port}/mcp`,
       headers: [{ name: 'Authorization', value: `Bearer ${this.token}` }],
@@ -260,6 +267,10 @@ export class McpBridge {
   }
 
   /** Responses parked on their MCP request, keyed by call id. */
+  hasPending(callId: string): boolean {
+    return this.pendingResponses.has(callId)
+  }
+
   private readonly pendingResponses = new Map<string, (outcome: ToolCallOutcome) => void>()
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -288,6 +299,7 @@ export class McpBridge {
       respond(response, 400, { error: 'Request body could not be read.' })
       return
     }
+    if (response.destroyed || response.writableEnded) return
     const text = Buffer.concat(chunks).toString('utf8')
     if (text === '') {
       respond(response, 202, undefined)
@@ -331,13 +343,13 @@ export class McpBridge {
         return {
           protocolVersion: '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: BRIDGE_SERVER_NAME, version: '1.0.0' },
+          serverInfo: { name: this.serverName, version: '1.0.0' },
         }
       case 'initialize':
         return {
           protocolVersion: '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: BRIDGE_SERVER_NAME, version: '1.0.0' },
+          serverInfo: { name: this.serverName, version: '1.0.0' },
         }
       case 'tools/list':
         return {
@@ -406,32 +418,39 @@ export class McpBridge {
     }
     const callId = `acp-${randomBytes(8).toString('hex')}`
     const argumentsText = typeof args === 'string' ? args : JSON.stringify(args ?? {})
-    this.parked.set(callId, { callId, name: tool.name, argumentsText })
-    this.onWork?.()
-    for (const wake of [...this.waiters]) wake()
-    this.waiters.clear()
-    // The MCP request stays open until the harness answers. `settle` is called from
-    // the next generation's adapter run, so the agent's turn is genuinely paused
-    // while the tool executes - not racing it.
-    await new Promise<ToolCallOutcome>((resolve) => {
-      this.pendingResponses.set(callId, resolve)
-    }).then((outcome) => {
-      const images = outcome.images ?? []
-      // MCP carries a result as a list of content blocks, so an image result is a
-      // text block plus the image blocks - never an empty list. A result with no
-      // text at all still gets one, because an empty `content` array is what an
-      // agent reports as "the tool returned nothing".
-      const content: Record<string, unknown>[] = images.length > 0 && outcome.text === ''
-        ? [{ type: 'text', text: '[tool result carried an image]' }]
-        : [{ type: 'text', text: outcome.text }]
-      for (const image of images) {
-        content.push({ type: 'image', data: image.data, mimeType: image.mediaType })
+    // Register before waking the consumer: an in-process tool can answer synchronously.
+    const outcome = await new Promise<ToolCallOutcome | undefined>((resolve) => {
+      const disconnect = () => {
+        if (!this.pendingResponses.delete(callId)) return
+        this.parked.delete(callId)
+        resolve(undefined)
       }
-      respond(response, 200, jsonRpcResult(id, {
-        content,
-        ...(outcome.isError ? { isError: true } : {}),
-      }))
+      this.pendingResponses.set(callId, result => {
+        response.off('close', disconnect)
+        resolve(result)
+      })
+      response.once('close', disconnect)
+      this.parked.set(callId, { callId, name: tool.name, argumentsText })
+      this.onWork?.()
+      for (const wake of [...this.waiters]) wake()
+      this.waiters.clear()
     })
+    if (!outcome || response.destroyed || response.writableEnded) return
+    const images = outcome.images ?? []
+    // MCP carries a result as a list of content blocks, so an image result is a
+    // text block plus the image blocks - never an empty list. A result with no
+    // text at all still gets one, because an empty `content` array is what an
+    // agent reports as "the tool returned nothing".
+    const content: Record<string, unknown>[] = images.length > 0 && outcome.text === ''
+      ? [{ type: 'text', text: '[tool result carried an image]' }]
+      : [{ type: 'text', text: outcome.text }]
+    for (const image of images) {
+      content.push({ type: 'image', data: image.data, mimeType: image.mediaType })
+    }
+    respond(response, 200, jsonRpcResult(id, {
+      content,
+      ...(outcome.isError ? { isError: true } : {}),
+    }))
   }
 
   private authorized(request: IncomingMessage): boolean {

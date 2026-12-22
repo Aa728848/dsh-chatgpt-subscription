@@ -753,7 +753,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         const call = asRecord(params.toolCall)
         const bridged = isBridgeToolCall(call, turn.bridge)
         let allow = bridged
-        if (!bridged && !turn.scope.auxiliary) {
+        if (!bridged && !turn.scope.auxiliary && turn.scope.toolMode !== 'bridge') {
           const settings = await this.options.settings.read()
           if (!current()) return undefined
           allow = allowsNativeTools(settings)
@@ -783,6 +783,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     this.checkScope(turn.scope, signal)
     const added = options.messages.slice(turn.covered)
     const results = collectToolResults(added, images)
+    if ([...turn.surfaced].some(id => !turn.bridge.hasPending(id))) {
+      turn.parkable = false
+      await this.closeTurn(turn)
+      throw acpError('ACP_PROMPT_INTERRUPTED', 'Tool response disconnected. Check the result before resubmitting.')
+    }
     const lastResult = [...results.entries()].reverse().find(([callId]) => turn.surfaced.has(callId))
     const imageBudget = lastResult === undefined ? ACP_MAX_INLINE_IMAGE_BYTES : ACP_MAX_INLINE_IMAGE_BYTES
       - (lastResult[1].images ?? []).reduce((sum, image) => sum + Math.ceil(image.data.length * 0.75), 0)
@@ -949,6 +954,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         const parked = turn.settled ? [] : turn.bridge.takeParked()
         if (parked.length > 0) {
           for (const call of parked) {
+            if (!turn.bridge.hasPending(call.callId)) continue
             turn.surfaced.add(call.callId)
             turn.toolActivity.bridge++
             const id = toToolCallId(call.callId)
@@ -958,6 +964,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             yield* emit({ type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.argumentsText })
             yield* emit({ type: 'block-end', index, block: { type: 'tool-call', id, name: call.name, arguments: call.argumentsText } })
           }
+          if (!turn.surfaced.size) continue
           turn.awaitingHarness = true
           yield* closeBlocks()
           finished = true
