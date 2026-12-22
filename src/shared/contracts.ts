@@ -144,9 +144,14 @@ export interface CodexClientVersionDto {
 
 export type ProxyMode = 'auto' | 'custom' | 'direct'
 
+/** Patch sentinel telling the host to keep its stored customProxyUrl (used instead of sending masked URLs back). */
+export const KEEP_PROXY_CREDENTIALS = '__dsh_keep_proxy_credentials__'
+
 export interface LineProxyConfigDto {
   mode: ProxyMode
   customProxyUrl: string | null
+  /** HTTP DTO marker only: customProxyUrl had credentials stripped. Never persisted. */
+  customProxyUrlRedacted?: boolean
 }
 
 /**

@@ -203,6 +203,78 @@ describe('downloadRelease', () => {
     }
   })
 
+  it('cancels a stream immediately once undeclared bytes cross the budget, without buffering the whole body', async () => {
+    const space = workspace()
+    let pulls = 0
+    let cancelled = false
+    const chunk = new Uint8Array(256)
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1
+        controller.enqueue(chunk)
+      },
+      cancel() { cancelled = true },
+    })
+    try {
+      const response = new Response(body, { status: 200 })
+      await expect(
+        downloadRelease(release, space.dir, (async () => response) as unknown as typeof fetch, { maxBytes: 1_024 }),
+      ).rejects.toThrow(/larger/)
+      expect(cancelled).toBe(true)
+      expect(pulls).toBeLessThan(20)
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('aborts a stalled body stream on the overall timeout and cancels non-ok response bodies', async () => {
+    const space = workspace()
+    let cancelled = false
+    const stalled = new ReadableStream<Uint8Array>({
+      pull() { return new Promise<void>(() => {}) },
+      cancel() { cancelled = true },
+    })
+    let httpBodyCancelled = false
+    const httpBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(4)) },
+      cancel() { httpBodyCancelled = true },
+    })
+    try {
+      const started = Date.now()
+      await expect(
+        downloadRelease(release, space.dir, (async () => new Response(stalled)) as unknown as typeof fetch, { timeoutMs: 30 }),
+      ).rejects.toThrow(/timed out/)
+      expect(Date.now() - started).toBeLessThan(2_000)
+      expect(cancelled).toBe(true)
+
+      await expect(
+        downloadRelease(release, space.dir, (async () => new Response(httpBody, { status: 502 })) as unknown as typeof fetch),
+      ).rejects.toThrow(/502/)
+      expect(httpBodyCancelled).toBe(true)
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('passes the timeout signal to fetch itself so a stalled connection cannot hang forever', async () => {
+    const space = workspace()
+    let sawSignal: AbortSignal | undefined
+    const hangingFetch = ((_url: unknown, init?: { signal?: AbortSignal }) => {
+      sawSignal = init?.signal
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
+      })
+    }) as unknown as typeof fetch
+    try {
+      await expect(
+        downloadRelease(release, space.dir, hangingFetch, { timeoutMs: 30 }),
+      ).rejects.toThrow(/timed out/)
+      expect(sawSignal?.aborted).toBe(true)
+    } finally {
+      space.dispose()
+    }
+  })
+
   it('refuses an archive whose declared size exceeds the download bound', async () => {
     const space = workspace()
     try {

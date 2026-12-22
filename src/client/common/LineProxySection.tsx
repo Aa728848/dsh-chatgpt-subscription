@@ -9,6 +9,7 @@ import type {
   SubscriptionPreferencesDto,
   SubscriptionPreferencesUpdateDto,
 } from '../../shared/contracts.ts'
+import { KEEP_PROXY_CREDENTIALS } from '../../shared/contracts.ts'
 import { ROUTE_PREFIX } from '../../compat.ts'
 import { NS, zh } from '../providers/codex-chatgpt/locales.ts'
 import { useLineDict } from './line-locale.ts'
@@ -108,7 +109,7 @@ export function LineProxySection({ line, fetchSnapshot, onSave, idPrefix, snapsh
           const next = event.currentTarget.value as ProxyMode
           void save('line', {
             lineProxies: {
-              [line]: { mode: next, customProxyUrl: next === 'custom' ? (config?.customProxyUrl ?? null) : null },
+              [line]: { mode: next, customProxyUrl: next === 'custom' ? (config?.customProxyUrlRedacted ? KEEP_PROXY_CREDENTIALS : (config?.customProxyUrl ?? null)) : null },
             },
           })
         }}

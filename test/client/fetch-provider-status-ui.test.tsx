@@ -204,6 +204,51 @@ describe('per-line proxy card', () => {
     host.remove()
   })
 
+  it('shows masked proxy URLs, sends keep sentinel when untouched/redacted and never echoes secrets', async () => {
+    const { KEEP_PROXY_CREDENTIALS } = await import('../../src/shared/contracts.ts')
+    const snapshot = {
+      lineProxies: { 'antigravity-acp': { mode: 'custom', customProxyUrl: 'http://proxy.example:3128/', customProxyUrlRedacted: true } },
+      noProxy: null,
+      detectedProxy: null,
+      activeProxies: { 'antigravity-acp': 'http://proxy.example:3128/' },
+    }
+    const saved: Array<{ lineProxies?: Record<string, { mode: string; customProxyUrl?: string | null }> }> = []
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    await act(async () => {
+      root.render(createElement(LineProxySection, {
+        line: 'antigravity-acp',
+        snapshot: snapshot as never,
+        onSave: async (patch: unknown) => { saved.push(patch as (typeof saved)[number]) },
+      } as never))
+    })
+    expect(host.innerHTML).not.toContain('secret')
+    expect((host.querySelector('#antigravity-acp-proxy-url') as HTMLInputElement).value).toBe('http://proxy.example:3128/')
+
+    const select = host.querySelector('select[aria-label="' + zh.proxyMode + '"]') as HTMLSelectElement
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(select, 'custom')
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(saved).toEqual([{ lineProxies: { 'antigravity-acp': { mode: 'custom', customProxyUrl: KEEP_PROXY_CREDENTIALS } } }])
+
+    // Explicitly typing a new full URL and saving writes that exact URL.
+    const input = host.querySelector('#antigravity-acp-proxy-url') as HTMLInputElement
+    const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      inputSetter.call(input, 'http://bob:newpw@proxy.example:3128')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const saveBtn = [...host.querySelectorAll('button')].find(b => b.textContent === zh.save || b.getAttribute('aria-label') === zh.saveProxyUrl)!
+    await act(async () => { saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(saved.at(-1)).toEqual({ lineProxies: { 'antigravity-acp': { mode: 'custom', customProxyUrl: 'http://bob:newpw@proxy.example:3128' } } })
+    await act(async () => root.unmount())
+    host.remove()
+  })
+
   it('saves the shared bypass list from any line card', async () => {
     const saved: unknown[] = []
     const host = document.createElement('div')

@@ -79,6 +79,7 @@ export const ACP_BINARY_RELEASES: Readonly<Record<string, AcpBinaryRelease>> = {
 
 /** Largest archive this line will download; the Linux x86_64 1.5.2 build is ~274 MB. */
 export const ACP_MAX_ARCHIVE_BYTES = 384 * 1024 * 1024
+export const ACP_DOWNLOAD_TIMEOUT_MS = 10 * 60_000
 
 export interface ResolvedAcpBinary {
   /** Absolute path to the executable. */
@@ -333,26 +334,77 @@ export class AcpBinaryCache {
   }
 }
 
+/** Read response bytes with a running byte budget; cancel and stop pulling the moment the budget is crossed. */
+async function readBoundedArchiveBody(response: Response, maxBytes: number, signal: AbortSignal): Promise<Buffer> {
+  const body = response.body
+  if (body === null) return Buffer.alloc(0)
+  const reader = body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  const onAbort = (): void => { void reader.cancel(signal.reason).catch(() => undefined) }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel('archive byte budget exceeded').catch(() => undefined)
+        throw new Error('The Antigravity ACP archive is larger than this line will download.')
+      }
+      chunks.push(Buffer.from(value))
+    }
+    signal.throwIfAborted()
+    return Buffer.concat(chunks, total)
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    reader.releaseLock()
+  }
+}
+
 /**
- * Download and extract one release. The archive is fetched whole (bounded), hashed, and only then
- * extracted; an entry whose path escapes the extraction root is skipped, and a mismatched hash deletes
- * the archive by name and throws.
+ * Download and extract one release. The archive streams under a running byte budget and an overall timeout,
+ * is hashed once whole, and only then extracted; an entry whose path escapes the extraction root is skipped,
+ * and a mismatched hash or failure deletes the archive by name and throws.
  */
-export async function downloadRelease(release: AcpBinaryRelease, root: string, fetchFn: typeof fetch): Promise<string> {
+export async function downloadRelease(
+  release: AcpBinaryRelease,
+  root: string,
+  fetchFn: typeof fetch,
+  options?: { timeoutMs?: number; maxBytes?: number },
+): Promise<string> {
+  const timeoutMs = options?.timeoutMs !== undefined && Number.isSafeInteger(options.timeoutMs)
+    && options.timeoutMs > 0 && options.timeoutMs <= 2_147_483_647
+    ? options.timeoutMs
+    : ACP_DOWNLOAD_TIMEOUT_MS
+  const maxBytes = options?.maxBytes !== undefined && Number.isSafeInteger(options.maxBytes) && options.maxBytes > 0
+    ? options.maxBytes
+    : ACP_MAX_ARCHIVE_BYTES
+  const timeout = AbortSignal.timeout(timeoutMs)
   const directory = path.join(root, release.version)
   const archivePath = path.join(directory, path.basename(new URL(release.url).pathname))
   await fs.mkdir(directory, { recursive: true })
   try {
-    const response = await fetchFn(release.url, { redirect: 'error' })
-    if (!response.ok) throw new Error(`The Antigravity ACP archive answered HTTP ${response.status}.`)
+    const response = await fetchFn(release.url, { redirect: 'error', signal: timeout }).catch((error: unknown) => {
+      if (timeout.aborted) throw new Error('The Antigravity ACP archive download timed out.')
+      throw error
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`The Antigravity ACP archive answered HTTP ${response.status}.`)
+    }
     const declared = Number(response.headers.get('content-length') ?? '0')
-    if (Number.isFinite(declared) && declared > ACP_MAX_ARCHIVE_BYTES) {
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => undefined)
       throw new Error('The Antigravity ACP archive is larger than this line will download.')
     }
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (bytes.byteLength > ACP_MAX_ARCHIVE_BYTES) {
-      throw new Error('The Antigravity ACP archive is larger than this line will download.')
-    }
+    const bytes = await readBoundedArchiveBody(response, maxBytes, timeout).catch((error: unknown) => {
+      if (timeout.aborted) throw new Error('The Antigravity ACP archive download timed out.')
+      throw error
+    })
     const digest = createHash('sha256').update(bytes).digest('hex')
     if (digest !== release.sha256) {
       throw new Error(`The Antigravity ACP archive does not match the published sha256 (expected ${release.sha256}, got ${digest}).`)

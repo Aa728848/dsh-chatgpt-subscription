@@ -32,7 +32,7 @@ export const dictionary: Record<LocaleKey, string> = {
   proxyModeCustom: 'Свой прокси',
   proxyModeDirect: 'Напрямую (без прокси)',
   customProxyUrl: 'Адрес своего прокси',
-  customProxyUrlHint: 'Поддерживаются адреса HTTP/HTTPS/SOCKS5, например http://127.0.0.1:7890',
+  customProxyUrlHint: 'Поддерживаются адреса HTTP/HTTPS/SOCKS5, например http://127.0.0.1:7890. Сохранённый пароль скрыт и сохраняется, пока вы не измените поле; очистите и сохраните, чтобы удалить его.',
   customProxyUrlPlaceholder: 'например http://127.0.0.1:7890',
   saveProxyUrl: 'Сохранить адрес прокси',
   noProxy: 'Хосты в обход прокси',

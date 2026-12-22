@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { ROUTE_PREFIX } from '../../compat.ts'
 import type { HubProviderSummaryDto } from '../../shared/hub-contracts.ts'
+import { KEEP_PROXY_CREDENTIALS } from '../../shared/contracts.ts'
 import type { ProxyMode } from '../../shared/contracts.ts'
 import { formatPoolLabel } from '../common/account-pool-labels.ts'
 import { fetchLineProxySnapshot, savePreferences, type LineProxySnapshot } from '../common/LineProxySection.tsx'
@@ -212,6 +213,7 @@ export function HubOverview({
     if (line === null || proxyBusyId !== null) return
     const config = proxySnapshot?.lineProxies?.[line]
     const customProxyUrl = config?.customProxyUrl?.trim() ?? ''
+    const customValue = config?.customProxyUrlRedacted ? KEEP_PROXY_CREDENTIALS : customProxyUrl
     if (mode === 'custom' && customProxyUrl === '') {
       const name = hubCardName(descriptor, t as (key: string) => string)
       globalThis.alert(formatPoolLabel(t('hubCustomProxyMissing'), { name }))
@@ -222,7 +224,7 @@ export function HubOverview({
     clearCardError(descriptor.id)
     try {
       await savePreferences(ROUTE_PREFIX, {
-        lineProxies: { [line]: { mode, customProxyUrl: mode === 'custom' ? customProxyUrl : null } },
+        lineProxies: { [line]: { mode, customProxyUrl: mode === 'custom' ? customValue : null } },
       })
       await loadProxy()
     } catch (error) {

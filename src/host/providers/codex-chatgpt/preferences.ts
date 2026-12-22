@@ -25,6 +25,7 @@ import {
   mergeSubagentModelsByMainModel,
   mergeSubagentRoleModels,
   normalizeSubagentModelRoutes,
+  KEEP_PROXY_CREDENTIALS,
 } from '../../../shared/preferences.ts'
 import type {
   SubscriptionPreferencesDto,
@@ -297,7 +298,7 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
       const normalizedList = patch.noProxy === null ? '' : normalizeNoProxyList(patch.noProxy)
       normalized.noProxy = normalizedList.length === 0 ? null : normalizedList
     }
-    if (patch.customProxyUrl !== undefined) {
+    if (patch.customProxyUrl !== undefined && patch.customProxyUrl !== KEEP_PROXY_CREDENTIALS) {
       if (patch.customProxyUrl !== null) {
         const trimmed = patch.customProxyUrl.trim()
         if (trimmed.length > 0 && !/^https?:\/\//i.test(trimmed) && !/^socks5?:\/\//i.test(trimmed)) {

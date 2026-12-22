@@ -199,6 +199,23 @@ describe('HubOverview (Magpie-style)', () => {
     expect(onOpen).not.toHaveBeenCalled()
   })
 
+  it('sends the keep sentinel rather than a masked address when switching a redacted line in the hub', async () => {
+    const { KEEP_PROXY_CREDENTIALS } = await import('../../src/shared/contracts.ts')
+    const calls = mockFetch(overviewDto(), {
+      lineProxies: { 'kimi-code': { mode: 'custom', customProxyUrl: 'http://proxy.example:3128/', customProxyUrlRedacted: true } },
+    })
+    await render()
+    const row = cards().find((card) => card.dataset.id === 'kimi-code')!
+    const select = row.querySelector<HTMLSelectElement>('.dsh-hub-proxy-select')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(select, 'custom')
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const update = calls.find((call) => call.url.includes('/preferences/update'))
+    expect(update?.body).toEqual({ lineProxies: { 'kimi-code': { mode: 'custom', customProxyUrl: KEEP_PROXY_CREDENTIALS } } })
+  })
+
   it('opens the detail page instead of saving custom mode without an address', async () => {
     const calls = mockFetch()
     vi.stubGlobal('alert', vi.fn())

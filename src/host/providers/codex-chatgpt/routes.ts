@@ -28,6 +28,9 @@ import {
   normalizeNoProxyList,
   mergeLineProxies,
   normalizeSubagentModelRoutes,
+  maskProxyUrlCredentials,
+  redactLineProxies,
+  redactPreferencesForDto,
 } from '../../../shared/preferences.ts'
 import type { CompactionCandidatesDto } from '../../../shared/contracts.ts'
 import type { CodexAccountPool } from './codex-account-pool.ts'
@@ -105,12 +108,12 @@ export function registerRoutes(
         ...oauthStatus,
         quota,
         quotaRefreshing: usage.refreshing,
-        preferences: preferences.status(),
+        preferences: redactPreferencesForDto(preferences.status()),
         codexCliSignInAvailable,
         codexCliSignInPath,
         ...(adopt?.version === undefined ? {} : { clientVersion: adopt.version.current() }),
-        detectedProxy: proxyManager?.getSystemProxy() ?? null,
-        activeProxy: proxyManager?.resolveActiveProxyUrl() ?? null,
+        detectedProxy: maskProxyUrl(proxyManager?.getSystemProxy() ?? null),
+        activeProxy: maskProxyUrl(proxyManager?.resolveActiveProxyUrl() ?? null),
         activeProxies: proxyManager === undefined
           ? undefined
           : Object.fromEntries(LINE_PROXY_PROVIDER_IDS.map((line) => [line, maskProxyUrl(proxyManager.resolveActiveProxyUrl(line))])),
@@ -131,9 +134,9 @@ export function registerRoutes(
       const prefs = preferences.status()
       const detectedProxy = proxyManager === undefined ? null : await proxyManager.getSystemProxyAsync()
       json(response, { ok: true, value: {
-        lineProxies: prefs.lineProxies ?? {},
+        lineProxies: redactLineProxies(prefs.lineProxies ?? {}),
         noProxy: prefs.noProxy ?? null,
-        detectedProxy,
+        detectedProxy: maskProxyUrl(detectedProxy),
         activeProxies: proxyManager === undefined
           ? {}
           : Object.fromEntries(LINE_PROXY_PROVIDER_IDS.map((line) => [line, maskProxyUrl(proxyManager.resolveActiveProxyUrl(line))])),
@@ -192,7 +195,7 @@ export function registerRoutes(
       return {
         ...afterAction,
         quota: await usage.status(afterAction.authenticated),
-        preferences: preferences.status(),
+        preferences: redactPreferencesForDto(preferences.status()),
       }
     }
     if (url.pathname === `${ROUTE_PREFIX}/accounts/import`) {
@@ -404,7 +407,7 @@ export function registerRoutes(
           json(response, { ok: true, value: {
             ...oauthStatus,
             quota: await usage.status(oauthStatus.authenticated),
-            preferences: preferences.status(),
+            preferences: redactPreferencesForDto(preferences.status()),
           } })
           return
         }
@@ -436,7 +439,7 @@ export function registerRoutes(
           if (patch.visibleModelIds !== undefined || patch.enabled !== undefined || patch.contextWindowOverrides !== undefined) {
             ctx.emit?.('llm/adapters-updated')
           }
-          json(response, { ok: true, value })
+          json(response, { ok: true, value: redactPreferencesForDto(value) })
           return
         }
         default:
@@ -581,16 +584,7 @@ interface CompactionDirectory {
  * answered, so the user half never travels: a settings page is not a place to re-display a
  * secret that was typed once. */
 function maskProxyUrl(value: string | null): string | null {
-  if (value === null) return null
-  try {
-    const url = new URL(value)
-    if (url.username === '' && url.password === '') return value
-    url.username = ''
-    url.password = ''
-    return url.toString()
-  } catch {
-    return null
-  }
+  return maskProxyUrlCredentials(value)
 }
 
 function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnType<SubscriptionPreferenceStore['status']>): SubscriptionPreferencesUpdateDto {

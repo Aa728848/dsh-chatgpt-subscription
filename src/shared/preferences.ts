@@ -1,5 +1,6 @@
 import { DEFAULT_VISIBLE_CODEX_MODEL_IDS } from './model-catalog.ts'
-import { LINE_PROXY_PROVIDER_IDS, SUBAGENT_ROLE_IDS } from './contracts.ts'
+import { KEEP_PROXY_CREDENTIALS, LINE_PROXY_PROVIDER_IDS, SUBAGENT_ROLE_IDS } from './contracts.ts'
+export { KEEP_PROXY_CREDENTIALS } from './contracts.ts'
 import type {
   CodexOutputVerbosity,
   CodexReasoningSummary,
@@ -112,11 +113,55 @@ export function mergeLineProxies(current: LineProxiesDto | undefined, patch: unk
       delete merged[key]
       continue
     }
-    const normalized = normalizeLineProxyConfig(rawValue)
+    const entry = asRecord(rawValue)
+    if (entry === undefined) return null
+    // The browser never receives proxy userinfo; a keep sentinel restores the host's stored value before normalization.
+    const candidate = entry.customProxyUrl === KEEP_PROXY_CREDENTIALS
+      ? { mode: entry.mode, customProxyUrl: current?.[key]?.customProxyUrl ?? null }
+      : entry
+    const normalized = normalizeLineProxyConfig(candidate)
     if (normalized === null) return null
     merged[key] = normalized
   }
   return merged
+}
+
+/** Proxy URL with userinfo removed, for Web DTOs. URLs without credentials stay byte-identical. */
+export function maskProxyUrlCredentials(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null
+  try {
+    const url = new URL(value)
+    if (url.username === '' && url.password === '') return value
+    url.username = ''
+    url.password = ''
+    return url.toString()
+  } catch {
+    return null
+  }
+}
+
+export function redactLineProxies(lineProxies: LineProxiesDto | undefined): LineProxiesDto {
+  const out: LineProxiesDto = {}
+  for (const line of LINE_PROXY_PROVIDER_IDS) {
+    const entry = lineProxies?.[line]
+    if (entry === undefined) continue
+    const masked = maskProxyUrlCredentials(entry.customProxyUrl)
+    const hadCredentials = masked !== (entry.customProxyUrl ?? null)
+    out[line] = {
+      mode: entry.mode,
+      customProxyUrl: masked,
+      ...(hadCredentials ? { customProxyUrlRedacted: true } : {}),
+    }
+  }
+  return out
+}
+
+export function redactPreferencesForDto(prefs: SubscriptionPreferencesDto): SubscriptionPreferencesDto {
+  return {
+    ...prefs,
+    customProxyUrl: maskProxyUrlCredentials(prefs.customProxyUrl),
+    lineProxies: redactLineProxies(prefs.lineProxies),
+  }
 }
 
 export function isLineProxyProviderId(value: unknown): value is LineProxyProviderId {
