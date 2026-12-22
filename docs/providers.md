@@ -227,7 +227,7 @@
 - **模型、思考与协议特性**：
   - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`、`k3.2-flash`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
   - **K3.2 Flash（`k3.2-flash`）**：旧 Andante／新 Plus 及以上套餐可用，统一提供最高 1M（1,048,576）上下文（无更小的 256K 变体），原生图片与视频输入，常规输出速度，`low` / `high` / `max` 思考默认 `high` 且不可关闭，支持消息级动态工具；官方未公布订阅额度相对倍率（卡片显示未公布，不猜为 1x）与最大输出 token 上限。官方博客说明 API 按量价将为 $0.30/M 输入、$1.20/M 输出、$0.006/M 缓存输入（与 DS V4.1 Flash 1214 输入/输出价相同），并承诺数周后开放权重（截至 2026-12-22 权重文件尚未发布，事实库不标记已确认开源权重）；
-  - **K3.2 Flash 运行画像（对标 DS V4.1 Flash 1214 策略）**：官方[发布博客](https://www.kimi.com/en/blog/kimi-k3-2-flash)基准图在 `max` 档评测（编码基准用 Claude Code harness，temp=1.0/top-p=0.95）直接对比 1214（1214 列数值亦与 DeepSeek 官方 HF README 逐项吻合）：Terminal-Bench 4.1 60.6 对 61.1、Terminal-Bench Science 47.1 对 46.5、FrontierSWE v2 46.2 对 39.7、SWE-marathon v1.2 48.3 对 46.7、SWE-sweep 13.8 对 13.1、ProgramBench 54.5 对 52.0、AA-Briefcase Elo 1747 对 1634、APEX-Agents 76.2 对 74.0、GPQA-Diamond 93.2 对 92.2；OSWorld v2.1 82.1 对 83.3。整体与 1214 同档（同时低于 Opus 5.5 等前沿模型，HLE-Diamond 39.0 对 67.9），故能力档位记 `standard`（软压缩水位偏移 0%，与 1214 一致），不因 Flash 命名归轻量档。针对官方三项已知局限挂载 `kimi-k32-flash` 画像（仅精确匹配 `kimi-code/k3.2-flash`，走「开源模型专项优化」热开关与 `scaffoldingMode`，`minimal` 下关闭，不扩大 `isDeepSeekV41Flash` 以免影响推理回放与示范）：
+  - **K3.2 Flash 运行画像（对标 DS V4.1 Flash 1214 策略）**：官方[发布博客](https://www.kimi.com/en/blog/kimi-k3-2-flash)基准图在 `max` 档评测（编码基准用 Claude Code harness，temp=1.0/top-p=0.95）直接对比 1214（1214 列数值亦与 DeepSeek 官方 HF README 逐项吻合）：Terminal-Bench 4.1 60.6 对 61.1、Terminal-Bench Science 47.1 对 46.5、FrontierSWE v2 46.2 对 39.7、SWE-marathon v1.2 48.3 对 46.7、SWE-sweep 13.8 对 13.1、ProgramBench 54.5 对 52.0、AA-Briefcase Elo 1747 对 1634、APEX-Agents 76.2 对 74.0、GPQA-Diamond 93.2 对 92.2；OSWorld v2.1 82.1 对 83.3。整体与 1214 同档（同时低于 Opus 5.5 等前沿模型，HLE-Diamond 39.0 对 67.9），故能力档位记 `standard`（软压缩水位偏移 0%，与 1214 一致），不因 Flash 命名归轻量档。针对官方三项已知局限挂载 `kimi-k32-flash` 画像（精确匹配 `kimi-code/k3.2-flash` 与 OpenDesign 的 `kimi-k3.2-flash`，走「开源模型专项优化」热开关与 `scaffoldingMode`，`minimal` 下关闭，不扩大 `isDeepSeekV41Flash` 以免影响推理回放与示范）：
     - **思考强度不改**：`low/high/max` 与默认 `high`、线上 `reasoning_effort` 全部原样发送，`max` 不被改写为低档；
     - **过度思考（Max）**：静态尾部纪律引导用最小工具验证假设、证据足够即行动；挂接与 1214 同源的无进展分级软提醒（6/10/14 无进展步数或累计 24k/48k/80k 无进展推理字符），但采用**纯软提醒模式**（关闭 32K 硬断流，不取消请求、不截断正常 Max 长推理）；
     - **超出任务范围**：纪律明确限定只查任务所需文件/目录并尊重沙箱/权限拒绝，只读连续探测 8 次（上下文 ≥200K 时 6 次）触发一次收敛提醒；
@@ -383,7 +383,8 @@
   - **推荐浏览器设备授权**：签发 `vela_ctrl_…` 控制 Key（读取钱包余额与 Go / Plus / Pro / Max 账单周期摘要）与 `sk-amr-…` 运行时 Key（走 `https://amr-link.open-design.ai/v1` 对话）；
   - **回退粘贴 API Key**（或环境变量 `OPENDESIGN_API_KEY`）：仅用于对话，不含控制 Key 故不展示账单摘要。
 - **模型目录与预算**：
-  - 随包内置 54 款模型（2026-12-15 公开价格表并补充 DeepSeek V4.1 Flash Eco 1214）及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；其中 Eco 1214 按实际可用的视觉输入保留图片能力，不因网关把该变体标成纯文本而降级。
+  - 随包内置 57 款模型（2026-12-22 公开价格表及路由已上架条目，含 Claude Opus 5.6、Claude Sonnet 5.6 与 Kimi K3.2 Flash）及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；其中 Eco 1214 按实际可用的视觉输入保留图片能力，不因网关把该变体标成纯文本而降级。
+  - **2026-12-22 上新适配**：`claude-opus-5.6`／`claude-sonnet-5.6` 为 1M 上下文、128K 最大输出、图文输入、`low/medium/high/xhigh/max` 五档，公开单价分别为 $4/$20 与 $2/$10；`kimi-k3.2-flash` 单价 $0.30/$1.20，1M 上下文、图文输入、`low/high/max` 三档，官方未公布最大输出故不写臆测上限。K3.2 的 OpenDesign wire id 复用 `kimi-k32-flash` 运行画像（恢复式状态锚、缓存保护与无进展软提醒），不把裸 `k3.2-flash` 泄漏到其他线路。
   - 按官方规则自动区分 `max_tokens` 与 `max_completion_tokens`，并对特定字段拒收 400 做单次精确降级重试。
   - 单次请求图片预算按实际发送的 base64 计算；单图自身超过预算时先派生字节受限版本，多图累计超限仍按最旧优先省略。
 - **思考回放**：只回放同一 OpenDesign 线路、同一模型产生的 reasoning；流结束会写入来源标记，切换模型后不会把上一模型的思考回传给新模型。
@@ -560,6 +561,7 @@
 
 - **登录**：GitHub 设备码流程，OAuth App 与 Copilot 编辑器同款；令牌只存本机加密凭据库，会话令牌按请求换取，过期重换而不是刷新。
 - **协议**：当前接入 OpenAI Chat Completions，模型目录来自官方 `/models`，冷启动先读落盘快照再后台刷新。
+ - **Claude 5.6 适配（2026-12-22）**：GitHub [官方公告](https://blog.github.com/changelog/2026-12-21-claude-opus-5-6-and-claude-sonnet-5-6-in-github-copilot/)与 `models.dev` 的 Copilot 目录均确认 `claude-opus-5-6`、`claude-sonnet-5-6` 已可用（1M 上下文、128K 最大输出、五档思考）。实时 `/models` 只声明是否支持推理，因此插件对这两个精确 ID 开放 `low/medium/high/xhigh/max`，设置页可选两档新增强度，落盘快照也保留它们；其他模型仍保持原来的低／中／高三档，目录明确声明不支持或未知后缀不会被推定支持。未指定档位时仍沿用上游默认，不用配置覆盖模型默认。
 - **额度**：按账号读取订阅权益（套餐 / SKU），未读到时不显示数字，不伪造百分比。
 - **风险**：按官方客户端身份发送请求，可能违反 GitHub 服务条款。
 
@@ -611,6 +613,7 @@
 
 - **可无凭据使用**：免费模型不需要 Key，付费模型才用 Key——这是全仓库唯一一条「未配置也能用」的线路。
 - **模型勾选立即生效**：即使还没有拉取过实时目录，关闭的模型也不再出现在选择器；只有未设置过勾选时才显示内置目录。内置冷启动目录包含已指向 1214 的 DeepSeek V4.1 Flash Fast，公开目录仍指向 1017 的别名保持原版本标识；思考档位接受实时目录声明的 `xhigh` 与 `max`，并同步 DeepSeek 条目的现行冷启动快照。
+ - **Claude 5.6（2026-12-22）**：公开实时目录已列出 `claude-opus-5-6` 与 `claude-sonnet-5-6`，两者均为 1M 上下文、128K 输出、图文输入、`low/medium/high/xhigh/max` 五档，且只声明 Anthropic Messages 协议；冷启动快照同步加入这两款付费模型。实时目录与快照仍按各自声明的协议和档位解析，不按名称推断；未选档位时发送自适应思考并省略 `output_config.effort` 以保留服务端默认 `medium`，显式选择 `xhigh`／`max` 时原值透传。
 - **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜。默认「自动」下形状被拒时回退 chat，上下文超限一类 400 一律上抛；可在设置页把线路默认协议改为三种形状之一，手动锁定后严格按所选协议发送，上游拒绝直接报错且不自动回退。
 - **请求压缩**：发往官方 `/zen/` 的 Chat、Responses、Messages 模型入口大 JSON POST 使用 gzip（`Content-Encoding: gzip`）并移除手工 `Content-Length`，解压后逐字节一致；目录 GET、小请求、其它主机保持原文。压缩失败直接原文，415 或明确编码拒绝时同账号原文重发一次并按端点暂停压缩 30 分钟。`DSH_OPENCODE_ZEN_REQUEST_COMPRESSION=0` 可关闭。
 - **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。

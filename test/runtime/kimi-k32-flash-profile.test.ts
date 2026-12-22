@@ -113,7 +113,7 @@ function driver(host: ReturnType<typeof createFakeHost>, agent: Agent) {
 }
 
 describe('Kimi K3.2 Flash runtime profile registration', () => {
-  it('registers a dedicated standard-tier family profile scoped to kimi-code/k3.2-flash only', () => {
+  it('registers a dedicated standard-tier family profile for Kimi Code and OpenDesign exact ids', () => {
     const profile = matchOpenModelProfile('k3.2-flash', 'kimi-code')
     expect(profile).toBe(OPEN_MODEL_PROFILES['kimi-k32-flash'])
     expect(profile).toMatchObject({
@@ -145,6 +145,10 @@ describe('Kimi K3.2 Flash runtime profile registration', () => {
     expect(matchOpenModelProfile('k3.2-flash')).toBeUndefined()
     expect(matchOpenModelProfile('k3.2-flash', 'workbuddy-subscription')).toBeUndefined()
     expect(matchOpenModelProfile('k3.2-flash', 'opendesign')).toBeUndefined()
+    expect(matchOpenModelProfile('kimi-k3.2-flash', 'opendesign')).toBe(profile)
+    expect(matchOpenModelProfile('kimi-k3.2-flash')).toBeUndefined()
+    expect(matchOpenModelProfile('kimi-k3.2-flash', 'workbuddy-subscription')).toBeUndefined()
+    expect(matchOpenModelProfile('kimi-k3.2-flash-highspeed', 'opendesign')).toBeUndefined()
     for (const variant of ['k3.2', 'k3.2-flash-highspeed', 'k3.2-flash:free', 'k3.2-flash-20261221']) {
       expect(matchOpenModelProfile(variant, 'kimi-code'), variant).toBeUndefined()
     }
@@ -162,6 +166,7 @@ describe('Kimi K3.2 Flash runtime profile registration', () => {
     expect(isOpenModelPrefixCacheProtected(agent)).toBe(true)
     expect(isOpenModelCacheWarmupProtected('k3.2-flash', 'kimi-code')).toBe(true)
     expect(isOpenModelCacheWarmupProtected('k3.2-flash', 'workbuddy-subscription')).toBe(false)
+    expect(isOpenModelCacheWarmupProtected('kimi-k3.2-flash', 'opendesign')).toBe(true)
     expect(isOpenModelPrefixCacheProtected(makeAgent('kimi-code', 'k3.2-flash:free', 'cache-2'))).toBe(false)
   })
 })

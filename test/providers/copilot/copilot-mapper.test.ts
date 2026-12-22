@@ -17,6 +17,18 @@ describe('Copilot request mapping', () => {
     const unsupported = buildCopilotChatRequest({ model: 'claude-sonnet-5', messages, supportedEfforts: [], reasoningEffort: 'high' })
     expect(unsupported.body.reasoning_effort).toBeUndefined()
     expect(unsupported.sentReasoningEffort).toBeNull()
+
+    for (const effort of ['xhigh', 'max'] as const) {
+      const high = buildCopilotChatRequest({ model: 'claude-opus-5-6', messages, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], reasoningEffort: effort })
+      expect(high.body.reasoning_effort).toBe(effort)
+      expect(high.sentReasoningEffort).toBe(effort)
+    }
+    const undeclared = buildCopilotChatRequest({ model: 'claude-opus-5-6', messages, supportedEfforts: ['low', 'medium', 'high'], reasoningEffort: 'max' })
+    expect(undeclared.body.reasoning_effort).toBeUndefined()
+    // A previous-generation selection must not carry an effort that model did not declare.
+    const previous = buildCopilotChatRequest({ model: 'claude-opus-5-5', messages, supportedEfforts: ['low', 'medium', 'high'], reasoningEffort: 'xhigh' })
+    expect(previous.body.reasoning_effort).toBeUndefined()
+    expect(previous.sentReasoningEffort).toBeNull()
   })
 
   it('carries tools as function specs beside the image parts', () => {

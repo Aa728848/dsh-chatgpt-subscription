@@ -28,6 +28,8 @@ export const dictionary: CopilotDict = {
   effortLow: 'Низкий',
   effortMedium: 'Средний',
   effortHigh: 'Высокий',
+  effortXhigh: 'Очень высокий (xhigh)',
+  effortMax: 'Максимальный (max)',
   contextWindowHint: 'По умолчанию берётся длина контекста из каталога; можно переопределить для модели.',
   contextWindowReset: 'Сбросить',
   contextWindowResetAll: 'Сбросить все',

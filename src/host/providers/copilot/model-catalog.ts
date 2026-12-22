@@ -1,5 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
-import type { CopilotReasoningEffort } from '../../../shared/copilot-contracts.ts'
+import { isCopilotReasoningEffort, type CopilotReasoningEffort } from '../../../shared/copilot-contracts.ts'
 
 /** One model's capabilities, as the host resolved them for the picker and the adapter. */
 export interface CopilotModelRecord {
@@ -18,7 +18,8 @@ export type CopilotCatalogSource = 'live' | 'snapshot' | 'fallback'
 
 const CONSERVATIVE_CONTEXT_WINDOW = 128_000
 const CONSERVATIVE_MAX_OUTPUT = 16_384
-const ALL_EFFORTS: readonly CopilotReasoningEffort[] = Object.freeze(['low', 'medium', 'high'])
+const BASE_EFFORTS: readonly CopilotReasoningEffort[] = Object.freeze(['low', 'medium', 'high'])
+const CLAUDE_56_EFFORTS: readonly CopilotReasoningEffort[] = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'])
 
 function positive(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null
@@ -37,9 +38,12 @@ function vendorOf(id: string): string | null {
  * id families known to accept it are allowed, because sending the field to a model that rejects it
  * turns every request into a 400. */
 function effortsOf(id: string, declared: unknown): readonly CopilotReasoningEffort[] {
-  if (declared === true) return ALL_EFFORTS
   if (declared === false) return []
-  if (/^(gpt-5|gpt-6|o[0-9])/i.test(id) || /codex/i.test(id)) return ALL_EFFORTS
+  // The live listing exposes only a boolean support flag. Claude 5.6 publishes five
+  // effort levels; older GPT families stay on the three values the endpoint accepted before.
+  if (/^claude-(?:opus|sonnet)-5-6$/i.test(id)) return CLAUDE_56_EFFORTS
+  if (declared === true) return BASE_EFFORTS
+  if (/^(gpt-5|gpt-6|o[0-9])/i.test(id) || /codex/i.test(id)) return BASE_EFFORTS
   return []
 }
 
@@ -128,8 +132,7 @@ export function parsePersistedCopilotModelEntries(value: unknown): CopilotModelR
     const contextWindow = positive(row.contextWindow)
     if (id === '' || contextWindow === null) continue
     const efforts = Array.isArray(row.reasoningEfforts)
-      ? row.reasoningEfforts.filter((effort): effort is CopilotReasoningEffort =>
-        effort === 'low' || effort === 'medium' || effort === 'high')
+      ? row.reasoningEfforts.filter(isCopilotReasoningEffort)
       : []
     records.push({
       id,

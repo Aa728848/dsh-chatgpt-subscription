@@ -5,9 +5,10 @@ import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.t
 export const NS_COPILOT = 'dsh-copilot'
 
 export const zh = {
-  ...pickLocale(BASE_LINE_ZH, ['loading', 'cancelSignIn', 'modelsSection', 'refreshCatalog', 'refreshingCatalog', 'selectAll', 'unselectAll', 'defaultReasoningEffort', 'defaultEffortAuto', 'effortLow', 'effortMedium', 'effortHigh', 'contextWindowReset', 'contextWindowResetAll', 'save', 'saving', 'tokens', 'refreshingQuota', 'routeOwned', 'moreNotes']),
+  ...pickLocale(BASE_LINE_ZH, ['loading', 'cancelSignIn', 'modelsSection', 'refreshCatalog', 'refreshingCatalog', 'selectAll', 'unselectAll', 'defaultReasoningEffort', 'defaultEffortAuto', 'effortLow', 'effortMedium', 'effortHigh', 'effortMax', 'contextWindowReset', 'contextWindowResetAll', 'save', 'saving', 'tokens', 'refreshingQuota', 'routeOwned', 'moreNotes']),
   ...accountPoolZh,
   title: 'GitHub Copilot（订阅）',
+  effortXhigh: '很高（xhigh）',
   pageDesc: '用 GitHub 账号的设备码登录，订阅自带的额度由该账号承担。',
   signIn: '登录 GitHub',
   signInPending: '等待在 GitHub 完成授权',
@@ -35,9 +36,10 @@ export const zh = {
 export type CopilotDict = Record<keyof typeof zh, string>
 
 export const en: CopilotDict = {
-  ...pickLocale(BASE_LINE_EN, ['loading', 'modelsSection', 'otherGroup', 'refreshCatalog', 'refreshingCatalog', 'selectAll', 'defaultReasoningEffort', 'defaultEffortAuto', 'effortLow', 'effortMedium', 'effortHigh', 'save', 'saving', 'tokens', 'refreshQuota', 'refreshingQuota', 'moreNotes']),
+  ...pickLocale(BASE_LINE_EN, ['loading', 'modelsSection', 'otherGroup', 'refreshCatalog', 'refreshingCatalog', 'selectAll', 'defaultReasoningEffort', 'defaultEffortAuto', 'effortLow', 'effortMedium', 'effortHigh', 'effortMax', 'save', 'saving', 'tokens', 'refreshQuota', 'refreshingQuota', 'moreNotes']),
   ...accountPoolEn,
   title: 'GitHub Copilot',
+  effortXhigh: 'Very high (xhigh)',
   pageDesc: 'Sign in with a GitHub device code; the subscription quota belongs to that account.',
   signIn: 'Sign in to GitHub',
   signInPending: 'Waiting for the GitHub authorization',

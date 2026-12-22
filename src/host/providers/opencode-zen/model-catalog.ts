@@ -67,6 +67,9 @@ export const OPENCODE_ZEN_MODEL_CATALOG: readonly OpenCodeZenModelEntry[] = [
   { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', description: null, canonicalId: 'deepseek/deepseek-v4-pro', contextWindow: 1_000_000, maxOutputTokens: 384_000, reasoningEfforts: ['high'], supportsTools: true, supportsImages: false, free: false, protocol: 'chat-completions' },
   { id: 'glm-5.3', name: 'GLM-5.3', description: null, canonicalId: 'zhipuai/glm-5.3', contextWindow: 1_000_000, maxOutputTokens: 131_072, reasoningEfforts: ['low', 'high'], supportsTools: true, supportsImages: false, free: false, protocol: 'chat-completions' },
   { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash', description: null, canonicalId: 'zhipuai/glm-5.3-flash', contextWindow: 1_000_000, maxOutputTokens: 131_072, reasoningEfforts: ['low', 'high'], supportsTools: true, supportsImages: true, free: false, protocol: 'chat-completions' },
+  // Transcribed from the public Zen listing (2026-12-22): both Claude 5.6 rows are Messages-only.
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', description: null, canonicalId: 'anthropic/claude-opus-5-6', contextWindow: 1_000_000, maxOutputTokens: 128_000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], supportsTools: true, supportsImages: true, free: false, protocol: 'messages' },
+  { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', description: null, canonicalId: 'anthropic/claude-sonnet-5-6', contextWindow: 1_000_000, maxOutputTokens: 128_000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], supportsTools: true, supportsImages: true, free: false, protocol: 'messages' },
 ]
 
 export function persistedOpenCodeZenModelEntries(entries: readonly OpenCodeZenModelEntry[]): OpenCodeZenModelEntry[] {

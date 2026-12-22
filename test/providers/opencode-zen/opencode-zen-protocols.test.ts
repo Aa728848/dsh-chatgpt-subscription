@@ -90,6 +90,20 @@ describe('OpenCode Zen wire shapes', () => {
     expect(body.tools).toMatchObject([{ name: 'probe' }])
   })
 
+  it('preserves Claude 5.6 server-default medium and forwards xhigh/max as adaptive effort', () => {
+    const claude = entry({ id: 'claude-opus-5-6', name: 'Claude Opus 5.6', contextWindow: 1_000_000, maxOutputTokens: 128_000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], protocol: 'messages' })
+    const automatic = buildOpenCodeZenMessagesRequest({ ...options('claude-opus-5-6'), reasoningEffort: undefined } as GenerateOptions, new Map(), claude, settings())
+    expect(automatic.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(automatic).not.toHaveProperty('output_config')
+    expect(automatic).not.toHaveProperty('temperature')
+    for (const effort of ['xhigh', 'max'] as const) {
+      const explicit = buildOpenCodeZenMessagesRequest(options('claude-opus-5-6', effort), new Map(), claude, settings())
+      expect(explicit.output_config, effort).toEqual({ effort })
+      expect(explicit.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+      expect(explicit).not.toHaveProperty('temperature')
+    }
+  })
+
   it('reads the Messages stream and replays its own tool_use blocks', () => {
     const driver = createOpenCodeZenMessagesDriver()
     const chunks = [

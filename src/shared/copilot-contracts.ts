@@ -8,8 +8,8 @@ export const COPILOT_PROVIDER_NAME = 'GitHub Copilot（订阅）'
 export const COPILOT_ROUTE_PREFIX = '/copilot/api'
 export const COPILOT_DEVICE_LOGIN_URL = 'https://github.com/login/device'
 
-/** Reasoning efforts Copilot's OpenAI-shaped chat endpoint accepts. */
-export const COPILOT_REASONING_EFFORTS = ['low', 'medium', 'high'] as const
+/** Reasoning efforts Copilot's OpenAI-shaped chat endpoint accepts, least to greatest. */
+export const COPILOT_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type CopilotReasoningEffort = typeof COPILOT_REASONING_EFFORTS[number]
 export function isCopilotReasoningEffort(value: unknown): value is CopilotReasoningEffort {
   return typeof value === 'string' && (COPILOT_REASONING_EFFORTS as readonly string[]).includes(value)

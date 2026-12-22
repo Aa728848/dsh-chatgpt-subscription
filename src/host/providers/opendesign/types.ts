@@ -118,7 +118,7 @@ export interface OpenDesignModelMeta {
 
 /**
  * The subscription's models at release time, keyed by wire id. Id spellings and prices are
- * transcribed from MODEL_PRICES_URL (fetched 2026-12-15, 53 entries, all chat models — the
+ * transcribed from MODEL_PRICES_URL (fetched 2026-12-22, 61 entries, all chat models — the
  * plan's image models are priced per call and are not in it). A variant whose own source
  * publishes no separate window, cap, modality or ladder inherits its sibling row; the live
  * AMR catalog and per-model overrides still take precedence.
@@ -131,8 +131,10 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   'claude-opus-4.8': { name: 'Claude Opus 4.8', pricing: { input: 5, output: 25 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-opus-5': { name: 'Claude Opus 5', pricing: { input: 5, output: 25 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-opus-5.5': { name: 'Claude Opus 5.5', pricing: { input: 4, output: 20 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  'claude-opus-5.6': { name: 'Claude Opus 5.6', pricing: { input: 4, output: 20 }, contextWindow: 1_000_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-sonnet-5': { name: 'Claude Sonnet 5', pricing: { input: 2, output: 10 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'claude-sonnet-5.5': { name: 'Claude Sonnet 5.5', pricing: { input: 2, output: 10 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  'claude-sonnet-5.6': { name: 'Claude Sonnet 5.6', pricing: { input: 2, output: 10 }, contextWindow: 1_000_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'deepseek-v4.1-flash': { name: 'DeepSeek V4.1 Flash', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
   // The public price list exposes this dated snapshot as its own row; its unlisted runtime facts inherit the sibling above.
   'deepseek-v4.1-flash-1214': { name: 'DeepSeek V4.1 Flash 1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' },
@@ -180,6 +182,8 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   // Price from the public list; window, cap, modalities and ladder inherited
   // from `kimi-k3`.
   'kimi-k3.1-pro': { name: 'Kimi K3.1 Pro', pricing: { input: 2, output: 10 }, contextWindow: 1_048_576, maxTokens: 131_072, input: ['text', 'image'], efforts: ['low', 'high', 'max'] },
+  // The public price row confirms availability; Kimi publishes no maximum-output figure for K3.2.
+  'kimi-k3.2-flash': { name: 'Kimi K3.2 Flash', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_048_576, input: ['text', 'image'], efforts: ['low', 'high', 'max'] },
   'mimo-v2.6-flash': { name: 'MiMo V2.6 Flash', pricing: { input: 0.14, output: 0.28 }, contextWindow: 1_048_576, input: ['text', 'image'] },
   'mimo-v2.6-pro': { name: 'MiMo V2.6 Pro', pricing: { input: 0.435, output: 0.87 }, contextWindow: 1_048_576, input: ['text', 'image'] },
   // No sibling table documents this model: its window, output cap and ladder

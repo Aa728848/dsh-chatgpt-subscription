@@ -36,6 +36,28 @@ describe('Copilot catalog', () => {
     expect(models[1].reasoningEfforts).toEqual([])
   })
 
+  it('exposes all five Claude 5.6 efforts and keeps the older three-level fallback elsewhere', () => {
+    const models = parseCopilotModelsListing({ data: [
+      { id: 'claude-opus-5-6', capabilities: { supports: { reasoning_effort: true } } },
+      { id: 'claude-sonnet-5-6' },
+      { id: 'claude-opus-5-6-fast', capabilities: { supports: { reasoning_effort: true } } },
+      { id: 'claude-opus-5-6-disabled', capabilities: { supports: { reasoning_effort: false } } },
+    ] })
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+      expect(models.find(model => model.id === id)?.reasoningEfforts, id).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    }
+    expect(models.find(model => model.id === 'claude-opus-5-6-fast')?.reasoningEfforts).toEqual(['low', 'medium', 'high'])
+    // An explicit negative from the endpoint is still authoritative.
+    expect(models.find(model => model.id === 'claude-opus-5-6-disabled')?.reasoningEfforts).toEqual([])
+  })
+
+  it('keeps xhigh and max in snapshots while dropping unknown effort labels', () => {
+    const restored = parsePersistedCopilotModelEntries({ models: [{
+      id: 'claude-opus-5-6', contextWindow: 1_000_000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'bogus'],
+    }] })
+    expect(restored[0]?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  })
+
   it('round-trips the snapshot through the production writer', () => {
     const models = parseCopilotModelsListing(LISTING)
     const persisted = { version: 1, models: models.map(model => persistedCopilotModelRecord(model, 1_700_000_000_000)), savedAt: 1_700_000_000_000 }

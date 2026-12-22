@@ -120,6 +120,8 @@ describe('resolveModelInfo', () => {
       efforts?: readonly string[]
     }> = [
       { id: 'claude-fable-5.2', pricing: { input: 8, output: 40 }, contextWindow: 1_000_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'claude-opus-5.6', pricing: { input: 4, output: 20 }, contextWindow: 1_000_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'claude-sonnet-5.6', pricing: { input: 2, output: 10 }, contextWindow: 1_000_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'deepseek-v4.1-flash-1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'] },
       { id: 'deepseek-v4.1-flash-eco-1214', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_000_000, maxTokens: 384_000, input: ['text', 'image'], efforts: ['none', 'low', 'high', 'max'] },
       { id: 'gemini-4-carbon', pricing: { input: 4, output: 20 }, contextWindow: 1_048_576, maxTokens: 65_536, input: ['text', 'image'], efforts: ['low', 'medium', 'high'] },
@@ -129,11 +131,12 @@ describe('resolveModelInfo', () => {
       { id: 'gpt-6.2-astra', pricing: { input: 8, output: 40 }, contextWindow: 500_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'gpt-6.2-sol', pricing: { input: 2, output: 10 }, contextWindow: 500_000, maxTokens: 128_000, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'hy4-flash', pricing: { input: 0.07, output: 0.281 }, contextWindow: 1_048_576, input: ['text'], efforts: ['low', 'medium', 'high'] },
+      { id: 'kimi-k3.2-flash', pricing: { input: 0.3, output: 1.2 }, contextWindow: 1_048_576, input: ['text', 'image'], efforts: ['low', 'high', 'max'] },
       { id: 'muse-ember-1.0', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
       { id: 'muse-ember-1.1', pricing: { input: 0.1, output: 0.5 }, contextWindow: 1_048_576, maxTokens: 524_288, input: ['text', 'image'] },
       { id: 'qwen4-max', pricing: { input: 1.5, output: 4.5 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text', 'image'], efforts: ['low', 'high', 'xhigh'] },
     ]
-    expect(DEFAULT_MODELS).toHaveLength(54)
+    expect(DEFAULT_MODELS).toHaveLength(57)
     for (const want of additions) {
       expect(DEFAULT_MODELS, want.id).toContain(want.id)
       const info = resolveModelInfo(want.id, { synced: [] })
@@ -144,6 +147,9 @@ describe('resolveModelInfo', () => {
       expect(MODEL_CATALOG[want.id]?.maxTokens, want.id).toBe(want.maxTokens)
     }
     expect(DEFAULT_MODELS).not.toContain('glm-5.3-flashx')
+    expect(resolveModelInfo('kimi-k3.2-flash', { synced: [] }).defaultEffort).toBeUndefined()
+    expect(resolveModelCapabilityTier('kimi-k3.2-flash', 'opendesign')).toBe('standard')
+    expect(resolveModelCapabilityTier('kimi-k3.2-flash', 'other-line')).toBeUndefined()
     for (const [id, pricing] of Object.entries({
       'gemini-3.7-flash': { input: 1.5, output: 7.5 },
       'gemini-3.8-flash': { input: 1.5, output: 7.5 },

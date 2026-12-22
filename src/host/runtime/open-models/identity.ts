@@ -222,6 +222,9 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
   'relayone': Object.freeze({
     'qwen-3.8-flash': 'qwen-open',
   }),
+  'opendesign': Object.freeze({
+    'kimi-k3.2-flash': 'kimi-k32-flash',
+  }),
   'command-code': Object.freeze({
     'beam:free': 'beam-open',
     'inkling': 'inkling-open',

@@ -22,6 +22,13 @@ describe('opencode-zen catalog codec', () => {
     expect(byId.get('deepseek-v4-pro')?.reasoningEfforts).toEqual(['high'])
     expect(byId.get('glm-5.3')?.reasoningEfforts).toEqual(['low', 'high'])
     expect(byId.get('glm-5.3-flash')?.reasoningEfforts).toEqual(['low', 'high'])
+    for (const [id, canonicalId] of [['claude-opus-5-6', 'anthropic/claude-opus-5-6'], ['claude-sonnet-5-6', 'anthropic/claude-sonnet-5-6']] as const) {
+      expect(byId.get(id), id).toMatchObject({
+        canonicalId, contextWindow: 1_000_000, maxOutputTokens: 128_000,
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        supportsTools: true, supportsImages: true, free: false, protocol: 'messages',
+      })
+    }
   })
 
   it('carries the 1214 fast variant in the cold-start catalog without relabeling the aliases that still serve 1017', () => {
@@ -75,6 +82,16 @@ describe('opencode-zen catalog codec', () => {
   })
 
   it('keeps a model whose listing names only the Messages shape', () => {
+    const [opus] = parseOpenCodeZenModelEntries([{
+      id: 'claude-opus-5-6', name: 'Claude Opus 5.6', type: 'chat', canonical_id: 'anthropic/claude-opus-5-6',
+      cost: { text: { input: { price: 4 }, output: { price: 20 } } },
+      modalities: { input: ['text', 'image/png', 'application/pdf'], output: ['text'] },
+      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+      limit: { context: 1_000_000, output: 128_000 },
+      api: { messages: { base_url: 'https://opencode.ai/inference/anthropic/v1' } },
+    }]) ?? []
+    expect(opus).toMatchObject({ id: 'claude-opus-5-6', protocol: 'messages', free: false, supportsImages: true, contextWindow: 1_000_000, maxOutputTokens: 128_000 })
+    expect(opus?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     const live = parseOpenCodeZenModelEntries([{
       id: 'messages-only', type: 'chat',
       api: { messages: { base_url: 'https://opencode.ai/zen' } },

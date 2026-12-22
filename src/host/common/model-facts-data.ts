@@ -49,6 +49,9 @@ const SAKANA_FUGU_DOC = 'https://sakana.ai'
 const VERCEL_TOKEN_PASS_MODEL_DOC = 'https://vercel.com/docs/ai-gateway/token-pass'
 const VERCEL_AI_GATEWAY_MODEL_CATALOG = 'https://ai-gateway.vercel.sh/v1/models'
 const VERCEL_AI_GATEWAY_CACHE_DOC = 'https://vercel.com/docs/ai-gateway/models-and-providers/automatic-caching'
+const CLAUDE_MODELS_OVERVIEW = 'https://platform.claude.com/docs/en/models/overview'
+const OPENCODE_ZEN_MODELS = 'https://opencode.ai/zen/v1/models'
+const MODELS_DEV_CATALOG = 'https://models.dev/api.json'
 
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
@@ -993,6 +996,50 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     fields: record.fields,
   })),
 
+  // Synthetic unscoped route marker; concrete Arena ids stay route-scoped through the provider catalog.
+  defineModelFactsRecord({
+    id: 'kimi-k3.2-flash',
+    provider: 'opendesign',
+    wireId: 'kimi-k3.2-flash',
+    identity: 'exact',
+    canonicalId: 'kimi-k3.2-flash',
+    resolvedVersion: 'Kimi K3.2 Flash',
+    asOf: AS_OF_K3_2_FLASH,
+    fields: {
+      contextWindowTokens: confirmedFact(1_048_576, KIMI_CODE_MODEL_DOC, 'The public OpenDesign price list confirms this exact wire id; the vendor publishes a 1M window.'),
+      maxOutputTokens: notDisclosedFact(KIMI_CODE_MODEL_DOC, 'Neither the Kimi K3.2 launch material nor the OpenDesign price list publishes an output ceiling.'),
+      reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC, 'Kimi K3.2 Flash always thinks and accepts these three levels.'),
+      inputModalities: confirmedFact(['text', 'image'], KIMI_CODE_MODEL_DOC, 'Vendor model accepts text, image and video; the OpenDesign seam maps text and image inputs only.'),
+    },
+  }),
+  ...(['claude-opus-5.6', 'claude-sonnet-5.6'] as const).map((wireId): ModelFactsRecord => defineModelFactsRecord({
+    id: wireId,
+    provider: 'opendesign',
+    wireId,
+    identity: 'exact',
+    canonicalId: wireId,
+    resolvedVersion: wireId === 'claude-opus-5.6' ? 'Claude Opus 5.6' : 'Claude Sonnet 5.6',
+    asOf: AS_OF_K3_2_FLASH,
+    fields: {
+      contextWindowTokens: confirmedFact(1_000_000, CLAUDE_MODELS_OVERVIEW, 'The public OpenDesign price list confirms this exact wire id; Anthropic publishes a 1M window.'),
+      maxOutputTokens: confirmedFact(128_000, CLAUDE_MODELS_OVERVIEW, 'Vendor ceiling; the gateway does not publish a separate cap.'),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], CLAUDE_MODELS_OVERVIEW),
+      inputModalities: confirmedFact(['text', 'image'], CLAUDE_MODELS_OVERVIEW, 'OpenDesign maps text and image attachments for this route.'),
+    },
+  })),
+  ...(['claude-opus-5-6', 'claude-sonnet-5-6'] as const).flatMap((wireId): ModelFactsRecord[] => {
+    const resolvedVersion = wireId === 'claude-opus-5-6' ? 'Claude Opus 5.6' : 'Claude Sonnet 5.6';
+    const fields: ModelFactsRecord['fields'] = {
+      contextWindowTokens: confirmedFact(1_000_000, CLAUDE_MODELS_OVERVIEW),
+      maxOutputTokens: confirmedFact(128_000, CLAUDE_MODELS_OVERVIEW),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], CLAUDE_MODELS_OVERVIEW),
+      inputModalities: confirmedFact(['text', 'image'], CLAUDE_MODELS_OVERVIEW),
+    };
+    return [
+      defineModelFactsRecord({ id: wireId, provider: 'opencode-zen', wireId, identity: 'exact', canonicalId: wireId, resolvedVersion, asOf: AS_OF_K3_2_FLASH, fields: { ...fields, contextWindowTokens: confirmedFact(1_000_000, OPENCODE_ZEN_MODELS), maxOutputTokens: confirmedFact(128_000, OPENCODE_ZEN_MODELS) } }),
+      defineModelFactsRecord({ id: wireId, provider: 'copilot', wireId, identity: 'exact', canonicalId: wireId, resolvedVersion, asOf: AS_OF_K3_2_FLASH, fields: { ...fields, contextWindowTokens: confirmedFact(1_000_000, MODELS_DEV_CATALOG, 'The GitHub Copilot provider row reports the live listing limits.'), maxOutputTokens: confirmedFact(128_000, MODELS_DEV_CATALOG, 'The GitHub Copilot provider row reports the live listing limits.') } }),
+    ];
+  }),
   // Synthetic unscoped route marker; concrete Arena ids stay route-scoped through the provider catalog.
   defineModelFactsRecord({
     id: 'composio/remote-sandbox',

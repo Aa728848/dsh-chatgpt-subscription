@@ -19,6 +19,9 @@ describe('Copilot settings', () => {
     expect(mergeCopilotSettings(current, { enabled: false }).enabledModelIds).toEqual([])
     expect(mergeCopilotSettings(current, { enabledModelIds: null }).enabledModelIds).toBeNull()
     expect(mergeCopilotSettings(current, { defaultReasoningEffort: 'high' }).defaultReasoningEffort).toBe('high')
+    expect(mergeCopilotSettings(current, { defaultReasoningEffort: 'xhigh' }).defaultReasoningEffort).toBe('xhigh')
+    expect(mergeCopilotSettings(current, { defaultReasoningEffort: 'max' }).defaultReasoningEffort).toBe('max')
+    expect(parseCopilotSettings({ defaultReasoningEffort: 'bogus' }).defaultReasoningEffort).toBeNull()
   })
 
   it('writes and reads the document through the store', async () => {

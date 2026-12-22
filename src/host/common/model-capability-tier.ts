@@ -309,6 +309,8 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   'opendesign': Object.freeze({
     'claude-fable-5.1': 'frontier',
     'deepseek-v4.1-flash-eco-1214': 'standard',
+    // Same K3.2 Flash benchmark tier as the Kimi Code route, under the gateway's dotted-prefix id.
+    'kimi-k3.2-flash': 'standard',
   }),
   'kimi-code': Object.freeze({
     'k3': 'standard',

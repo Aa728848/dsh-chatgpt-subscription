@@ -139,7 +139,7 @@ export function CopilotSection(props: CopilotSectionProps = {}): React.JSX.Eleme
   const models = status?.models ?? []
   const enabledModels = models.filter(model => model.enabled)
   const offeredEfforts = COPILOT_REASONING_EFFORTS.filter(effort => enabledModels.some(model => model.reasoningEfforts.includes(effort)))
-  const effortLabel = (effort: CopilotReasoningEffort): string => ({ low: t.effortLow, medium: t.effortMedium, high: t.effortHigh })[effort]
+  const effortLabel = (effort: CopilotReasoningEffort): string => ({ low: t.effortLow, medium: t.effortMedium, high: t.effortHigh, xhigh: t.effortXhigh, max: t.effortMax })[effort]
   const login = status?.login
   const pending = login?.status === 'pending'
   const routeNote = status?.serving === false && status.conflict !== null
