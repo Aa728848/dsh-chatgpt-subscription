@@ -1,23 +1,23 @@
-# Repository Guidelines
+# 仓库开发指南
 
-`@eddyskywalker/dsh-chatgpt-subscription` is a multi-provider subscription hub and agent runtime enhancement plugin for **DeepSeek Harness (DSH)**. Source lives in `src/`; generated `lib/` output comes from `npm run build` and is never edited by hand. [docs/README.md](docs/README.md) is the documentation index.
+`@eddyskywalker/dsh-chatgpt-subscription` 是面向 **DeepSeek Harness（DSH）** 的多线路订阅中枢与 Agent 运行时增强插件。源码位于 `src/`；`lib/` 由 `npm run build` 生成，严禁手工编辑。[docs/README.md](docs/README.md) 是文档索引。
 
-## Working baseline
+## 通用底线
 
-- Use strict TypeScript, ESM imports, and npm. Keep changes small and consistent with nearby code, naming, and structure.
-- Keep tests offline and deterministic; never require live credentials or external network access. Run `npm run typecheck` and focused tests while working, then the applicable gates in [Architecture §7](docs/architecture.md#7-开发验证与发版流程). Model or capability changes also require `npm run check:models`.
-- Keep credentials host-only and never weaken same-origin, loopback, storage-permission, or SSRF protections. Before changing auth, credential storage, network, or state-changing routes, read [Security & privacy invariants](docs/configuration.md#6-安全与隐私不变量).
-- Update the documentation that owns changed behavior; keep each fact in one place. Never present `docs/archive/` as current authority or edit generated output by hand.
+- 使用严格 TypeScript、ESM 导入与 npm。保持改动小而聚焦，并遵循附近代码的命名和结构习惯。
+- 测试必须离线、可重复，绝不依赖真实凭据或外部网络。开发过程中运行 `npm run typecheck` 和针对性测试；完成前按[架构文档 §7](docs/architecture.md#7-开发验证与发版流程)运行适用的门禁。改动模型或能力时，还必须运行 `npm run check:models`。
+- 凭据只保留在宿主侧，严禁削弱同源校验、回环限制、存储权限或 SSRF 防护。改动认证、凭据存储、网络或状态变更路由前，先阅读[安全与隐私不变量](docs/configuration.md#6-安全与隐私不变量)。
+- 行为变更要同步更新负责该事项的文档，同一事实只保留一处。不得把历史归档 `docs/archive/` 当作当前行为依据，也不得手改生成产物。
 
-## Route the task before editing
+## 动手前按任务查阅
 
-| If you are going to … | Read or load first |
+| 你准备做什么…… | 先阅读或加载什么 |
 | --- | --- |
-| Add or extend a subscription line | [.dsh/skills/add-subscription-line/SKILL.md](.dsh/skills/add-subscription-line/SKILL.md) |
-| Add a model or alias, or change model capabilities | [.dsh/skills/sync-model-registries/SKILL.md](.dsh/skills/sync-model-registries/SKILL.md) |
-| Change runtime guardrails, cache/compaction policy, bundled presets, or the Agent Runtime settings UI | [.dsh/skills/maintain-runtime-and-presets/SKILL.md](.dsh/skills/maintain-runtime-and-presets/SKILL.md) |
-| Change a version-sensitive DSH boundary | [.dsh/skills/dsh-harness-upgrade/SKILL.md](.dsh/skills/dsh-harness-upgrade/SKILL.md) and [Architecture §6](docs/architecture.md#6-跨代际-dsh-harness-兼容策略) |
-| Inspect module layout, exports, shared layers, commands, or harness compatibility | [Architecture](docs/architecture.md); for provider protocols, quotas, and billing use [Providers](docs/providers.md) |
-| Write or change code, tests, comments, docs, changelog entries, or UI copy | [Contributor conventions](docs/contributor-conventions.md) |
-| Touch parsing, token/byte budgets, caches, concurrency, streaming, or failure state machines | [Runtime invariants](docs/runtime-invariants.md) |
-| Release, bump versions, or archive release notes | [.dsh/skills/release-plugin/SKILL.md](.dsh/skills/release-plugin/SKILL.md) |
+| 新增或扩展一条订阅线路 | [.dsh/skills/add-subscription-line/SKILL.md](.dsh/skills/add-subscription-line/SKILL.md) |
+| 新增模型或别名，或变更模型能力 | [.dsh/skills/sync-model-registries/SKILL.md](.dsh/skills/sync-model-registries/SKILL.md) |
+| 改动运行时护栏、缓存或压缩策略、内置预设，或「运行增强」设置页 | [.dsh/skills/maintain-runtime-and-presets/SKILL.md](.dsh/skills/maintain-runtime-and-presets/SKILL.md) |
+| 改动对 DSH 版本敏感的兼容边界 | [.dsh/skills/dsh-harness-upgrade/SKILL.md](.dsh/skills/dsh-harness-upgrade/SKILL.md) 与[架构文档 §6](docs/architecture.md#6-跨代际-dsh-harness-兼容策略) |
+| 查看目录结构、导出、共享层、命令或 Harness 兼容策略 | [架构与开发指南](docs/architecture.md)；查看线路协议、额度与计费时阅读[供应线路指南](docs/providers.md) |
+| 编写或修改代码、测试、注释、文档、更新日志条目或 UI 文案 | [贡献者约定](docs/contributor-conventions.md) |
+| 触及解析、token 或字节预算、缓存、并发、流式处理或失败状态机 | [运行时不变式](docs/runtime-invariants.md) |
+| 发版、升级版本或归档发布说明 | [.dsh/skills/release-plugin/SKILL.md](.dsh/skills/release-plugin/SKILL.md) |
