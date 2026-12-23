@@ -340,8 +340,6 @@ describe('client registration', () => {
       'conversation.input.right',
       'conversation.input.model.options',
       'conversation.input.right',
-      'conversation.input.model.options',
-      'conversation.input.model.pane',
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
@@ -418,10 +416,6 @@ describe('client registration', () => {
     ])
     expect(registrations.filter((registration) => registration.name === 'conversation.input.model.options')).toEqual([
       expect.objectContaining({ name: 'conversation.input.model.options', id: 'compact-after-turn', locale: 'dsh-compact-after-turn' }),
-      expect.objectContaining({ name: 'conversation.input.model.options', id: 'advisor', locale: 'dsh-advisor' }),
-    ])
-    expect(registrations.filter((registration) => registration.name === 'conversation.input.model.pane')).toEqual([
-      expect.objectContaining({ name: 'conversation.input.model.pane', key: 'advisor', locale: 'dsh-advisor' }),
     ])
     expect(registrations.filter((registration) => registration.name === 'conversation.input.overlay')).toEqual([
       expect.objectContaining({ name: 'conversation.input.overlay', id: 'minimax-video-form', order: 3 }),
