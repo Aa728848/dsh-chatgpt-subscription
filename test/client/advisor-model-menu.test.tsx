@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import { AdvisorEffortTrigger, AdvisorModelPane, AdvisorModelTrigger, type AdvisorApi } from '../../src/client/features/advisor/AdvisorModelOption.tsx'
+import { AdvisorEffortTrigger, AdvisorModelMenuEntry, AdvisorModelMenuPane, AdvisorModelPane, AdvisorModelTrigger, type AdvisorApi } from '../../src/client/features/advisor/AdvisorModelOption.tsx'
 import { installAdvisorStyles } from '../../src/client/features/advisor/styles.ts'
 import type { AdvisorRoute, AdvisorStateDto } from '../../src/shared/advisor-contracts.ts'
 
@@ -17,6 +17,8 @@ afterEach(() => {
   container.remove()
   document.getElementById('dshadv-model-popover')?.remove()
   document.getElementById('dshadv-effort-popover')?.remove()
+  document.body.removeAttribute('data-dsh-claude-style')
+  try { localStorage.removeItem('dsh-claude-style:model-group-expanded:kimi-code') } catch { /* storage optional */ }
   delete (window as unknown as { __DSH_CLAUDE_STYLE_CONTROLS__?: unknown }).__DSH_CLAUDE_STYLE_CONTROLS__
 })
 
@@ -47,6 +49,8 @@ function directory(current: AdvisorRoute | null = null) {
 }
 
 describe('Advisor composer entry', () => {
+  const activeState = (): AdvisorStateDto => ({ ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } })
+
   it('renders neither advisor seat when the feature state endpoint is unavailable', async () => {
     const api: AdvisorApi = {
       read: vi.fn(async () => { throw new Error('HTTP 404') }),
@@ -56,55 +60,115 @@ describe('Advisor composer entry', () => {
       root.render(<>
         <AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
         <AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorModelMenuEntry sessionId="s1" directory={directory()} openPane={vi.fn()} reportFailure={vi.fn()} locked={false} t={t} api={api} />
       </>)
     })
-    expect(api.read).toHaveBeenCalledTimes(2)
-    expect(container.querySelector('.dshadv-trigger, .dshadv-effort-trigger')).toBeNull()
+    expect(container.querySelector('.dshadv-trigger, .dshadv-effort-trigger, .dshadv-menu-entry')).toBeNull()
   })
 
-  it('opens its own popover and toggles the current conversation', async () => {
+  it('hides composer seats while off and turns the advisor on from the model-menu pane', async () => {
     const current = state()
+    const write = vi.fn(async (_session: string, patch: { enabled?: boolean }) => ({ ...current, ...patch }))
+    const api: AdvisorApi = { read: async () => current, write }
+    const openPane = vi.fn()
+    await act(async () => {
+      root.render(<>
+        <AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorModelMenuEntry sessionId="s1" directory={directory()} openPane={openPane} reportFailure={vi.fn()} locked={false} t={t} api={api} />
+      </>)
+    })
+    expect(container.querySelector('.dshadv-trigger, .dshadv-effort-trigger')).toBeNull()
+    const entry = container.querySelector<HTMLButtonElement>('.dshadv-menu-entry')!
+    expect(entry.getAttribute('role')).toBe('menuitem')
+    expect(entry.getAttribute('data-model-menu-pane')).toBe('advisor')
+    expect(entry.getAttribute('data-dsh-part')).toBe('model-menu-entry')
+    expect(entry.querySelector('.dshadv-menu-entry-value')?.textContent).toBe('disabled')
+    await act(async () => { entry.click() })
+    expect(openPane).toHaveBeenCalledWith({ key: 'advisor', title: 'model' })
+
+    await act(async () => {
+      root.render(<AdvisorModelMenuPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    const pane = container.querySelector<HTMLElement>('[data-dsh-part="model-menu-pane"]')!
+    expect(pane).not.toBeNull()
+    const toggle = pane.querySelector<HTMLButtonElement>('[role=switch]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { toggle.click() })
+    expect(write).toHaveBeenCalledWith('s1', { enabled: true })
+  })
+
+  it('opens its own popover while active and toggles the current conversation off', async () => {
+    const current = activeState()
     const write = vi.fn(async (_session: string, patch: { enabled?: boolean }) => ({ ...current, ...patch }))
     const api: AdvisorApi = { read: async () => current, write }
     await act(async () => {
       root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
     })
-    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-trigger, .dshadv-effort-trigger')!
+    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-trigger')!
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     await act(async () => { trigger.click() })
     expect(document.getElementById('dshadv-model-popover')).not.toBeNull()
     const toggle = document.querySelector<HTMLButtonElement>('#dshadv-model-popover [role=switch]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
     await act(async () => { toggle.click() })
-    expect(write).toHaveBeenCalledWith('s1', { enabled: true })
+    expect(write).toHaveBeenCalledWith('s1', { enabled: false })
   })
 
-  it('selects an advisor route without touching the main model selector', async () => {
+  it('selects an advisor route without touching the main model selector, laid out like the native model list', async () => {
     const current = state()
     const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
     const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
     await act(async () => {
       root.render(<AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
     })
+    expect(container.querySelector('input[role=searchbox]')).not.toBeNull()
+    expect(container.querySelector('.dshadv-group-heading')?.textContent).toBe('Kimi Code')
+    expect(container.querySelector('.dsh-claude-model-group-toggle')).toBeNull()
     // The row keeps the model's own name and nothing else: no description line.
     const choice = container.querySelector<HTMLButtonElement>('[role=menuitemradio]')!
     expect(choice.querySelector('.dsh-claude-model-name')?.textContent).toBe('K3')
     expect(choice.querySelector('.dsh-claude-model-desc')).toBeNull()
+    expect(choice.querySelector('.dshadv-check svg')).toBeNull()
     await act(async () => { choice.click() })
     expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } })
   })
 
-  it('renders no visible privacy paragraph and no native select', async () => {
+  it('filters models through the search box and clears the query', async () => {
     const current = state()
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    const input = container.querySelector<HTMLInputElement>('input[role=searchbox]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, 'k4')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    let names = [...container.querySelectorAll('[role=menuitemradio]')].map((el) => el.getAttribute('aria-label'))
+    expect(names).toEqual(['K4'])
+    const clear = container.querySelector<HTMLButtonElement>('button[aria-label="clearSearch"]')!
+    expect(clear).not.toBeNull()
+    await act(async () => { clear.click() })
+    names = [...container.querySelectorAll('[role=menuitemradio]')].map((el) => el.getAttribute('aria-label'))
+    expect(names).toEqual(['K3', 'K4'])
+  })
+
+  it('renders no visible privacy paragraph and no native select', async () => {
+    const current = activeState()
     const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
     await act(async () => {
       root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
     })
-    expect(container.textContent).not.toContain('privacy')
-    expect(container.querySelector('select')).toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-trigger')!.click() })
+    const popover = document.getElementById('dshadv-model-popover')!
+    expect(popover.textContent).not.toContain('privacy')
+    expect(document.querySelector('select')).toBeNull()
   })
 
   it('closes on Escape', async () => {
-    const current = state()
+    const current = activeState()
     const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
     await act(async () => {
       root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
@@ -116,7 +180,7 @@ describe('Advisor composer entry', () => {
   })
 
   it('exposes reasoning as its own seat, separate from the model seat', async () => {
-    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const current = activeState()
     const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
     const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
     await act(async () => {
@@ -133,7 +197,7 @@ describe('Advisor composer entry', () => {
   })
 
   it('keeps reasoning adjustable inside the model pane used by the compact seat', async () => {
-    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const current = activeState()
     const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
     const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
     await act(async () => {
@@ -146,18 +210,21 @@ describe('Advisor composer entry', () => {
     expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
   })
 
-  it('keeps reasoning out of the model pane on the wide two-seat layout', async () => {
-    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+  it('keeps reasoning out of the model pane on the wide two-seat layout but offers it in the model-menu pane when active', async () => {
+    const current = activeState()
     const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
     await act(async () => {
-      root.render(<AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+      root.render(<>
+        <AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorModelMenuPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+      </>)
     })
     expect(container.querySelector('.dshadv-model-effort')).toBeNull()
-    expect(container.querySelector('[role=slider]')).toBeNull()
+    expect(container.querySelector('.dshadv-menu-effort [role=slider]')).not.toBeNull()
   })
 
   it('retains the advisor caption while the selected model is shown beside it', async () => {
-    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const current = activeState()
     const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
     await act(async () => {
       root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
@@ -168,41 +235,76 @@ describe('Advisor composer entry', () => {
     expect(trigger.querySelector('.dshadv-trigger-label')?.textContent).toBe('k3')
   })
 
-  it('closes the advisor while the main route matches and restores it when either route changes', async () => {
-    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+  it('hides composer seats while the main route matches and restores them when the route changes', async () => {
+    const current = activeState()
+    const write = vi.fn(async () => current)
     const dir = directory({ provider: 'kimi-code', model: 'k3' })
-    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
     await act(async () => {
       root.render(<>
         <AdvisorModelTrigger sessionId="s1" directory={dir} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
         <AdvisorEffortTrigger sessionId="s1" directory={dir} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
+        <AdvisorModelMenuPane sessionId="s1" directory={dir} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />
       </>)
     })
-    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-trigger')!
-    expect(trigger.getAttribute('data-enabled')).toBe('false')
-    expect(trigger.querySelector('.dshadv-trigger-label')).toBeNull()
-    expect(container.querySelector('.dshadv-effort-trigger')).toBeNull()
-    await act(async () => { trigger.click() })
-    let toggle = document.querySelector<HTMLButtonElement>('#dshadv-model-popover [role=switch]')!
+    expect(container.querySelector('.dshadv-trigger, .dshadv-effort-trigger')).toBeNull()
+    const pane = container.querySelector<HTMLElement>('[data-dsh-part="model-menu-pane"]')!
+    const toggle = pane.querySelector<HTMLButtonElement>('[role=switch]')!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(toggle.disabled).toBe(true)
-    expect(document.querySelector('#dshadv-model-popover .dshadv-off-hint')?.textContent).toBe('sameModelHint')
-    const choices = [...document.querySelectorAll<HTMLButtonElement>('#dshadv-model-popover [role=menuitemradio]')]
+    expect(pane.querySelector('.dshadv-off-hint')?.textContent).toBe('sameModelHint')
+    const choices = [...pane.querySelectorAll<HTMLButtonElement>('[role=menuitemradio]')]
     expect(choices.map((choice) => choice.getAttribute('aria-label'))).toEqual(['K3', 'K4'])
     expect(choices.every((choice) => !choice.disabled)).toBe(true)
 
     await act(async () => { dir.setCurrent({ provider: 'kimi-code', model: 'k4' }) })
+    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-trigger')!
     expect(trigger.getAttribute('data-enabled')).toBe('true')
     expect(trigger.querySelector('.dshadv-trigger-label')?.textContent).toBe('k3')
     expect(container.querySelector('.dshadv-effort-trigger')?.textContent).toBe('High')
-    toggle = document.querySelector<HTMLButtonElement>('#dshadv-model-popover [role=switch]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(toggle.disabled).toBe(false)
-    expect(document.querySelector('#dshadv-model-popover .dshadv-off-hint')).toBeNull()
 
     await act(async () => { dir.setCurrent({ provider: 'kimi-code', model: 'k3' }) })
-    expect(trigger.getAttribute('data-enabled')).toBe('false')
-    expect(container.querySelector('.dshadv-effort-trigger')).toBeNull()
+    expect(container.querySelector('.dshadv-trigger, .dshadv-effort-trigger')).toBeNull()
+    expect(document.getElementById('dshadv-model-popover')).toBeNull()
+  })
+
+  it('draws foldable skin groups with real carets inside the skin sub-card when the skin stamp is present', async () => {
+    document.body.setAttribute('data-dsh-claude-style', '')
+    const current = activeState()
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-trigger')!.click() })
+    const popover = document.getElementById('dshadv-model-popover')!
+    expect(popover.className).toContain('dsh-claude-popover-card')
+    expect(popover.className).toContain('dsh-claude-model-popover-sub')
+    expect(popover.getAttribute('data-open')).toBe('true')
+    const groupToggle = popover.querySelector<HTMLButtonElement>('.dsh-claude-model-group-toggle')!
+    expect(groupToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(groupToggle.querySelector('.dsh-claude-model-group-caret svg')).not.toBeNull()
+    const contentId = groupToggle.getAttribute('aria-controls')!
+    expect(document.getElementById(contentId)?.hidden).toBe(false)
+    await act(async () => { groupToggle.click() })
+    expect(groupToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.getElementById(contentId)?.hidden).toBe(true)
+    expect(localStorage.getItem('dsh-claude-style:model-group-expanded:kimi-code')).toBe('false')
+  })
+
+  it('never carries the skin sub-body class that data-view=pane hides inside a plugin pane', async () => {
+    document.body.setAttribute('data-dsh-claude-style', '')
+    const current = activeState()
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<div className="dsh-claude-model-popover-sub" data-view="pane">
+        <div className="dsh-claude-model-plugin-body"><AdvisorModelMenuPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} /></div>
+      </div>)
+    })
+    const list = container.querySelector('.dshadv-list')!
+    expect(list.classList.contains('dsh-claude-model-sub-body')).toBe(false)
+    expect(list.querySelectorAll('[role=menuitemradio]')).toHaveLength(2)
   })
 
   it('gives the compact composer one menu button without removing effort access', () => {

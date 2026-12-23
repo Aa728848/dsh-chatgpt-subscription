@@ -102,7 +102,7 @@ import { installRelayOneStyles } from './providers/relayone/styles.ts'
 import { CompactAfterTurnToggle, type CompactAfterTurnToggleProps } from './features/compact-after-turn/CompactAfterTurnToggle.tsx'
 import { dictionaries as compactAfterTurnDicts, NS_COMPACT_AFTER_TURN, type CompactAfterTurnLocaleKey } from './features/compact-after-turn/locales.ts'
 import { installCompactAfterTurnStyles } from './features/compact-after-turn/styles.ts'
-import { AdvisorEffortTrigger, AdvisorModelTrigger, type AdvisorInjected } from './features/advisor/AdvisorModelOption.tsx'
+import { ADVISOR_MENU_PANE_KEY, AdvisorEffortTrigger, AdvisorModelMenuEntry, AdvisorModelMenuPane, AdvisorModelTrigger, type AdvisorInjected } from './features/advisor/AdvisorModelOption.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './features/advisor/locales.ts'
 import { installAdvisorStyles } from './features/advisor/styles.ts'
 import { dictionaries as claudeApiDicts, NS_CLAUDE_API, type ClaudeApiLocaleKey } from './providers/claude-api/locales.ts'
@@ -455,7 +455,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       return () => {}
     }
   })
-  // Advisor expands models inline, so native and redrawn selectors both work without keyed detail panes.
+  // Composer seats appear only while Advisor is active; the model menu owns its switch and catalog.
   ctx.slots.inject('conversation.input.right', () => {
     try {
       const inject = (sessionId: string): AdvisorInjected => {
@@ -471,6 +471,37 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       return () => { effortRow(); modelRow() }
     } catch { return () => {} }
   })
+  // Older harnesses without model-menu extension slots simply omit the menu row and keep settings-page defaults.
+  try {
+    ctx.slots.inject('conversation.input.model.options', () => {
+      try {
+        return ctx.slots.register({
+          name: 'conversation.input.model.options',
+          id: ADVISOR_MENU_PANE_KEY,
+          locale: NS_ADVISOR,
+          inject: (sessionId): AdvisorInjected => {
+            const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
+            return { sessionId: String(sessionId), directory: directory.store, load: () => { void directory.load().catch(() => undefined) } }
+          },
+        }, AdvisorModelMenuEntry)
+      } catch { return () => {} }
+    })
+  } catch { /* model-menu options slot not provided */ }
+  try {
+    ctx.slots.inject('conversation.input.model.pane', () => {
+      try {
+        return ctx.slots.register({
+          name: 'conversation.input.model.pane',
+          key: ADVISOR_MENU_PANE_KEY,
+          locale: NS_ADVISOR,
+          inject: (sessionId): AdvisorInjected => {
+            const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
+            return { sessionId: String(sessionId), directory: directory.store, load: () => { void directory.load().catch(() => undefined) } }
+          },
+        }, AdvisorModelMenuPane)
+      } catch { return () => {} }
+    })
+  } catch { /* model-menu pane slot not provided */ }
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'copilot-quota', order: 54, locale: NS_COPILOT,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
