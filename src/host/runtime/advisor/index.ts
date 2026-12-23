@@ -602,7 +602,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
         }
         return await jobs.poll(exec.agent, args.consultationId, args.waitSeconds ?? 50, args.cancel === true, exec.signal) as unknown as JsonValue
       }
-      if (args.waitSeconds !== undefined || args.cancel !== undefined) throw Error('Specify a consultationId to poll or cancel.')
+      if (args.cancel !== undefined || (args.waitSeconds !== undefined && !args.question?.trim())) throw Error('Specify a consultationId to poll or cancel.')
       if (args.listImages) {
         if (Object.keys(args).some(k => k !== 'listImages')) throw Error('Use listImages alone.')
         return { status: 'ok', advice: listImages(exec.agent.session.deriveMessages()) }
@@ -611,7 +611,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       if (args.imageIds && !args.imageIds.length) throw Error('Select one or more image IDs or omit imageIds.')
       const disabled = await service.sameModelDisabled(exec.agent)
       if (disabled !== undefined) return disabled as unknown as JsonValue
-      return await jobs.submit(exec.agent, { ...args, question: args.question }, exec.signal) as unknown as JsonValue
+      const submission = { ...args, question: args.question }
+      delete submission.waitSeconds
+      return await jobs.submit(exec.agent, submission, exec.signal) as unknown as JsonValue
     },
   }), 'independent')
   setToolVisibility(tool, isVisible)

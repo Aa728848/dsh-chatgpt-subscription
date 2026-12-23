@@ -450,6 +450,37 @@ describe('advisor tool visibility', () => {
     await until(() => names(sessionA).includes('consult_advisor'))
     expect(names(sessionA)).toEqual(['consult_advisor', 'read'])
     expect(isToolNameVisible('consult_advisor', sessionA)).toBe(true)
+
+    const consult = vi.spyOn(AdvisorService.prototype, 'consult').mockResolvedValue({
+      status: 'ok', advice: 'Submission accepted.',
+    })
+    try {
+      const submission = await consultTool!.execute(
+        {
+          question: 'Review the submission',
+          evidence: 'The main model supplied a lookup-only wait hint.',
+          waitSeconds: 50,
+        },
+        { agent: sessionA, signal: new AbortController().signal } as never,
+      ) as { status?: string; advice?: string }
+      expect(submission).toMatchObject({ status: 'ok', advice: 'Submission accepted.' })
+      expect(consult).toHaveBeenCalledTimes(1)
+      expect(consult.mock.calls[0]?.[0]).toEqual({
+        question: 'Review the submission',
+        evidence: 'The main model supplied a lookup-only wait hint.',
+      })
+      await expect(consultTool!.execute(
+        { waitSeconds: 50 },
+        { agent: sessionA, signal: new AbortController().signal } as never,
+      )).rejects.toThrow('Specify a consultationId to poll or cancel.')
+      await expect(consultTool!.execute(
+        { cancel: false },
+        { agent: sessionA, signal: new AbortController().signal } as never,
+      )).rejects.toThrow('Specify a consultationId to poll or cancel.')
+      expect(consult).toHaveBeenCalledTimes(1)
+    } finally {
+      consult.mockRestore()
+    }
     sessionA.model = undefined
 
     // A child's explicit choice survives both directions of its parent's switch.
