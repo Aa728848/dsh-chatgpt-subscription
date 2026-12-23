@@ -223,6 +223,9 @@ function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pi
   if (model === 'kimi-k3.1-pro') {
     return { contextWindow: 1_048_576, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
   }
+  if (model === 'kimi-k3.2-flash') {
+    return { contextWindow: 1_048_576, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
+  }
   if (model === 'qwen4-max') {
     return { contextWindow: 1_000_000, maxOutputTokens: 262_144, supportsImages: true, reasoningEfforts: QWEN_REASONING }
   }

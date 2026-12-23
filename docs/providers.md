@@ -366,6 +366,7 @@
   - 输出预算按账号读取官方客户端使用的 QCS `model_max_output_tokens`：目录明确声明的上限优先，其次是该模型的上游覆盖，最后是默认 32,000；成功结果按账号缓存 10 分钟，配置服务不可用时静默回默认预算并短时负缓存，不再把全部模型统一钳在 32,768。设置页显示当前账号解析后的生效上限。
   - 回复因 `max_tokens` 触顶且没有工具调用时，最多自动续写两次；续写沿用同一 request set，不重放已输出文本，后续片段的用量合并后只上报一次。带工具调用的触顶片段不续写，续写期间也不会切换模型或账号。
   - 全球区兜底表已加入 `MiniMax-M4`（上行 key `mmodel_latest`，1M 窗口、图像输入、五档思考且不可关闭）；中国站目录未列 M4，不做跨区继承。
+  - **2026-12-23 K3.2 Flash**：全球区实时目录已把 `kmodel` 从 K2.8 Preview 改指 `Kimi-K3.2-Flash`，`kmodel_latest` 仍是 K3.1 Pro。随包全球区兜底同步替换旧行：名义 1M 上下文、500K 本地工作窗口、图片输入、`low/medium/high/xhigh/max` 五档思考且不可关闭；实时行公布倍率 0.1×。中国站未观测到该行，不跨区推定。
   - **缓存续热**：Qoder 按账号和会话复用服务端前缀缓存；默认仅对已实测约 30 分钟缓存寿命的 `MiniMax-M4` 路由在等待子代理或后台任务空闲满 20 分钟时触发轻量续热（其他模型可通过 `promptCacheOverrides` 显式配置）。
   - 上游报容量不足时按报文给出的建议秒数等待后重试（单次封顶 90 秒、单回合默认累计 180 秒、最多 3 次，只认上游给的数字；普通与服务级排队均可通过 `DSH_QODER_QUEUE_BUDGET_MS` 调至 30 秒–10 分钟）；服务整体无容量时**不**轮换模型，只有在真的排进队列（有人排队）时才换到不排队的模型，并在输入框胶囊上显示「排队中 N」。等待与看门狗共用同一取消信号，可随时中断。
   - 每日额度用尽、或上游要求确认付费续用时，插件会按官方客户端的确认方式自动带 `Cosy-Paid-Confirmed` 重试一次，用账号 Credits 继续；每个账号每次请求最多自动确认一次，确认后仍被拒绝才按额度耗尽处理。
@@ -404,6 +405,7 @@
   - 支持国区 `copilot.tencent.com` 与国际区 `www.workbuddy.ai`（按凭据 `domain` 绑定区域）；
   - 支持浏览器轮询登录或只读采纳本机 CodeBuddy 桌面端登录态（桌面端账号只可隐藏、不可删除）；支持国区每日自动签到与本地用量护栏。桌面端共享的登录凭据始终由官方客户端负责续期：插件只读取并跟随它已写入的新令牌，绝不会用共享的刷新令牌向续期接口换取新令牌，也不会改写官方登录文件；只有通过插件浏览器登录、由插件独占的账号才由插件自动续期。若桌面端账号被拒（包括续期返回 12153），请重启或打开官方客户端完成续期，插件不会把它误标为失效，也不会消耗它的刷新令牌。
   - 两区模型目录不同：国区、国际区混合号池的模型请求自动优先国际区账号——只要还有可用于当前模型的国际区账号，就只在这些账号内部按现有策略选择；国际区账号全部不可用（模型不支持、冷却、隐藏、受限或本地护栏拦下）时才回退国区，手动固定且可用的账号仍然优先。内置表未收录的模型不按模型表限制区域，但仍按这条优先级选号。
+  - **2026-12-23 K3.2 Flash**：国区 `/v3/config` 已列出 `kimi-k3.2-flash`（Kimi-K3.2-Flash）：1M 上下文、128K 最大输出、图片输入、`low/medium/high/xhigh/max` 五档思考（默认 `high`、不可关闭），消耗倍率 0.10。离线兜底表已加入该行；国际区已观测快照未列出，故兜底不向国际区提供，登录后仍以实时目录为准。
 - **协议与风控保护**：
   - 协议按模型系列选择：常规模型走 `/v2/chat/completions`；Claude 系列走 `/v1/messages`（保留签名 thinking 与 `output_config.effort`）；国际区 GPT 系列走 OpenAI Responses（`/v2/responses`）；国际区 Gemini 系列走 Google Generate Content（`/v1beta/models/{model}:streamGenerateContent?alt=sse`）；目录取自 `/v3/config`；已实测转发 `reasoning` 字段的 13 个现役在线思考模型（`minimax-m4` / `minimax-m3.1-flash`、`glm-5.4` / `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx`、`deepseek-v4.1-flash` / `deepseek-v4.1-flash-sg`、`mimo-v2.6-pro`、`hy4std` / `hy4flash` / `hy4flash-free`、`space-bunny`）均按同线路同模型来源隔离回放自身历史思考；其中 DeepSeek V4.1 Flash 走共享精确家族识别，实时配置新增的带日期快照（如 `deepseek-v4.1-flash-1214`）和已声明变体沿用同一回放规则（Kimi、Step、V4-Pro / V4-Flash / V3.2 等旧代模型、动态路由、已下线 ID、未知版本与外区签名/密文族保持排除）；
   - **可自选的协议**：设置页提供「API 协议」。默认「自动」按模型系列选择：Claude 走 Anthropic Messages、国际区 GPT 走 OpenAI Responses、国际区 Gemini 走 Gemini Generate Content、其余走 Chat Completions；手动锁定后严格按所选协议发送，不再改道。强制模型使用其不支持的协议时由上游拒绝并直接报错，不自动回退，也不因此把账号误判为凭据失效。自动选择的非 Chat 协议若被当前账号的上游以明确的协议/端点不支持拒绝，会在同一账号回退 Chat Completions 一次；手动锁定不会回退。账号可单独选择跟随线路、自动或具体协议。 国际区 GPT/Gemini 的新协议路径为离线适配，未用真实账号实测。
@@ -507,7 +509,7 @@
 
 - **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只是该次请求失败，不再把 Key 永久标成失效或阻断目录读取，刷新目录或稍后重试仍使用当前 Key；升级时会丢弃旧版本保存的永久失效标记，账号卡「清除失效状态／重试此 Key」也可主动解除。429 只记 60 秒冷却；两类错误都不会偷偷换号，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
 - **接入地址**：设置页在 `z1rry.cyou`（默认）、`mossbridge.top`、`api.z1rry.cyou`（Cloudflare）中选一个，对话、目录、额度、Key 验证与媒体任务都走所选地址。切换后立即在新地址重读目录与额度，并放弃仍在等待旧地址的刷新；已提交的媒体任务继续在提交时的地址轮询。连接失败不会自动换地址。生成结果的下载链接由上游给出，不随该选项改写。
-- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限和思考档位，所有模型统一显示并允许图片输入（Gemini Helium 按官方规格显示 1,048,576 上下文、65,536 输出与五档思考；精确匹配 `claude-opus-5-6` / `claude-sonnet-5-6` 时按 Anthropic 公开契约显示 1M / 128K 与五档不可关闭思考，Anthropic Messages 协议下未选档位时省略 effort 以保留 medium 默认）；目录外的未知 id 保持保守默认值。
+- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限和思考档位，所有模型统一显示并允许图片输入（Gemini Helium 按官方规格显示 1,048,576 上下文、65,536 输出与五档思考；精确匹配 `claude-opus-5-6` / `claude-sonnet-5-6` 时按 Anthropic 公开契约显示 1M / 128K 与五档不可关闭思考，Anthropic Messages 协议下未选档位时省略 effort 以保留 medium 默认）；2026-12-23 公开定价新增的 `kimi-k3.2-flash` 即使模型列表带价格后缀，也按 1,048,576 上下文、32,768 保守输出预算、图文输入与 `low/high/max` 档位显示；目录外的未知 id 保持保守默认值。
 - **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。默认「自动」按上述规则路由，仅明确协议不支持且在流输出前回退。设置页的线路默认协议与账号覆盖可改为 `openai-responses`、`openai-chat` 或 `anthropic`；手动锁定后只影响聊天请求，不支持时直接报错不回退，也不使用自动模式的降级缓存。Responses 远端压缩只在最终实际使用 Responses 时启用，图片与视频工具不受影响。工具结果中的图片（如读取图片工具返回的图片块）对所有模型都作为真实图片发送：Responses 与 Chat 在连续工具结果后聚合为一条用户图片消息，Anthropic 放在对应工具结果块内；只有图片确实读不到时才转为明确文字提示。
 - **原生 remote-v2 上下文压缩**：GPT/Codex/o 系列模型的原生 Responses 主回合在窗口 90% 处先发送带 `x-codex-beta-features: remote_compaction_v2` 的 `compaction_trigger`，窗口与告知 DSH 的值一致（含用户覆盖）；触发用量以上一次服务端 `input_tokens` 加本地估算增量计算，刚压缩的回答不写计数锚点。加密 checkpoint 按 Key 指纹与模型隔离回放。上游忽略/拒绝 trigger 或 checkpoint 时恢复完整历史并交还 DSH 压力/溢出压缩；设 `DSH_RELAYONE_REMOTE_COMPACTION=0` 可关闭。
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。
@@ -553,6 +555,7 @@
 
 - **鉴权**：使用 OpenCode Console 创建的个人或服务账号 API Key，官方 Go / Go Plus / Go Teams 工作区。Key 只在 Host 加密保存，可添加、替换、设主账号、删除并选择轮换策略；不读取 OpenCode 客户端文件，也不转发其他厂商的订阅 OAuth。
 - **协议与模型**：按模型声明支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini 四种协议。实时 `GET /v1/models` 决定聊天模型、上下文、输出、模态、推理档位与隐私标记，目录快照按账号隔离；不显示 decision / embedding 模型。设置页可把线路默认或单个账号从「自动」改为四种已实现协议之一；手动锁定会按该协议选择固定官方端点并严格生效，上游拒绝时直接报错、不转 Chat，自动模式保留按模型路由与兼容回退。
+- **2026-12-23 K3.2 Flash**：公开 `GET https://opencode.ai/inference/go/v1/models` 已列出 `kimi-k3.2-flash`（Kimi K3.2 Flash），声明 1,048,576 上下文与输出上限、`low/high/max` 三档（默认 `high`）、文本／图片／视频输入和 Chat Completions，并归属 Go 三档月额度。它由实时目录直接进入模型选择器，无需硬编码目录；随包能力分档与运行画像已登记该精确型号，沿用 K3.2 Flash 的恢复式状态锚、缓存保护和温和空转提醒。
 - **请求压缩**：OpenCode 官方已让托管端点接收 gzip 请求体；发往官方 `/inference/go/` 四种协议模型入口的大 JSON POST 使用 gzip（`Content-Encoding: gzip`）并移除手工 `Content-Length`，解压后逐字节一致。目录与用量 GET、小请求和其它主机保持原文；压缩失败直接原文，415 或明确编码拒绝时同账号原文重发一次并按端点暂停压缩 30 分钟。`DSH_OPENCODE_GO_REQUEST_COMPRESSION=0` 可关闭。
 - **会话与缓存**：每次推理携带稳定的 `x-opencode-session`（由 DSH 会话和账号共同派生）及独立 `dsh-opencode-go` User-Agent，符合官方对其他 coding agents 的要求。同一账号同一会话稳定，换账号时隔离，未提供宿主会话 id 的辅助请求使用独立 id；不把接受头字段等同于缓存命中。
 - **额度与套餐**：`GET /inference/go/v1/usage` 展示 rolling（5 小时）、weekly、monthly 三窗和重置时间。官方用量接口未返回套餐名时不编造；仅在响应的 `opencode.billing_source` 明确时显示 Go / Go Plus / Go Teams。

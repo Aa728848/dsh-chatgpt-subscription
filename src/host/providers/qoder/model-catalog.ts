@@ -367,7 +367,8 @@ const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
   { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['high', 'max'] },
   { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
-  { id: 'Kimi-K2.8-Preview', upstreamKey: 'kmodel', name: 'Kimi-K2.8-Preview', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
+  // The global catalog reassigned kmodel from K2.8 Preview to K3.2 Flash; kmodel_latest remains K3.1 Pro.
+  { id: 'Kimi-K3.2-Flash', upstreamKey: 'kmodel', name: 'Kimi-K3.2-Flash', reasoning: true, supportsEffort: true, supportsImages: true, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'Kimi-K3.1-Pro', upstreamKey: 'kmodel_latest', name: 'Kimi-K3.1-Pro', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'MiniMax-M3', upstreamKey: 'mmodel', name: 'MiniMax-M3', reasoning: true, supportsEffort: false, supportsImages: true },
   { id: 'MiniMax-M4', upstreamKey: 'mmodel_latest', name: 'MiniMax-M4', reasoning: true, supportsEffort: true, supportsImages: true, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },

@@ -51,6 +51,8 @@ const VERCEL_AI_GATEWAY_MODEL_CATALOG = 'https://ai-gateway.vercel.sh/v1/models'
 const VERCEL_AI_GATEWAY_CACHE_DOC = 'https://vercel.com/docs/ai-gateway/models-and-providers/automatic-caching'
 const CLAUDE_MODELS_OVERVIEW = 'https://platform.claude.com/docs/en/models/overview'
 const OPENCODE_ZEN_MODELS = 'https://opencode.ai/zen/v1/models'
+const OPENCODE_GO_MODELS = 'https://opencode.ai/inference/go/v1/models'
+const RELAYONE_PRICING = 'https://api.z1rry.cyou/api/pricing'
 const MODELS_DEV_CATALOG = 'https://models.dev/api.json'
 
 const AS_OF = '2026-11-30'
@@ -62,6 +64,7 @@ const AS_OF_QODER_QCS = '2026-12-10'
 const AS_OF_VERCEL_TOKEN_PASS = '2026-12-17'
 const AS_OF_OPENDESIGN_FLASH_ECO_1214 = '2026-12-21'
 const AS_OF_K3_2_FLASH = '2026-12-22'
+const AS_OF_K3_2_FLASH_GATEWAYS = '2026-12-23'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -1050,6 +1053,73 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     resolvedVersion: null,
     asOf: '2026-12-21',
     fields: {},
+  }),
+
+  defineModelFactsRecord({
+    id: 'kimi-k3.2-flash',
+    provider: 'opencode-go',
+    wireId: 'kimi-k3.2-flash',
+    identity: 'exact',
+    canonicalId: 'moonshotai/kimi-k3.2-flash',
+    resolvedVersion: 'Kimi K3.2 Flash',
+    asOf: AS_OF_K3_2_FLASH_GATEWAYS,
+    fields: {
+      contextWindowTokens: confirmedFact(1_048_576, OPENCODE_GO_MODELS, 'The public Go listing reports limit.context=1048576.'),
+      maxOutputTokens: confirmedFact(1_048_576, OPENCODE_GO_MODELS, 'The public Go listing reports limit.output=1048576; this is the gateway ceiling, not a recommended default.'),
+      reasoningEfforts: confirmedFact(['low', 'high', 'max'], OPENCODE_GO_MODELS),
+      defaultReasoningEffort: confirmedFact('high', OPENCODE_GO_MODELS, 'capabilities.reasoning.default declares effort high.'),
+      inputModalities: confirmedFact(['text', 'image', 'video'], OPENCODE_GO_MODELS, 'modalities.input lists image and video MIME types alongside text.'),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'Kimi-K3.2-Flash',
+    provider: 'qoder',
+    wireId: 'Kimi-K3.2-Flash',
+    identity: 'exact',
+    canonicalId: 'Kimi-K3.2-Flash',
+    resolvedVersion: 'Kimi-K3.2-Flash',
+    asOf: AS_OF_K3_2_FLASH_GATEWAYS,
+    fields: {
+      contextWindowTokens: confirmedFact(1_000_000, QODER_MODEL_LIST, 'Qoder announces 1M context; the authenticated global row is persisted after the plugin 500K work-window cap.'),
+      maxOutputTokens: notDisclosedFact<number>(QODER_MODEL_LIST, 'The live row declares no max_output_tokens; output budget follows Qoder QCS or the 32,000 fallback.'),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], QODER_MODEL_LIST, 'The live thinking_config for key kmodel lists all five enabled efforts.'),
+      inputModalities: confirmedFact(['text', 'image'], QODER_MODEL_LIST, 'is_vl=true and the vendor also supports video; Qoder exposes image input only.'),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'kimi-k3.2-flash',
+    provider: 'workbuddy-subscription',
+    wireId: 'kimi-k3.2-flash',
+    identity: 'exact',
+    canonicalId: 'kimi-k3.2-flash',
+    resolvedVersion: 'Kimi-K3.2-Flash',
+    asOf: AS_OF_K3_2_FLASH_GATEWAYS,
+    fields: {
+      contextWindowTokens: confirmedFact(1_000_000, WORKBUDDY_GATEWAY_CONFIG, 'The CN /v3/config row reports contextWindow=1000000 and maxContextWindow=1000000; intl does not list this id in the observed snapshot.'),
+      maxOutputTokens: confirmedFact(128_000, WORKBUDDY_GATEWAY_CONFIG),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], WORKBUDDY_GATEWAY_CONFIG),
+      defaultReasoningEffort: confirmedFact('high', WORKBUDDY_GATEWAY_CONFIG),
+      inputModalities: confirmedFact(['text', 'image'], WORKBUDDY_GATEWAY_CONFIG, 'supportsImage=true; WorkBuddy maps image attachments on this route.'),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'kimi-k3.2-flash',
+    provider: 'relayone',
+    wireId: 'kimi-k3.2-flash',
+    identity: 'exact',
+    canonicalId: 'kimi-k3.2-flash',
+    resolvedVersion: 'Kimi K3.2 Flash',
+    asOf: AS_OF_K3_2_FLASH_GATEWAYS,
+    fields: {
+      contextWindowTokens: confirmedFact(1_048_576, KIMI_CODE_MODEL_DOC, 'The public MOSBRIDGE pricing catalog now lists kimi-k3.2-flash; the adapter follows the vendor 1M window.'),
+      maxOutputTokens: notDisclosedFact<number>(KIMI_CODE_MODEL_DOC, 'Kimi publishes no maximum output ceiling; MOSBRIDGE keeps its conservative 32,768 gateway budget.'),
+      reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC, 'The gateway listing is payload-qualified; MOSBRIDGE follows the vendor ladder rather than inheriting generic low/medium/high.'),
+      defaultReasoningEffort: confirmedFact('high', KIMI_CODE_MODEL_DOC),
+      inputModalities: confirmedFact(['text', 'image'], KIMI_CODE_MODEL_DOC, 'The vendor accepts image and video; the MOSBRIDGE adapter maps text and image inputs only.'),
+    },
   }),
 
 ]

@@ -10,6 +10,15 @@ const rawModels = [{
   go: { training: false, zdr: true, limited_regions: false },
 }]
 
+const kimiK32Flash = {
+  id: 'kimi-k3.2-flash', object: 'model', type: 'chat', name: 'Kimi K3.2 Flash', canonical_id: 'moonshotai/kimi-k3.2-flash',
+  capabilities: { tools: { supported: true }, reasoning: { supported: true, default: { type: 'effort', value: 'high' }, effort: ['low', 'high', 'max'] } },
+  modalities: { input: ['text', 'image/png', 'video/mp4'], output: ['text'] },
+  limit: { context: 1_048_576, output: 1_048_576 },
+  api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+  go: { training: false, zdr: true, limited_regions: false, monthly_usage: { go: 15, 'go-plus': 60, 'go-teams': 20 } },
+}
+
 describe('OpenCode Go model catalog and quota', () => {
   it('uses only declared model capabilities and preserves tri-state selection', () => {
     const entries = parseOpenCodeGoModelEntries(rawModels)!
@@ -27,6 +36,24 @@ describe('OpenCode Go model catalog and quota', () => {
     const restored = parsePersistedOpenCodeGoModelEntries(persistedOpenCodeGoModelEntries(entries))
     expect(restored).toEqual(entries)
     expect(resolveOpenCodeGoModel(restored!, 'deepseek-v4.1-flash').canonicalId).toBe('deepseek/deepseek-v4.1-flash-1214')
+  })
+
+  it('publishes K3.2 Flash from the live listing without a static catalog override', () => {
+    const entries = parseOpenCodeGoModelEntries([kimiK32Flash])!
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      id: 'kimi-k3.2-flash',
+      name: 'Kimi K3.2 Flash',
+      canonicalId: 'moonshotai/kimi-k3.2-flash',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 1_048_576,
+      reasoningEfforts: ['low', 'high', 'max'],
+      supportsTools: true,
+      supportsImages: true,
+      protocol: 'chat-completions',
+      monthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
+    })
+    expect(resolveOpenCodeGoModel(entries, 'kimi-k3.2-flash').name).toBe('Kimi K3.2 Flash')
   })
 
   it('keeps aggregated chat entries when tools are declared unsupported', () => {

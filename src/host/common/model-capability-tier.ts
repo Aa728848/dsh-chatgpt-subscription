@@ -329,6 +329,14 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   }),
   'qoder': Object.freeze({
     'qwen3.7plus': 'standard',
+    // Qoder's global live catalog carries Kimi-K3.2-Flash under the kmodel key.
+    'kimi-k3.2-flash': 'standard',
+  }),
+  'workbuddy-subscription': Object.freeze({
+    'kimi-k3.2-flash': 'standard',
+  }),
+  'opencode-go': Object.freeze({
+    'kimi-k3.2-flash': 'standard',
   }),
   'relayone': Object.freeze({
     'gemini-4-argon-按次': 'frontier',
@@ -337,6 +345,7 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
     'gemini-4-hydrogen-按次': 'standard',
     'deepseek-flash': 'standard',
     'qwen-3.8-flash': 'lightweight',
+    'kimi-k3.2-flash': 'standard',
   }),
   'command-code': Object.freeze({
     'beam:free': 'standard',

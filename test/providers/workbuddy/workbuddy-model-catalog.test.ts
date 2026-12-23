@@ -28,4 +28,24 @@ describe('WorkBuddy model catalog', () => {
     expect(modelsForRegion('cn').some((model) => model.id === 'minimax-m4')).toBe(true)
     expect(modelsForRegion('intl').some((model) => model.id === 'minimax-m4')).toBe(false)
   })
+
+  it('serves the CN K3.2 Flash row with the live configuration facts', () => {
+    const flash = resolveWorkBuddyModel('kimi-k3.2-flash')
+    expect(flash).toMatchObject({
+      id: 'kimi-k3.2-flash',
+      name: 'Kimi-K3.2-Flash',
+      contextWindow: 1_000_000,
+      maxContextWindow: 1_000_000,
+      maxTokens: 128_000,
+      regions: ['cn'],
+      credits: { cn: '0.10' },
+      supportsImage: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultReasoningEffort: 'high',
+      canDisableThinking: false,
+    })
+    expect(FALLBACK_MODELS.filter((model) => model.id === 'kimi-k3.2-flash')).toHaveLength(1)
+    expect(modelsForRegion('cn').some((model) => model.id === 'kimi-k3.2-flash')).toBe(true)
+    expect(modelsForRegion('intl').some((model) => model.id === 'kimi-k3.2-flash')).toBe(false)
+  })
 })

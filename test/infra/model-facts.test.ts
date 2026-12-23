@@ -218,6 +218,39 @@ describe('model fact records', () => {
     expect(flash.fields.openWeights).toBeUndefined()
   })
 
+  it('records the 2026-12-23 K3.2 Flash gateway rows with route-specific limits and ladders', () => {
+    const go = requireRecord('opencode-go', 'kimi-k3.2-flash')
+    expect(go.asOf).toBe('2026-12-23')
+    expect(go.canonicalId).toBe('moonshotai/kimi-k3.2-flash')
+    expect(confirmedValue(go.fields.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(go.fields.maxOutputTokens)).toBe(1_048_576)
+    expect(confirmedValue(go.fields.reasoningEfforts)).toEqual(['low', 'high', 'max'])
+    expect(confirmedValue(go.fields.defaultReasoningEffort)).toBe('high')
+    expect(confirmedValue(go.fields.inputModalities)).toEqual(['text', 'image', 'video'])
+
+    const qoder = requireRecord('qoder', 'Kimi-K3.2-Flash')
+    expect(qoder.identity).toBe('exact')
+    expect(confirmedValue(qoder.fields.contextWindowTokens)).toBe(1_000_000)
+    expect(qoder.fields.maxOutputTokens?.status).toBe('not-disclosed')
+    expect(confirmedValue(qoder.fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(qoder.fields.inputModalities)).toEqual(['text', 'image'])
+
+    const workbuddy = requireRecord('workbuddy-subscription', 'kimi-k3.2-flash')
+    expect(workbuddy.identity).toBe('exact')
+    expect(confirmedValue(workbuddy.fields.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(workbuddy.fields.maxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(workbuddy.fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(workbuddy.fields.defaultReasoningEffort)).toBe('high')
+    expect(confirmedValue(workbuddy.fields.inputModalities)).toEqual(['text', 'image'])
+
+    const relay = requireRecord('relayone', 'kimi-k3.2-flash')
+    expect(relay.identity).toBe('exact')
+    expect(confirmedValue(relay.fields.contextWindowTokens)).toBe(1_048_576)
+    expect(relay.fields.maxOutputTokens?.status).toBe('not-disclosed')
+    expect(confirmedValue(relay.fields.reasoningEfforts)).toEqual(['low', 'high', 'max'])
+    expect(confirmedValue(relay.fields.inputModalities)).toEqual(['text', 'image'])
+  })
+
   it('records the GLM 5.1, 5.3 and 5.4 field-level facts', () => {
     const glm51 = requireRecord('glm-coding-plan', 'GLM-5.1').fields
     expect(confirmedValue(glm51.contextWindowTokens)).toBe(202_752)

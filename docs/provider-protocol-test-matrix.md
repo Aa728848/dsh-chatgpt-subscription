@@ -2,6 +2,8 @@
 
 本表记录新线路接入时的协议与验收证据；既有线路保持原有记录，新增行只追加。
 
+Kimi K3.2 Flash 多线路扩展（2026-12-23）：公开 `GET https://opencode.ai/inference/go/v1/models` 与仓库保存的当日实时解析快照确认 `kimi-k3.2-flash`（1,048,576 上下文与输出上限、低／高／最高三档、默认高档、文本／图片／视频）；Qoder 全球区登录态目录同日把 `kmodel` 指向 `Kimi-K3.2-Flash`（`kmodel_latest` 仍为 K3.1 Pro，旧 K2.8 Preview 行被替换），返回五档思考、不可关闭、0.1× 倍率，随包全球区兜底按 500K 工作窗口呈现；WorkBuddy 国区实时 `/v3/config` 行确认 `kimi-k3.2-flash`（1M／128K、五档、默认高档不可关闭、0.10 倍率），离线兜底仅加国区行；MOSBRIDGE `/api/pricing` 新增该模型且使用中的目录出现带价格后缀的 `kimi-k3.2-flash (0.12x)`，元数据从通用 256K／低中高修正为 1,048,576 上下文、32,768 保守输出预算、图文与低／高／最高档。同步了四条线路的精确能力分档、家族画像映射与字段级事实记录；离线测试覆盖实时目录解析、兜底表区域隔离、价格后缀下能力读取、画像正向命中及未知后缀／未新增线路不泄漏。未向这些线路发送真实推理请求，不验证实际计费、限流或视频桥接。
+
 今日上新模型的第三方线路适配（2026-12-22）：核对 OpenDesign 公开价格目录（61 条，新增 `kimi-k3.2-flash`、`claude-opus-5.6`、`claude-sonnet-5.6`）、OpenCode Zen 公开实时目录（`claude-opus-5-6`／`claude-sonnet-5-6` 仅 Messages、1M/128K、五档）以及 GitHub Copilot 官方公告与 models.dev 行（同两款可用、五档 effort）。离线测试覆盖：OpenDesign 57 条随包目录的单价／窗口／模态／档位、K3.2 未公布最大输出不臆测、`opendesign/kimi-k3.2-flash` 专用运行画像正向命中与仅短名／后缀／跨线路不继承；Copilot 两款精确 ID 强制声明、省略声明时五档、显式不支持清空、其他模型维持三档、快照保留 `xhigh`/`max` 并丢弃未知标签、设置解析与请求体透传两档新强度；OpenCode Zen 冷启动与实时 fixture 五档解析、快照往返、未选档位发送自适应思考且省略 `output_config.effort`（保留服务端 medium）、显式 `xhigh`/`max` 透传且不发送 temperature。同日核对的 Command Code 已适配、Vercel Token Pass 仍为精选清单、Cline Pass 推荐列表与 OpenCode Go 尚无新增、MOSBRIDGE 公开定价未上架，故未扩表。未用真实账号向上述第三方线路发送推理请求，不验证真实计费与限流。
 
 MOSBRIDGE 工具结果图片（2026-12-22）：离线验证 Responses、Chat、Anthropic 三种协议的 mapper 与实际出站 JSON（模拟 fetch 与附件存储）：工具结果内嵌套的图片块在模型声明图片输入时转为真实图片载荷，纯文本模型不发送图片且保留文字标签，附件不可读或非支持格式降级为明确文字提示；覆盖多图聚合、并行工具调用顺序、未知调用说明暂存不打断工具消息段、压缩边界裁剪旧图、末尾批次刷新及深层/循环嵌套有界终止，并附固定种子 PBT 验证顺序与图片归属守恒。Anthropic 分支为离线协议契约验证，未用真实 MOSBRIDGE Key 单独线上复现。

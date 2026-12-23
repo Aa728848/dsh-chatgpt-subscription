@@ -195,9 +195,19 @@ describe('随包兜底表与未声明行', () => {
     expect(global.find((entry) => entry.id === 'Auto')!.reasoning).toBe(false)
     expect(global.find((entry) => entry.id === 'Efficient')!.defaultContextWindow).toBe(200_000)
     expect(global.find((entry) => entry.id === 'Qwen3.7Plus')!.reasoning).toBe(true)
-    expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoning).toBe(true)
-    expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    const k32Flash = global.find((entry) => entry.id === 'Kimi-K3.2-Flash')!
+    expect(k32Flash).toMatchObject({
+      upstreamKey: 'kmodel',
+      name: 'Kimi-K3.2-Flash',
+      reasoning: true,
+      supportsImages: true,
+      thinkingDisableable: false,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultContextWindow: 500_000,
+    })
+    expect(global.some((entry) => entry.id === 'Kimi-K2.8-Preview')).toBe(false)
     expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.reasoning).toBe(true)
+    expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.upstreamKey).toBe('kmodel_latest')
     expect(global.find((entry) => entry.id === 'MiniMax-M3')!.reasoning).toBe(true)
     const m4 = global.find((entry) => entry.id === 'MiniMax-M4')!
     expect(m4.upstreamKey).toBe('mmodel_latest')

@@ -122,6 +122,7 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'grok-4.7-build-fast', contextWindow: 500000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
     { id: 'hy4-preview', contextWindow: 1048576, maxOutputTokens: 16384, supportsImages: false, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'kimi-k3', contextWindow: 1048576, maxOutputTokens: 32768, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'kimi-k3.2-flash', contextWindow: 1048576, maxOutputTokens: 32768, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
     { id: 'kimi-k2.7-code', contextWindow: 262144, maxOutputTokens: 262144, supportsImages: true, reasoningEfforts: ['none', 'low', 'medium', 'high'] },
     { id: 'minimax-m3', contextWindow: 1000000, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'minimax-m4', contextWindow: 1000000, maxOutputTokens: 262144, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -153,6 +154,7 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'grok-4.7 (0.15x)', contextWindow: 500_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
     { id: 'minimax-m4 (0.18x)', contextWindow: 1_000_000, maxOutputTokens: 262_144, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'qwen3.8-max (0.12x)', contextWindow: 1_000_000, maxOutputTokens: 131_072, supportsImages: true, reasoningEfforts: ['low', 'high', 'xhigh'] },
+    { id: 'kimi-k3.2-flash (0.12x)', contextWindow: 1_048_576, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
   ])('resolves the current gateway price decoration on $id', ({ id, ...expected }) => {
     expect(liveEntry(id)).toMatchObject({ id, ...expected })
   })

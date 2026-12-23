@@ -218,9 +218,17 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
   }),
   'qoder': Object.freeze({
     'qwen3.7plus': 'qwen-open',
+    'kimi-k3.2-flash': 'kimi-k32-flash',
+  }),
+  'workbuddy-subscription': Object.freeze({
+    'kimi-k3.2-flash': 'kimi-k32-flash',
+  }),
+  'opencode-go': Object.freeze({
+    'kimi-k3.2-flash': 'kimi-k32-flash',
   }),
   'relayone': Object.freeze({
     'qwen-3.8-flash': 'qwen-open',
+    'kimi-k3.2-flash': 'kimi-k32-flash',
   }),
   'opendesign': Object.freeze({
     'kimi-k3.2-flash': 'kimi-k32-flash',

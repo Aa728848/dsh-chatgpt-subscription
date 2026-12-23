@@ -56,9 +56,9 @@ export const UNPUBLISHED_MODELS: readonly WorkBuddyModelEntry[] = []
 /**
  * Offline fallback catalog, transcribed from a live `/v3/config` read.
  *
- * Last transcribed 2026-11-16 from both backends. Used when the gateway cannot
- * be reached (first run before sign-in, or a network failure); a reachable
- * gateway always wins.
+ * Last transcribed 2026-11-16 from both backends, with later live-read rows
+ * appended as they launched. Used when the gateway cannot be reached (first run
+ * before sign-in, or a network failure); a reachable gateway always wins.
  */
 export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
   {
@@ -792,6 +792,20 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     defaultReasoningEffort: 'high',
     canDisableThinking: false,
     description: 'MiniMax 全新旗舰模型，办公场景王者，支持长程编码，Coding to Everything',
+  },
+  {
+    id: 'kimi-k3.2-flash',
+    name: 'Kimi-K3.2-Flash',
+    contextWindow: 1000000,
+    maxContextWindow: 1000000,
+    maxTokens: 128000,
+    regions: ['cn'],
+    credits: { cn: '0.10' },
+    supportsImage: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultReasoningEffort: 'high',
+    canDisableThinking: false,
+    description: 'Kimi 首个 Flash 模型，主打速度、成本与性能的平衡，面向日常高频任务和低延迟场景。',
   },
 ]
 
