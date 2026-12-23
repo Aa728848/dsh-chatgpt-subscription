@@ -405,8 +405,16 @@ describe('Advisor model list skin-aware rendering', () => {
 
     installAdvisorStyles()
     const css = document.getElementById('dsh-advisor-style')?.textContent ?? ''
-    expect(css).not.toContain('.dsh-claude-model')
     expect(css).not.toContain('dshsmp')
+    const bareCss = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    const skinSels = [...bareCss.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => s.includes('.dsh-claude-'))
+    expect(skinSels.length).toBeGreaterThan(0)
+    for (const sel of skinSels) {
+      const scoped = sel.startsWith('#dshadv-model-popover ')
+        || sel.startsWith('.dshadv-pane-skin ')
+        || sel === 'body[data-dsh-claude-style] .dshadv-popover.dsh-claude-popover-card'
+      expect(scoped, sel).toBe(true)
+    }
     expect([...css.matchAll(/^\.dshadv-popover-head\{/gm)]).toHaveLength(1)
     expect([...css.matchAll(/^\.dshadv-effort-tinted\{/gm)]).toHaveLength(1)
     const card = [...css.matchAll(/^\.dshadv-model-popover\{([^}]*)\}/gm)].map((m) => m[1])
@@ -420,6 +428,10 @@ describe('Advisor model list skin-aware rendering', () => {
     expect(heading[0]).toContain('color:var(--dsw-alias-label-tertiary')
     expect(css).not.toContain('.dshadv-choice[aria-checked=true]')
     expect(css).toContain('body[data-dsh-claude-style] .dshadv-popover.dsh-claude-popover-card{animation:none}')
+    // Group spacing is tightened only inside our popover so the skin's own menu keeps its rhythm.
+    expect(css).toContain('#dshadv-model-popover .dshadv-skin-list{gap:0}')
+    expect(css).toContain('#dshadv-model-popover .dsh-claude-model-group-section+.dsh-claude-model-group-section{margin-top:4px}')
+    expect(css).not.toContain('body[data-dsh-claude-style] .dshadv-skin-list')
   })
 })
 

@@ -72,6 +72,10 @@ body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigge
 /* Skin branch chrome only: skin's sheet owns card paint, search field, foldable groups and rows. */
 body[data-dsh-claude-style] .dshadv-popover.dsh-claude-popover-card{animation:none}
 .dshadv-skin-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+/* Scoped to our card only: the skin's 12px section margin plus the 3px body gap plus rule padding
+   adds a 24px air pocket after every name-only row group, which reads as a blank model row. */
+#dshadv-model-popover .dshadv-skin-list{gap:0}
+#dshadv-model-popover .dsh-claude-model-group-section+.dsh-claude-model-group-section{margin-top:4px}
 .dshadv-pane-skin .dsh-claude-popover-item:disabled{cursor:default;opacity:.55}
 /* Off track mixes the theme ink rather than --dsw-specific-selector (a chip fill that sits
    within 1.1:1 of the popover); thumb shadow separates light thumbs from the track, and
