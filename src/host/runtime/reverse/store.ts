@@ -64,7 +64,7 @@ export interface ReverseEvidenceInput {
   readonly effect?: ReverseEvidenceEffect
   readonly location?: ReverseLocation
   readonly coverage?: string
-  readonly limitations?: readonly string[]
+  readonly limitations?: readonly string[] | string
   readonly mutation?: string
 }
 
@@ -110,6 +110,9 @@ function optionalEvidenceEnum<T extends string>(value: unknown, allowed: readonl
 
 function evidenceLimitations(value: unknown): readonly string[] | undefined {
   if (value === undefined) return undefined
+  // A single plain-language limitation is common in tool calls; keep the stored
+  // report shape uniform without rejecting an otherwise complete evidence item.
+  if (typeof value === 'string') return [optionalEvidenceText(value, 'limitations', 1000)!]
   if (!Array.isArray(value) || value.length > MAX_EVIDENCE_LIMITATIONS) {
     throw new ReverseError('INVALID_INPUT', `limitations must be an array with at most ${MAX_EVIDENCE_LIMITATIONS} entries`)
   }
@@ -513,7 +516,8 @@ export class ReverseStore {
       }
       const artifacts: ReverseNode[] = []
       for (const artifact of input.artifacts ?? []) {
-        if (typeof artifact.attrs?.path === 'string') assertPathScope(scope, artifact.attrs.path)
+        const artifactPath = typeof artifact.attrs?.path === 'string' ? artifact.attrs.path : typeof artifact.path === 'string' ? artifact.path : undefined
+        if (artifactPath !== undefined) assertPathScope(scope, artifactPath)
         artifacts.push(await indexArtifact(artifact, 'root'))
       }
       await this.appendUnlocked('goal', { goal }, actor)
@@ -531,11 +535,31 @@ export class ReverseStore {
   async bindMember(actor: string, plane: ReversePlane, parentActor?: string, requestedCell?: string): Promise<ReverseMember> {
     return this.withLock(async () => {
       const existing = this.stateValue.members[actor]
+      let rebindBeforeWork = false
       if (existing !== undefined) {
         if (existing.plane !== plane) throw new ReverseError('PLANE_CHANGED', `actor is already bound as ${existing.plane}`)
-        if (requestedCell !== undefined) assertSameCell(existing.cell, requestedCell)
+        const hasClaimHistory = Object.values(this.stateValue.claims).some(claim => claim.actor === actor)
+        const mayCorrectCell = plane === 'cell' && !hasClaimHistory && requestedCell !== undefined && requestedCell !== existing.cell
+        if (mayCorrectCell) {
+          const target = this.stateValue.nodes[cellId(requestedCell)]
+          if (target === undefined || target.kind !== 'Cell' || target.status !== 'open') {
+            throw new ReverseError('CELL_NOT_OPEN', `cell ${requestedCell} does not exist or is not open`)
+          }
+        }
         this.assertCellOpen(existing.cell)
-        if (existing.releasedAt === undefined) return existing
+        if (existing.releasedAt === undefined) {
+          if (requestedCell === undefined || requestedCell === existing.cell) return existing
+          if (mayCorrectCell) {
+            // A first frontier call without `cell` defaults to root. Let a Cell
+            // correct that implicit choice until it actually claims work.
+            rebindBeforeWork = true
+          } else {
+            assertSameCell(existing.cell, requestedCell)
+          }
+        } else if (requestedCell !== undefined && requestedCell !== existing.cell) {
+          if (mayCorrectCell) rebindBeforeWork = true
+          else assertSameCell(existing.cell, requestedCell)
+        }
       }
       let cell = existing?.cell ?? 'root'
       if (existing === undefined) {
@@ -552,18 +576,21 @@ export class ReverseStore {
           this.assertCellOpen(cell)
         }
       }
+      if (rebindBeforeWork && requestedCell !== undefined) cell = requestedCell
       const members = Object.values(this.stateValue.members)
       const activeMembers = members.filter((item) => {
         if (item.releasedAt !== undefined) return false
         try { return this.stateValue.nodes[cellId(item.cell)]?.status === 'open' } catch { return true }
       })
+      const competingMembers = activeMembers.filter(item => !rebindBeforeWork || item.actor !== actor)
       if (plane === 'cell') {
-        const cells = new Set(activeMembers.filter(item => item.plane === 'cell' && item.cell !== 'root').map(item => item.cell))
+        const cells = new Set(competingMembers.filter(item => item.plane === 'cell' && item.cell !== 'root').map(item => item.cell))
         if (!cells.has(cell) && cells.size >= 3) throw new ReverseError('CELL_LIMIT', 'at most three Cells may be active in one run')
       }
       const maxAgents = this.stateValue.budget?.maxAgents
-      if (plane !== 'steward' && maxAgents !== undefined && activeMembers.filter(item => item.plane !== 'steward').length >= maxAgents) {
-        throw new ReverseError('AGENT_BUDGET', `maxAgents=${maxAgents} reached; release an idle agent via reverse_board {action:"member", operation:"release"} or close a Cell before binding another`)
+      if (plane !== 'steward' && maxAgents !== undefined && competingMembers.filter(item => item.plane !== 'steward').length >= maxAgents) {
+        const holders = competingMembers.filter(item => item.plane !== 'steward').map(item => `${item.actor}@${item.cell}`).join(', ')
+        throw new ReverseError('AGENT_BUDGET', `maxAgents=${maxAgents} reached by ${holders}; inspect activeMembers with reverse_board {action:"watchdog"}, release an idle agent via reverse_board {action:"member", operation:"release", targetActor} or close a Cell before binding another`)
       }
       const effectiveParent = existing?.parentActor ?? parentActor
       const member: ReverseMember = {
@@ -646,7 +673,11 @@ export class ReverseStore {
       const cell = this.cellFor(actor)
       const now = Date.now()
       if (operation === 'renew' || operation === 'release') {
-        if (actionId === undefined) throw new ReverseError('INVALID_INPUT', `${operation} needs actionId`)
+        if (actionId === undefined) {
+          const held = Object.values(this.stateValue.claims).filter(claim => claim.actor === actor && claim.token === token)
+          if (held.length === 1) actionId = held[0]!.actionId
+        }
+        if (actionId === undefined) throw new ReverseError('INVALID_INPUT', `${operation} needs actionId or claimToken`)
         const existing = this.stateValue.claims[actionId]
         if (existing === undefined || existing.token !== token || existing.actor !== actor) throw new ReverseError('CLAIM_NOT_HELD', 'claim token does not match this actor/action')
         if (operation === 'release' && existing.status === 'released') throw new ReverseError('CLAIM_NOT_HELD', 'claim is already released')
@@ -1018,7 +1049,9 @@ export class ReverseStore {
         assertSameCell(claim.cell, String(to?.attrs.cell ?? 'root'))
       }
       if (!input.tool.trim() || !input.command.trim() || !input.inputHash.trim()) throw new ReverseError('INVALID_INPUT', 'evidence needs tool, command and inputHash')
-      if (input.content === undefined && !input.outputHash?.trim()) throw new ReverseError('INVALID_INPUT', 'evidence needs outputHash or content')
+      if (input.content === undefined && input.rawOutputPath === undefined && !input.outputHash?.trim()) {
+        throw new ReverseError('INVALID_INPUT', 'evidence needs outputHash, content or rawOutputPath')
+      }
       if (input.artifactPath !== undefined) assertPathScope(this.stateValue.scope, input.artifactPath)
       const content = input.content
       if (content !== undefined && Buffer.byteLength(content, 'utf8') > 4 * 1024 * 1024) throw new ReverseError('EVIDENCE_TOO_LARGE', 'inline evidence content is capped at 4 MiB')
@@ -1044,7 +1077,9 @@ export class ReverseStore {
         if (!info.isFile()) throw new ReverseError('INVALID_INPUT', 'rawOutputPath must name a file')
         rawOutputHash = `sha256:${await hashArtifactFile(rawOutputPath)}`
         rawOutputSizeBytes = info.size
-        if (content === undefined && input.outputHash !== undefined && input.outputHash !== rawOutputHash) {
+        const digest = (value: string): string => value.trim().toLowerCase().replace(/^sha256:/, '')
+        const declaredOutputHash = input.outputHash?.trim()
+        if (content === undefined && declaredOutputHash && digest(declaredOutputHash) !== digest(rawOutputHash)) {
           throw new ReverseError('EVIDENCE_HASH_MISMATCH', 'outputHash does not match rawOutputPath content')
         }
       }
@@ -1281,6 +1316,7 @@ export class ReverseStore {
     watchdog: ReverseWatchdog
     claims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
     expiredClaims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
+    activeMembers: Array<{ actor: string; plane: ReversePlane; cell: string; boundAt: string; activeClaims: number; activeLeases: number }>
     handoffs: Array<{ id: string; actionId: string; actor: string; cell: string; requestedAt: string; note: string }>
     stalled: boolean
     secondsSinceProgress: number
@@ -1303,6 +1339,14 @@ export class ReverseStore {
         : Math.max(0, Math.floor((now - fallbackProgressAt) / 1000))
       const stalled = stalledClaims.length > 0
       const watchdog: ReverseWatchdog = { lastProgressSeq: this.stateValue.progress.lastSeq }
+      const activeMembers = Object.values(this.stateValue.members)
+        .filter(member => member.plane !== 'steward' && member.releasedAt === undefined
+          && this.stateValue.nodes[cellId(member.cell)]?.status === 'open')
+        .map(member => ({
+          actor: member.actor, plane: member.plane, cell: member.cell, boundAt: member.boundAt,
+          activeClaims: activeClaims.filter(claim => claim.actor === member.actor).length,
+          activeLeases: Object.values(this.stateValue.leases).filter(lease => lease.actor === member.actor && lease.status === 'active' && lease.expiresAt > now).length,
+        }))
       return {
         watchdog,
         claims: activeClaims.map(claim => ({
@@ -1313,6 +1357,7 @@ export class ReverseStore {
           actionId: claim.actionId, actor: claim.actor, cell: claim.cell,
           ageSeconds: Math.floor((now - claim.createdAt) / 1000), expiresAt: new Date(claim.expiresAt).toISOString(),
         })),
+        activeMembers,
         handoffs: Object.values(this.stateValue.handoffs)
           .filter(item => item.status === 'requested')
           .map(item => ({

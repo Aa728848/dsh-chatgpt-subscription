@@ -21,10 +21,10 @@ export const REVERSE_GUIDES: Readonly<Record<ReverseGuideTopic, string>> = Objec
   planes: [
     '## On-Demand Guide · Reverse Planes & Member Slots',
     '- Depth 0 = Steward: init, open/close/merge route Cells, read frontier without binding, answer Questions, request/cancel handoff, run watchdog, expire claims, stop/settle, report/audit. Never decompile or trace targets directly.',
-    '- Depth 1 = Cell: binds to one open Cell on first frontier call, then claims or delegates distinct unclaimed actions; re-binding another Cell is denied.',
+    '- Depth 1 = Cell: pass `cell` on the first frontier call (`{ action: "frontier", cell: "<id>" }`); omission defaults to root. An unclaimed Cell member may correct an implicit binding once, then claims or delegates distinct unclaimed actions; after its first claim, re-binding another Cell is denied.',
     '- Depth 2 = Worker: inherits parent Cell, claims one unclaimed action, executes, writes evidence, then stops or hands off; may spawn at most one Subworker for a bounded slice.',
     '- Depth 3 = Subworker: one bounded slice; cannot spawn agents. All delegated planes (depth >= 1) are denied ask_user_question, plugin_manager, present, ralph, and workflow.',
-    '- Release finished non-Steward members with `reverse_board { action: "member", operation: "release" }` (after releasing active claims/leases) to free their `maxAgents` slot without closing the Cell.',
+    '- Inspect `activeMembers` from Steward `watchdog` to recover exact member session ids. Release finished non-Steward members with `reverse_board { action: "member", operation: "release", targetActor }` or self-release by omitting `targetActor`, after active claims/leases are released by their holder. Only the holder may release a live claim or lease; do not retry a `MEMBER_BUSY` target or pass an agent display name.',
     '- If a required criterion needs execution, open a route Cell and record its Artifacts/Findings; do not leave build, live validation, documentation or release work outside the graph and then report it as covered.',
   ].join('\n'),
   graph: [
@@ -47,7 +47,7 @@ export const REVERSE_GUIDES: Readonly<Record<ReverseGuideTopic, string>> = Objec
     '## On-Demand Guide · Finding Acceptance & Finish Gate',
     '- New Findings start `proposed`/`queued` and cite Goal criterion ids in `attrs.criteriaIds` (plus `attrs.submission` for Jeopardy). Producer is immutable; criteria and submission freeze once evidence exists.',
     '- `frontier` returns the Goal criteria list; use those ids. Do not create a parallel Finding to represent independent verification: claim the producer Finding\'s `verify` action, write independent evidence and record `verified`.',
-    '- `evidence` supplies tool, command, `inputHash`, and `outputHash` or `content` (persisted under `evidence/` with SHA-256). Evidence moves the Finding to `observed` -> record `reproduced` -> frontier emits a `verify` action.',
+    '- `evidence` supplies tool, command, `inputHash`, and `outputHash`, `content`, or `rawOutputPath` (inline content is persisted under `evidence/` with SHA-256). Evidence moves the Finding to `observed` -> record `reproduced` -> frontier emits a `verify` action. Only Steward runs `report` and `audit`; Workers return their summary in their final reply.',
     '- Only another actor may claim `verify`, write independent evidence with reproduction steps, record `verified`, and release the verify claim (self-verification and skipped states are rejected).',
     '- criterion.proof defaults to independent. cross-engine additionally needs the independent verifier to use a different canonical engine family; behavioral needs verifier-owned execute evidence in dynamic/emulation/rebuild mode with reproduction, coverage and limitations. Producer-only diversity or execution does not satisfy either gate.',
     '- `finish propose` requires verified Findings covering every required criterion (and matching `flagFormat` for Jeopardy); Steward runs `finish settle` only after graph quiet with zero active claims/leases.',
@@ -70,9 +70,9 @@ export const REVERSE_GUIDES: Readonly<Record<ReverseGuideTopic, string>> = Objec
   ].join('\n'),
   evidence: [
     '## On-Demand Guide · Enriched Evidence & Raw Output',
-    '- Add provider, operation, mode (static/dynamic/emulation/rebuild), effect (read-only/annotate/patch/execute/external), coverage, limitations and mutation when relevant. Unknown coverage is text to explain, not something to invent.',
+    '- Put metadata inside the nested `evidence` object; top-level `operation` is reserved for `reverse_board` control verbs. Required fields are tool, command and inputHash. Add provider, operation, mode (static/dynamic/emulation/rebuild), effect (read-only/annotate/patch/execute/external), coverage, limitations (a string array; one string is accepted as one item) and mutation when relevant. Unknown coverage is text to explain, not something to invent.',
     '- location uses artifactSha256 plus space (va/rva/file-offset/managed-token/dex-offset/symbol), value and optional size/module. Never compare an RVA with a VA or file offset; size is not part of location identity.',
-    '- content stores a bounded inline result or summary and outputHash authenticates it. rawOutputPath separately retains a larger raw result under an authorized root; its actual hash and size are computed. Do not use one hash for two different byte sequences.',
+    '- content stores a bounded inline result or summary and host-computed outputHash authenticates it. rawOutputPath separately retains a larger raw result under an authorized root; its actual sha256 digest and size are computed. A raw-only item may pass rawOutputPath by itself; if outputHash is also supplied it must match those bytes, with or without a `sha256:` prefix. Do not reuse a hash for two different byte sequences.',
     '- effect execute/debug-write/annotate/patch/external requires target-execute/debugger-write/analysis-database-write/target-patch/network-egress respectively; the write is rejected before raw-output hashing when permission is absent.',
     '- Legacy evidence keeps its original idempotency identity. Enriched evidence includes normalized metadata. Reports expose provider/mode coverage and flag missing location, limitations or retained output as residual risk.',
   ].join('\n'),
@@ -112,6 +112,18 @@ export function actionableReverseErrorHint(
   if (code === 'CLAIM_CONFLICT' || code === 'NO_ACTION') {
     return 'Next: do not poll or wait for TTL; check frontier once or stop/hand off.'
   }
+  if (code === 'AGENT_BUDGET') {
+    return 'Next: call reverse_board { action: "watchdog" } and inspect activeMembers; release an idle finished member by its exact session id with { action: "member", operation: "release", targetActor } or close its Cell before binding another.'
+  }
+  if (code === 'MEMBER_NOT_FOUND') {
+    return 'Next: targetActor must be the exact bound session id, not an agent display name; inspect activeMembers from reverse_board { action: "watchdog" } and omit targetActor to self-release.'
+  }
+  if (code === 'MEMBER_BUSY') {
+    return 'Next: only the holder can release its active claim or lease; ask that member to release them and exit, then retry member release. Do not pass a live member to another actor\'s claim release.'
+  }
+  if (code === 'CELL_MISMATCH') {
+    return 'Next: a delegated member stays on its bound Cell after its first claim; inspect that Cell in frontier or have Steward spawn a new member whose first frontier call passes the intended cell.'
+  }
   if (code === 'STALE_FENCING' || code === 'CLAIM_EXPIRED') {
     return 'Next: release or re-acquire a fresh claim instead of writing with a stale claimToken.'
   }
@@ -121,10 +133,13 @@ export function actionableReverseErrorHint(
   if (code === 'ACCEPTANCE_INCOMPLETE') return 'Next: inspect criterion.proof and the Finding evidence; the independent verifier must satisfy cross-engine or behavioral proof, not merely change status to verified.'
   if (code === 'INVALID_INPUT') {
     if (action === 'tooling') return 'Next: use reverse_board { action: "tooling", operation: "detect" }; MCP availability requires the live Code Mode tool list.'
+    if (action === 'evidence') return 'Next: send { action: "evidence", claimToken, targetId, evidence: { tool, command, inputHash, outputHash|content|rawOutputPath, limitations?: string[] } }; top-level operation is reserved, and location requires artifactSha256 (file SHA-256), space and value.'
+    if (action === 'init') return 'Next: each artifacts entry needs key or id plus attrs.path naming an authorized file, for example [{ key: "sample", attrs: { path: "C:/authorized/sample.exe" } }].'
+    if (action === 'claim') return 'Next: use operation next, or provide actionId; renew/release also accept the held claimToken alone (or token alias).'
     return `Next: check required fields for "${action}" or call reverse_board { action: "guide" } for exact contracts.`
   }
   if (code === 'EVIDENCE_ARTIFACT_MISMATCH' || code === 'EVIDENCE_HASH_MISMATCH') {
-    return 'Next: preserve the exact artifact/output bytes and recompute the hash; do not reuse a hash from another target or representation.'
+    return 'Next: for raw-only output, rawOutputPath alone is enough; if outputHash is supplied it must match the raw bytes and may use bare hex or a sha256: prefix. Preserve exact bytes and do not reuse a hash from another target or representation.'
   }
   if (code === 'ROUTE_CONFLICT') {
     return 'Next: choose a genuinely orthogonal (surface, method, toolFamily) tuple or reuse the existing Cell.'

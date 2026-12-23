@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises'
+import { mkdtemp, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import { evaluateHeartbeatWake, installReverseBoard, installStewardHeartbeat, re
 import { apply as applyReverseBoardEntry } from '../../src/entries/reverse-board.ts'
 import { clearReverseLineageCache, createReverseTool } from '../../src/host/runtime/reverse/tool.ts'
 import { clearReverseStoreRegistry, findReverseRunByMember, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
+import { sha256Hex } from '../../src/host/runtime/reverse/ids.ts'
 
 interface FrontierReply {
   data: {
@@ -173,13 +174,75 @@ describe('reverse_board mounting and planes', () => {
     ])
     expect(blocked.data.hint).toContain('Do not poll')
 
-    await tool.execute({ action: 'claim', actionId, operation: 'release', claimToken: claimed.data.claim.token }, { agent: { session: cell } } as never)
+    await tool.execute({ action: 'claim', operation: 'release', claimToken: claimed.data.claim.token }, { agent: { session: cell } } as never)
     const ready = await tool.execute({ action: 'frontier' }, { agent: { session: worker } } as never) as FrontierReply
     expect(ready.data.status).toBe('ready')
     expect(ready.data.actions.map(action => action.actionId)).toEqual([actionId])
     const reclaimed = (await tool.execute({ action: 'claim', operation: 'next' }, { agent: { session: worker } } as never)) as { data: { claim: { actor: string; actionId: string } } }
     expect(reclaimed.data.claim.actor).toBe('worker-b')
     expect(reclaimed.data.claim.actionId).toBe(actionId)
+  })
+
+  it('lets an unclaimed Cell correct its implicit root binding once and locks it after the first claim', async () => {
+    const root = { id: 'root', header: { delegationDepth: 0 } }
+    const cell = { id: 'cell-a', header: { parentSession: 'root', delegationDepth: 1 } }
+    const sessions = { get: (id: string) => id === 'root' ? root : undefined }
+    const tool = createReverseTool({ sessions: () => sessions, storeFor: runId => openReverseStore(runId, base) })
+    await tool.execute({ action: 'init', goal: 'correct binding', authorization: 'test-scope' }, { agent: { session: root } } as never)
+    await tool.execute({ action: 'cell', operation: 'open', cell: 'java', route }, { agent: { session: root } } as never)
+    const implicit = await tool.execute({ action: 'frontier' }, { agent: { session: cell } } as never) as FrontierReply
+    expect(implicit.data.cell).toBe('root')
+    const corrected = await tool.execute({ action: 'frontier', cell: 'java' }, { agent: { session: cell } } as never) as FrontierReply
+    expect(corrected.data.cell).toBe('java')
+    expect(corrected.data.actions.length).toBeGreaterThan(0)
+    const actionId = corrected.data.actions[0]!.actionId
+    await tool.execute({ action: 'claim', actionId }, { agent: { session: cell } } as never)
+    await expect(tool.execute({ action: 'frontier', cell: 'root' }, { agent: { session: cell } } as never))
+      .rejects.toMatchObject({ code: 'CELL_MISMATCH' })
+    const store = await openReverseStore('root', base)
+    expect((await store.watchdog('steward')).activeMembers).toEqual([
+      expect.objectContaining({ actor: 'cell-a', cell: 'java', activeClaims: 1 }),
+    ])
+    const second = { id: 'cell-b', header: { parentSession: 'root', delegationDepth: 1 } }
+    const secondImplicit = await tool.execute({ action: 'frontier' }, { agent: { session: second } } as never) as FrontierReply
+    expect(secondImplicit.data.cell).toBe('root')
+    await tool.execute({ action: 'member', operation: 'release' }, { agent: { session: second } } as never)
+    const secondCorrected = await tool.execute({ action: 'frontier', cell: 'java' }, { agent: { session: second } } as never) as FrontierReply
+    expect(secondCorrected.data.cell).toBe('java')
+  })
+
+  it('accepts raw-only evidence with a bare digest and single limitation string through the tool', async () => {
+    const root = { id: 'root', header: { delegationDepth: 0 } }
+    const cell = { id: 'cell-a', header: { parentSession: 'root', delegationDepth: 1 } }
+    const sessions = { get: (id: string) => id === 'root' ? root : undefined }
+    const tool = createReverseTool({ sessions: () => sessions, storeFor: runId => openReverseStore(runId, base) })
+    await tool.execute({ action: 'init', goal: 'raw evidence', authorization: 'test-scope', roots: [base] }, { agent: { session: root } } as never)
+    const frontier = await tool.execute({ action: 'frontier' }, { agent: { session: cell } } as never) as FrontierReply
+    const claimed = await tool.execute({ action: 'claim', operation: 'next' }, { agent: { session: cell } } as never) as { data: { claim: { token: string } } }
+    expect(claimed.data.claim.token).toBeTruthy()
+    expect(frontier.data.actions.length).toBeGreaterThan(0)
+    await tool.execute({ action: 'record', claimToken: claimed.data.claim.token, node: { kind: 'Step', key: 'raw' } }, { agent: { session: cell } } as never)
+    const store = await openReverseStore('root', base)
+    const step = Object.values(store.state.nodes).find(node => node.kind === 'Step')!
+    const rawOutputPath = join(base, 'tool-raw-only.txt')
+    const raw = 'raw output attached through the public tool'
+    await writeFile(rawOutputPath, raw)
+    try {
+      const result = await tool.execute({
+        action: 'evidence', claimToken: claimed.data.claim.token, targetId: step.id,
+        evidence: {
+          tool: 'file', command: 'inspect raw', inputHash: 'sha256:in', rawOutputPath,
+          outputHash: sha256Hex(raw), limitations: 'static only',
+        },
+      }, { agent: { session: cell } } as never) as { data: { evidence: { outputHash: string; rawOutputHash: string; limitations: string[] } } }
+      expect(result.data.evidence).toMatchObject({
+        outputHash: `sha256:${sha256Hex(raw)}`, rawOutputHash: `sha256:${sha256Hex(raw)}`, limitations: ['static only'],
+      })
+      await tool.execute({ action: 'claim', operation: 'release', claimToken: claimed.data.claim.token }, { agent: { session: cell } } as never)
+      expect(store.state.claims[frontier.data.actions[0]!.actionId]?.status).toBe('released')
+    } finally {
+      await unlink(rawOutputPath).catch(() => undefined)
+    }
   })
 
   it('opens explicit route Cells, writes generic evidence and stops without acceptance', async () => {
@@ -646,6 +709,25 @@ describe('reverse Steward heartbeat', () => {
     current = { state: gateState(['f3']) } as unknown as ReverseStore
     await vi.advanceTimersByTimeAsync(1000)
     expect(root.followup).toHaveBeenCalledTimes(3)
+    heartbeat.dispose()
+  })
+
+  it('baselines gates already present at a final answer and wakes only for a genuinely new gate', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const { host, emit } = heartbeatHost()
+    let current = { state: gateState(['f1']) } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat(host as never, { intervalMs: 1000, storeFor: async () => current })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    emit('turn/start')
+    emit('turn/end', { reason: { kind: 'completed' } })
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(root.followup).not.toHaveBeenCalled()
+
+    current = { state: gateState(['f1', 'f2']) } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
     heartbeat.dispose()
   })
 

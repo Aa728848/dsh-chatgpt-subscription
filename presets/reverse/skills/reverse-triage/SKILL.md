@@ -38,16 +38,16 @@ Read `subject` from the frontier action and prefer its metadata over extensions:
 
 ## Evidence fields
 
-Use the live `reverse_board` schema; the minimum useful evidence includes `tool`, `command`, `toolVersion`, `inputHash`, and `outputHash` or bounded `content`. For enriched evidence also set:
+Send metadata inside the nested object: `reverse_board({ action: "evidence", claimToken, targetId, evidence: { ... } })`. Top-level `operation` belongs to reverse_board control verbs, not evidence metadata. The evidence object requires `tool`, `command`, and `inputHash`, plus at least one of `outputHash`, bounded `content`, or `rawOutputPath`; `toolVersion` is optional. For enriched evidence also set:
 
 - `provider` and `operation`: the engine and exact operation used.
 - `mode`: `static`, `dynamic`, `emulation`, or `rebuild`.
-- `effect`: `read-only`, `annotate`, `patch`, `execute`, or `external`.
+- `effect`: `read-only`, `annotate`, `patch`, `execute`, `external`, or `debug-write`.
 - `location`: `{ artifactSha256, space, value, module?, size? }`; spaces are `va`, `rva`, `file-offset`, `managed-token`, `dex-offset`, or `symbol`.
-- `coverage`, `limitations`, and `mutation`: what was inspected, what remains unknown, and what changed (omit mutation or use `none` for read-only work).
+- `coverage`, `limitations`, and `mutation`: what was inspected, what remains unknown, and what changed (omit mutation or use `none` for read-only work). `limitations` is an array of strings; a single string is accepted as one item. `location` is an address, never a filesystem path, and needs `artifactSha256`, `space`, and `value`.
 
-Keep `rawOutputPath` separate from inline `content` and from `outputHash`. The path names the raw result retained under an authorized root for follow-up; inline content must stay bounded. When both are present, `outputHash` authenticates the inline content and `rawOutputHash` authenticates the raw file. For raw-only evidence they carry the same raw-file digest.
+Keep `rawOutputPath` separate from inline `content` and from `outputHash`. The path names the raw result retained under an authorized root for follow-up; inline content must stay bounded. When both are present, the host computes `outputHash` from inline content and `rawOutputHash` from the raw file. A raw-only item may pass `rawOutputPath` alone; if `outputHash` is also supplied it must match the raw bytes with or without a `sha256:` prefix, and both recorded hashes carry the raw-file digest.
 
 ## Stop and hand off
 
-Stop when the current route's `stopWhen`, attempt cap, or timebox is reached, when no authorized read-only step remains, or when the next step needs execution or rebuilding. Record the residual uncertainty and hand off the exact next action. Never turn an unverified hypothesis into a Finding and never perform shell-only work outside the graph and call it coverage.
+Stop when the current route's `stopWhen`, attempt cap, or timebox is reached, when no authorized read-only step remains, or when the next step needs execution or rebuilding. Record the residual uncertainty and hand off the exact next action. Never turn an unverified hypothesis into a Finding and never perform shell-only work outside the graph and call it coverage. Delegated Workers return findings to Steward in their final reply; only Steward calls `report` and `audit`.

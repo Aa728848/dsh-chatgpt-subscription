@@ -357,6 +357,39 @@ describe('reverse graph store', () => {
     }
   })
 
+  it('accepts raw-only evidence with a bare digest, normalizes a string limitation and resolves release from its token', async () => {
+    const store = await makeStore('run-legacy-evidence-inputs')
+    const claim = await claimPlan(store)
+    await store.record(claim.token, 'producer', { node: { kind: 'Step', key: 'raw-only' } })
+    const step = Object.values(store.state.nodes).find(node => node.kind === 'Step')!
+    const rawOutputPath = join(base, 'raw-only.txt')
+    const raw = 'exact raw bytes for the only retained output'
+    await writeFile(rawOutputPath, raw)
+    const digest = sha256Hex(raw)
+    const withBareDigest = await store.evidence(claim.token, 'producer', {
+      targetId: step.id, tool: 'file', command: 'inspect raw', inputHash: 'sha256:in',
+      rawOutputPath, outputHash: digest, limitations: 'static analysis only',
+    })
+    expect(withBareDigest).toMatchObject({
+      outputHash: `sha256:${digest}`, rawOutputHash: `sha256:${digest}`, limitations: ['static analysis only'],
+    })
+    const pathOnly = await store.evidence(claim.token, 'producer', {
+      targetId: step.id, tool: 'file', command: 'raw path only', inputHash: 'sha256:in', rawOutputPath,
+    })
+    expect(pathOnly.outputHash).toBe(`sha256:${digest}`)
+    const released = await store.claim(undefined, 'producer', 900, 'release', claim.token)
+    expect(released.status).toBe('released')
+    await unlink(rawOutputPath).catch(() => undefined)
+  })
+
+  it('accepts the top-level artifact path alias while retaining normalized attrs.path', async () => {
+    const sample = join(base, 'sample-alias.bin')
+    await writeFile(sample, 'MZ alias input')
+    const store = await makeStore('run-artifact-path-alias', [{ path: sample }])
+    const artifact = Object.values(store.state.nodes).find(node => node.kind === 'Artifact')
+    expect(artifact?.attrs).toMatchObject({ path: sample, cell: 'root' })
+  })
+
   it('rejects finish until verified Findings cover every required criterion', async () => {
     const store = await makeStore('run-criteria', [], {
       criteria: [
@@ -1045,11 +1078,15 @@ describe('reverse graph store', () => {
     await expect(store.bindMember('worker-a', 'worker', 'cell-a')).rejects.toMatchObject({ code: 'AGENT_BUDGET' })
     const action = store.frontier()[0]!
     const activeClaim = await store.claim(action.actionId, 'cell-a')
+    expect((await store.watchdog('steward')).activeMembers).toEqual([
+      expect.objectContaining({ actor: 'cell-a', cell: 'root', activeClaims: 1, activeLeases: 0 }),
+    ])
     await expect(store.releaseMember('cell-a')).rejects.toMatchObject({ code: 'MEMBER_BUSY' })
     await expect(store.claim(action.actionId, 'cell-a')).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED' })
     await store.claim(action.actionId, 'cell-a', 900, 'release', activeClaim.token)
     const released = await store.releaseMember('cell-a')
     expect(released.releasedAt).toBeTruthy()
+    expect((await store.watchdog('steward')).activeMembers).toEqual([])
     expect(store.report('json').budgetUse.agents).toBe(0)
     // Releasing an idle member frees its maxAgents slot without closing the Cell.
     await expect(store.bindMember('verifier-a', 'worker', 'cell-a')).resolves.toMatchObject({ actor: 'verifier-a', cell: 'root' })

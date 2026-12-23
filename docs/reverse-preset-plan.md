@@ -59,19 +59,21 @@ ${DSH_HOME}/reverse/<rootSessionId>/
 | init | Goal、结构化 criteria、授权、roots/resources/deny、预算、artifact 内容索引 | Steward |
 | frontier | Cell 内可领取动作、路线分数与时间盒；隐藏有效 claim，返回 ready/blocked/empty、available 与 activeClaims | Steward 只读；Cell/Worker/Subworker 绑定后读取 |
 | tooling | detect 只读发现本机安装目录与 PATH 上的引擎、传输、操作、版本和不可用原因；不安装、不启动 MCP、不打开目标 | 不绑定 Cell，不需要 claim |
-| claim | next/acquire/renew/release；TTL、fencing、路线时间盒、run deadline；Steward 可用 expire 回收已过期 claim，release 重复执行被拒绝 | Cell/Worker/Subworker；expire 仅 Steward |
+| claim | next/acquire/renew/release；证明动作可用 actionId，renew/release 也可只用持有的 claimToken（或 token 别名）定位；TTL、fencing、路线时间盒、run deadline；Steward 可用 expire 回收已过期 claim，release 重复执行被拒绝 | Cell/Worker/Subworker；expire 仅 Steward |
 | record | 节点与边；Fact/Hypothesis/Experiment/Finding 使用受控状态转换；边端点必须同 Cell 且 edge id 不可改 | 持有效 claim |
 | evidence | 命令/hash/复现步骤与正文，绑定任意 node 或 edge；独立 Finding 证据必须使用该 Finding 的 verify claim | 持有效 claim |
 | cell | open 需要显式 route；close 可由所属 Cell 执行；merge 仅 Steward 且源 Cell 不得有活跃 claim | Steward/Cell |
 | lease | scope 内资源的 acquire/renew/release | Cell/Worker/Subworker |
 | handoff | request/complete/cancel；完成只释放仍活跃的 claim 一次，cancel 清理不会完成的请求 | Steward 请求/取消，holder 完成 |
-| watchdog | 只读返回实质进展、未过期/已过期 claim、待处理 handoff、deadline 和 budget；不自动催促、交接或停止，也不追加事件 | Steward |
+| watchdog | 只读返回实质进展、未过期/已过期 claim、未释放的 activeMembers（含精确会话 id、Cell、占用计数）、待处理 handoff、deadline 和 budget；不自动催促、交接或停止，也不追加事件 | Steward |
 | finish | propose 需要 verified Finding 覆盖全部必需 criterion；Jeopardy 校验 `attrs.submission`；settle 要求无有效 claim/lease | Worker propose，Steward settle |
 | stop | 以 deadline/budget/watchdog/operator 终止；保留部分结果，不等同验收 | Steward |
 | report | 图派生的覆盖、路线、预算、指标和风险 | Steward |
 | audit | 最近事件，包括 denied | Steward |
 
-Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell。Steward 的 frontier 不绑定、不领取，只读查看全部或指定 Cell。关闭的 Cell 不再暴露动作、领取、写入或获取租约。最多三个同时开放的路线 Cell；关闭后可复用名额。`maxAgents` 按开放 Cell 中的活跃成员强制，`maxActions` 在 acquire 强制。
+Cell 首次 frontier 应在参数中明确传入 open 的 `cell`；省略时默认 root。尚未领取过任何动作的 Cell 成员可改正一次错误的隐式绑定，首次 claim 后转绑会被拒绝。Worker/Subworker 继承父级 Cell。Steward 的 frontier 不绑定、不领取，只读查看全部或指定 Cell。关闭的 Cell 不再暴露动作、领取、写入或获取租约。最多三个同时开放的路线 Cell；关闭后可复用名额。`maxAgents` 按开放 Cell 中未释放的成员强制，`maxActions` 在 acquire 强制；Steward 通过 `watchdog.activeMembers` 取得精确的 `targetActor` 会话 id 回收已完成成员，仍持有效 claim/lease 的成员须由持有者自行释放后再回收。
+
+`init.artifacts` 的路径以 `attrs.path` 为准，并兼容顶层 `path` 便捷别名；两种写法都经过授权根作用域校验，索引后的节点统一保存规范化 `attrs.path`、摘要和格式元数据。
 
 ## 5. 证据与状态机
 
@@ -80,9 +82,9 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 - Experiment：proposed/queued → running → completed/failed；completed 需要证据和 `attrs.outcome`，failed 也需要失败输出证据。
 - Finding：proposed/queued → observed → reproduced → verified；verified 需要不同 actor、该 Finding 的 verify claim、独立 evidence 和 reproduction 步骤。
 - Finding 必须通过 `attrs.criteriaIds` 关联至少一个 Goal criterion；未知 criterion 被拒绝。producer 始终不可改；criteria 与 Jeopardy `attrs.submission` 在 evidence/observed 后冻结。
-- 证据可附带 `provider`、`operation`、`mode`、`effect`、`location`、`coverage`、`limitations` 与 `mutation`。`mode` 取 static/dynamic/emulation/rebuild；`effect` 取 read-only/annotate/patch/execute/external；`mutation` 在只读或对比证据中写 `none`。
+- 工具调用的证据元数据必须放在嵌套 `evidence` 对象内（顶层 `operation` 是控制动作）；宿主同时兼容 `limitations` 字符串数组与单字符串，并在记录中统一为数组。证据可附带 `provider`、`operation`、`mode`、`effect`、`location`、`coverage`、`limitations` 与 `mutation`。`mode` 取 static/dynamic/emulation/rebuild；`effect` 取 read-only/annotate/patch/execute/external/debug-write；`mutation` 在只读或对比证据中写 `none`。
 - `location` 由 `artifactSha256`、`space`、`value`、可选 `module` 和 `size` 组成。地址空间取 `va`、`rva`、`file-offset`、`managed-token`、`dex-offset` 或 `symbol`；数值统一为小写十六进制，符号保留原文。
-- `rawOutputPath` 单独指向授权根内保留的原始日志、反编译或跟踪文件，与内联 `content` 和 `outputHash` 不同：内联正文只放有界摘要。正文与原始文件同时存在时，`outputHash` 对应正文，`rawOutputHash` 对应原始文件；只有原始文件时二者相同。宿主校验该文件位于授权根内并记录 `rawOutputHash` 与 `rawOutputSizeBytes`；不得用文件路径冒充输出 hash。
+- `rawOutputPath` 单独指向授权根内保留的原始日志、反编译或跟踪文件，与内联 `content` 和 `outputHash` 不同：内联正文只放有界摘要。正文与原始文件同时存在时，宿主用正文计算 `outputHash`、用原始文件计算 `rawOutputHash`；只有原始文件时可以省略 `outputHash`，若同时提供则校验原始字节并接受裸十六进制或 `sha256:` 前缀，记录时二者都是原始文件摘要。宿主校验该文件位于授权根内并记录 `rawOutputHash` 与 `rawOutputSizeBytes`；不得用文件路径冒充输出 hash。
 - evidence ID 确定性生成；重复提交同一证据返回已有记录，不产生新事件或新进展。
 
 ### 权限与证明门禁
@@ -106,7 +108,7 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 
 `reverse-board` 在 `agent/created` 上为已有 run 的 depth 0 Agent 安装可释放定时器；`init` 成功后也会启动。每次检查先等待 Steward 当前回合结束，再从最新状态判断并投递去重 notice；忙碌期间不会注入或累计待发心跳，回合结束后再判断。存储探测期间若 Agent/插件被释放，会在唤醒前再次检查并退出。非有限配置回退到 60 秒默认值并限制在 1 秒到 10 分钟之间。run settled/stopped 后定时器自行释放。
 
-重新加载时，已有的 verified Finding 和开放 Question 不算新增里程碑。接管时没有未过期 claim 的 run，以已有的过期 claim、handoff、待结算提案、复现/验证动作和预算告警作为去重基线，不因浏览历史而开启回合。真实用户输入会解除这次静默，普通通知不会。接管后才过期的 claim 或新到达的截止时间即使发生在首拍前也会提醒；活跃任务仍可及时交接。心跳不写入图，过期记录仍由 Steward 查看和回收。
+重新加载时，已有的 verified Finding 和开放 Question 不算新增里程碑。接管时没有未过期 claim 的 run，以已有的过期 claim、handoff、待结算提案、复现/验证动作和预算告警作为去重基线，不因浏览历史而开启回合。真实用户输入会解除这次静默，普通通知不会。接管后才过期的 claim 或新到达的截止时间即使发生在首拍前也会提醒；活跃任务仍可及时交接。Steward 的普通回合正常完成并给出最终答复后，该回合期间出现的待复现/待验证门槛与 verified/Question 里程碑会作为已读基线，不再为了同一批工作自动开启后续回合；只有回复之后新出现的门槛或里程碑才重新唤醒，过期、handoff、待结算与预算告警仍按各自规则提醒。心跳不写入图，过期记录仍由 Steward 查看和回收。
 
 watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。它是只读观察：重复调用不会追加 watchdog 事件，也不会累积恢复计数或 `needsHuman` 状态；旧运行里的历史 watchdog 事件仍可读取。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、新验证通过的 Finding、已 observed/reproduced 且无活跃 reproduce/verify claim 的 Finding、开放 Question、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入；同一状态只唤醒一次，无关图事件推进 seq 不会重复触发；普通 evidence/artifact 写入和“暂时无活可做”都不会唤醒，避免停掉子代理后又被自动拉起。
 

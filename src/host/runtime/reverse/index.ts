@@ -205,6 +205,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     failures: number
     heartbeatAwaiting: boolean
     heartbeatTurn: boolean
+    baselineAfterAnswer: boolean
     baselineReady: boolean
     adoptedAt: number | undefined
     lastStaticWakeKey: string
@@ -235,6 +236,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       failures: 0,
       heartbeatAwaiting: false,
       heartbeatTurn: false,
+      baselineAfterAnswer: false,
       baselineReady: fresh,
       adoptedAt: fresh ? undefined : now(),
       lastStaticWakeKey: '',
@@ -287,22 +289,32 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           active.delete(agent)
           return
         }
+        // Gates and milestones already present when the Steward finishes a
+        // user-facing answer belong to that answer. Baseline them once instead
+        // of reopening the finished turn with a heartbeat; genuinely new work
+        // arriving afterwards still gets a fresh key and can wake the Steward.
+        const baselineAfterAnswer = state.baselineAfterAnswer
+        state.baselineAfterAnswer = false
         const freshMilestones: string[] = []
         for (const node of Object.values(store.state.nodes ?? {})) {
           if (node.kind === 'Finding' && node.status === 'verified') {
             if (!seenVerified.has(node.id)) seenVerified.add(node.id)
             else continue
-            if (state.baselineReady) freshMilestones.push(`verified:${node.id}`)
+            if (state.baselineReady && !baselineAfterAnswer) freshMilestones.push(`verified:${node.id}`)
           }
           if (node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled') {
             if (!seenQuestions.has(node.id)) seenQuestions.add(node.id)
             else continue
-            if (state.baselineReady) freshMilestones.push(`question:${node.id}`)
+            if (state.baselineReady && !baselineAfterAnswer) freshMilestones.push(`question:${node.id}`)
           }
         }
         const decision = evaluateHeartbeatWake(store.state, now(), state.baselineReady ? undefined : state.adoptedAt)
         if (!state.baselineReady && !decision.wake) state.lastStaticWakeKey = decision.key
         state.baselineReady = true
+        if (baselineAfterAnswer && decision.wake && decision.key.startsWith('gate:')) {
+          state.lastStaticWakeKey = decision.key
+          return
+        }
         if (!decision.wake && freshMilestones.length === 0) return
         if (decision.wake && decision.key === state.lastStaticWakeKey && freshMilestones.length === 0) return
         state.adoptedAt = undefined
@@ -373,6 +385,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           state.failures = 0
           state.heartbeatTurn = startedByHeartbeat
           state.heartbeatAwaiting = false
+          state.baselineAfterAnswer = false
           continue
         }
         if (event?.type !== 'turn/end') continue
@@ -384,6 +397,8 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           if (kind === 'completed') state.failures = 0
           else state.failures += 1
           if (state.failures >= HEARTBEAT_MAX_FAILURES) state.paused = true
+        } else if (kind === 'completed') {
+          state.baselineAfterAnswer = true
         }
       }
     })

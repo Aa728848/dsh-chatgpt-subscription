@@ -9,6 +9,8 @@ export interface ArtifactIndexInput {
   readonly id?: string
   readonly key?: string
   readonly label?: string
+  /** Convenience alias for attrs.path on untrusted init input; the normalized node always stores attrs.path. */
+  readonly path?: string
   readonly attrs?: Readonly<Record<string, unknown>>
 }
 
@@ -145,7 +147,7 @@ async function inspectArtifact(path: string, size: number): Promise<{ readonly m
 }
 
 export async function indexArtifact(input: ArtifactIndexInput, cell: string): Promise<ReverseNode> {
-  const path = typeof input.attrs?.path === 'string' ? input.attrs.path : undefined
+  const path = typeof input.attrs?.path === 'string' ? input.attrs.path : typeof input.path === 'string' ? input.path : undefined
   const key = input.key ?? path ?? input.id
   if (key === undefined || key.trim().length === 0) throw new ReverseError('INVALID_INPUT', 'artifact needs key, id or attrs.path')
   if (path === undefined) {

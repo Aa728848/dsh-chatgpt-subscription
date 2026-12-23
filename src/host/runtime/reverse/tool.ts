@@ -4,7 +4,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { findReverseRunByMember, openReverseStore, type ReverseStore } from './store.ts'
+import { findReverseRunByMember, openReverseStore, type ReverseEvidenceInput, type ReverseStore } from './store.ts'
 import {
   REVERSE_GUIDES,
   REVERSE_GUIDE_TOPICS,
@@ -216,9 +216,9 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       resources: { type: 'array', items: { type: 'string' }, description: 'init: allowed resource keys or prefix* patterns; empty denies all leases.' },
       deny: { type: 'array', items: { type: 'string' }, description: 'init: denied path roots.' },
       permissions: { type: 'array', items: { type: 'string', enum: ['target-execute', 'debugger-write', 'analysis-database-write', 'target-patch', 'network-egress'] }, description: 'init: explicitly granted sensitive capabilities; empty by default.' },
-      artifacts: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: artifact descriptors; attrs.path is indexed and scope checked.' },
+      artifacts: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: artifact descriptors; attrs.path (or top-level path alias) is indexed and scope checked, with key/id optional when a path is present.' },
       budget: { type: 'object', additionalProperties: true, description: 'init: deadline/maxActions/maxAgents/diversityReserve (0..0.5).' },
-      cell: { type: 'string', description: 'Cell id; a Cell binds on first use and workers inherit the parent Cell.' },
+      cell: { type: 'string', description: 'Cell id. Pass it on the first frontier call to choose the Cell; omission defaults to root, and an unclaimed Cell member may correct that implicit binding before its first claim.' },
       targetCell: { type: 'string', description: 'cell merge: open destination Cell.' },
       targetActor: { type: 'string', description: 'member release: actor session id to release; omit to release yourself.' },
       brief: { type: 'string', description: 'cell: Markdown brief persisted under briefs/<cell>.md.' },
@@ -230,13 +230,13 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       handoffId: { type: 'string', description: 'handoff cancel: pending handoff id from watchdog.' },
       ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400; route timebox and run deadline still cap it.' },
       operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'expire', 'open', 'close', 'merge', 'request', 'complete', 'cancel', 'propose', 'settle', 'detect'], description: 'claim/lease/cell/handoff/finish operation or tooling detect.' },
-      claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token.' },
+      claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token. Claim renew/release can identify the action from this token alone.' },
       token: { type: 'string', description: 'lease renew/release token; claimToken is preferred for claims.' },
       node: { type: 'object', additionalProperties: true, description: 'record: node; Finding needs attrs.criteriaIds and Jeopardy flag Findings need attrs.submission; producer, criteria and submission freeze after evidence.' },
       edge: { type: 'object', additionalProperties: true, description: 'record: edge; both endpoints must exist in the claiming Cell and an existing edge id is immutable.' },
       findingId: { type: 'string', description: 'evidence: legacy Finding target alias.' },
       targetId: { type: 'string', description: 'evidence: node or edge id; preferred over findingId.' },
-      evidence: { type: 'object', additionalProperties: true, description: 'evidence: tool/command/inputHash plus outputHash, content or rawOutputPath; optional provider/operation/mode/effect/location/coverage/limitations/mutation; independent Finding evidence requires its verify claim.' },
+      evidence: { type: 'object', additionalProperties: true, description: 'evidence: nested object with tool, command and inputHash plus outputHash, content or rawOutputPath; limitations is a string array; location requires artifactSha256 (file digest), space and value. Optional provider/operation/mode/effect/coverage/mutation. Independent Finding evidence requires its verify claim.' },
       resource: { type: 'string', description: 'lease: resource key, checked against scope.resources.' },
       findingIds: { type: 'array', items: { type: 'string' }, description: 'finish propose: verified Finding ids covering every required criterion; Jeopardy also needs a matching attrs.submission.' },
       note: { type: 'string', description: 'finish/stop/handoff note.' },
@@ -342,15 +342,16 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
           }
           requirePlane(plane, workerPlanes)
           await bind()
-          if (operation !== 'next' && !actionId) throw new ReverseError('INVALID_INPUT', 'claim needs actionId unless operation is next')
+          const token = typeof args.claimToken === 'string' ? args.claimToken : typeof args.token === 'string' ? args.token : undefined
+          const tokenCanResolveAction = (operation === 'renew' || operation === 'release') && token !== undefined && token.length > 0
+          if (operation !== 'next' && !actionId && !tokenCanResolveAction) throw new ReverseError('INVALID_INPUT', 'claim needs actionId unless operation is next, or claimToken for renew/release')
           const ttlSeconds = typeof args.ttlSeconds === 'number' ? args.ttlSeconds : 900
           const claim = operation === 'next'
             ? await store.claimNext(actor, ttlSeconds, {
               posture: typeof args.posture === 'string' ? args.posture : undefined,
               island: typeof args.island === 'string' ? args.island : undefined,
             })
-            : await store.claim(actionId, actor, ttlSeconds, operation,
-              typeof args.claimToken === 'string' ? args.claimToken : typeof args.token === 'string' ? args.token : undefined)
+            : await store.claim(actionId, actor, ttlSeconds, operation, token)
           const hint = claim.actionType === 'plan'
             ? 'This plan claim is intake only; record a Step/Question, release it, then claim the next trace/ingest/reproduce/verify action.'
             : undefined
@@ -386,7 +387,7 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
             reproduction: stringArray(evidence.reproduction),
             provider: evidence.provider as string | undefined, operation: evidence.operation as string | undefined,
             mode: evidence.mode as never, effect: evidence.effect as never, location: evidence.location as never,
-            coverage: evidence.coverage as string | undefined, limitations: evidence.limitations as readonly string[] | undefined,
+            coverage: evidence.coverage as string | undefined, limitations: evidence.limitations as ReverseEvidenceInput['limitations'],
             mutation: evidence.mutation as string | undefined,
           })
           return reply({ runId, evidence: item })
