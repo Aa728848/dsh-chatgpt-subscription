@@ -17,6 +17,7 @@ import { toToolCallId } from '../../common/brand-compat.ts'
 import { isRecord, safeJsonParse, stripNul, toolArgsText } from '../../common/json-utils.ts'
 import {
   attachmentLabel,
+  collectRequestImageBlocks,
   imageBlockToInline,
   unavailableImageText,
   type ResolvedRequestImages,
@@ -95,14 +96,13 @@ export function openCodeImageParts(
   brandLabel: string,
 ): Array<{ mediaType: string; data: string } | { unavailable: string }> {
   const result: Array<{ mediaType: string; data: string } | { unavailable: string }> = []
-  for (const block of content) {
-    if (block.type !== 'image') continue
+  for (const block of collectRequestImageBlocks(content)) {
     if (!accepted) {
       result.push({ unavailable: `[image omitted: the selected ${brandLabel} model does not declare image input]` })
       continue
     }
-    const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-    result.push(inline ?? { unavailable: unavailableImageText(block as unknown as Record<string, unknown>) })
+    const inline = imageBlockToInline(block, images)
+    result.push(inline ?? { unavailable: unavailableImageText(block) })
   }
   return result
 }
@@ -224,11 +224,9 @@ export function buildSharedOpenCodeChatRequest(
       const output = textOf(result.content)
       if (knownCalls.has(callId)) messages.push({ role: 'tool', tool_call_id: callId, content: output })
       else messages.push({ role: 'user', content: 'Tool result for unavailable call ' + callId + ':\n' + output })
-      if (entry.supportsImages) {
-        for (const image of openCodeImageParts(toolResultImageBlocks(result.content), images, true, config.brandLabel)) {
-          if ('unavailable' in image) pendingToolImages.push({ type: 'text', text: image.unavailable })
-          else pendingToolImages.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
-        }
+      for (const image of openCodeImageParts(toolResultImageBlocks(result.content), images, true, config.brandLabel)) {
+        if ('unavailable' in image) pendingToolImages.push({ type: 'text', text: image.unavailable })
+        else pendingToolImages.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
       }
       continue
     }
@@ -252,7 +250,7 @@ export function buildSharedOpenCodeChatRequest(
       }
       continue
     }
-    messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages, config.brandLabel) })
+    messages.push({ role: 'user', content: chatContent(message, images, true, config.brandLabel) })
   }
   flushToolImages()
   const tools = entry.supportsTools

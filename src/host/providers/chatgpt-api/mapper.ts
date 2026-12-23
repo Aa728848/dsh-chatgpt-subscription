@@ -48,14 +48,14 @@ function textOf(content: readonly ContentBlock[], includeReasoning = true): stri
     .filter(Boolean).join('')
 }
 
-function imageParts(message: Message, images: ResolvedRequestImages, accepted: boolean): WireItem[] {
+function collectImageParts(content: readonly ContentBlock[], images: ResolvedRequestImages): WireItem[] {
   const parts: WireItem[] = []
-  for (const block of message.content) {
-    if (block.type !== 'image') continue
-    if (!accepted) {
-      parts.push({ type: 'input_text', text: '[image omitted: the selected model does not declare image input]' })
+  for (const block of content) {
+    if (block.type === 'tool-result') {
+      parts.push(...collectImageParts(block.content, images))
       continue
     }
+    if (block.type !== 'image') continue
     const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
     if (inline === undefined) {
       parts.push({ type: 'input_text', text: unavailableImageText(block as unknown as Record<string, unknown>) })
@@ -81,12 +81,12 @@ function mediaParts(message: Message, media: MediaState): WireItem[] {
   return parts
 }
 
-function messageContent(message: Message, images: ResolvedRequestImages, accepted: boolean, media: MediaState): WireItem[] {
+function messageContent(message: Message, images: ResolvedRequestImages, media: MediaState): WireItem[] {
   const parts: WireItem[] = []
   // Never leak hidden assistant reasoning blocks into visible `output_text` when replay items are absent.
   const text = textOf(message.content, message.role !== 'assistant')
   if (text !== '') parts.push({ type: message.role === 'assistant' ? 'output_text' : 'input_text', text })
-  parts.push(...imageParts(message, images, accepted))
+  parts.push(...collectImageParts(message.content, images))
   parts.push(...mediaParts(message, media))
   return parts
 }
@@ -250,8 +250,17 @@ export function buildChatGptApiRequest(
   const videoCalls = new Map<string, VideoCallType>()
   const input: WireItem[] = []
   const knownCalls = new Set<string>()
+  // Responses tool outputs carry text only. Lift every tool-produced image into a following user
+  // turn after the contiguous tool outputs so parallel calls stay adjacent and pixels survive.
+  const pendingToolImages: WireItem[] = []
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    input.push({ role: 'user', content: pendingToolImages.splice(0) })
+  }
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
     const message = options.messages[index]!
+    const isToolMessage = message.content.some(block => block.type === 'tool-result')
+    if (!isToolMessage) flushToolImages()
     if (latestCompaction !== null && index < latestCompaction && message.role !== 'developer') continue
     if (message.role === 'system' || message.role === 'developer') {
       const text = extractSystemText(message.content) || textOf(message.content)
@@ -269,6 +278,7 @@ export function buildChatGptApiRequest(
       const output = textOf(toolResult.content)
       if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
+      pendingToolImages.push(...collectImageParts(toolResult.content, images))
       continue
     }
     const replay = message.role === 'assistant' ? replayItems(message, options.model) : null
@@ -282,7 +292,7 @@ export function buildChatGptApiRequest(
       const hasText = replay.some(item => item.type === 'message' && Array.isArray(item.content)
         && item.content.some(part => isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' && part.text.trim() !== ''))
       if (!hasText) {
-        const content = messageContent(message, images, entry.supportsImages, media)
+        const content = messageContent(message, images, media)
         if (content.length > 0) replay.push({ role: 'assistant', content })
       }
       input.push(...replay)
@@ -293,7 +303,7 @@ export function buildChatGptApiRequest(
       }
       continue
     }
-    const content = messageContent(message, images, entry.supportsImages, media)
+    const content = messageContent(message, images, media)
     if (message.role === 'assistant') {
       for (const call of toolCallsOf(message)) {
         if (knownCalls.has(String(call.call_id))) continue
@@ -303,6 +313,7 @@ export function buildChatGptApiRequest(
     }
     if (content.length > 0) input.push({ role: message.role, content })
   }
+  flushToolImages()
 
   // The plugin's video_read answers the API's own video calls here; it is never
   // a function the model calls on this line.

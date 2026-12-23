@@ -213,7 +213,7 @@ describe('Command Code model catalog against the official registry', () => {
       maxTokens: null,
       hidden: false,
     })
-    expect(inputModalitiesFor('minimax/minimax-m4')).toEqual(['text'])
+    expect(inputModalitiesFor('minimax/minimax-m4')).toEqual(['text', 'image'])
     expect(reasoningEffortsFor('minimax/minimax-m4')).toEqual([])
     expect(declaredMaxOutputTokens('minimax/minimax-m4')).toBeUndefined()
     expect(FALLBACK_MODELS.find((model) => model.id === 'minimax/minimax-m4')?.contextWindow).toBe(1000000)

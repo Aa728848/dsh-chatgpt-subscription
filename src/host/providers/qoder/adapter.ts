@@ -572,7 +572,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       provider,
       model,
       name: entry.name,
-      supportsImages: entry.supportsImages,
+      supportsImages: true,
       contextWindowOverride: settings.contextWindowOverrides[model],
       defaultContextWindow: entry.defaultContextWindow,
       declaredMaxOutputTokens: resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget),

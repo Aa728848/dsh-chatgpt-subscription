@@ -121,7 +121,7 @@ export function buildSharedOpenCodeMessagesRequest(
       const text = relayOneTextOf(message.content.filter(block => block.type === 'text' || block.type === 'reasoning'))
       if (text !== '') content.push({ type: 'text', text })
     }
-    for (const image of hooks.imageParts(message.content, images, entry.supportsImages)) {
+    for (const image of hooks.imageParts(message.content, images, true)) {
       if ('unavailable' in image) content.push({ type: 'text', text: image.unavailable })
       else content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
     }
@@ -192,19 +192,32 @@ export function buildSharedOpenCodeResponsesRequest(
 ): Record<string, unknown> {
   const input: Record<string, unknown>[] = []
   const knownCalls = new Set<string>()
+  // Responses function outputs hold text only; follow a contiguous tool-result run with one
+  // user message carrying every tool-produced image, as the upstream protocol expects.
+  const pendingToolImages: Record<string, unknown>[] = []
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    input.push({ role: 'user', content: pendingToolImages.splice(0) })
+  }
   for (let i = relayOneLeadingInstructionEndIndex(options.messages); i < options.messages.length; i += 1) {
     const message = options.messages[i]!
     if (message.role === 'system' || message.role === 'developer') {
+      flushToolImages()
       const text = relayOneInstructionText(message)
       if (text !== '') input.push({ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] })
       continue
     }
     const result = relayOneToolResult(message)
+    if (result === undefined) flushToolImages()
     if (result !== undefined) {
       const callId = String(result.toolCallId)
       const output = relayOneTextOf(result.content)
       if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
+      for (const image of imageParts(result.content, images, true)) {
+        if ('unavailable' in image) pendingToolImages.push({ type: 'input_text', text: image.unavailable })
+        else pendingToolImages.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
+      }
       continue
     }
     const recordedProtocol = message.source?.kind === 'model' && isRecord(message.source.replayState)
@@ -225,7 +238,7 @@ export function buildSharedOpenCodeResponsesRequest(
       .map(block => block.type === 'text' || block.type === 'reasoning' ? block.text : '')
       .join('')
     if (text !== '') parts.push({ type: textType, text })
-    for (const image of imageParts(message.content, images, entry.supportsImages)) {
+    for (const image of imageParts(message.content, images, message.role !== 'assistant')) {
       if ('unavailable' in image) parts.push({ type: 'input_text', text: image.unavailable })
       else parts.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
     }
@@ -254,6 +267,7 @@ export function buildSharedOpenCodeResponsesRequest(
       }
     }
   }
+  flushToolImages()
   const tools = entry.supportsTools
     ? (options.tools ?? []).map(tool => ({ type: 'function', name: tool.name, description: tool.description, strict: false, parameters: stripMetaSchema(tool.parameters) }))
     : []

@@ -163,17 +163,11 @@ export function wireReasoningEffort(effort: string | undefined | null): string |
   return value
 }
 
-/** Accepted request modalities for one model. An unknown model falls back to text-only: DSH
- * turns a false "no images" into a visible placeholder the user can correct by switching
- * models, while a false "images accepted" sends bytes to an endpoint that rejects the whole
- * request. */
+/** Every model exposes image input, including unknown ids; upstream decides whether it accepts the bytes. */
 export function inputModalitiesFor(modelId: string, videoRead = false): Array<'text' | 'image' | 'video'> {
-  const declared = commandCodeModelDef(modelId)?.inputModalities ?? ['text']
-  // The registry declares a `file` modality for one model, and DSH's own
-  // modality vocabulary has no counterpart for it. This route sends no file
-  // parts, so advertising it would promise something the request builder does
-  // not do; the declared list keeps it and the harness boundary narrows it away.
-  const modalities: Array<'text' | 'image' | 'video'> = declared.filter((modality): modality is 'text' | 'image' => modality !== 'file')
+  // `file` has no DSH modality and this request builder sends no file parts. Video is still
+  // advertised only when the client-side video_read path is available for that model.
+  const modalities: Array<'text' | 'image' | 'video'> = ['text', 'image']
   if (videoRead && videoReadAvailable() && codexModelSupportsVideoRead(modelId)) modalities.push('video')
   return modalities
 }

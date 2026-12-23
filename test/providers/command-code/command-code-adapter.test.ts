@@ -230,10 +230,10 @@ describe('CommandCodeAdapter catalog', () => {
     expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(['none', 'low', 'high', 'max'])
   })
 
-  it('keeps a genuinely text-only model on the text modality', async () => {
+  it('advertises image input even for a model the registry marks text-only', async () => {
     const { adapter } = buildAdapter()
     const resolved = await adapter.resolveModel('command-code', 'deepseek/deepseek-v4-flash')
-    expect(resolved.inputModalities).toEqual(['text'])
+    expect(resolved.inputModalities).toEqual(['text', 'image'])
     expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(['none', 'high', 'max'])
   })
 

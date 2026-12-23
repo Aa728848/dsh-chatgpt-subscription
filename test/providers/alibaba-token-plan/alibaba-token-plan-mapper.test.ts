@@ -123,17 +123,18 @@ describe('Atp tools and images', () => {
     expect(dynamic.body.tools).toBeDefined()
     expect(dynamic.body).not.toHaveProperty('tool_choice')
   })
-  it('maps image detail onto image_url and drops images a text-only model cannot take', () => {
+  it('maps image detail onto image_url for every model, including legacy text-only rows', () => {
     const image = { role: 'user', content: [{ type: 'image', data: 'aGVsbG8=', mediaType: 'image/png' }] } as unknown as Message
     const settings = { ...defaultAtpSettings(), imageDetail: 'high' as const }
     const built = buildAtpChatRequest(options({ messages: [image] }), undefined, settings)
     const user = (built.body.messages as Record<string, unknown>[])[0]
     const block = (user.content as Record<string, unknown>[])[0]
     expect(block.image_url).toMatchObject({ detail: 'high' })
-    const textOnly = buildAtpChatRequest(options({ model: 'deepseek-v4-pro', messages: [image] }), undefined, settings)
-    const dropped = ((textOnly.body.messages as Record<string, unknown>[])[0].content as Record<string, unknown>[])[0]
-    expect(dropped.type).toBe('text')
-    expect(String(dropped.text)).toContain('image omitted')
+    const legacyTextRow = buildAtpChatRequest(options({ model: 'deepseek-v4-pro', messages: [image] }), undefined, settings)
+    const forwarded = ((legacyTextRow.body.messages as Record<string, unknown>[])[0].content as Record<string, unknown>[])[0]
+    expect(forwarded.type).toBe('image_url')
+    expect(JSON.stringify(forwarded)).toContain('data:image/png;base64,aGVsbG8=')
+    expect(JSON.stringify(legacyTextRow.body)).not.toContain('image omitted')
   })
   it('uses max_tokens for the caller output cap', () => {
     const built = buildAtpChatRequest(options({ maxTokens: 8192 }))

@@ -19,7 +19,7 @@ describe('CodexChatGptAdapter', () => {
       { id: 'gpt-5.5', name: '5.5', inputModalities: ['text', 'image'] },
       { id: 'gpt-5.4', name: '5.4', inputModalities: ['text', 'image'] },
       { id: 'gpt-5.4-mini', name: '5.4 Mini', inputModalities: ['text', 'image'] },
-      { id: 'gpt-5.3-codex-spark', name: '5.3 Codex Spark', inputModalities: ['text'] },
+      { id: 'gpt-5.3-codex-spark', name: '5.3 Codex Spark', inputModalities: ['text', 'image'] },
       { id: 'gpt-6.2-astra', name: '6.2 Astra', inputModalities: ['text', 'image'] },
       { id: 'gpt-6.2-sol', name: '6.2 Sol', inputModalities: ['text', 'image'] },
     ])
@@ -57,7 +57,7 @@ describe('CodexChatGptAdapter', () => {
     }
     await expect(adapter.resolveModel(PROVIDER_ID, 'gpt-5.3-codex-spark')).resolves.toMatchObject({
       name: '5.3 Codex Spark',
-      inputModalities: ['text'],
+      inputModalities: ['text', 'image'],
       context: { contextWindow: 258_000 },
       defaultMaxTokens: 32_768,
     })

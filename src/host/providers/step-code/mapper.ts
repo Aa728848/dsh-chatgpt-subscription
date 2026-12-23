@@ -14,6 +14,7 @@ import {
   type StepCodeReasoningEffort,
 } from '../../../shared/step-code-contracts.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow, isHttpContextOverflow } from '../../common/context-overflow.ts'
+import { appendImageRejectionGuidance } from '../../common/image-input-guidance.ts'
 import {
   LlmError,
   type GenerateOptions,
@@ -80,12 +81,7 @@ export function offloadOldestStepCodeRequestImages(
   return offloadOldestImagesWithinBudget(options, STEP_CODE_MAX_REQUEST_IMAGE_BYTES, images)
 }
 
-function visionRefusalText(block: Record<string, unknown>, supportsImages: boolean): string {
-  if (!supportsImages) {
-    const label = attachmentLabel(block)
-    const subject = label ? label : 'the attached image'
-    return `[image omitted: ${subject} — the selected Step model does not declare image input (enable_vision_input).]`
-  }
+function visionRefusalText(block: Record<string, unknown>, _supportsImages: boolean): string {
   return unavailableImageText(block)
 }
 
@@ -130,7 +126,7 @@ export interface StepCodeRequestOptions {
 }
 
 export const DEFAULT_STEP_CODE_REQUEST_OPTIONS: StepCodeRequestOptions = {
-  supportsImages: false,
+  supportsImages: true,
   cacheRequestParams: false,
 }
 
@@ -140,9 +136,9 @@ export function stepCodeRequestOptionsFor(
   overrides: { cacheRequestParams?: boolean; maxOutputTokens?: number } = {},
 ): StepCodeRequestOptions {
   const base: StepCodeRequestOptions = entry === undefined
-    ? { supportsImages: false, reasoningEfforts: [] }
+    ? { supportsImages: true, reasoningEfforts: [] }
     : {
-        supportsImages: entry.supportsImages,
+        supportsImages: true,
         ...(entry.maxOutputTokens === undefined ? {} : { maxOutputTokens: entry.maxOutputTokens }),
         reasoningEfforts: entry.reasoningEfforts,
       }
@@ -159,9 +155,8 @@ export function buildChatRequest(
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
   request: StepCodeRequestOptions = DEFAULT_STEP_CODE_REQUEST_OPTIONS,
 ): Record<string, unknown> {
-  const supportsImages = request.supportsImages === true
   const messages = buildOpenAiCompatMessages(options, images, {
-    supportsImages,
+    supportsImages: true,
     imageFallbackText: visionRefusalText,
     toolResultImages: 'when-supported',
     fallbackEmptyToolCallId: true,
@@ -327,5 +322,6 @@ export function classifyStepCodeFailure(status: number, detail: string): LlmErro
   if (status >= 500) {
     return new LlmError(`${PROVIDER_NAME} upstream error (${status}).${suffix}`, 'SERVER', { status })
   }
-  return new LlmError(`${PROVIDER_NAME} request failed (${status}).${suffix}`, 'PROVIDER_ERROR', { status })
+  const failure = `${PROVIDER_NAME} request failed (${status}).${suffix}`
+  return new LlmError(appendImageRejectionGuidance(failure, status, detail), 'PROVIDER_ERROR', { status })
 }

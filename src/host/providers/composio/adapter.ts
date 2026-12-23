@@ -99,7 +99,7 @@ export class ComposioAdapter extends LlmAdapter {
       provider: provider || PROVIDER_ID,
       id: model.id,
       name: model.name,
-      inputModalities: model.supportsImages ? ['text', 'image'] as const : ['text'] as const,
+      inputModalities: ['text', 'image'] as const,
     }))
   }
 
@@ -115,7 +115,7 @@ export class ComposioAdapter extends LlmAdapter {
       id: model,
       name: entry.name,
       description: entry.description ?? undefined,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
+      inputModalities: ['text', 'image'],
       context: { contextWindow },
       ...(defaultMaxTokens > 0 ? { defaultMaxTokens } : {}),
       ...(entry.reasoningEfforts.length === 0 ? {} : { reasoning: {
@@ -163,7 +163,7 @@ export class ComposioAdapter extends LlmAdapter {
     const outputReservation = resolveOutputReservation(normalized)
     const contextWindow = effectiveContextWindow(entry, settings.contextWindowOverrides)
     const resolvedImages = await resolveRequestImages(normalized, this.options.attachments, normalized.signal)
-    const fullPrompt = buildComposioPromptPayload(normalized, { images: resolvedImages, acceptsImages: entry.supportsImages })
+    const fullPrompt = buildComposioPromptPayload(normalized, { images: resolvedImages, acceptsImages: true })
     assertComposioInputBudget(fullPrompt.text, contextWindow, outputReservation, undefined, fullPrompt.images.length)
     const requested = typeof normalized.reasoningEffort === 'string' && normalized.reasoningEffort !== '' ? normalized.reasoningEffort as ComposioReasoningEffort : undefined
     if (requested !== undefined && !entry.reasoningEfforts.includes(requested)) {
@@ -204,7 +204,7 @@ export class ComposioAdapter extends LlmAdapter {
         prompt = buildComposioPromptPayload(normalized, {
           from,
           images: resolvedImages,
-          acceptsImages: entry.supportsImages,
+          acceptsImages: true,
           includeProtocol,
           includeReminder: includeProtocol,
           toolsUpdated: toolsChanged && hasTools && protocolAlreadySent,

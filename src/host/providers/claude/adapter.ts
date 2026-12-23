@@ -378,7 +378,7 @@ export class ClaudeAdapter extends LlmAdapter {
       provider,
       id: modelId,
       name: entry.name,
-      inputModalities: entry.supportsImage ? ['text', 'image'] : ['text'],
+      inputModalities: ['text', 'image'],
       context: { contextWindow: contextWindow || DEFAULT_CONTEXT_WINDOW },
       ...outputReservation(contextWindow || DEFAULT_CONTEXT_WINDOW, savedMaxTokensFor(settings, modelId, maxOutputTokensFor(modelId, catalog)) ?? maxOutputTokensFor(modelId, catalog)),
       // `toolUpdate: 'in-history'` for models that accept a mid-conversation

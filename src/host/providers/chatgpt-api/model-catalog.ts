@@ -40,7 +40,7 @@ export function chatGptApiContextWindow(
 const FALLBACK_CONTEXT_WINDOW = 128_000
 const FALLBACK_MAX_OUTPUT_TOKENS = 16_384
 function hintFor(entry: { supportsImages: boolean; supportsAudio?: boolean; supportsVideo?: boolean; supportsVerbosity: boolean }): string {
-  const inputs = ['text', ...(entry.supportsImages ? ['image'] : []), ...(entry.supportsAudio ? ['audio'] : []), ...(entry.supportsVideo ? ['video'] : [])]
+  const inputs = ['text', 'image', ...(entry.supportsAudio ? ['audio'] : []), ...(entry.supportsVideo ? ['video'] : [])]
   return 'Responses · ' + inputs.join('+') + (entry.supportsVerbosity ? ' · verbosity' : '')
 }
 
@@ -120,7 +120,7 @@ export function persistedChatGptApiModelRecord(entry: ChatGptApiModelEntry): Rec
     contextWindow: entry.contextWindow,
     maxOutputTokens: entry.maxOutputTokens,
     reasoningEfforts: [...entry.reasoningEfforts],
-    supportsImages: entry.supportsImages,
+    supportsImages: true,
     supportsAudio: entry.supportsAudio,
     supportsVideo: entry.supportsVideo,
     supportsReasoningSummary: entry.supportsReasoningSummary,
@@ -193,13 +193,13 @@ export function chatGptApiModelOptions(
     return {
       id: entry.id,
       name: entry.name,
-      hint: entry.hint,
+      hint: hintFor(entry),
       enabled: allowed.has(entry.id),
       contextWindow,
       defaultContextWindow: chatGptApiContextWindow(entry),
       maxOutputTokens: entry.maxOutputTokens,
       reasoningEfforts: [...entry.reasoningEfforts],
-      supportsImages: entry.supportsImages,
+      supportsImages: true,
       supportsAudio: entry.supportsAudio,
       supportsVideo: entry.supportsVideo,
       supportsReasoningSummary: entry.supportsReasoningSummary,

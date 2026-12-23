@@ -55,18 +55,18 @@ describe('Command Code wire routing', () => {
     expect(wireForModel('moonshotai/Kimi-K3')).toBe('openai')
   })
 
-  it('declares the modalities the registry declares, per model', () => {
+  it('advertises text and image for every model regardless of the legacy registry row', () => {
     expect(inputModalitiesFor('claude-opus-5')).toEqual(['text', 'image'])
     expect(inputModalitiesFor('gpt-5.6-sol')).toEqual(['text', 'image'])
     // DeepSeek V4.1 Flash is a vision model; the plain V4 Flash is not. This is
     // exactly the pair a family-name heuristic gets wrong.
     expect(inputModalitiesFor('deepseek/deepseek-v4.1-flash')).toEqual(['text', 'image'])
     expect(inputModalitiesFor('deepseek/deepseek-v4-flash-vision-exp')).toEqual(['text', 'image'])
-    expect(inputModalitiesFor('deepseek/deepseek-v4-flash')).toEqual(['text'])
-    expect(inputModalitiesFor('deepseek/deepseek-v4-pro')).toEqual(['text'])
+    expect(inputModalitiesFor('deepseek/deepseek-v4-flash')).toEqual(['text', 'image'])
+    expect(inputModalitiesFor('deepseek/deepseek-v4-pro')).toEqual(['text', 'image'])
     // The GLM split runs the other way inside one vendor.
     expect(inputModalitiesFor('z-ai/glm-5.3-flash')).toEqual(['text', 'image'])
-    expect(inputModalitiesFor('zai-org/GLM-5.3')).toEqual(['text'])
+    expect(inputModalitiesFor('zai-org/GLM-5.3')).toEqual(['text', 'image'])
     // Open-weight models a prefix heuristic missed entirely.
     expect(inputModalitiesFor('moonshotai/Kimi-K3')).toEqual(['text', 'image'])
     expect(inputModalitiesFor('xai/grok-4.6')).toEqual(['text', 'image'])
@@ -74,10 +74,8 @@ describe('Command Code wire routing', () => {
     expect(inputModalitiesFor('Qwen/Qwen3.8-Flash')).toEqual(['text', 'image'])
   })
 
-  it('falls back to text-only for a model the registry does not describe', () => {
-    // DSH turns a false "no images" into a visible placeholder, while a false
-    // "images accepted" would send bytes to an endpoint that rejects the request.
-    expect(inputModalitiesFor('some/future-model')).toEqual(['text'])
+  it('advertises image input for a model the registry does not describe', () => {
+    expect(inputModalitiesFor('some/future-model')).toEqual(['text', 'image'])
   })
 
   it('advertises exactly the reasoning levels the registry declares', () => {

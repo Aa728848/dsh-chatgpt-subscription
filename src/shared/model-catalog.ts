@@ -228,7 +228,7 @@ export const CODEX_MODEL_CATALOG = [
     id: 'gpt-5.3-codex-spark',
     name: '5.3 Codex Spark',
     contextWindow: 258_000,
-    inputModalities: ['text'],
+    inputModalities: ['text', 'image'],
     defaultReasoningEffort: 'high',
     reasoningProfile: 'standard',
     supportsReasoningSummary: false,
@@ -360,8 +360,9 @@ export function resolveCodexCatalogEntry(model: string): CodexModelCatalogEntry 
   return CODEX_MODEL_CATALOG.find((entry) => entry.id === model) ?? DEFAULT_CODEX_MODEL
 }
 
-export function codexModelSupportsImageInput(model: string): boolean {
-  return resolveCodexCatalogEntry(model).inputModalities.includes('image')
+/** Every Codex model, including live or unknown ids, advertises image input; upstream owns acceptance. */
+export function codexModelSupportsImageInput(_model: string): boolean {
+  return true
 }
 
 /**

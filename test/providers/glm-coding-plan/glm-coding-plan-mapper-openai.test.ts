@@ -672,7 +672,7 @@ describe('图片预算', () => {
     expect((options.messages[0]!.content as any[])[0]).toHaveProperty('data')
   })
 
-  it('目录声明不收图的模型，请求里不会出现 image_url', () => {
+  it('目录标记为纯文本的模型也发送可读图片，不再本地省略', () => {
     const options = baseOptions({
       messages: [userMessage([
         { type: 'image', data: 'AAAA', mimeType: 'image/png' },
@@ -680,7 +680,8 @@ describe('图片预算', () => {
       ])],
     })
     const body = buildChatRequest(options, undefined, TWO_STEP_ROUTE)
-    expect(JSON.stringify(body)).not.toContain('image_url')
-    expect(JSON.stringify(body)).toContain('image unavailable')
+    expect(JSON.stringify(body)).toContain('image_url')
+    expect(JSON.stringify(body)).toContain('data:image/png;base64,AAAA')
+    expect(JSON.stringify(body)).not.toContain('image omitted')
   })
 })

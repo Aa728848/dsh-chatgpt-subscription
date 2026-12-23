@@ -196,7 +196,7 @@ export function buildGlmRequestPlan(
     headers: { accept: 'text/event-stream' },
     body: buildChatRequest(options, request.images, {
       reasoningEfforts: request.entry.reasoningEfforts,
-      supportsImages: request.entry.supportsImages,
+      supportsImages: true,
       defaultMaxTokens: request.entry.defaultMaxTokens,
     }),
   }
@@ -322,7 +322,7 @@ export class GlmCodingPlanAdapter extends RegionalSubscriptionAdapterBase<GlmCod
       provider,
       model,
       name: entry.name,
-      supportsImages: entry.supportsImages,
+      supportsImages: true,
       contextWindowOverride: override,
       defaultContextWindow: entry.defaultContextWindow,
       declaredMaxOutputTokens: entry.defaultMaxTokens,

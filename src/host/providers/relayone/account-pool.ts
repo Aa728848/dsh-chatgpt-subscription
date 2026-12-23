@@ -74,8 +74,8 @@ export function parseRelayOnePoolData(value: unknown): PoolData<RelayOnePoolAcco
     if (typeof item.lastUsedAt === 'number') account.lastUsedAt = item.lastUsedAt
     if (typeof item.cooldownUntil === 'number') account.cooldownUntil = item.cooldownUntil
     if (typeof item.cooldownReason === 'string') account.cooldownReason = item.cooldownReason
-    if (item.authStatus === 'expired' || item.authStatus === 'invalid') account.authStatus = item.authStatus
-    if (typeof item.authFailedReason === 'string') account.authFailedReason = item.authFailedReason
+    // Earlier builds persisted one 401/403 as a permanent key rejection. Those flags were never
+    // proof the token was invalid, so they are not restored and cannot keep a key locked out.
     accounts.push(account)
   }
   const result: PoolData<RelayOnePoolAccount> = {
@@ -100,7 +100,7 @@ export interface RelayOneAccountPoolOptions {
 
 /**
  * RelayOne's account pool. There is no refresh hook: a New API token cannot be
- * renewed, so a refused key is marked for the card instead of retried forever.
+ * renewed. Request failures never invalidate a key; only a short 429 cooldown is recorded.
  */
 export class RelayOneAccountPool extends AccountPoolCore<
   RelayOneCredentials,
@@ -126,9 +126,8 @@ export class RelayOneAccountPool extends AccountPoolCore<
         addedAt,
         isPrimary,
       }),
-      // The pool's own rotation state is the routing record; a key the upstream
-      // refused stays in the pool with `authStatus` set so the card can offer a
-      // replacement instead of deleting the row and losing its alias.
+      // The pool keeps every key (including its alias and order) across request failures;
+      // a rejected request never removes or invalidates the selected account.
       emptyMessage: '还没有配置任何 MOSBRIDGE API Key。请在设置里添加一个。',
       extendSummary: (account, base) => {
         const summary: RelayOneAccountSummaryDto = { ...base }
@@ -185,13 +184,6 @@ export class RelayOneAccountPool extends AccountPoolCore<
     const selected = data.accounts.find((account) => account.id === data.activeAccountId)
       ?? data.accounts.find((account) => account.isPrimary)
       ?? data.accounts[0]!
-    if (selected.authStatus !== undefined && selected.authStatus !== 'ok') {
-      throw new LlmError(
-        '当前 MOSBRIDGE Key 已被上游拒绝。请在设置里切换到另一个 Key，或更换这个 Key。',
-        'AUTH',
-        { status: 401 },
-      )
-    }
     // Bookkeeping only: remembering the last use must never fail a request.
     await this.updatePool((current) => {
       const latest = current.accounts.find((entry) => entry.id === selected.id)
@@ -223,9 +215,8 @@ export class RelayOneAccountPool extends AccountPoolCore<
    * the media tools. Those tools ask "may I have a usable key?" Returns null instead of
    * throwing, because a line with no key configured is a state the card renders, not an error.
    */
-  async anyCredential(fetchFn: typeof fetch = fetch): Promise<RelayOneCredentials | null> {
-    const effective = await this.getCredentialAccount(fetchFn).catch(() => null)
-    return effective?.credentials ?? null
+  async anyCredential(_fetchFn: typeof fetch = fetch): Promise<RelayOneCredentials | null> {
+    return this.stableCredential()
   }
 
   /**
@@ -242,9 +233,10 @@ export class RelayOneAccountPool extends AccountPoolCore<
     if (account === undefined) {
       // Nothing pooled yet: fall back to the pre-pool projection so a migrated
       // install still reads its catalog before anything is written.
-      return (await this.anyCredential().catch(() => null))
+      return this.store === null ? null : await this.store.read().catch(() => null)
     }
-    if (account.authStatus !== undefined && account.authStatus !== 'ok') return null
+    // Denied requests and group permissions are not key validity. Catalog and quota reads keep
+    // using the selected key even if an older in-memory summary still carries a stale flag.
     return account.credentials
   }
 
@@ -274,17 +266,5 @@ export class RelayOneAccountPool extends AccountPoolCore<
       if (account === undefined) return
       account.lastModelId = model
     }).catch(() => undefined)
-  }
-
-  /**
-   * Forget the auth verdict on one account after a successful call. A transient 401 (an upstream
-   * restart, a gateway bug) marks the key; without this, one blip would keep a perfectly good
-   * key out of rotation until the user restarted the host.
-   */
-  async clearRejected(accountId: string): Promise<void> {
-    const data = await this.read().catch(() => null)
-    const account = data?.accounts.find((entry) => entry.id === accountId)
-    if (account?.authStatus === undefined) return
-    await this.clearAuthFailed(accountId).catch(() => undefined)
   }
 }

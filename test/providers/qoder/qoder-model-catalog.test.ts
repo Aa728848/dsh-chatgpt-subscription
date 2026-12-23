@@ -59,7 +59,7 @@ describe('parseQoderModelListing', () => {
     expect(entries[0]).toMatchObject({
       id: 'Lite',
       upstreamKey: 'lite',
-      supportsImages: false,
+      supportsImages: true,
       reasoning: false,
       defaultContextWindow: 500_000,
       defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -219,12 +219,12 @@ describe('随包兜底表与未声明行', () => {
     expect(flash.supportsImages).toBe(true)
   })
 
-  it('未声明行什么都不主张：不发档位、不认图、窗口走区域兜底', () => {
+  it('未声明行不发档位、仍允许图片、窗口走区域兜底', () => {
     const entry = undeclaredQoderModelEntry('future-model', { region: 'cn' })
     expect(entry).toMatchObject({
       reasoning: false,
       reasoningEfforts: [],
-      supportsImages: false,
+      supportsImages: true,
       defaultContextWindow: 200_000,
     })
     expect(entry.hint).toContain('未声明模型')
@@ -416,7 +416,7 @@ describe('落盘快照必须带回档位梯子', () => {
     expect(restoredToggle!.reasoningEfforts).toEqual([])
     // 上游那条 toggle 形态没写 disabled：不可关闭这件事同样必须原样回读。
     expect(restoredToggle!.thinkingDisableable).toBe(false)
-    expect(restoredToggle!.supportsImages).toBe(false)
+    expect(restoredToggle!.supportsImages).toBe(true)
     expect(restoredToggle!.defaultContextWindow).toBe(200_000)
   })
 
@@ -446,7 +446,7 @@ describe('落盘快照必须带回档位梯子', () => {
  * 只能把它当 key，不能当官方固定型号名。
  */
 describe('动态档位与轮换网关 key', () => {
-  it('Fast 是当前档位，Performance 作为旧档位继续兼容，二者都不主张后端能力', () => {
+  it('Fast 是当前档位，Performance 作为旧档位继续兼容，二者不继承推理能力但允许图片', () => {
     const global = bundledQoderCatalog('global')
     const fast = global.find((entry) => entry.id === 'Fast')
     const performance = global.find((entry) => entry.id === 'Performance')
@@ -456,13 +456,13 @@ describe('动态档位与轮换网关 key', () => {
       expect(entry).toMatchObject({
         reasoning: false,
         reasoningEfforts: [],
-        supportsImages: false,
+        supportsImages: true,
         defaultContextWindow: 200_000,
       })
     }
   })
 
-  it('所有路由档位都不继承单一后端能力', () => {
+  it('所有路由档位都不继承单一后端推理能力，同时允许图片输入', () => {
     for (const region of ['global', 'cn'] as const) {
       const catalog = bundledQoderCatalog(region)
       const ids = region === 'global'
@@ -472,7 +472,7 @@ describe('动态档位与轮换网关 key', () => {
         expect(catalog.find((entry) => entry.id === id)).toMatchObject({
           reasoning: false,
           reasoningEfforts: [],
-          supportsImages: false,
+          supportsImages: true,
           defaultContextWindow: 200_000,
         })
       }

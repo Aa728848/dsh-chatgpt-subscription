@@ -88,17 +88,22 @@ describe('RelayOne account pool', () => {
     await expect(accounts.switchTo('acc_missing')).rejects.toThrow()
   })
 
-  it('keeps a rejected key selected instead of silently spending another', async () => {
+  it('does not restore an old permanent rejection flag and keeps the key usable', async () => {
     const accounts = pool()
-    const first = await accounts.addAccount(key('sk-dead'))
+    const first = await accounts.addAccount(key('sk-first'))
     await accounts.addAccount(key('sk-good'))
-    await accounts.markAuthFailed(first.id, 'RelayOne 拒绝了这个 API Key（401）。', 'invalid')
-    // The card shows the state and offers the other key; the request does not
-    // quietly succeed on a key the user did not select.
-    await expect(accounts.getEffectiveCredential()).rejects.toMatchObject({ code: 'AUTH' })
+    await accounts.markAuthFailed(first.id, '旧版本记录的一次请求级拒绝。', 'invalid')
+    // Request-level refusals are not proof of key invalidity: old flags are discarded and the
+    // key remains usable for requests and non-request catalog reads until the user switches.
+    expect((await accounts.getEffectiveCredential()).credentials.apiKey).toBe('sk-first')
+    expect((await accounts.stableCredential())?.apiKey).toBe('sk-first')
+    expect((await accounts.anyCredential())?.apiKey).toBe('sk-first')
     const listed = await accounts.listAccounts()
-    expect(listed.find((account) => account.id === first.id)?.authStatus).toBe('invalid')
+    expect(listed.find((account) => account.id === first.id)?.authStatus).toBeUndefined()
+    expect(listed.find((account) => account.id === first.id)?.authFailedReason).toBeUndefined()
     expect(await accounts.activeAccountId()).toBe(first.id)
+    await accounts.clearAuthFailed(first.id)
+    expect((await accounts.getEffectiveCredential()).credentials.apiKey).toBe('sk-first')
   })
 
   it('parses a stored document defensively', () => {

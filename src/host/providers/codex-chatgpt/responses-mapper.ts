@@ -804,6 +804,7 @@ function localRawImageInstruction(stats: LocalRawImageStats): string | undefined
 }
 
 function supportsImageInput(options: GenerateOptions): boolean {
+  // Keep the provider guard for replay safety; model acceptance is never inferred locally.
   return options.provider === 'codex-chatgpt' && codexModelSupportsImageInput(options.model)
 }
 

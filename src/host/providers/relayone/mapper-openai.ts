@@ -137,11 +137,9 @@ export function buildRelayOneResponsesRequest(
       const output = relayOneTextOf(toolResult.content)
       if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
       else pendingToolNotes.push('Tool result for unavailable call ' + callId + ':\n' + output)
-      if (entry.supportsImages) {
-        for (const image of relayOneToolResultImages(toolResult.content, images)) {
-          if ('unavailable' in image) pendingToolImages.push({ type: 'input_text', text: image.unavailable })
-          else pendingToolImages.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
-        }
+      for (const image of relayOneToolResultImages(toolResult.content, images)) {
+        if ('unavailable' in image) pendingToolImages.push({ type: 'input_text', text: image.unavailable })
+        else pendingToolImages.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
       }
       continue
     }
@@ -149,7 +147,7 @@ export function buildRelayOneResponsesRequest(
       ? relayOneReplayOutputItems(message, { provider: 'relayone', model: options.model })?.filter(item => item.type !== 'compaction'
         || (nativeCompaction !== null && index === nativeCompaction.index)) ?? null
       : null
-    const content = responseMessageContent(message, images, entry.supportsImages)
+    const content = responseMessageContent(message, images, true)
     const hasReplayText = replay?.some(item => item.type === 'message' && Array.isArray(item.content) && item.content.some(part => {
       if (!isRelayOneRecord(part)) return false
       const text = part.type === 'output_text' ? relayOneString(part.text)
@@ -261,11 +259,9 @@ export function buildRelayOneChatRequest(
       const output = relayOneTextOf(toolResult.content)
       if (knownCalls.has(callId)) messages.push({ role: 'tool', tool_call_id: callId, content: output })
       else pendingToolNotes.push('Tool result for unavailable call ' + callId + ':\n' + output)
-      if (entry.supportsImages) {
-        for (const image of relayOneToolResultImages(toolResult.content, images)) {
-          if ('unavailable' in image) pendingToolImages.push({ type: 'text', text: image.unavailable })
-          else pendingToolImages.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
-        }
+      for (const image of relayOneToolResultImages(toolResult.content, images)) {
+        if ('unavailable' in image) pendingToolImages.push({ type: 'text', text: image.unavailable })
+        else pendingToolImages.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
       }
       continue
     }
@@ -282,7 +278,7 @@ export function buildRelayOneChatRequest(
       if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
       continue
     }
-    messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })
+    messages.push({ role: 'user', content: chatContent(message, images, true) })
   }
   flushToolFollowUp()
   const tools = (options.tools ?? []).map(tool => ({

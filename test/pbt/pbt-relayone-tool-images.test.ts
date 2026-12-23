@@ -1,8 +1,8 @@
 /**
  * Property-based invariants for RelayOne tool-result image forwarding:
  * parallel tool outputs stay contiguous and ordered, images keep call attribution
- * and encounter order, unknown calls never split tool runs, and non-vision routes
- * never emit image payloads.
+ * and encounter order, unknown calls never split tool runs, and every route emits image
+ * payloads even when a legacy catalog entry still says it is text-only.
  */
 import { describe, expect, it } from 'vitest'
 import { arb, assertProperty, type Arbitrary } from './fast-pbt.ts'
@@ -151,18 +151,6 @@ function checkScenario(steps: StepSpec[], supportsImages: boolean): void {
   const anthropicCallIds = anthropicResults.map(block => String(block.tool_use_id))
   if (JSON.stringify(anthropicCallIds) !== JSON.stringify(knownCallIds)) throw new Error('Anthropic tool_result order mismatch: ' + JSON.stringify(anthropicCallIds))
 
-  if (!supportsImages) {
-    const allNodes: Array<Record<string, unknown>> = []
-    for (const body of [responsesBody, chatBody, anthropicBody]) collect(body, allNodes)
-    for (const node of allNodes) {
-      if (node.type === 'image' || node.type === 'input_image' || node.type === 'image_url') throw new Error('image payload leaked on non-vision model')
-    }
-    for (const block of anthropicResults) {
-      if (typeof block.content !== 'string') throw new Error('Anthropic non-vision tool_result content must be string')
-    }
-    return
-  }
-
   const expectedGlobalB64: string[] = []
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index]!
@@ -211,7 +199,7 @@ function checkScenario(steps: StepSpec[], supportsImages: boolean): void {
 }
 
 describe('PBT: RelayOne tool-result image forwarding invariants', () => {
-  it('preserves tool output order, image attribution, and non-vision isolation across arbitrary tool batches', () => {
+  it('preserves tool output order and image attribution across arbitrary batches regardless of legacy catalog flags', () => {
     assertProperty(scenarioArb, ([steps, supportsImages]) => checkScenario(steps, supportsImages), {
       numRuns: 160,
       seed: 0x236a11ce,

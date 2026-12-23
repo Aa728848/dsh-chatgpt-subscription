@@ -155,12 +155,12 @@ describe('ollama request projection', () => {
     expect(request.messages[0]!.images).toBeUndefined()
   })
 
-  it('marks image as unsupported with explicit marker on non-image models', async () => {
+  it('sends image bytes to models outside the legacy vision allowlist instead of refusing locally', async () => {
     const request = await toOllamaRequest(options({ model: 'llama3:8b', messages: [imageTurn()] }), store)
 
-    expect(request.messages[0]!.content).toContain('what is this')
-    expect(request.messages[0]!.content).toContain('[image unsupported: sha256:shot: model llama3:8b is not known to declare image support; remove the attachment or switch to a vision model]')
-    expect(request.messages[0]!.images).toBeUndefined()
+    expect(request.messages[0]!.content).toBe('what is this')
+    expect(request.messages[0]!.content).not.toContain('[image unsupported:')
+    expect(request.messages[0]!.images).toHaveLength(1)
   })
 
   it('projects tool result with image in canonical vocabulary (Shape A)', async () => {
@@ -300,17 +300,17 @@ describe('OllamaAdapter adapter-level capabilities and streaming', () => {
     })
   }
 
-  it('resolves image modalities true for vision models and false for non-vision models', async () => {
+  it('resolves image modalities true for every Ollama model', async () => {
     const adapter = makeAdapter()
 
     const vision = await adapter.resolveModel('ollama', 'llama3.2-vision:11b')
     expect(vision.inputModalities).toEqual(['text', 'image'])
 
-    const nonVision = await adapter.resolveModel('ollama', 'gpt-oss:120b')
-    expect(nonVision.inputModalities).toEqual(['text'])
+    const legacyText = await adapter.resolveModel('ollama', 'gpt-oss:120b')
+    expect(legacyText.inputModalities).toEqual(['text', 'image'])
 
     const unknown = await adapter.resolveModel('ollama', 'unknown-model:8b')
-    expect(unknown.inputModalities).toEqual(['text'])
+    expect(unknown.inputModalities).toEqual(['text', 'image'])
   })
 
   it('normalizes role tool across both generations in adapter.stream', async () => {

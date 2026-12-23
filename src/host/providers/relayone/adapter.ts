@@ -101,8 +101,8 @@ export interface RelayOneAdapterOptions {
   promptCache?: PromptCacheOverride
   /**
  * Multi-key pool. Without one, requests use the single stored key. With one,
- * requests always use the user's selected key; a refusal marks it but never
- * switches accounts silently.
+ * requests always use the user's selected key; request failures never switch
+ * accounts or disable the selected key silently.
  */
   accountPool?: RelayOneAccountPool | null
 }
@@ -315,8 +315,7 @@ export class RelayOneAdapter extends LlmAdapter {
 
   /** Resolve the key that serves this request. The pool answers with the key the user selected —
    * there is no rotation, so this is stable across requests until the selection changes. A
-   * refusal still marks the account, so the card can show which key is bad and offer the next
-   * one, but it never retries on a different key behind the user's back. */
+   * failed request never retries on a different key behind the user's back. */
   private async resolveKey(): Promise<{ apiKey: string; accountId: string | null }> {
     if (this.pool === null) {
       const credentials = await this.store.read()
@@ -328,18 +327,13 @@ export class RelayOneAdapter extends LlmAdapter {
   }
 
   /**
-   * Record what an upstream refusal means for the key that got it. Every other status is about
-   * the request and would fail identically on any key, so it is left to the harness retry
-   * policy.
+   * A 401/403 may describe only one request, a group or a model permission, so it must never
+   * disable the key. Only 429 records a short, self-expiring routing cooldown; every other
+   * failure stays scoped to this request and is left to the harness retry policy.
    */
   private async noteAccountVerdict(accountId: string | null, error: ClassifiedError): Promise<void> {
     if (this.pool === null || accountId === null) return
     const status = error.relayOneStatus ?? error.status ?? 0
-    if (status === 401 || status === 403) {
-      await this.pool.markAuthFailed(accountId, 'MOSBRIDGE 拒绝了这个 API Key（' + status + '）。', 'invalid')
-        .catch(() => undefined)
-      return
-    }
     if (status === 429) {
       await this.pool.markCooldown(accountId, RELAYONE_COOLDOWN_MS, 'MOSBRIDGE 429').catch(() => undefined)
     }
@@ -468,10 +462,8 @@ export class RelayOneAdapter extends LlmAdapter {
       response = await open()
     } catch (error) {
       const classified = error as ClassifiedError
-      // The selected key refused the request. Record what that means for it, so
-      // the card can show the state, but do NOT retry on another key: the user
-      // chose this one, and spending a different account silently is the
-      // behaviour this line deliberately does not have.
+      // The selected key's request failed. A 429 may start a cooldown, but never
+      // disable the key or retry on another account behind the user's back.
       await this.noteAccountVerdict(accountId, classified)
       if (nativeCompaction !== null && isDefiniteRelayOneCompactionFailure(classified)) {
         this.unsupportedRemoteCompaction.add(remotePair)

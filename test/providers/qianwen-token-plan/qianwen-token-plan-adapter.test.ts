@@ -57,7 +57,7 @@ describe('Qwen adapter real stream path',()=>{
     expect((await adapter.listModels()).map(model=>model.id)).toContain('qwen4-max')
     const modalities=async(model:string)=>(await adapter.resolveModel(PROVIDER_ID,model)).inputModalities
     expect(await modalities('qwen4-max')).toEqual(['text','image','video'])
-    expect(await modalities('qwen3.7-max')).toEqual(['text'])
+    expect(await modalities('qwen3.7-max')).toEqual(['text','image'])
     expect((await adapter.listModels()).find(model=>model.id==='qwen4-max')?.inputModalities).toEqual(['text','image','video'])
     const effortIds=async(model:string)=>((await adapter.resolveModel(PROVIDER_ID,model)).reasoning?.efforts ?? []).map(entry=>String(entry.id))
     expect(await effortIds('deepseek-v4.1-flash')).toContain('high')

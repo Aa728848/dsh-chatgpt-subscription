@@ -13,6 +13,7 @@ import {
   relayOneSystemText,
   relayOneTextOf,
   relayOneToolResult,
+  relayOneToolResultImages,
 } from '../relayone/mapper-shared.ts'
 import { isSub2ApiPromptCacheKeyModel, sub2ApiEffectiveReasoningEffort, type Sub2ApiModelEntry } from './model-catalog.ts'
 import { PERSISTENT_REASONING_EFFORT } from '../../../shared/persistent-mode.ts'
@@ -94,6 +95,12 @@ export function buildSub2ApiResponsesRequest(
   const knownCalls = new Set<string>()
   const nativeCompaction = compactionScope === undefined
     ? null : latestSub2ApiCompaction(options.messages, entry.id, compactionScope)
+  // Function outputs carry text only; append one user turn of tool images after each run.
+  const pendingToolImages: Record<string, unknown>[] = []
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    input.push({ role: 'user', content: pendingToolImages.splice(0) })
+  }
   const { base, current, leadingEnd, developerInInstructions } = responsesInstructions(options, entry)
   if (base !== '') input.push({ type: 'message', role: 'developer', content: [{ type: 'input_text', text: base }] })
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
@@ -101,23 +108,29 @@ export function buildSub2ApiResponsesRequest(
     if (nativeCompaction !== null && index < nativeCompaction.index && message.role !== 'developer') continue
     if (message.role === 'developer' && developerInInstructions) continue
     if (message.role === 'system' || message.role === 'developer') {
+      flushToolImages()
       const text = relayOneInstructionText(message)
       if (text !== '') input.push({ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] })
       continue
     }
     const toolResult = relayOneToolResult(message)
+    if (toolResult === undefined) flushToolImages()
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
       const output = relayOneTextOf(toolResult.content)
       if (knownCalls.has(callId)) input.push({ type: 'function_call_output', call_id: callId, output })
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
+      for (const image of relayOneToolResultImages(toolResult.content, images)) {
+        if ('unavailable' in image) pendingToolImages.push({ type: 'input_text', text: image.unavailable })
+        else pendingToolImages.push({ type: 'input_image', image_url: 'data:' + image.mediaType + ';base64,' + image.data })
+      }
       continue
     }
     const replay = message.role === 'assistant'
       ? relayOneReplayOutputItems(message, { provider: 'sub2api', model: options.model })?.filter(item => item.type !== 'compaction'
         || (nativeCompaction !== null && index === nativeCompaction.index)) ?? null
       : null
-    const content = responseContent(message, images, entry.supportsImages, audioState)
+    const content = responseContent(message, images, message.role !== 'assistant', audioState)
     const hasReplayText = replay?.some(item => item.type === 'message' && Array.isArray(item.content) && item.content.some(part => {
       if (typeof part !== 'object' || part === null || Array.isArray(part)) return false
       const value = part as Record<string, unknown>
@@ -142,6 +155,7 @@ export function buildSub2ApiResponsesRequest(
       }
     }
   }
+  flushToolImages()
   const tools = (options.tools ?? []).map(tool => ({
     type: 'function', name: tool.name, description: tool.description, strict: false,
     parameters: stripMetaSchema(tool.parameters),

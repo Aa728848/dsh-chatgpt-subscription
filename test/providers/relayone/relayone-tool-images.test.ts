@@ -327,20 +327,19 @@ describe('RelayOne tool-result image mapping', () => {
     { name: 'anthropic', build: (o: GenerateOptions, i: ResolvedRequestImages, e: RelayOneModelEntry, s: ReturnType<typeof defaultRelayOneSettings>) => buildRelayOneAnthropicRequest(o, i, e, s), model: 'claude-opus-5-5' },
   ]
 
-  it.each(builders)('does not emit image payloads for non-image models on $name', ({ build, model }) => {
+  it.each(builders)('emits image payloads even when a legacy entry marks the model text-only on $name', ({ build, model }) => {
     const body = build(
       makeOptions(model, [assistantCalls('call_a'), toolResultMessage('call_a', [textBlock('meta'), imageBlock('att-a')])]),
       resolvedImages({ 'att-a': base64A }), modelEntry(model, { supportsImages: false }), defaultRelayOneSettings(),
     )
     const serialized = JSON.stringify(body)
-    expect(serialized).not.toContain(base64A)
-    expect(serialized).not.toContain('data:image/png;base64')
+    expect(serialized).toContain(base64A)
     let imagePayloads = 0
     collectAll(body, record => {
       if (record.type === 'image' || record.type === 'input_image' || record.type === 'image_url') imagePayloads += 1
     })
-    expect(imagePayloads).toBe(0)
-    expect(serialized).toContain('[image: att-a.png]')
+    expect(imagePayloads).toBe(1)
+    expect(serialized).not.toContain('does not declare image input')
   })
 
   it.each(builders)('degrades unavailable and unsupported images to visible text on $name without dropping readable siblings', ({ build, model }) => {
@@ -560,11 +559,11 @@ describe('RelayOne outbound JSON for tool-result images', () => {
     expect(String(results[1]!.content)).toContain('missing.png could not be read')
   })
 
-  it('sends no image payload in outbound JSON for non-image models', async () => {
+  it('sends a real image payload in outbound JSON even for a legacy text-only catalog row', async () => {
     const { body, pngBase64 } = await runOutbound('deepseek-v4.1-flash-1017')
     const serialized = JSON.stringify(body)
-    expect(serialized).not.toContain(pngBase64)
-    expect(serialized).not.toContain('data:image/png;base64')
-    expect(serialized).toContain('[image: a.png]')
+    expect(serialized).toContain(pngBase64)
+    expect(serialized).toContain('data:image/png;base64')
+    expect(serialized).not.toContain('image omitted')
   })
 })

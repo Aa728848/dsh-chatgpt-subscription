@@ -288,11 +288,11 @@ describe('stepCodeRequestOptionsFor：目录事实逐字段复制，能力位留
       })
   })
 
-  it('未知模型落成未声明行：images 关、梯子空、**没有**输出上限', () => {
+  it('未知模型落成未声明行：仍允许图片、梯子空、**没有**输出上限', () => {
     // 「从不下发端点没声明的字段」因此是默认路径而不是特例：
     // 未知模型没有声明过输出上限，就不给它一个编出来的上限。
     expect(stepCodeRequestOptionsFor(undefined)).toEqual({
-      supportsImages: false,
+      supportsImages: true,
       reasoningEfforts: [],
     })
   })

@@ -42,7 +42,7 @@ export function buildOpenCodeGoGeminiRequest(
       const text = relayOneTextOf(message.content.filter(block => block.type === 'text' || (block.type === 'reasoning' && message.role !== 'assistant')))
       if (text !== '') parts.push({ text })
     }
-    for (const image of openCodeGoImageParts(message.content, images, entry.supportsImages)) {
+    for (const image of openCodeGoImageParts(message.content, images, true)) {
       if ('unavailable' in image) parts.push({ text: image.unavailable })
       else parts.push({ inline_data: { mime_type: image.mediaType, data: image.data } })
     }

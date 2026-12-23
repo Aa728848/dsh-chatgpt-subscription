@@ -43,9 +43,9 @@ function leadingSystemText(options: GenerateOptions): string {
   }
   return parts.join('\n\n')
 }
-function imageContent(block: Record<string, unknown>, images: ResolvedRequestImages, supportsImages: boolean): ResponsesContent {
-  const inline = supportsImages ? imageBlockToInline(block, images) : undefined
-  if (inline === undefined || !SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) return { type: 'input_text', text: supportsImages ? unavailableImageText(block) : '[image omitted: selected model does not declare image input.]' }
+function imageContent(block: Record<string, unknown>, images: ResolvedRequestImages, _supportsImages: boolean): ResponsesContent {
+  const inline = imageBlockToInline(block, images)
+  if (inline === undefined || !SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) return { type: 'input_text', text: unavailableImageText(block) }
   return { type: 'input_image', image_url: 'data:' + inline.mediaType + ';base64,' + inline.data }
 }
 function userContent(message: Message, images: ResolvedRequestImages, supportsImages: boolean): ResponsesContent[] {
@@ -94,7 +94,7 @@ export function buildGrokResponsesRequest(
         const first = current.content[0]
         const callId = isRecord(first) && typeof first.toolCallId === 'string' ? first.toolCallId : ''
         input.push({ type: 'function_call_output', call_id: callId, output: textOf(current.content) })
-        imageParts.push(...toolResultImages(current.content, images, entry.supportsImages))
+        imageParts.push(...toolResultImages(current.content, images, true))
         index += 1
       }
       index -= 1
@@ -123,7 +123,7 @@ export function buildGrokResponsesRequest(
       input.push(...calls)
       continue
     }
-    const content = userContent(message, images, entry.supportsImages)
+    const content = userContent(message, images, true)
     if (content.length > 0) input.push({ role: 'user', content })
   }
   const requested = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== '' ? options.reasoningEffort.trim() : settings.defaultReasoningEffort

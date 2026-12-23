@@ -698,7 +698,7 @@ describe('Adapters, Retry Classification, Compaction & Local Brokers (PBT)', () 
     // Context window, image input modality & default allow tool permissions
     expect(acpDefaultContextWindow('unknown-acp-model')).toBe(ACP_FALLBACK_CTX)
     const model = { id: 'm1', name: 'M1', efforts: [] }
-    expect(acpToModelInfo('antigravity-acp', model).inputModalities).toEqual(['text'])
+    expect(acpToModelInfo('antigravity-acp', model).inputModalities).toEqual(['text', 'image'])
     expect(acpToModelInfo('antigravity-acp', model, true).inputModalities).toEqual(['text', 'image'])
     const defaults = defaultAntigravityAcpSettings()
     expect(parseAntigravityAcpSettings({})).toEqual(defaults)

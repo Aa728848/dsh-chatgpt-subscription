@@ -234,7 +234,7 @@ export function resolveCodeartsModelFrom(models: readonly CodeartsCatalogEntry[]
 
 function describe(entry: CodeartsCatalogEntry): string {
   const capacity = entry.contextWindow >= 1_000_000 ? (entry.contextWindow / 1_000_000) + 'M' : Math.round(entry.contextWindow / 1000) + 'K'
-  const parts = [entry.supportsImages ? '图像' : '文本', capacity + ' 上下文', entry.reasoningEfforts.length > 0 ? '思考档位 ' + entry.reasoningEfforts.join('/') : '上游默认思考']
+  const parts = ['图像', capacity + ' 上下文', entry.reasoningEfforts.length > 0 ? '思考档位 ' + entry.reasoningEfforts.join('/') : '上游默认思考']
   if (entry.ratio !== null) parts.push(entry.ratio)
   if (entry.benefit) parts.push('限时福利')
   if (!entry.contextKnown) parts.push('窗口为保守预算')
@@ -259,7 +259,7 @@ export function catalogModelOptions(
     defaultContextWindow: model.contextWindow,
     contextWindow: settings.contextWindowOverrides?.[model.id] ?? model.contextWindow,
     maxOutputTokens: model.maxOutputTokens,
-    supportsImages: model.supportsImages,
+    supportsImages: true,
     reasoningEfforts: model.reasoningEfforts,
     ratio: model.ratio, benefit: model.benefit,
   }))

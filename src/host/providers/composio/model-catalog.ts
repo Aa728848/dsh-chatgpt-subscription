@@ -38,7 +38,6 @@ const MODELS: ReadonlyArray<{ id: string; label: string; context: number; maxOut
   { id: 'google/gemma-4-31b-it', label: 'Gemma 4 31B', context: 256_000, maxOutput: 131_072, efforts: [] },
 ]
 const MAX_SANE_DEFAULT_OUTPUT = 131_072
-const TEXT_ONLY_MODEL_IDS: ReadonlySet<string> = new Set(['deepseek/deepseek-v4-pro'])
 /** Use the upstream max when it leaves safe input/compaction space; otherwise expose a conservative default. */
 function defaultOutputBudget(contextWindow: number, maxOutputTokens: number): number {
   return outputReservation(contextWindow, maxOutputTokens).defaultMaxTokens ?? Math.min(maxOutputTokens, MAX_SANE_DEFAULT_OUTPUT)
@@ -58,7 +57,7 @@ export const COMPOSIO_MODEL_CATALOG: readonly ComposioModelEntry[] = Object.free
     fixedWireModel: model.id,
     reasoningEfforts: Object.freeze([...model.efforts]) as readonly ComposioReasoningEffort[],
     thinkingDisableable: model.efforts.includes('none'),
-    supportsImages: !TEXT_ONLY_MODEL_IDS.has(model.id),
+    supportsImages: true,
     supportsTools: true as const,
     experimental: true as const,
     localBudgetOnly: false as const,

@@ -86,6 +86,8 @@
 | `codearts` | 华为云 CodeArts（码道） | OpenAI Chat Completions（华为云签名） | OAuth2（PKCE + DPoP）换取临时 STS AK/SK；加密账号池与自动续期 | 实时 `/v1/model/builtin` 等发现 + 落盘快照 + 随包保守参数表 | `/codearts/api` |
 | `vercel-token-pass` | Vercel Token Pass | OpenAI Chat Completions | 单一 Vercel AI Gateway API Key，Host 加密 | 公开 `/v1/models` 精选 ID 过滤 + 落盘快照 + 随包表 | `/vercel-token-pass/api` |
 
+**图片输入的统一规则**：所有线路的所有可选模型（包括未知、新发现或旧目录标成纯文本的模型）都允许附加图片，DSH 能力上报一律包含图片输入。图片与工具结果中的图片由各协议映射器按真实载荷发送，旧目录能力位只可作为历史元数据，不能再让本地静默丢图。上游是否真正接受图片由上游判定；若上游明确以“不支持图片/视觉/多模态”为由拒绝，错误会说明原因并提示改用接受图片的模型或线路，或移除附件后重试。
+
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
 > - `workbuddy-subscription`、`qoder` 等线路依赖非公开或逆向协议契约，上游可能随时收紧渠道校验或风控策略。
@@ -384,7 +386,7 @@
   - **推荐浏览器设备授权**：签发 `vela_ctrl_…` 控制 Key（读取钱包余额与 Go / Plus / Pro / Max 账单周期摘要）与 `sk-amr-…` 运行时 Key（走 `https://amr-link.open-design.ai/v1` 对话）；
   - **回退粘贴 API Key**（或环境变量 `OPENDESIGN_API_KEY`）：仅用于对话，不含控制 Key 故不展示账单摘要。
 - **模型目录与预算**：
-  - 随包内置 57 款模型（2026-12-22 公开价格表及路由已上架条目，含 Claude Opus 5.6、Claude Sonnet 5.6 与 Kimi K3.2 Flash）及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；其中 Eco 1214 按实际可用的视觉输入保留图片能力，不因网关把该变体标成纯文本而降级。
+  - 随包内置 57 款模型（2026-12-22 公开价格表及路由已上架条目，含 Claude Opus 5.6、Claude Sonnet 5.6 与 Kimi K3.2 Flash）及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；其中 Eco 1214 及其他所有模型都按统一规则允许发送图片，不因网关或旧目录把某个变体标成纯文本而降级。
   - **2026-12-22 上新适配**：`claude-opus-5.6`／`claude-sonnet-5.6` 为 1M 上下文、128K 最大输出、图文输入、`low/medium/high/xhigh/max` 五档，公开单价分别为 $4/$20 与 $2/$10；`kimi-k3.2-flash` 单价 $0.30/$1.20，1M 上下文、图文输入、`low/high/max` 三档，官方未公布最大输出故不写臆测上限。K3.2 的 OpenDesign wire id 复用 `kimi-k32-flash` 运行画像（恢复式状态锚、缓存保护与无进展软提醒），不把裸 `k3.2-flash` 泄漏到其他线路。
   - 按官方规则自动区分 `max_tokens` 与 `max_completion_tokens`，并对特定字段拒收 400 做单次精确降级重试。
   - 单次请求图片预算按实际发送的 base64 计算；单图自身超过预算时先派生字节受限版本，多图累计超限仍按最旧优先省略。
@@ -466,7 +468,7 @@
 - **官方 Auto（默认开启）**：仅在双通道协作已开启的主会话中请求。创建、恢复或重配模型时，按[配置选项](https://agentclientprotocol.com/protocol/v1/session-config-options.md)的最新声明选择 `mode=auto`，旧版依据[会话模式](https://agentclientprotocol.com/protocol/v1/session-modes.md)的 `availableModes` 调用 `session/set_mode`。只认精确的 `auto`；已选中不重复设置。不可用、被拒或 2 秒内未确认时不重发任务；中止、断线等仍按正常错误处理。可用性取决于[官方 CLI、账号及终端沙箱](https://antigravity.google/docs/ide/extensions/acp.md)。Auto 不替代权限设置，残余请求仍可能被自动批准。
 - **工具名兼容**：暴露给 agy 的工具名最长 40 字符，给它追加会话前缀后仍满足 64 字符限制；合法短名优先原样保留，长 MCP 名使用可读别名和冲突摘要，描述保留 DSH 原名，调用仍路由到原工具。
 - **系统指令与完整目录**：优先使用 [标准会话系统提示](https://agentclientprotocol.com/protocol/v1/session-setup.md) 的追加模式，创建或恢复时投递独立系统指令及开头的系统消息；中途指令保留在原位置。仅支持 Google 追加扩展时仍使用兼容网关，其他指令走首段文本。追加预算允许时只公布 `dsh_call(tool, arguments)`，把原工具名、描述与参数 schema 交给会话；不支持或目录过大则逐工具声明。恢复时不静默切换网关模式。
-- **目录、登录与图片**：支持时用 [auth/status](https://agentclientprotocol.com/protocol/v1/authentication.md) 和 [session/options](https://agentclientprotocol.com/protocol/v1/session-config-options.md) 被动读取，无需新建对话。旧版在缺少能力时才用临时会话探测，明确未登录时不继续探测。只按实际公布的型号和档位生成目录，优先设置 `thought_level`；识别 `minimal` 至 `max` 的公开档位，Gemini Helium 未指定时默认 `high`。图片输入需要对端明确声明，旧快照不作为支持证据。
+- **目录、登录与图片**：支持时用 [auth/status](https://agentclientprotocol.com/protocol/v1/authentication.md) 和 [session/options](https://agentclientprotocol.com/protocol/v1/session-config-options.md) 被动读取，无需新建对话。旧版在缺少能力时才用临时会话探测，明确未登录时不继续探测。只按实际公布的型号和档位生成目录，优先设置 `thought_level`；识别 `minimal` 至 `max` 的公开档位，Gemini Helium 未指定时默认 `high`。所有模型均上报图片输入并保留图片载荷；对端能力仅用于发送前检查，连接明确不支持图片时返回可操作错误，而不是把模型当成纯文本静默降级。
 - **官方登录管理**：登录由官方进程完成；官方 ACP server 声明 `agentCapabilities.auth.logout` 时，设置卡提供「退出登录」并通过 ACP `logout` 让官方进程清理凭据，否则回退为终端 `/logout` 提示。退出成功会同时丢弃内存中的停放会话并清空持久化指针，避免换号后误恢复旧账号的会话。
 - **会话恢复**：按 DSH 会话、有效工作目录、程序路径/版本/启动参数、工具目录、系统指令和工具模式隔离。切换模式不重发在途工具请求，新模式从下一轮生效。只有源历史前缀仍匹配、没有未决标记且上轮没有丢失上下文时，才尝试停放会话 → `session/resume` → `session/load`；加载回放须逐条匹配会话、角色和正文，否则按 DSH 历史重建。模型和思考档位可以在同一会话内调整。没有会话标识时只允许用尚未完成的随机工具调用号续接，不跨请求复用对话。换号、切换程序路径或停用线路会清理旧连接与指针。
   - 默认停放 2 个会话，闲置 5 分钟回收。恢复指针保存在 `<DSH_HOME>/storages/antigravity-acp-sessions.json`（7 天、最多 64 条），不保存正文。发出请求前记入回合标记，确认后由原回合一次性更新指针并清除标记。拒答、会话失效、未知或缺失结束原因不当成功保存；投递后发生不确定的 RPC 错误不会自动重发，避免重复执行操作。
@@ -503,16 +505,16 @@
 
 ## 17. MOSBRIDGE：`relayone`
 
-- **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只标记该 Key 失效、429 只记 60 秒冷却，两者都不会偷偷换号——请求照常失败并提示切换，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
+- **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只是该次请求失败，不再把 Key 永久标成失效或阻断目录读取，刷新目录或稍后重试仍使用当前 Key；升级时会丢弃旧版本保存的永久失效标记，账号卡「清除失效状态／重试此 Key」也可主动解除。429 只记 60 秒冷却；两类错误都不会偷偷换号，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
 - **接入地址**：设置页在 `z1rry.cyou`（默认）、`mossbridge.top`、`api.z1rry.cyou`（Cloudflare）中选一个，对话、目录、额度、Key 验证与媒体任务都走所选地址。切换后立即在新地址重读目录与额度，并放弃仍在等待旧地址的刷新；已提交的媒体任务继续在提交时的地址轮询。连接失败不会自动换地址。生成结果的下载链接由上游给出，不随该选项改写。
-- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限、图片输入和思考档位（该线路的 DeepSeek 系列不接受图片输入，统一按纯文本显示；Gemini Helium 按官方规格显示 1,048,576 上下文、65,536 输出与五档思考；精确匹配 `claude-opus-5-6` / `claude-sonnet-5-6` 时按 Anthropic 公开契约显示 1M / 128K 与五档不可关闭思考，Anthropic Messages 协议下未选档位时省略 effort 以保留 medium 默认）；目录外的未知 id 保持保守默认值。
-- **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。默认「自动」按上述规则路由，仅明确协议不支持且在流输出前回退。设置页的线路默认协议与账号覆盖可改为 `openai-responses`、`openai-chat` 或 `anthropic`；手动锁定后只影响聊天请求，不支持时直接报错不回退，也不使用自动模式的降级缓存。Responses 远端压缩只在最终实际使用 Responses 时启用，图片与视频工具不受影响。模型声明支持图片输入时，工具结果中的图片（如读取图片工具返回的图片块）也会作为真实图片发送：Responses 与 Chat 在连续工具结果后聚合为一条用户图片消息，Anthropic 放在对应工具结果块内；纯文本模型保持文字标签，读不到的图片转为明确文字提示。
+- **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。对话模型额外按厂商能力表显示上下文、输出上限和思考档位，所有模型统一显示并允许图片输入（Gemini Helium 按官方规格显示 1,048,576 上下文、65,536 输出与五档思考；精确匹配 `claude-opus-5-6` / `claude-sonnet-5-6` 时按 Anthropic 公开契约显示 1M / 128K 与五档不可关闭思考，Anthropic Messages 协议下未选档位时省略 effort 以保留 medium 默认）；目录外的未知 id 保持保守默认值。
+- **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。默认「自动」按上述规则路由，仅明确协议不支持且在流输出前回退。设置页的线路默认协议与账号覆盖可改为 `openai-responses`、`openai-chat` 或 `anthropic`；手动锁定后只影响聊天请求，不支持时直接报错不回退，也不使用自动模式的降级缓存。Responses 远端压缩只在最终实际使用 Responses 时启用，图片与视频工具不受影响。工具结果中的图片（如读取图片工具返回的图片块）对所有模型都作为真实图片发送：Responses 与 Chat 在连续工具结果后聚合为一条用户图片消息，Anthropic 放在对应工具结果块内；只有图片确实读不到时才转为明确文字提示。
 - **原生 remote-v2 上下文压缩**：GPT/Codex/o 系列模型的原生 Responses 主回合在窗口 90% 处先发送带 `x-codex-beta-features: remote_compaction_v2` 的 `compaction_trigger`，窗口与告知 DSH 的值一致（含用户覆盖）；触发用量以上一次服务端 `input_tokens` 加本地估算增量计算，刚压缩的回答不写计数锚点。加密 checkpoint 按 Key 指纹与模型隔离回放。上游忽略/拒绝 trigger 或 checkpoint 时恢复完整历史并交还 DSH 压力/溢出压缩；设 `DSH_RELAYONE_REMOTE_COMPACTION=0` 可关闭。
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。
 - **会话粘性**：同一 Key、模型和 DSH 会话使用稳定的匿名标识：Responses 及 GPT 的 Chat 回退发送 `prompt_cache_key`，Anthropic Messages 发送 `metadata.user_id`。身份不明或辅助请求不共用主会话键。是否复用渠道取决于网关配置；缓存读取量以实际 `usage` 为准。
 - **GPT 本地策略**：默认上下文 272K，可覆盖 500K；完整推理档位原值透传，覆盖值作为独立元数据显示，不改变模型名。
 - **媒体**：`relayone_generate_image` 支持生图、参考图编辑与异步任务；`relayone_generate_video` 支持提交、轮询、下载和工作区播放。二者在线路启用时才注册；生图工具还需设置页“启用生图工具”，与全局 `mediaTools` 共同生效，默认关闭。
-- **路由**：`GET status`、`POST accounts`（`add` / `test` / `use` / `set-primary` / `set-alias` / `delete` / `clear-cooldown`）、`PUT/DELETE credentials`、`GET/PATCH settings`、`POST catalog/refresh`、`POST connection/test`；写操作全部同源校验。`add` 与 `test` 都先向 `/v1/models` 验证 Key，验证不过不会入库；号池存在时旧的 `PUT credentials` 等价于 `add`，不会另存一份轮询看不到的副本。
+- **路由**：`GET status`、`POST accounts`（`add` / `test` / `use` / `set-primary` / `set-alias` / `delete` / `clear-cooldown` / `clear-auth`）、`PUT/DELETE credentials`、`GET/PATCH settings`、`POST catalog/refresh`、`POST connection/test`；写操作全部同源校验。`add` 与 `test` 都先向 `/v1/models` 验证 Key，验证不过不会入库；号池存在时旧的 `PUT credentials` 等价于 `add`，不会另存一份轮询看不到的副本。
 - **验证边界**：公开契约与离线 mock 已验证；没有真实 Key 时不声称付费生成成功。详见 [线路设计与证据](archive/relayone-line-plan.md)。
 
 ## 18. Claude API：`claude-api`
@@ -624,7 +626,7 @@
 
 - **两条上游、一个入口**：SuperGrok / X Premium+ 使用官方 Grok Build 订阅代理 `cli-chat-proxy.grok.com/v1`；xAI API Key 使用 `api.x.ai/v1`，两者计费独立。
 - **登录**：官方 `auth.x.ai` OAuth 设备码（RFC 8628），设置页显示验证码和链接；也可只读导入本机 `~/.grok/auth.json`。刷新后的 token 只写本插件加密存储，不回写官方文件。
-- **协议**：按模型目录的 `apiBackend` 选择 Responses 或 Chat Completions SSE；Grok 4.6 / 4.5 默认走官方推荐的 Responses，工具调用、图片输入和 `reasoning.effort` 按目录声明发送。Chat Completions 保留给声明 legacy 形状的目录条目。
+- **协议**：按模型目录的 `apiBackend` 选择 Responses 或 Chat Completions SSE；Grok 4.6 / 4.5 默认走官方推荐的 Responses，工具调用和 `reasoning.effort` 按目录声明发送，对话与工具结果图片对所有模型都无条件转发，上游拒绝时返回可操作提示。Chat Completions 保留给声明 legacy 形状的目录条目。
 - **缓存**：xAI 自动做前缀缓存；DSH 会话 id 作为 `x-grok-conv-id` 固定服务器亲和性，命中量读 `cached_tokens`，输入框徽标只在有分母时显示。
 - **目录与额度**：实时 `/v1/models` → 快照 → 随包兜底；订阅额度尽力读取 CLI 代理 `/v1/billing?format=credits`，有 `creditUsagePercent` 才显示，失败或缺失时保持未知，不画假进度条。该 billing 契约非公开，可能随上游变化。
 - **多账号**：复用共享 `AccountPoolCore`，旧单账号凭据自动成为主账号；支持主账号、轮换策略、单账号删除和冷却清理。
@@ -645,7 +647,7 @@
 - **精简思考示范**：设置页可对 Sub2API 模型手动开启；仅 Chat Completions 通道回放 `reasoning_content`，账号固定到 Responses、Anthropic Messages 或 Gemini 时不注入。默认仍只对 CodeArts 的 DeepSeek V4.1 Flash 开启；显式关闭思考时不注入，不限制思考档位。
 - **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；压缩窗口遵循用户覆盖，触发用量以上一次服务端计数加本地估算增量计算，刚压缩的回答不写计数锚点。上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
 - **持续模式**：`gpt-6.3-astra` 的思考档位末尾提供「持续」；Chat 与 Responses 两条映射都会附加持续工作说明，并省略上游不支持的伪档位，用于第三方弱覆盖场景。
-- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文、输出与图片能力优先，缺失时用常见模型的内置元数据补全（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT、DeepSeek 与 Gemini Helium 等已登记模型同时给出默认思考档；其中 Helium 登记为 1,048,576 上下文、65,536 输出、图片输入与 `minimal` 至 `xhigh` 五档，默认 `high`。设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。
+- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；上游显式给出的上下文与输出能力优先，缺失时用常见模型的内置元数据补全（图片输入对全部模型开放，不采用 listing 的纯文本标记）（GPT-6.3 / GPT-6.2 / GPT-5.x、Claude、Gemini、DeepSeek、Kimi、GLM 等），未知模型仍用保守的 128K 上下文 / 8K 输出预算，并按账号持久化快照。GPT、DeepSeek 与 Gemini Helium 等已登记模型同时给出默认思考档；其中 Helium 登记为 1,048,576 上下文、65,536 输出、图片输入与 `minimal` 至 `xhigh` 五档，默认 `high`。设置页「增强功能 → 默认思考档位」可覆盖全局默认，模型不支持所选档位时回退自身默认值，未知模型不伪造档位。
 - **生图**：`sub2api_generate_image` 使用当前账号的部署 URL 与 Key，支持 `/v1/images/generations`、`/v1/images/edits`、最多 5 张参考图、base64/公网 URL 结果与原生附件展示，受全局 `mediaTools`、线路启用与设置页“启用生图工具”三重条件控制，默认关闭。设置页可填写默认模型 ID，普通目录只作为候选，不按模型名猜测生图能力；异步与批量任务不在本次范围。
 - **缓存**：稳定前缀、账号粘性与会话亲和；仅 OpenAI 模型在 Responses 与 OpenAI Chat 请求发送稳定的 `prompt_cache_key`，其他模型的 Chat 请求不发送会被 Sub2API 网关误当作缓存键的 `X-Session-Affinity`；Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。 卡片是当前进程内整条线路的累计数据，不是单次请求的命中率。
 - **生成中断**：Responses 支持读取顶层与嵌套错误。网关断流或缺少错误详情的失败事件交由宿主按既有策略重试，默认最多 3 次；普通请求错误不会统一重试。
@@ -691,7 +693,7 @@
 ## Composio Arena（`composio`，实验）
 
 - **认证与调用**：使用 Composio Dashboard 的已登录会话（加密保存 `orgSlug` 与 `wos-session`），支持多账号池与 JSON 批量导入；可粘贴导出的 `/api/arena` 请求头、`wos-session`、旧会话 JSON，或账号数组 / `{accounts:[...]}`，仅提取保存 `wos-session` 与组织标识。组织 slug 兼容 `.`、`+` 等正常符号。号池对 401/403 标记账号失效、对 429 冷却并切换；5xx 不切换。换号后丢弃旧云端会话映射，以完整本地上下文和完整工具协议重建会话。以包含文本与可选图片文件部件的消息 POST `/api/arena`，解析 AI SDK UI SSE；同一账号的 DSH 会话自动续用已建立的云端会话，只发送新增消息及新增图片。客户端自定义的 `tools` 定义会被忽略，因此 DSH 工具通过受控文本协议桥接，而不是伪装成原生工具。项目 `ak_` Key 属于 Tool Router，不能访问这组 Dashboard Arena 模型。
-- **模型**：13 个当前页面可用模型：GPT-6.1 Sol、GPT-6.2 Sol、GPT-6.2 Astra、GPT-6.3 Astra、Claude Opus 5.5、Gemini 4 Argon/Carbon/Hydrogen/Neon、Muse Wonder、Kimi K3.1 Pro、DeepSeek V4 Pro、Gemma 4 31B；不暴露页面中已排除的 Claude Fable 5.2。各模型按自身支持列表提供 `none/minimal/low/medium/high/xhigh/max` 的适用子集。除 DeepSeek V4 Pro 仅接受文本外，其余 12 个模型按 Vercel AI Gateway 公开能力元数据声明图片输入；线路只转发对话中的 PNG、JPEG、GIF 或 WebP 图片，不扩展 PDF、视频或图片输出；历史回放会省略思考块（思考由云端 `reasoningEffort` 执行，不回放旧思维链文本），非图片文件附件以 `[file]` 占位，因此作为顾问或从其他思考模型切换过来都能正常接收历史。
+- **模型**：13 个当前页面可用模型：GPT-6.1 Sol、GPT-6.2 Sol、GPT-6.2 Astra、GPT-6.3 Astra、Claude Opus 5.5、Gemini 4 Argon/Carbon/Hydrogen/Neon、Muse Wonder、Kimi K3.1 Pro、DeepSeek V4 Pro、Gemma 4 31B；不暴露页面中已排除的 Claude Fable 5.2。各模型按自身支持列表提供 `none/minimal/low/medium/high/xhigh/max` 的适用子集。全部 13 个模型（包括 DeepSeek V4 Pro）统一声明并允许图片输入，由上游决定是否接受；线路只转发对话中的 PNG、JPEG、GIF 或 WebP 图片，不扩展 PDF、视频或图片输出；历史回放会省略思考块（思考由云端 `reasoningEffort` 执行，不回放旧思维链文本），非图片文件附件以 `[file]` 占位，因此作为顾问或从其他思考模型切换过来都能正常接收历史。
 - **窗口与能力**：从 Vercel AI Gateway 公开模型目录核对 2026-12-21 的真实上下文与最大输出：GPT-6.1/6.2 Sol、6.2/6.3 Astra 为 1,050,000 / 128,000；Claude Opus 5.5 为 1,000,000 / 128,000；Gemini 4 Argon/Carbon/Hydrogen/Neon 为 1,000,000 / 1,000,000；Muse Wonder 为 1,048,576 / 1,048,576；Kimi K3.1 Pro 为 1,000,000 / 262,144；DeepSeek V4 Pro 为 1,048,600 / 1,048,600；Gemma 4 31B 为 256,000 / 131,072。输出上限极大时，DSH 默认请求预算采用不挤占输入的保守值（当前为 131,072），仍允许在预算内显式请求更高输出。上下文覆盖最小 4,416。图片由主机附件服务读取为请求版本并作为 AI SDK `file` 部件随文本发送，明文提示词只保留图片位置标记，不含 base64；每张图在本地位图估算中按 1,600 tokens 保守预留，不是上游视觉 token 的精确计量。usage 按 DSH 不重叠计数映射。
 - **续聊与恢复**：主对话按 DSH `sessionId` 建立主机私有映射，保存远端会话 ID、模型、思考档位、已发送消息数与摘要、工具目录 Fingerprint 与首次完整协议是否已注入；助手/工具循环和后续用户轮次只发送尚未出现在云端的本地消息与新图片。重启后映射仍可复用；模型或思考档位改变、编辑/回滚导致前缀变化、云端会话失效（404）时自动新建远端会话并重发完整本地上下文与历史图片。非 404 失败保留映射供重试，避免把一次请求拆成多个云端会话。辅助请求不占用对话映射。
 - **本地工具桥接**：模型可请求调用 DSH 提供的本地工具。插件发送完整工具名、说明与 JSON Schema，并只解析符合 `<dsh_local_tool_call>` 协议的文本为 DSH `tool-call` 块。回复中的未声明工具、畸形或不完整调用不会转发任何可执行块；适配器在同一远端会话内追加纠正提示，只列出本次允许的顶层工具名并要求重答，最多两次，仍无效才报错。原生服务端工具事件仍直接拒绝，被拒绝轮次的上游用量并入报告。完整协议只在一个云端会话首次提供本地工具时注入一次；后续目录变化只在该会话内发送新的工具目录，不重复整段协议。调用由 DSH 在本机按原有权限与审批流程执行，工具结果和失败状态进入下一轮文本。下游只能取得实际执行后回传的结果，不能直接访问文件系统或自行执行命令。

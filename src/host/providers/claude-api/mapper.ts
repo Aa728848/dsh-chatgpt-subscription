@@ -222,10 +222,7 @@ export function claudeApiFirstUserText(options: GenerateOptions): string {
   return claudeCodeFirstUserText(options.messages)
 }
 
-function imageBlockFor(block: Record<string, unknown>, images: ResolvedRequestImages, entry: ClaudeApiModelEntry): Block {
-  if (!entry.supportsImages) {
-    return { type: 'text', text: '[image omitted: the selected Claude API model does not declare image input]' }
-  }
+function imageBlockFor(block: Record<string, unknown>, images: ResolvedRequestImages, _entry: ClaudeApiModelEntry): Block {
   const inline = imageBlockToInline(block, images)
   if (inline === undefined) return { type: 'text', text: unavailableImageText(block) }
   return { type: 'image', source: { type: 'base64', media_type: inline.mediaType, data: inline.data } }

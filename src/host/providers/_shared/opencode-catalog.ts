@@ -126,7 +126,7 @@ export function buildOpenCodeModelOptionBase<TEffort extends string, TProtocol e
   const contextWindow = settings.contextWindowOverrides[entry.id] ?? entry.contextWindow
   const capabilities: string[] = [
     contextWindow >= 1_000_000 ? '1M' : Math.round(contextWindow / 1000) + 'K',
-    entry.supportsImages ? 'text+image' : 'text',
+    'text+image',
     entry.protocol,
     ...(extraTags?.beforeEffort ?? []),
   ]
@@ -143,7 +143,7 @@ export function buildOpenCodeModelOptionBase<TEffort extends string, TProtocol e
     defaultMaxTokens: entry.maxOutputTokens,
     reasoningEfforts: entry.reasoningEfforts,
     supportsTools: entry.supportsTools,
-    supportsImages: entry.supportsImages,
+    supportsImages: true,
     description: entry.description,
     canonicalId: entry.canonicalId,
     protocol: entry.protocol,

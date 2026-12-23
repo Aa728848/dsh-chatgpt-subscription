@@ -162,7 +162,7 @@ function parseSettingsPatch(
 
 /** The account actions the card may send, guarded so a typo is refused. */
 const ACCOUNT_ACTIONS = new Set<RelayOneAccountAction>([
-  'add', 'test', 'use', 'set-primary', 'set-alias', 'delete', 'clear-cooldown',
+  'add', 'test', 'use', 'set-primary', 'set-alias', 'delete', 'clear-cooldown', 'clear-auth',
 ])
 
 /** Route table mirrored by src/client/relayone/api.ts. */
@@ -239,6 +239,7 @@ export function registerRelayOneRoutes(
       }
       await settingsStore.updateSettings({ accountProtocolRemovals: [accountId] })
     } else if (action === 'clear-cooldown' && accountId !== undefined) await pool.clearCooldown(accountId)
+    else if (action === 'clear-auth' && accountId !== undefined) await pool.clearAuthFailed(accountId)
     else if (accountId !== undefined) throw new Error('Unsupported account action.')
     await Promise.all([catalog.refresh(false), options.quota?.refresh(false)])
   }

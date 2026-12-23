@@ -108,12 +108,12 @@ describe('GLM 目录逐模型能力表', () => {
     expect(GLM_START_PLAN_EXCLUDED_MODEL_IDS).not.toContain('GLM-5-Turbo')
   })
 
-  it('端点保留图片桥接，原生模态由事实表单列', () => {
+  it('端点保留图片桥接，所有模型均允许图片输入', () => {
     expect([...GLM_VISION_BRIDGED_BY_PLAN_FACE]).toEqual([
       'https://api.z.ai/api/anthropic',
       'https://open.bigmodel.cn/api/anthropic',
     ])
-    expect(glmModelSupportsImages('GLM-5.1')).toBe(false)
+    expect(glmModelSupportsImages('GLM-5.1')).toBe(true)
     for (const id of ['GLM-5.3', 'GLM-5.2']) expect(glmModelSupportsImages(id)).toBe(true)
     for (const id of ['GLM-5.4', 'GLM-5.3-Flash', 'GLM-5-Turbo']) {
       expect(glmModelSupportsImages(id)).toBe(true)

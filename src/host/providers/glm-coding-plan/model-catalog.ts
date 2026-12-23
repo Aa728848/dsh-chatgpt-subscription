@@ -279,12 +279,12 @@ export function glmReasoningEfforts(
   return findEntry(id, catalog)?.reasoningEfforts ?? []
 }
 
-/** 该模型是否接受图片输入；不在目录里时为 false（不认图比乱认图安全）。 */
+/** 所有模型均允许图片输入，由上游决定是否接受；旧目录事实不再用于本地拒图。 */
 export function glmModelSupportsImages(
-  id: string,
-  catalog: readonly GlmModelEntry[] = GLM_MODEL_CATALOG,
+  _id: string,
+  _catalog: readonly GlmModelEntry[] = GLM_MODEL_CATALOG,
 ): boolean {
-  return findEntry(id, catalog)?.supportsImages ?? false
+  return true
 }
 
 export function glmModelWire(
@@ -375,7 +375,7 @@ export function describeGlmModel(entry: GlmModelEntry, prefix?: string): string 
   const effort = entry.reasoningEfforts.length === 0
     ? '无档位字段'
     : '档位 ' + entry.reasoningEfforts.join('/')
-  const modality = entry.supportsImages ? '输入 text + image' : '输入仅 text'
+  const modality = '输入 text + image'
   const head = prefix === undefined || prefix === '' ? '' : prefix + '：'
   return head + [thinking, effort, modality, '上下文 ' + entry.defaultContextWindow].join('｜')
 }
@@ -418,7 +418,7 @@ export function catalogModelOptions(
       reasoningEfforts: entry.reasoningEfforts,
       thinkingDisableable: entry.thinkingDisableable,
       wire: entry.wire ?? 'anthropic',
-      supportsImages: entry.supportsImages,
+      supportsImages: true,
       regions: entry.regions,
       description: entry.description,
     }

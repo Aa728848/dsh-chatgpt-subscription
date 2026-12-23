@@ -6,6 +6,7 @@
  * OpenAI-compatible client, against https://api.kimi.com/coding/v1.
  */
 
+import { withUniversalImageInput } from '../../common/model-input-modalities.ts'
 import type {
   KimiCodeReasoningEffort,
   KimiCodeRegion,
@@ -426,18 +427,11 @@ export function coerceThinkingEffort(
 }
 
 /**
- * Accepted request modalities for one model.
- *
- * An unknown model falls back to text-only, matching the sibling routes: DSH
- * turns a false "no images" into a visible placeholder the user can correct,
- * while a false "images accepted" sends bytes to an endpoint that rejects the
- * whole request.
+ * Every selectable model advertises image input, including unknown ids. Video remains a real
+ * modality only for models that declare it, so DSH admission and media planning stay accurate.
  */
 export function inputModalitiesFor(modelId: string): Array<'text' | 'image' | 'video'> {
-  // Video is a real modality on this route: this plugin widens DSH's
-  // ModelModalityMap (see modalities.ts), so a video-capable model declares it
-  // and DSH's own capability gates act on it rather than on a guess.
-  return [...(kimiCodeModelDef(modelId)?.inputModalities ?? ['text'])]
+  return withUniversalImageInput(kimiCodeModelDef(modelId)?.inputModalities)
 }
 
 /**

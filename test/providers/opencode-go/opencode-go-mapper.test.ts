@@ -78,7 +78,7 @@ describe('OpenCode Go request and stream mapping', () => {
     })
   })
 
-  it('does not add an image message when the model declares no image input', () => {
+  it('lifts tool-result images even when the model entry declares no image input', () => {
     const body = buildOpenCodeGoChatRequest({
       provider: 'opencode-go', model: 'deepseek-v4.1-flash',
       messages: [
@@ -87,9 +87,12 @@ describe('OpenCode Go request and stream mapping', () => {
           { type: 'image', attachment: { attachmentId: 'img_1', name: 'a.png', mediaType: 'image/png', bytes: 3, width: 1, height: 1 } },
         ] }] },
       ],
-    } as never, new Map(), modelEntry({ supportsImages: false }), settings())
+    } as never, new Map([['img_1', { kind: 'inline' as const, mediaType: 'image/png', data: 'AQID' }]]), modelEntry({ supportsImages: false }), settings())
     const messages = body.messages as Array<Record<string, unknown>>
-    expect(messages.at(-1)).toEqual({ role: 'tool', tool_call_id: 'call_1', content: '[image: a.png]' })
+    expect(messages.slice(-2)).toEqual([
+      { role: 'tool', tool_call_id: 'call_1', content: '[image: a.png]' },
+      { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }] },
+    ])
   })
 
   it('replays MiniMax M4 reasoning only for the same line and model', () => {

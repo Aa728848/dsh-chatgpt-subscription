@@ -93,11 +93,9 @@ export function buildRelayOneAnthropicRequest(
       if (knownCalls.has(callId)) {
         const imageBlocks: Record<string, unknown>[] = []
         const imageNotes: string[] = []
-        if (entry.supportsImages) {
-          for (const image of relayOneToolResultImages(toolResult.content, images)) {
-            if ('unavailable' in image) imageNotes.push(image.unavailable)
-            else imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
-          }
+        for (const image of relayOneToolResultImages(toolResult.content, images)) {
+          if ('unavailable' in image) imageNotes.push(image.unavailable)
+          else imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
         }
         // Keep string content for text-only results; images stay inside their own
         // tool_result so parallel calls keep exact result-to-image attribution.
@@ -114,7 +112,7 @@ export function buildRelayOneAnthropicRequest(
       const text = relayOneTextOf(message.content.filter(block => block.type === 'text' || block.type === 'reasoning'))
       if (text !== '') content.push({ type: 'text', text })
     }
-    for (const image of relayOneImageParts(message.content, images, entry.supportsImages)) {
+    for (const image of relayOneImageParts(message.content, images, true)) {
       if ('unavailable' in image) content.push({ type: 'text', text: image.unavailable })
       else content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
     }

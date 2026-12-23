@@ -290,7 +290,7 @@ export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], setti
     const protocol = entry.protocol
     // The checklist already groups by vendor; repeating it in every row is the
     // duplicate fact the UI discipline forbids.
-    const modalities = ['text', ...(entry.supportsImages ? ['image'] : []), ...(entry.supportsAudio && protocol === 'responses' ? ['audio'] : [])].join('+')
+    const modalities = ['text', 'image', ...(entry.supportsAudio && protocol === 'responses' ? ['audio'] : [])].join('+')
     const hint = [capacityLabel(contextWindow), modalities, entry.reasoningEfforts.length > 0 ? 'reasoning' : '', sub2ApiProtocolLabel(protocol)].filter(Boolean).join(' · ')
     return {
       id: entry.id,
@@ -301,7 +301,7 @@ export function sub2ApiModelOptions(entries: readonly Sub2ApiModelEntry[], setti
       contextWindow,
       defaultContextWindow: entry.contextWindow,
       maxOutputTokens: entry.maxOutputTokens,
-      supportsImages: entry.supportsImages,
+      supportsImages: true,
       reasoningEfforts: [...entry.reasoningEfforts],
       defaultReasoningEffort: entry.defaultReasoningEffort,
       vendor: entry.vendor,

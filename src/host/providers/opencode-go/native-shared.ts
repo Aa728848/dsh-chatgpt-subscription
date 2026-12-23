@@ -1,6 +1,6 @@
 import type { ContentBlock, GenerateOptions, Message, StreamChunk } from '../../common/llm-compat.ts'
 import { LlmError } from '../../common/llm-compat.ts'
-import { attachmentLabel, imageBlockToInline, unavailableImageText, type ResolvedRequestImages } from '../../common/request-images.ts'
+import { attachmentLabel, collectRequestImageBlocks, imageBlockToInline, unavailableImageText, type ResolvedRequestImages } from '../../common/request-images.ts'
 import type { OpenCodeGoProtocol } from '../../../shared/opencode-go-contracts.ts'
 import { assertOpenCodeGoStreamComplete, closeOpenCodeGoStream, createOpenCodeGoChatStreamState, processOpenCodeGoStreamLine } from './mapper.ts'
 
@@ -10,11 +10,10 @@ export function openCodeGoNumber(value: unknown): number | undefined { return ty
 
 export function openCodeGoImageParts(content: readonly ContentBlock[], images: ResolvedRequestImages, accepted: boolean): Array<{ mediaType: string; data: string } | { unavailable: string }> {
   const result: Array<{ mediaType: string; data: string } | { unavailable: string }> = []
-  for (const block of content) {
-    if (block.type !== 'image') continue
+  for (const block of collectRequestImageBlocks(content)) {
     if (!accepted) { result.push({ unavailable: '[image omitted: the selected OpenCode Go model does not declare image input]' }); continue }
-    const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-    result.push(inline ?? { unavailable: unavailableImageText(block as unknown as Record<string, unknown>) })
+    const inline = imageBlockToInline(block, images)
+    result.push(inline ?? { unavailable: unavailableImageText(block) })
   }
   return result
 }

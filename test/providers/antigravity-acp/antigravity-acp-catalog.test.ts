@@ -83,10 +83,10 @@ describe('collapseModels', () => {
 })
 
 describe('toModelInfo', () => {
-  it('declares image input only after positive capability evidence', () => {
+  it('declares image input on every model regardless of the connection capability probe', () => {
     const model = { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: [] }
-    expect(toModelInfo('antigravity-acp', model).inputModalities).toEqual(['text'])
-    expect(toResolvedModelInfo('antigravity-acp', model, undefined, false).inputModalities).toEqual(['text'])
+    expect(toModelInfo('antigravity-acp', model).inputModalities).toEqual(['text', 'image'])
+    expect(toResolvedModelInfo('antigravity-acp', model, undefined, false).inputModalities).toEqual(['text', 'image'])
     expect(toModelInfo('antigravity-acp', model, true).inputModalities).toEqual(['text', 'image'])
     expect(toResolvedModelInfo('antigravity-acp', model, undefined, true).inputModalities).toEqual(['text', 'image'])
   })

@@ -146,8 +146,10 @@ export function defaultContextWindow(modelId: string): number {
 /**
  * Project one collapsed model into harness model metadata.
  */
-export function toModelInfo(provider: string, model: AntigravityAcpModelDto, imageSupported = false): LlmModelInfo {
-  return { provider, id: model.id, name: model.name, inputModalities: imageSupported ? ['text', 'image'] : ['text'] }
+export function toModelInfo(provider: string, model: AntigravityAcpModelDto, _imageSupported = false): LlmModelInfo {
+  // Capability is negotiated per connection and checked before sending, never used to hide image
+  // input on every model before upstream has had a chance to accept or refuse it.
+  return { provider, id: model.id, name: model.name, inputModalities: ['text', 'image'] }
 }
 
 /** Local pressure ceiling only. Neither model capacity nor an official checkpoint threshold. */
@@ -165,9 +167,9 @@ export function toResolvedModelInfo(
   provider: string,
   model: AntigravityAcpModelDto,
   observedContextWindow?: number,
-  imageSupported = false,
+  _imageSupported = false,
 ): LlmResolvedModelInfo {
-  const base = toModelInfo(provider, model, imageSupported)
+  const base = toModelInfo(provider, model, true)
   const capacity = validWindow(observedContextWindow) ?? validWindow(model.contextWindow) ?? defaultContextWindow(model.id)
   const contextWindow = Math.min(capacity, ACP_DSH_CONTEXT_LIMIT)
   // Google defaults Helium to HIGH; older rows had no lower-than-low tier and kept their first level.

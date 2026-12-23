@@ -1,4 +1,4 @@
-import { supportsOllamaImage, supportsOllamaThinkingControl } from '../../common/capabilities.ts'
+import { supportsOllamaThinkingControl } from '../../common/capabilities.ts'
 
 /**
  * Static facts about the Ollama provider API.
@@ -114,11 +114,11 @@ export function ollamaHeaders(apiKey: string): Record<string, string> {
 }
 
 /**
- * Tightly-scoped check for known vision-capable models in Ollama.
- * Conservative allowlist of known vision families; unknown models default to false.
+ * Every Ollama model is allowed to receive images. Whether the local server or model can
+ * process them is an upstream decision, never inferred locally from a model name.
  */
-export function ollamaModelSupportsImage(modelId: string): boolean {
-  return supportsOllamaImage(modelId, 'openai', 'api-key')
+export function ollamaModelSupportsImage(_modelId: string): boolean {
+  return true
 }
 
 export type OllamaThinkingMode = 'levels' | 'boolean' | 'none'

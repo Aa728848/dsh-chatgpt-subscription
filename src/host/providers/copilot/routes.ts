@@ -107,7 +107,7 @@ export function registerCopilotRoutes(ctx: Context, options: CopilotRouteOptions
         defaultMaxTokens: model.maxOutputTokens,
         reasoningEfforts: model.reasoningEfforts,
         supportsTools: model.supportsTools,
-        supportsImages: model.supportsImages,
+        supportsImages: true,
         source: catalog.source,
       })),
       contextWindowOverrides: settledSettings.contextWindowOverrides,

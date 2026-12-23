@@ -1,6 +1,14 @@
 import type { StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { LlmError, formatToolUpdateNotice, type ContentBlock } from '../../common/llm-compat.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
+import { appendImageRejectionGuidance } from '../../common/image-input-guidance.ts'
+import {
+  NO_RESOLVED_IMAGES,
+  collectRequestImageBlocks,
+  imageBlockToInline,
+  unavailableImageText,
+  type ResolvedRequestImages,
+} from '../../common/request-images.ts'
 import type { CopilotReasoningEffort } from '../../../shared/copilot-contracts.ts'
 import { PROVIDER_NAME, type CopilotQuotaSnapshotWire } from './types.ts'
 import { t } from '../../common/i18n/index.ts'
@@ -119,12 +127,43 @@ function brandedToolCallId(value: string): ToolCallId {
   return value as unknown as ToolCallId
 }
 
-/** Project the harness message list onto the wire DTOs. The harness shape is wider
- * (`developer` roles, block content, attachments), so narrow every field at runtime and
- * drop unknown shapes rather than sending something the endpoint rejects.
- */
-export function projectDshMessages(messages: readonly unknown[]): CopilotChatMessage[] {
+function projectImagePart(block: Record<string, unknown>, images: ResolvedRequestImages): CopilotContentPart | undefined {
+  const inline = imageBlockToInline(block, images)
+  if (inline !== undefined) {
+    return { type: 'image_url', image_url: { url: `data:${inline.mediaType};base64,${inline.data}` } }
+  }
+  const rawUrl = typeof block.url === 'string' ? block.url
+    : typeof block.dataUrl === 'string' ? block.dataUrl : ''
+  if (rawUrl !== '') return { type: 'image_url', image_url: { url: rawUrl } }
+  if (block.attachment !== undefined || block.source !== undefined) {
+    return { type: 'text', text: unavailableImageText(block) }
+  }
+  return undefined
+}
+
+function toolResultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map(item => {
+    if (typeof item !== 'object' || item === null) return ''
+    const record = item as Record<string, unknown>
+    if (typeof record.text === 'string') return record.text
+    if (record.type === 'tool-result') return toolResultText(record.content)
+    return ''
+  }).filter(Boolean).join('\n')
+}
+
+/** Project the harness message list onto wire DTOs, resolving attachments and lifting tool-result pixels. */
+export function projectDshMessages(
+  messages: readonly unknown[],
+  images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
+): CopilotChatMessage[] {
   const out: CopilotChatMessage[] = []
+  const pendingToolImages: CopilotContentPart[] = []
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    out.push({ role: 'user', content: [{ type: 'text', text: 'Attached image(s) from tool result:' }, ...pendingToolImages.splice(0)] })
+  }
   for (const raw of messages) {
     if (typeof raw !== 'object' || raw === null) continue
     const record = raw as Record<string, unknown>
@@ -132,6 +171,9 @@ export function projectDshMessages(messages: readonly unknown[]): CopilotChatMes
     const role = roleRaw === 'developer' ? 'system' : roleRaw
     if (role !== 'system' && role !== 'user' && role !== 'assistant' && role !== 'tool') continue
     const content = record.content
+    const carriesToolResult = Array.isArray(content) && content.some(part =>
+      typeof part === 'object' && part !== null && (part as Record<string, unknown>).type === 'tool-result')
+    if (!carriesToolResult) flushToolImages()
     const toolNotice = Array.isArray(content)
       ? formatToolUpdateNotice(content as readonly ContentBlock[])
       : ''
@@ -143,7 +185,7 @@ export function projectDshMessages(messages: readonly unknown[]): CopilotChatMes
     } else if (Array.isArray(content)) {
       const parts: CopilotContentPart[] = []
       if (toolNotice !== '') parts.push({ type: 'text', text: toolNotice })
-      const toolResults: Array<{ toolCallId: string; text: string }> = []
+      const toolResults: Array<{ toolCallId: string; text: string; images: CopilotContentPart[] }> = []
       for (const part of content) {
         if (typeof part === 'string') { parts.push({ type: 'text', text: part }); continue }
         if (typeof part !== 'object' || part === null) continue
@@ -162,28 +204,24 @@ export function projectDshMessages(messages: readonly unknown[]): CopilotChatMes
         }
         if (type === 'tool-result') {
           const callId = typeof partRecord.toolCallId === 'string' ? partRecord.toolCallId : ''
-          const inner = Array.isArray(partRecord.content)
-            ? partRecord.content.map(item => (
-              typeof item === 'object' && item !== null && typeof (item as { text?: unknown }).text === 'string'
-                ? (item as { text: string }).text
-                : ''
-            )).filter(Boolean).join('\n')
-            : typeof partRecord.content === 'string' ? partRecord.content : text
-          if (callId !== '') toolResults.push({ toolCallId: callId, text: inner })
+          const nestedImages: CopilotContentPart[] = []
+          for (const block of collectRequestImageBlocks(partRecord.content)) {
+            const projected = projectImagePart(block, images)
+            if (projected !== undefined) nestedImages.push(projected)
+          }
+          if (callId !== '') toolResults.push({ toolCallId: callId, text: toolResultText(partRecord.content) || text, images: nestedImages })
           continue
         }
         if (type === 'image' || type === 'image_url') {
-          const url = typeof partRecord.url === 'string' ? partRecord.url
-            : typeof partRecord.dataUrl === 'string' ? partRecord.dataUrl
-              : typeof partRecord.base64 === 'string' ? 'data:image/png;base64,' + partRecord.base64
-                : ''
-          if (url !== '') parts.push({ type: 'image_url', image_url: { url } })
+          const projected = projectImagePart(partRecord, images)
+          if (projected !== undefined) parts.push(projected)
         }
       }
       if (toolResults.length > 0 && parts.length === 0) {
         handledToolResults = true
         for (const result of toolResults) {
           out.push({ role: 'tool', toolCallId: result.toolCallId, content: result.text || '(empty tool result)' })
+          pendingToolImages.push(...result.images)
         }
       }
       projected = parts
@@ -208,6 +246,7 @@ export function projectDshMessages(messages: readonly unknown[]): CopilotChatMes
       ...(typeof record.toolCallId === 'string' ? { toolCallId: record.toolCallId } : {}),
     })
   }
+  flushToolImages()
   return out
 }
 
@@ -354,7 +393,7 @@ export function classifyCopilotFailure(status: number, body: string): LlmError {
   if (isHttpContextOverflow(status, body)) return new LlmError(PROVIDER_NAME + ' context limit exceeded (' + detail + ').', CONTEXT_OVERFLOW_CODE)
   if (status === 401 || status === 403) return new LlmError(PROVIDER_NAME + ' rejected the credential (' + detail + ').', 'AUTH')
   if (status === 429) return new LlmError(PROVIDER_NAME + ' is rate limiting this account (' + detail + ').', 'RATE_LIMIT')
-  if (status === 400) return new LlmError(PROVIDER_NAME + ' rejected the request (' + detail + ').', 'PROVIDER_ERROR')
+  if (status === 400) return new LlmError(appendImageRejectionGuidance(PROVIDER_NAME + ' rejected the request (' + detail + ').', status, body), 'PROVIDER_ERROR')
   return new LlmError(PROVIDER_NAME + ' failed: ' + detail, 'SERVER')
 }
 

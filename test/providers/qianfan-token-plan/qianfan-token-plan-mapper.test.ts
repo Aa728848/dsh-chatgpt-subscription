@@ -46,7 +46,7 @@ describe('qianfan chat request', () => {
     expect('reasoning_effort' in unknown.body).toBe(false)
   })
 
-  it('sends images for both V4.1 Flash ids and drops them for a text-only model', () => {
+  it('sends images for both V4.1 Flash ids and every other model', () => {
     const image = { role: 'user', content: [{ type: 'image', data: 'aGVsbG8=', mediaType: 'image/png' }] } as never
     const detailed = { ...settings, imageDetail: 'high' as const }
     for (const model of ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-1017']) {
@@ -54,10 +54,11 @@ describe('qianfan chat request', () => {
       const block = ((built.body.messages as Array<Record<string, any>>)[1]!.content as Array<Record<string, any>>)[0]!
       expect(block, model).toMatchObject({ type: 'image_url', image_url: { detail: 'high' } })
     }
-    const textOnly = buildQianfanChatRequest(baseOptions({ model: 'deepseek-v4-pro', messages: [image] }), undefined, detailed)
-    const dropped = ((textOnly.body.messages as Array<Record<string, any>>)[1]!.content as Array<Record<string, any>>)[0]!
-    expect(dropped.type).toBe('text')
-    expect(String(dropped.text)).toContain('image omitted')
+    const legacyTextRow = buildQianfanChatRequest(baseOptions({ model: 'deepseek-v4-pro', messages: [image] }), undefined, detailed)
+    const forwarded = ((legacyTextRow.body.messages as Array<Record<string, any>>)[1]!.content as Array<Record<string, any>>)[0]!
+    expect(forwarded).toMatchObject({ type: 'image_url', image_url: { detail: 'high' } })
+    expect(JSON.stringify(forwarded)).toContain('data:image/png;base64,aGVsbG8=')
+    expect(JSON.stringify(legacyTextRow.body)).not.toContain('image omitted')
   })
 
   it('maps tools onto the OpenAI function shape', () => {

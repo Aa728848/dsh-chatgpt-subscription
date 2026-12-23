@@ -41,12 +41,13 @@ describe('LongCat request build', () => {
     expect(built.body.tool_choice).toBe('auto')
     expect(built.body.parallel_tool_calls).toBe(true)
   })
-  it('inlines an image for a model that declares image input and degrades to text otherwise', () => {
+  it('inlines images for every model regardless of the legacy catalog flag', () => {
     const withImage = options({ messages: [{ role: 'user', content: [image] }] })
     const seen = buildLongcatChatRequest(withImage) as unknown as { body: { messages: Array<{ content: Array<Record<string, unknown>> }> } }
     expect(JSON.stringify(seen.body.messages)).toContain('image_url')
-    const textOnly = buildLongcatChatRequest({ ...options({ messages: [{ role: 'user', content: [image] }] }), model: 'LongCat-2.0' })
-    expect(JSON.stringify(textOnly.body.messages)).not.toContain('image_url')
+    const legacyTextRow = buildLongcatChatRequest({ ...options({ messages: [{ role: 'user', content: [image] }] }), model: 'LongCat-2.0' })
+    expect(JSON.stringify(legacyTextRow.body.messages)).toContain('image_url')
+    expect(JSON.stringify(legacyTextRow.body.messages)).not.toContain('image omitted')
   })
 })
 

@@ -1,4 +1,5 @@
 import { outputReservation } from '../../common/output-reservation.ts'
+import { withUniversalImageInput } from '../../common/model-input-modalities.ts'
 import { openAiGptContextWindow, openAiGptReservedOutputTokens } from '../../common/openai-gpt-defaults.ts'
 import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -49,7 +50,7 @@ export function listCodexModels(
  * documents video understanding and ffmpeg is present.
  */
 export function withVideoRead(model: string, modalities: readonly string[], enabled = true): ModelModality[] {
-  const declared = [...modalities] as ModelModality[]
+  const declared = withUniversalImageInput(modalities) as ModelModality[]
   return enabled && videoReadAvailable() && codexModelSupportsVideoRead(model) && !declared.includes('video')
     ? [...declared, 'video']
     : declared

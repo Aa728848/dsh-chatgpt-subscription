@@ -81,10 +81,10 @@ export interface GlmOpenAiModelRoute {
   readonly defaultMaxTokens?: number
 }
 
-/** 目录尚未落地时的保守声明：不发 `reasoning_effort`，不主张识图能力。 */
+/** 目录尚未落地时仍允许图片输入，仅不发送 `reasoning_effort`。 */
 export const UNDECLARED_MODEL_ROUTE: GlmOpenAiModelRoute = {
   reasoningEfforts: [],
-  supportsImages: false,
+  supportsImages: true,
 }
 
 /** 单次请求允许携带的 base64 图片上限：12 MB。 */

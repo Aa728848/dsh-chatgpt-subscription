@@ -4,6 +4,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
+import { appendImageRejectionGuidance } from '../../common/image-input-guidance.ts'
 import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
@@ -54,7 +55,7 @@ export function classifyOpenCodeGoFailure(status: number, detail: string): LlmEr
     return new LlmError('OpenCode Go rate limit reached: ' + detail, 'RATE_LIMIT', options)
   }
   if (status >= 500) return new LlmError('OpenCode Go upstream service error (' + status + '): ' + detail, 'SERVER', options)
-  return new LlmError('OpenCode Go request failed (' + status + '): ' + detail, 'PROVIDER_ERROR', options)
+  return new LlmError(appendImageRejectionGuidance('OpenCode Go request failed (' + status + '): ' + detail, status, detail), 'PROVIDER_ERROR', options)
 }
 
 export class OpenCodeGoAdapter extends LlmAdapter {
@@ -90,7 +91,7 @@ export class OpenCodeGoAdapter extends LlmAdapter {
     if (!settings.enabled || this.pool === null || !(await this.hasCredential())) return []
     const target = await this.pool.getEffectiveCredential(undefined, this.options.fetchFn ?? fetch, { preferAccountIds: settings.selectedAccountId === null ? undefined : [settings.selectedAccountId] })
     const entries = await this.catalog.warm(target, this.options.fetchFn ?? fetch)
-    return openCodeGoModelOptions(entries, settings).filter(model => model.enabled).map(model => ({ provider: provider || PROVIDER_ID, id: model.id, name: model.name, inputModalities: model.supportsImages ? ['text', 'image'] : ['text'] }))
+    return openCodeGoModelOptions(entries, settings).filter(model => model.enabled).map(model => ({ provider: provider || PROVIDER_ID, id: model.id, name: model.name, inputModalities: ['text', 'image'] }))
   }
 
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
@@ -105,7 +106,7 @@ export class OpenCodeGoAdapter extends LlmAdapter {
     const defaultEffort = configured !== null && entry.reasoningEfforts.includes(configured) ? ReasoningEffortId(configured) : undefined
     return {
       provider, id: entry.id, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
+      inputModalities: ['text', 'image'],
       context: { contextWindow },
       ...outputReservation(contextWindow, entry.maxOutputTokens),
       ...(entry.reasoningEfforts.length === 0 ? {} : { reasoning: { efforts: entry.reasoningEfforts.map(effort => ({ id: ReasoningEffortId(effort), name: effort })), ...(defaultEffort === undefined ? {} : { defaultEffort }) } }),

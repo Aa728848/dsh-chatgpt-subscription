@@ -70,7 +70,7 @@ describe('Cline Pass line mount', () => {
     const models = await line.adapter.listModels(PROVIDER_ID)
     expect(models.length).toBeGreaterThanOrEqual(15)
     const glm = models.find((model) => model.id === 'cline-pass/glm-5.3')
-    expect(glm).toMatchObject({ name: 'GLM-5.3', inputModalities: ['text'] })
+    expect(glm).toMatchObject({ name: 'GLM-5.3', inputModalities: ['text', 'image'] })
     const resolved = await line.adapter.resolveModel(PROVIDER_ID, 'cline-pass/glm-5.3')
     expect(resolved.context?.contextWindow).toBe(1_000_000)
     expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(['low', 'high', 'max'])

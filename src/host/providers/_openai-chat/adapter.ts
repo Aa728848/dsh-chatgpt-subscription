@@ -176,8 +176,10 @@ export interface SingleKeyAdapterSpec<
   promptTokens: (usage: TUsage) => number
 }
 
-function defaultInputModalities(entry: { supportsImages: boolean }): Array<'text' | 'image'> {
-  return entry.supportsImages ? ['text', 'image'] : ['text']
+function defaultInputModalities(_entry: { supportsImages: boolean }): Array<'text' | 'image'> {
+  // Model selection must allow attaching images for every model. Upstream decides whether its
+  // endpoint accepts them; a stale local capability row must never silently strip the payload.
+  return ['text', 'image']
 }
 
 /** Type-erased runtime driver so provider subclasses inherit clean non-generic `.d.ts` signatures. */

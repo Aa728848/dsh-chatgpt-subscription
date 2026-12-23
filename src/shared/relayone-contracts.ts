@@ -86,6 +86,7 @@ export type RelayOneAccountAction =
   | 'set-alias'
   | 'delete'
   | 'clear-cooldown'
+  | 'clear-auth'
 
 export interface RelayOneStatusDto {
   providerId: typeof RELAYONE_PROVIDER_ID

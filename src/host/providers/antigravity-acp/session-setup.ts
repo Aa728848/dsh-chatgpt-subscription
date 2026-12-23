@@ -36,6 +36,6 @@ export async function sessionSetup(
 
 export function checkImages(prompt: AcpPrompt, features: AcpFeatures): void {
   if (!features.image && prompt.blocks.some(block => block.type === 'image')) {
-    throw acpError('ACP_PROTOCOL_UNSUPPORTED', 'Image prompts are unavailable on this connection.')
+    throw acpError('ACP_PROTOCOL_UNSUPPORTED', 'This Antigravity connection does not accept image prompts. Update the Antigravity CLI/agent, switch to another model line, or remove the image attachment(s) and retry.')
   }
 }

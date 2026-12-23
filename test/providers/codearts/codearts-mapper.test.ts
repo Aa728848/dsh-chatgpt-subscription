@@ -56,12 +56,14 @@ describe('CodeArts request mapping', () => {
     expect(deriveCodeartsChatId(options())).toBe(first)
     expect(deriveCodeartsChatId(options({ tools: [{ name: 'lookup', description: '', parameters: {} }] }))).not.toBe(first)
   })
-  it('omits images the selected model does not declare instead of sending them anyway', () => {
+  it('forwards readable images even when the selected catalog row still says text-only', () => {
     const built = buildCodeartsChatRequest(options({
-      messages: [{ role: 'user', content: [{ type: 'image', attachmentId: 'a1' }, { type: 'text', text: 'describe' }] } as Message],
+      messages: [{ role: 'user', content: [{ type: 'image', data: 'aGVsbG8=', mediaType: 'image/png' }, { type: 'text', text: 'describe' }] } as unknown as Message],
     }), { ...model, supportsImages: false })
-    expect(JSON.stringify(built.body)).toContain('image omitted')
-    expect(JSON.stringify(built.body)).not.toContain('image_url')
+    const serialized = JSON.stringify(built.body)
+    expect(serialized).toContain('image_url')
+    expect(serialized).toContain('data:image/png;base64,aGVsbG8=')
+    expect(serialized).not.toContain('image omitted')
   })
 })
 

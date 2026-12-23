@@ -6,6 +6,7 @@ import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import {
   attachmentLabel,
+  collectRequestImageBlocks,
   imageBlockToInline,
   unavailableImageText,
   type ResolvedRequestImages,
@@ -61,14 +62,13 @@ function systemText(options: GenerateOptions): string {
 }
 function imageParts(content: readonly Message['content'][number][], images: ResolvedRequestImages, accepted: boolean): Array<{ mediaType: string; data: string } | { unavailable: string }> {
   const result: Array<{ mediaType: string; data: string } | { unavailable: string }> = []
-  for (const block of content) {
-    if (block.type !== 'image') continue
+  for (const block of collectRequestImageBlocks(content)) {
     if (!accepted) {
       result.push({ unavailable: '[image omitted: this Sub2API model does not declare image input]' })
       continue
     }
-    const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)
-    result.push(inline ?? { unavailable: unavailableImageText(block as unknown as Record<string, unknown>) })
+    const inline = imageBlockToInline(block, images)
+    result.push(inline ?? { unavailable: unavailableImageText(block) })
   }
   return result
 }
@@ -101,19 +101,30 @@ export function buildSub2ApiChatRequest(
   if (system !== '') messages.push({ role: 'system', content: system })
   const end = leadingInstructionEnd(options.messages)
   const knownCalls = new Set<string>()
+  // Chat tool messages are text-only: lift pixels after the contiguous tool outputs.
+  const pendingToolImages: Record<string, unknown>[] = []
+  const flushToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    messages.push({ role: 'user', content: pendingToolImages.splice(0) })
+  }
   for (let index = end; index < options.messages.length; index += 1) {
     const message = options.messages[index]!
+    const toolResult = message.content.find((block): block is typeof block & { type: 'tool-result' } => block.type === 'tool-result')
+    if (toolResult === undefined) flushToolImages()
     if (message.role === 'system' || message.role === 'developer') {
       const text = instructionText(message)
       if (text !== '') messages.push({ role: 'user', content: formatMidConversationSystemReminder(text) })
       continue
     }
-    const toolResult = message.content.find((block): block is typeof block & { type: 'tool-result' } => block.type === 'tool-result')
     if (toolResult !== undefined) {
       const callId = String(toolResult.toolCallId)
       const output = textOf(toolResult.content)
       if (knownCalls.has(callId)) messages.push({ role: 'tool', tool_call_id: callId, content: output })
       else messages.push({ role: 'user', content: 'Tool result for unavailable call ' + callId + ':\n' + output })
+      for (const image of imageParts(toolResult.content, images, true)) {
+        if ('unavailable' in image) pendingToolImages.push({ type: 'text', text: image.unavailable })
+        else pendingToolImages.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
+      }
       continue
     }
     if (message.role === 'assistant') {
@@ -136,8 +147,9 @@ export function buildSub2ApiChatRequest(
       if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push(entry)
       continue
     }
-    messages.push({ role: 'user', content: contentValue(message, images, entry.supportsImages) })
+    messages.push({ role: 'user', content: contentValue(message, images, true) })
   }
+  flushToolImages()
   const tools = (options.tools ?? []).map(tool => ({
     type: 'function',
     function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },

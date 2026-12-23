@@ -2825,6 +2825,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       catalog: () => copilotCatalog.snapshot().models,
       catalogSource: () => copilotCatalog.snapshot().source,
       sessions: copilotSessions,
+      attachments: ctx.attachments,
       promptCache: promptCacheOverrides[COPILOT_PROVIDER_ID],
     })
     const copilotClaim = claimProviderRoute(ctx, {

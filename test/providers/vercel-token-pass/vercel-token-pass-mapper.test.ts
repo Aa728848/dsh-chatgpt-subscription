@@ -117,16 +117,18 @@ describe('Vercel Token Pass request mapping', () => {
     expect(automatic.body).not.toHaveProperty('parallel_tool_calls')
   })
 
-  it('maps images through the shared mapper only for image-capable entries and never emits video parts', () => {
+  it('maps images through the shared mapper for every entry and never emits video parts', () => {
     const image = { type: 'image', mediaType: 'image/png', data: 'AAAA', name: 'shot.png' }
     const withImage = buildVercelTokenPassChatRequest(options({
       model: KIMI, messages: [{ role: 'user', content: [image] }],
     }))
     expect(JSON.stringify(withImage.body.messages)).toContain('image_url')
-    const textOnly = buildVercelTokenPassChatRequest(options({
+    const legacyTextRow = buildVercelTokenPassChatRequest(options({
       model: 'zai/glm-5.3', messages: [{ role: 'user', content: [image] }],
     }))
-    expect(JSON.stringify(textOnly.body.messages)).not.toContain('image_url')
+    expect(JSON.stringify(legacyTextRow.body.messages)).toContain('image_url')
+    expect(JSON.stringify(legacyTextRow.body.messages)).toContain('data:image/png;base64,AAAA')
+    expect(JSON.stringify(legacyTextRow.body.messages)).not.toContain('image omitted')
     const video = { type: 'video', mediaType: 'video/mp4', data: 'AAAA', name: 'clip.mp4' }
     const withVideo = buildVercelTokenPassChatRequest(options({
       model: KIMI, messages: [{ role: 'user', content: [video] }],

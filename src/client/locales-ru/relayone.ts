@@ -25,7 +25,7 @@ export const dictionary: Record<RelayOneLocaleKey, string> = {
   primaryAccount: 'Основной', activeAccount: 'Используется', setPrimary: 'Сделать основным', deleteAccount: 'Удалить',
   cooling: 'Охлаждение', cooldownLeft: 'Осталось {minutes} мин', cooldownRemaining: 'Осталось {minutes} мин {seconds} с',
   cooldownRemainingSeconds: 'Осталось {seconds} с', clearCooldown: 'Сбросить охлаждение',
-  needsRelogin: 'Ключ отклонён', relogin: 'Заменить ключ',
+  needsRelogin: 'Статус ключа требует проверки', relogin: 'Сбросить статус отказа и повторить этот ключ',
   rotationStrategy: 'Стратегия ротации', strategySequential: 'Последовательный расход (основной первым, переключение при 429)',
   strategyRoundRobin: 'Круговая ротация (равномерно по ключам)', strategySticky: 'Липкая сессия (текущий ключ до ограничения)',
   noAccounts: 'Ключей пока нет. Вставьте токен MOSBRIDGE, чтобы добавить его в ротацию.',

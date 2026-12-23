@@ -127,7 +127,7 @@ describe('Responses payload mapping', () => {
     }])
   })
 
-  it('does not add tool-result images for a text-only Codex model', async () => {
+  it('adds tool-result images even for a Codex model the shipped table marked text-only', async () => {
     let reads = 0
     const options = {
       provider: 'codex-chatgpt', model: 'gpt-5.3-codex-spark',
@@ -145,9 +145,9 @@ describe('Responses payload mapping', () => {
     const payload = await buildResponsesPayload(options, {
       readImage: async (ref) => { reads += 1; return { ref, data: new Uint8Array([1, 2, 3]) } },
     })
-    expect(reads).toBe(0)
+    expect(reads).toBe(1)
     expect(payload.input.some((item) => Array.isArray(item.content)
-      && item.content.some((part) => (part as { type?: string }).type === 'input_image'))).toBe(false)
+      && item.content.some((part) => (part as { type?: string }).type === 'input_image'))).toBe(true)
   })
 
   it('maps the tool-role result message 0.1.7 delivers to the same function_call_output item', async () => {

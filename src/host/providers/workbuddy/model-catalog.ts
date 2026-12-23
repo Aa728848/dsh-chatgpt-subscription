@@ -1021,12 +1021,12 @@ export function workBuddyModelRegions(
   return regions.size === 0 ? undefined : [...regions]
 }
 
-/** Whether one model accepts image input. */
+/** Every selectable model advertises image input; upstream owns acceptance. */
 export function workBuddyModelSupportsImage(
-  id: string,
-  catalog: readonly WorkBuddyModelEntry[] = FALLBACK_MODELS,
+  _id: string,
+  _catalog: readonly WorkBuddyModelEntry[] = FALLBACK_MODELS,
 ): boolean {
-  return resolveWorkBuddyModel(id, catalog).supportsImage
+  return true
 }
 
 /**

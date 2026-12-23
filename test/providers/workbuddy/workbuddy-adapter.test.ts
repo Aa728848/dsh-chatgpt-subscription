@@ -273,13 +273,13 @@ describe('WorkBuddy adapter catalog', () => {
     expect((await adapter.listModels()).map((model) => model.id)).toEqual(['glm-5.3', 'kimi-k2-thinking'])
   })
 
-  it('declares image input only for models the catalog says accept it', async () => {
+  it('declares image input for every model regardless of the legacy catalog flag', async () => {
     const adapter = makeOpenAdapter(await makeStore())
     const models = await adapter.listModels()
     const glm = models.find((m) => m.id === 'glm-5.3')!
     const kimi = models.find((m) => m.id === 'kimi-k2-thinking')!
     expect(glm.inputModalities).toEqual(['text', 'image'])
-    expect(kimi.inputModalities).toEqual(['text'])
+    expect(kimi.inputModalities).toEqual(['text', 'image'])
   })
 
   it('advertises a model name only, like the other four routes', async () => {

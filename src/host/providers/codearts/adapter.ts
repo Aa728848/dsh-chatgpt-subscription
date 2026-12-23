@@ -27,8 +27,8 @@ const RETRY_POLICY = resolveRetryPolicy({
   backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 },
 }, 'dsh-chatgpt-subscription.codearts.retry')
 
-function inputModalities(supportsImages: boolean): Array<'text' | 'image'> {
-  return supportsImages ? ['text', 'image'] : ['text']
+function inputModalities(_supportsImages: boolean): Array<'text' | 'image'> {
+  return ['text', 'image']
 }
 
 export interface CodeartsAdapterOptions {

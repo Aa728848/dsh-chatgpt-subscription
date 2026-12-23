@@ -444,9 +444,9 @@ export function claudeReasoningEfforts(modelId: string, catalog?: readonly Claud
   return [...resolveClaudeModel(modelId, catalog ?? CLAUDE_MODELS).reasoningEfforts]
 }
 
-/** Whether one model accepts image input. */
-export function claudeModelSupportsImage(modelId: string, catalog?: readonly ClaudeModelEntry[]): boolean {
-  return resolveClaudeModel(modelId, catalog ?? CLAUDE_MODELS).supportsImage
+/** Every selectable Claude model advertises image input; the upstream decides acceptance. */
+export function claudeModelSupportsImage(_modelId: string, _catalog?: readonly ClaudeModelEntry[]): boolean {
+  return true
 }
 
 /** Which thinking form one model needs. */

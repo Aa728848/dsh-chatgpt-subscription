@@ -245,10 +245,10 @@ describe('Qoder 设置卡片', () => {
     const { node } = await mountSection(payload)
     const rows = [...node.querySelectorAll<HTMLElement>('.dsh-mcl-option')]
     const hintOf = (id: string) => rows.find((row) => row.title === id)!.querySelector('.dsh-mcl-hint')?.textContent
-    expect(hintOf('Lite')).toBe('1M · text · 档位 low/high · 输出 131k')
+    expect(hintOf('Lite')).toBe('1M · text+image · 档位 low/high · 输出 131k')
     expect(hintOf('Ultimate')).toBe('1M · text+image · 档位 low/high · 输出 131k')
     // 目录没给档位的模型说「无档位」，不是留空也不是套默认三档。
-    expect(hintOf('Efficient')).toBe('1M · text · 无档位 · 输出 131k')
+    expect(hintOf('Efficient')).toBe('1M · text+image · 无档位 · 输出 131k')
     expect(hintOf('Overridden')).toContain('200k ·')
   })
 

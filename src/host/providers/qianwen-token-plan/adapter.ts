@@ -27,10 +27,9 @@ import { qianwenPromptTokens, recordQianwenCacheUsage } from './cache-stats.ts'
 
 const runtime = createSingleKeyAdapterRuntime(PROVIDER_ID)
 
-/** 目录的图片/视频布尔值必须完整投影到 DSH 的输入模态，否则视频附件会在准入层被拒。 */
+/** 所有模型都允许图片输入；仅视频模态仍由目录能力决定。 */
 function qianwenInputModalities(entry: { supportsImages: boolean; supportsVideo?: boolean }): Array<'text' | 'image' | 'video'> {
-  const modalities: Array<'text' | 'image' | 'video'> = ['text']
-  if (entry.supportsImages) modalities.push('image')
+  const modalities: Array<'text' | 'image' | 'video'> = ['text', 'image']
   if (entry.supportsVideo) modalities.push('video')
   return modalities
 }

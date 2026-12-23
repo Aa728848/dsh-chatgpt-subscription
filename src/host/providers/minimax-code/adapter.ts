@@ -3,6 +3,7 @@ import { readStreamLines } from '../../common/sse-reader.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
+import { withUniversalImageInput } from '../../common/model-input-modalities.ts'
 import {
   LlmAdapter,
   ReasoningEffortId,
@@ -349,9 +350,9 @@ function effortsForModel(modelId: string): string[] {
   return [...(minimaxCodeModelDef(modelId)?.reasoningEfforts ?? [])]
 }
 
-/** Input modalities one model accepts, defaulting to text when it is unknown. */
+/** Every model accepts image input; only video remains gated by the static declaration. */
 function modalitiesForModel(modelId: string): Array<'text' | 'image' | 'video'> {
-  return [...(minimaxCodeModelDef(modelId)?.inputModalities ?? ['text'])]
+  return withUniversalImageInput(minimaxCodeModelDef(modelId)?.inputModalities)
 }
 
 /**
@@ -621,7 +622,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         provider: prov,
         id: model.id,
         name: model.name,
-        inputModalities: [...model.inputModalities],
+        inputModalities: modalitiesForModel(model.id),
       }))
   }
 

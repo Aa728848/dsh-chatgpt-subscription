@@ -21,7 +21,7 @@ describe('CodexChatGptAdapter live catalog', () => {
     const resolved = await adapter.resolveModel(PROVIDER_ID, 'gpt-7-unreleased')
     expect(resolved.name).toBe('7 Unreleased')
     expect(resolved.context?.contextWindow).toBe(900_000)
-    expect(resolved.inputModalities).toEqual(['text'])
+    expect(resolved.inputModalities).toEqual(['text', 'image'])
   })
 
   it('preserves the audio modality the live listing declares', async () => {

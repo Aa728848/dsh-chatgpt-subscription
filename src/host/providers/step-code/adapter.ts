@@ -289,7 +289,7 @@ export class StepCodeAdapter extends RegionalSubscriptionAdapterBase<StepCodeMod
       provider,
       model,
       name: entry.name,
-      supportsImages: entry.supportsImages,
+      supportsImages: true,
       contextWindowOverride: settings.contextWindowOverrides[model],
       defaultContextWindow: defaultContextWindowFor(model, catalog),
       declaredMaxOutputTokens: declaredCap,

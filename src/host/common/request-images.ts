@@ -70,6 +70,22 @@ export function attachmentLabel(block: Record<string, unknown>): string | undefi
   return asString(attachment?.name) || asString(attachment?.attachmentId)
 }
 
+/**
+ * Flatten every image block in user content and nested tool results (bounded depth).
+ * Protocol mappers use the same view as the byte budget so tool-produced pixels can
+ * never be measured as payload yet silently disappear from the wire body.
+ */
+export function collectRequestImageBlocks(content: unknown, depth = 0): Array<Record<string, unknown>> {
+  if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return []
+  const out: Array<Record<string, unknown>> = []
+  for (const block of content) {
+    if (!isRecord(block)) continue
+    if (block.type === 'image') out.push(block)
+    else if (block.type === 'tool-result') out.push(...collectRequestImageBlocks(block.content, depth + 1))
+  }
+  return out
+}
+
 function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef>, depth = 0): void {
   if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return
   for (const block of content) {

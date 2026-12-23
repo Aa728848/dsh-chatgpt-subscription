@@ -26,6 +26,7 @@ import {
   type StreamActivity,
 } from '../../common/idle-watchdog.ts'
 import { ConcurrencyGate } from '../../common/concurrency-gate.ts'
+import { withUniversalImageInput } from '../../common/model-input-modalities.ts'
 import {
   offloadOldestRequestImages,
   resolveRequestImages,
@@ -253,7 +254,7 @@ export abstract class PooledKeyAdapterBase<TSettings extends PooledKeyModelSetti
         provider: prov,
         id,
         name: info.displayName,
-        inputModalities: info.input as LlmModelInfo['inputModalities'],
+        inputModalities: withUniversalImageInput(info.input) as LlmModelInfo['inputModalities'],
       }
     }))
   }
@@ -267,7 +268,7 @@ export abstract class PooledKeyAdapterBase<TSettings extends PooledKeyModelSetti
       provider,
       id: modelId,
       name: info.displayName,
-      inputModalities: info.input as LlmResolvedModelInfo['inputModalities'],
+      inputModalities: withUniversalImageInput(info.input) as LlmResolvedModelInfo['inputModalities'],
       systemPromptUpdate: 'in-history',
       ...(toolUpdate === undefined ? {} : { toolUpdate }),
       context: { contextWindow: info.contextWindow },

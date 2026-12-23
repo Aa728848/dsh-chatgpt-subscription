@@ -127,7 +127,7 @@ export interface ComposioPromptProjection {
   toolsDisabled?: boolean
   /** Host-verified attachment bytes, keyed by attachment id. */
   images?: ResolvedRequestImages
-  /** Whether the selected model accepts image input; defaults false for callers without route capability context. */
+  /** Images are enabled by default for every model; only an explicit internal false disables the bridge. */
   acceptsImages?: boolean
 }
 
@@ -161,9 +161,9 @@ export function buildComposioPromptPayload(options: GenerateOptions, projection:
   const from = Math.max(0, Math.min(projection.from ?? 0, options.messages.length))
   const protocol = projection.includeProtocol === false ? undefined : protocolSection(options)
   const state: PromptBuildState = {
-    acceptsImages: projection.acceptsImages === true,
+    acceptsImages: projection.acceptsImages !== false,
     ...(projection.images === undefined ? {} : { resolvedImages: projection.images }),
-    nextImageIndex: projection.acceptsImages === true ? earlierImageCount(options, from) : 0,
+    nextImageIndex: projection.acceptsImages !== false ? earlierImageCount(options, from) : 0,
     images: [],
   }
   const system = typeof options.system === 'string' ? options.system.trim() : ''

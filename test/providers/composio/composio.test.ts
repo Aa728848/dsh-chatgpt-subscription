@@ -231,9 +231,9 @@ describe('Composio normalization, budgets, and identity', () => {
     const prompt = buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, system: 'Rules', messages: [{ role: 'user', content: [{ type: 'text', text: 'Question' }] }, { role: 'assistant', content: 'Answer' }] } as unknown as PromptOptions)
     expect(prompt).toBe('[system]\nRules\n\n[user]\nQuestion\n\n[assistant]\nAnswer')
   })
-  it('rejects misplaced tool calls and images when the selected route is text-only', () => {
+  it('rejects misplaced tool calls and unreadable images on every route', () => {
     expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'tool-call', id: 'x', name: 'x', arguments: '{}' }] }] } as unknown as PromptOptions)).toThrow(/only text, images, and local tool history/)
-    expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'image', text: 'x' }] }] } as unknown as PromptOptions)).toThrow(/does not accept image input/)
+    expect(() => buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'image', text: 'x' }] }] } as unknown as PromptOptions)).toThrow(/image input is unavailable/)
   })
   it('omits prior reasoning and marks file blocks while preserving text and local tool history', () => {
     const prompt = buildComposioPrompt({ provider: 'composio', model: COMPOSIO_MODEL_ID, tools: [{ name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }], messages: [
@@ -325,7 +325,7 @@ describe('Composio normalization, budgets, and identity', () => {
     expect(parseComposioSettingsPatch({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: 4416 } })).toEqual({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: 4416 } })
     expect(parseComposioSettingsPatch({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: null } })).toEqual({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: null } })
   })
-  it('declares all thirteen Dashboard Arena models with their own reasoning ladders', () => {
+  it('declares all thirteen Dashboard Arena models with reasoning ladders and image input', () => {
     expect(COMPOSIO_MODEL_CATALOG).toHaveLength(13)
     const models = catalogModelOptions()
     const model = models[0]!
@@ -337,7 +337,7 @@ describe('Composio normalization, budgets, and identity', () => {
     expect(model.description).toContain('openai/gpt-6.1-sol')
     expect(model.description).toContain('1,050,000 上下文 / 128,000 最大输出')
     expect(models.find(item => item.id === 'google/gemma-4-31b-it')?.reasoningEfforts).toEqual([])
-    expect(models.filter(item => !item.supportsImages).map(item => item.id)).toEqual(['deepseek/deepseek-v4-pro'])
+    expect(models.filter(item => !item.supportsImages)).toEqual([])
     expect(models.some(item => item.id === 'anthropic/claude-fable-5.2')).toBe(false)
     const unknown = resolveComposioModel('not/a-model')
     expect(unknown.fixedWireModel).toBe('openai/gpt-6.1-sol')
@@ -427,7 +427,7 @@ describe('Composio adapter and host state', () => {
     expect(resolved.reasoning).toEqual({ efforts: ['low', 'medium', 'high', 'xhigh', 'max'].map(name => ({ id: name, name })) })
     expect(resolved.name).toContain('openai/gpt-6.1-sol')
     expect(resolved.inputModalities).toEqual(['text', 'image'])
-    expect((await adapter.resolveModel('composio', 'deepseek/deepseek-v4-pro')).inputModalities).toEqual(['text'])
+    expect((await adapter.resolveModel('composio', 'deepseek/deepseek-v4-pro')).inputModalities).toEqual(['text', 'image'])
     const minAdapter = adapterWith(completion, { ...defaultComposioSettings(), contextWindowOverrides: { [COMPOSIO_MODEL_ID]: COMPOSIO_MIN_CONTEXT_WINDOW } })
     const minResolved = await minAdapter.resolveModel('composio', COMPOSIO_MODEL_ID)
     expect(minResolved.context).toEqual({ contextWindow: 4416 })
@@ -553,7 +553,7 @@ describe('Composio adapter and host state', () => {
     expect(continued.message.parts[0].text).toBe('[local tool result id="call_local_1" error="false"]\nLOCAL_RESULT_OK')
     expect(second).toContainEqual({ type: 'text-delta', index: 0, text: 'The local value is PING-7429.' })
   })
-  it('sends attached images as file parts only on new turns and keeps DeepSeek text-only', async () => {
+  it('sends attached images as file parts only on new turns for every model including DeepSeek', async () => {
     const path = join(tmpdir(), 'dsh-composio-image-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)
     const fetchFn = sequenceFetch([
       { text: 'K7Q2', conversationId: 'arc_image' },
@@ -588,12 +588,12 @@ describe('Composio adapter and host state', () => {
     const third = requestBody(fetchFn, 2)
     expect(third.conversationId).toBe('arc_image')
     expect(third.message.parts).toEqual([{ type: 'text', text: '[user]\nJust text.' }])
-    const blockedFetch = vi.fn()
-    const deepSeek = new ComposioAdapter(store, settingsStore, { fetchFn: blockedFetch as unknown as typeof fetch, attachments })
-    const rejected = await collect(deepSeek.stream({ ...options, model: 'deepseek/deepseek-v4-pro', sessionId: 'local-session-deepseek', messages: firstMessages } as unknown as GenerateOptions)).catch((error: any) => error)
-    expect(rejected).toMatchObject({ code: 'INVALID_REQUEST' })
-    expect(rejected.message).toMatch(/does not accept image input/)
-    expect(blockedFetch).not.toHaveBeenCalled()
+    const deepSeekFetch = sequenceFetch([{ text: 'DeepSeek saw the image', conversationId: 'arc_deepseek_image' }])
+    const deepSeek = new ComposioAdapter(store, settingsStore, { fetchFn: deepSeekFetch as unknown as typeof fetch, attachments })
+    const accepted = await collect(deepSeek.stream({ ...options, model: 'deepseek/deepseek-v4-pro', sessionId: 'local-session-deepseek', messages: firstMessages } as unknown as GenerateOptions))
+    expect(accepted).toContainEqual({ type: 'text-delta', index: 0, text: 'DeepSeek saw the image' })
+    expect(deepSeekFetch).toHaveBeenCalledTimes(1)
+    expect(requestBody(deepSeekFetch, 0).message.parts).toContainEqual({ type: 'file', mediaType: 'image/png', filename: 'image-1.png', url: 'data:image/png;base64,AQID' })
   })
   it('keeps the full local-tool protocol once per remote conversation while tool updates stay in that conversation', async () => {
     const path = join(tmpdir(), 'dsh-composio-protocol-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json'); tempFiles.push(path)

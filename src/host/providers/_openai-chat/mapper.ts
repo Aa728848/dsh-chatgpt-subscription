@@ -3,6 +3,7 @@
  * provider lines (both plain `reasoning_content` and extended encrypted-replay variants).
  */
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
+import { appendImageRejectionGuidance } from '../../common/image-input-guidance.ts'
 import {
   LlmError,
   extractSystemText,
@@ -81,9 +82,11 @@ function buildImageBlock(
   supportsImages: boolean,
   visualBudget?: VisualBudget,
 ): WireBlock {
-  const inline = supportsImages ? imageBlockToInline(block, images) : undefined
+  // The capability flag is advisory for display only. Project the bytes whenever they are
+  // readable so upstreams that accept images for undocumented models can actually see them.
+  const inline = imageBlockToInline(block, images)
   if (inline === undefined || !SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) {
-    return { type: 'text', text: supportsImages ? unavailableImageText(block) : '[image omitted: selected model does not declare image input.]' }
+    return { type: 'text', text: unavailableImageText(block) }
   }
   const url = 'data:' + inline.mediaType + ';base64,' + inline.data
   if (visualBudget !== undefined) {
@@ -362,7 +365,7 @@ export function classifyOpenAiChatFailure(providerName: string, status: number, 
     : status >= 500 ? 'SERVER'
     : (error !== undefined && isContextOverflow(error)) || OVERFLOW_FALLBACK_RE.test(message) ? CONTEXT_OVERFLOW_CODE
     : 'PROVIDER_ERROR'
-  return new LlmError(providerName + ': ' + message, code)
+  return new LlmError(providerName + ': ' + appendImageRejectionGuidance(message, status, detail), code)
 }
 
 export interface StandardModelEntry {

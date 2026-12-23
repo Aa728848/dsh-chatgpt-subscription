@@ -297,7 +297,7 @@ export function entryFromQoderRecord(
     reasoning: thinking.isReasoning,
     reasoningEfforts: thinking.isReasoning ? thinking.efforts : [],
     thinkingDisableable: thinking.thinkingDisableable,
-    supportsImages: record.is_vl === true,
+    supportsImages: true,
     defaultContextWindow: contextWindowFromRecord(record, region),
     ...(catalogMaxTokens === undefined ? {} : { catalogMaxTokens }),
     defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -352,12 +352,12 @@ const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
   // without the tier id changing. The bundled table therefore claims no
   // capability for them; a live catalog row (when present) remains authoritative.
   // Performance is the legacy tier; Fast is its current successor.
-  { id: 'Auto', upstreamKey: 'auto', name: 'Auto', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
-  { id: 'Ultimate', upstreamKey: 'ultimate', name: 'Ultimate', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
-  { id: 'Performance', upstreamKey: 'performance', name: 'Performance', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
-  { id: 'Fast', upstreamKey: 'fast', name: 'Fast', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
-  { id: 'Efficient', upstreamKey: 'efficient', name: 'Efficient', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
-  { id: 'Lite', upstreamKey: 'lite', name: 'Lite', reasoning: false, supportsEffort: false, supportsImages: false },
+  { id: 'Auto', upstreamKey: 'auto', name: 'Auto', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'Ultimate', upstreamKey: 'ultimate', name: 'Ultimate', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'Performance', upstreamKey: 'performance', name: 'Performance', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'Fast', upstreamKey: 'fast', name: 'Fast', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'Efficient', upstreamKey: 'efficient', name: 'Efficient', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'Lite', upstreamKey: 'lite', name: 'Lite', reasoning: false, supportsEffort: false, supportsImages: true },
   { id: 'Qwen3.7Plus', upstreamKey: 'qmodel', name: 'Qwen3.7 Plus', reasoning: true, supportsEffort: false, supportsImages: true },
   // These are provider-observed model options behind rotating gateway keys,
   // not vendor canonical mappings. Keep the selectable names and let the live
@@ -375,16 +375,16 @@ const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
 
 const STATIC_CN_SEEDS: readonly StaticSeed[] = [
   // Dynamic routing tiers: no capability is attached to the tier itself.
-  { id: 'Auto', upstreamKey: 'auto', name: 'Auto', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
+  { id: 'Auto', upstreamKey: 'auto', name: 'Auto', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
   { id: 'Qwen4-Max', upstreamKey: 'qmodel_latest', name: 'Qwen4-Max', reasoning: true, supportsEffort: false, supportsImages: true },
-  { id: 'Qwen3.7-Plus', upstreamKey: 'qmodel', name: 'Qwen3.7-Plus', reasoning: true, supportsEffort: false, supportsImages: false },
-  { id: 'Qwen3.6-Flash', upstreamKey: 'q36fmodel', name: 'Qwen3.6-Flash', reasoning: true, supportsEffort: false, supportsImages: false },
-  { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: false, supportsImages: false },
+  { id: 'Qwen3.7-Plus', upstreamKey: 'qmodel', name: 'Qwen3.7-Plus', reasoning: true, supportsEffort: false, supportsImages: true },
+  { id: 'Qwen3.6-Flash', upstreamKey: 'q36fmodel', name: 'Qwen3.6-Flash', reasoning: true, supportsEffort: false, supportsImages: true },
+  { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: false, supportsImages: true },
   // Qoder 的 dfmodel 实际服务滚动的最新 DeepSeek V4.1 Flash（显示名 DeepSeek-Flash），原生多模态且有档位。
   { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
   { id: 'Kimi-K2.7-Code', upstreamKey: 'kmodel', name: 'Kimi-K2.7-Code', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 256_000 },
-  { id: 'MiniMax-M2.7', upstreamKey: 'mmodel', name: 'MiniMax-M2.7', reasoning: true, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
+  { id: 'MiniMax-M2.7', upstreamKey: 'mmodel', name: 'MiniMax-M2.7', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
 ]
 
 /**
@@ -426,8 +426,8 @@ export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = []
 /**
  * 未知模型的**未声明**行。
  *
- * 什么都不主张：`reasoningEfforts: []`（不发思考字段）、`supportsImages: false`
- * （不认图比乱认图安全）、窗口取区域兜底。未声明行**默认可见**：协议面是固定的
+ * 推理仍不主张：`reasoningEfforts: []`（不发思考字段）；图片输入统一允许，
+ * 窗口取区域兜底。未声明行**默认可见**：协议面是固定的
  * COSY 对话面，调它是合法的，未知的只是能力（与 step-code 同一决定，与 glm 相反）。
  */
 export function undeclaredQoderModelEntry(
@@ -446,7 +446,7 @@ export function undeclaredQoderModelEntry(
     reasoning: false,
     reasoningEfforts: [],
     thinkingDisableable: true,
-    supportsImages: false,
+    supportsImages: true,
     defaultContextWindow: QODER_DEFAULT_CONTEXT_WINDOW[region],
     defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
     description: null,

@@ -25,7 +25,7 @@ function bucketAmountText(bucket: QoderQuotaBucketDto, t: Record<QoderLocaleKey,
 /** Compact model capability summary sourced strictly from catalog DTO fields. */
 export function qoderModelRowHint(model: QoderModelOption, t: typeof zh = zh): string {
   const capacity = formatTokenCount(model.contextWindow)
-  const input = model.supportsImages ? 'text+image' : 'text'
+  const input = 'text+image'
   const efforts = model.reasoningEfforts.length === 0
     ? t.modelRowNoEfforts
     : t.modelRowEfforts.replace('{list}', model.reasoningEfforts.join('/'))

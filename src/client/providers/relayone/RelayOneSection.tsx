@@ -84,6 +84,7 @@ export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Ele
         onSetPrimary={id => void view.accountAction('set-primary', 'set-primary', { accountId: id })}
         onDelete={id => void view.accountAction('delete', 'delete', { accountId: id })}
         onClearCooldown={id => void view.accountAction('clear-cooldown', 'clear-cooldown', { accountId: id })}
+        onRelogin={id => void view.accountAction('clear-auth', 'clear-auth', { accountId: id })}
         onSetStrategy={() => undefined}
         showStrategy={false}
         omitDetails={['email', 'expires']}
