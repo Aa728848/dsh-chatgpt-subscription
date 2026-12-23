@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as dshLlm from '@deepseek-ai/dsh-llm'
-import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../host/common/llm-compat.ts'
 import { derivesFromTool, executionHostOf, withToolEnvironment } from '../host/common/tool-environment-compat.ts'
@@ -38,6 +38,7 @@ import {
   createTransportDefinition,
   currentCatalogSnapshot,
   isImageAttachmentRefLike,
+  omitSandboxParameters,
   PtcImageLike,
   SandboxEscalationError,
   type CallToolOutcome,
@@ -437,9 +438,67 @@ interface ApprovalServiceLike {
     toolName: string
     callId: string
     reason: string
-    displayReason?: { readonly en: string; readonly zh?: string }
+    displayReason?: { readonly en: string; readonly [locale: string]: string }
     signal?: AbortSignal
   }): Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
+}
+
+interface EscalationHostInfo {
+  readonly name: string
+  readonly directory: string
+}
+
+/** Local mirror of `@deepseek-ai/dsh-sandbox` `escalationDisplayReason` for remote `host` prompts. */
+function remoteEscalationDisplayReason(
+  mode: string,
+  justification: string,
+  host: EscalationHostInfo,
+): { readonly en: string; readonly [locale: string]: string } {
+  return {
+    en: `Allow this operation on ${host.name} in ${host.directory} with ${mode} permissions: ${justification}`,
+    zh: `允许本次操作在 ${host.name} 的 ${host.directory} 中使用 ${mode} 权限：${justification}`,
+    ja: `${mode} 権限で ${host.name} の ${host.directory} におけるこの操作を許可します：${justification}`,
+    es: `Permitir esta operación en ${host.name} dentro de ${host.directory} con permisos ${mode}: ${justification}`,
+    fr: `Autoriser cette opération sur ${host.name} dans ${host.directory} avec les permissions ${mode} : ${justification}`,
+    de: `Diesen Vorgang auf ${host.name} in ${host.directory} mit ${mode}-Berechtigungen zulassen: ${justification}`,
+    ru: `Разрешить эту операцию на ${host.name} в ${host.directory} с правами ${mode}: ${justification}`,
+    pt: `Permitir esta operação em ${host.name} dentro de ${host.directory} com permissões ${mode}: ${justification}`,
+  }
+}
+
+function escalationHostUnavailableError(hostId: unknown): HarnessError {
+  const error = new HarnessError(`host "${String(hostId)}" is unavailable: no execution host registry is loaded`, 'HOST_UNAVAILABLE')
+  error.name = 'HostUnavailableError'
+  return Object.assign(error, { host: hostId })
+}
+
+async function resolveEscalationHostTarget(
+  serviceOf: (name: string) => unknown,
+  targetRaw: unknown,
+  signal: AbortSignal,
+): Promise<EscalationHostInfo> {
+  const target = typeof targetRaw === 'object' && targetRaw !== null
+    ? targetRaw as { readonly id?: unknown; readonly cwd?: unknown }
+    : {}
+  const targetId = target.id
+  const execHosts = serviceOf('execHosts') as {
+    handle?: (id: unknown) => unknown
+    capabilities?: (handle: unknown, options: { signal: AbortSignal }) => Promise<{ readonly cwd?: unknown }>
+    get?: (handle: unknown) => { readonly displayName?: unknown } | undefined
+  } | undefined
+  if (execHosts === undefined || typeof execHosts.handle !== 'function' || typeof execHosts.get !== 'function') {
+    throw escalationHostUnavailableError(targetId)
+  }
+  const handle = execHosts.handle(targetId)
+  let directory = target.cwd
+  if (directory === undefined && typeof execHosts.capabilities === 'function') {
+    directory = (await execHosts.capabilities(handle, { signal }))?.cwd
+  }
+  const displayName = execHosts.get(handle)?.displayName
+  return {
+    name: typeof displayName === 'string' ? displayName : String(targetId ?? ''),
+    directory: typeof directory === 'string' ? directory : String(directory ?? ''),
+  }
 }
 
 interface ToolResultLike {
@@ -487,15 +546,25 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   }
 
   /**
-   * Session-level run authority: directory and file policy come from host services and are
-   * only forwarded here. Older hosts return undefined and keep their own defaults.
+   * Run authority: directory and file policy come from host services and are only forwarded
+   * here. `sandboxPolicy` is the session standing policy (cancellation checks compare against
+   * it); when the host supports execution-scoped mode overrides and a parent token is present,
+   * `effectiveSandboxPolicy` also includes the enclosing execution's registered mode.
    */
-  const runAuthority = async (agent: unknown, signal: AbortSignal): Promise<RunAuthority | undefined> => {
-    const authority: { cwd?: string; sandboxPolicy?: unknown } = {}
+  const runAuthority = async (agent: unknown, signal: AbortSignal, parentToken?: unknown): Promise<RunAuthority | undefined> => {
+    const authority: {
+      cwd?: string
+      sandboxPolicy?: unknown
+      effectiveSandboxPolicy?: unknown
+      supportsExecutionModeScope?: boolean
+    } = {}
     const session = typeof agent === 'object' && agent !== null
       ? (agent as { session?: unknown }).session
       : undefined
-    const policy = serviceOf('sandboxPolicy') as { resolve?: (request?: { session?: unknown }) => unknown } | undefined
+    const policy = serviceOf('sandboxPolicy') as {
+      resolve?: (request?: { session?: unknown; parent?: unknown }) => unknown
+      registerExecutionMode?: unknown
+    } | undefined
     if (typeof policy?.resolve === 'function') {
       try {
         const resolved = policy.resolve(session === undefined ? {} : { session })
@@ -503,6 +572,20 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       } catch {
         // A resolution failure must not fail code_run; the runtime falls back to its own policy.
         // No directory: use the policy's working root as the starting point.
+      }
+      const canScope = typeof policy.registerExecutionMode === 'function' && await canPassParentToSubcallsAsync()
+      if (canScope) {
+        authority.supportsExecutionModeScope = true
+        if (parentToken !== undefined) {
+          try {
+            const request: { session?: unknown; parent?: unknown } = { parent: parentToken }
+            if (session !== undefined) request.session = session
+            const effective = policy.resolve(request)
+            if (effective !== undefined) authority.effectiveSandboxPolicy = effective
+          } catch {
+            // Parent-grant lookup is optional; transport falls back to sandboxPolicy.
+          }
+        }
       }
     }
     const directories = serviceOf('workingDirectory') as
@@ -638,6 +721,43 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   let rootPipelineInstance: ToolExecutionPipelineLike | undefined
   let rootPipelineModule: ToolsPipelineModuleLike | undefined
 
+  // Inheritance and schema omission are only truthful when nested dispatches actually carry
+  // `parent.token`; `executeToolBatch` and bare `tools.execute` fallbacks do not forward it.
+  function hasParentTokenPipeline(): boolean {
+    if (rootRegistry === undefined || typeof context.waterfall !== 'function' || typeof tools.checkGuards !== 'function') {
+      return false
+    }
+    if (rootPipelineInstance !== undefined) return pipelineHasStageMethods(rootPipelineInstance)
+    return rootPipelineModule !== undefined && pipelineHasStageMethods(rootPipelineModule.ToolExecutionPipeline.prototype)
+  }
+
+  async function canPassParentToSubcallsAsync(): Promise<boolean> {
+    if (rootRegistry === undefined || typeof context.waterfall !== 'function' || typeof tools.checkGuards !== 'function') {
+      return false
+    }
+    const mod = rootPipelineModule ?? await loadToolsPipeline(ctx)
+    if (mod === undefined) return false
+    if (rootPipelineModule === undefined) rootPipelineModule = mod
+    return pipelineHasStageMethods(mod.ToolExecutionPipeline.prototype)
+  }
+
+  function hasScopedSandboxService(): boolean {
+    try {
+      const policy = serviceOf('sandboxPolicy') as { registerExecutionMode?: unknown } | undefined
+      return typeof policy?.registerExecutionMode === 'function'
+    } catch {
+      return false
+    }
+  }
+
+  function projectCatalogEntry(entry: CatalogEntry): CatalogEntry {
+    if (runtimeOf()?.sandboxMode !== undefined && hasScopedSandboxService() && hasParentTokenPipeline()) {
+      const parameters = omitSandboxParameters(entry.parameters)
+      return parameters === entry.parameters ? entry : { ...entry, parameters }
+    }
+    return entry
+  }
+
   const resolveCatalog = (agent?: unknown, stepOrToolSet?: unknown): readonly CatalogEntry[] => {
     if (rootRegistry !== undefined) {
       try {
@@ -647,6 +767,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
           return defs.map(toCatalogEntry)
             .filter((entry): entry is CatalogEntry => entry !== undefined)
             .filter((entry) => isToolVisible(entry, agent))
+            .map(projectCatalogEntry)
         }
       } catch {
       }
@@ -658,11 +779,12 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
           return defs.map(toCatalogEntry)
             .filter((entry): entry is CatalogEntry => entry !== undefined)
             .filter((entry) => isToolVisible(entry, agent))
+            .map(projectCatalogEntry)
         }
       } catch {
       }
     }
-    return catalog.filter((entry) => isToolVisible(entry, agent))
+    return catalog.filter((entry) => isToolVisible(entry, agent)).map(projectCatalogEntry)
   }
 
   const escalateSandbox = async (input: SandboxEscalationInput): Promise<unknown> => {
@@ -675,6 +797,11 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     }
     if (input.requestedMode === effectiveMode) return input.standingPolicy
     if (!(WIDER_SANDBOX_MODES[effectiveMode] ?? []).includes(input.requestedMode)) {
+      // A target narrower than the call's effective mode never narrows and never prompts,
+      // matching upstream approveEscalation; only unknown baselines are an argument error.
+      if ((WIDER_SANDBOX_MODES[input.requestedMode] ?? []).includes(effectiveMode as EscalationTargetMode)) {
+        return input.standingPolicy
+      }
       throw new SandboxEscalationError(
         `sandbox escalation to "${input.requestedMode}" is not strictly wider than this call's current "${effectiveMode}" mode`,
         'SANDBOX_ESCALATION_INVALID_ARGUMENT',
@@ -693,15 +820,26 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         'SANDBOX_ESCALATION_UNAVAILABLE',
       )
     }
+    // Resolve remote host label/directory only now that widening, approver and agent checks
+    // all require a real approval prompt (`canRequestApproval` + `needsApproval` upstream).
+    const remoteHost = input.host === undefined
+      ? undefined
+      : await resolveEscalationHostTarget(serviceOf, input.host, input.signal)
+    const reason = remoteHost === undefined
+      ? `escalate sandbox to ${input.requestedMode}: ${input.justification}`
+      : `escalate sandbox to ${input.requestedMode} on ${remoteHost.name} in ${remoteHost.directory}: ${input.justification}`
+    const displayReason = remoteHost === undefined
+      ? {
+          en: `Allow this program to run once with ${input.requestedMode} access: ${input.justification}`,
+          zh: `允许本次程序以 ${input.requestedMode} 权限单次运行：${input.justification}`,
+        }
+      : remoteEscalationDisplayReason(input.requestedMode, input.justification, remoteHost)
     const outcome = await approver.request({
       agent: input.agent,
       toolName: input.toolName,
       callId: input.callId,
-      reason: `escalate sandbox to ${input.requestedMode}: ${input.justification}`,
-      displayReason: {
-        en: `Allow this program to run once with ${input.requestedMode} access: ${input.justification}`,
-        zh: `允许本次程序以 ${input.requestedMode} 权限单次运行：${input.justification}`,
-      },
+      reason,
+      displayReason,
       signal: input.signal,
     })
     switch (outcome) {
@@ -740,6 +878,23 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     awaitPredecessors: (agent, signal) => retention.awaitPredecessors(agent, signal),
     runAuthority,
     escalateSandbox,
+    registerExecutionMode(token: unknown, mode: string): (() => void) | undefined {
+      if (token === undefined || token === null) return undefined
+      const policy = serviceOf('sandboxPolicy') as {
+        registerExecutionMode?: (token: unknown, mode: string) => unknown
+      } | undefined
+      if (typeof policy?.registerExecutionMode !== 'function') return undefined
+      try {
+        const dispose = policy.registerExecutionMode(token, mode)
+        return typeof dispose === 'function' ? (dispose as () => void) : () => undefined
+      } catch (error: unknown) {
+        log('warn', '[codemode] could not register execution-scoped sandbox mode: ' + messageOf(error))
+        return undefined
+      }
+    },
+    supportsExecutionModeScope(): boolean {
+      return hasScopedSandboxService() && hasParentTokenPipeline()
+    },
     createImageContext(content: readonly unknown[]): unknown {
       return createUserMessage({
         content: content as ContentBlock[],
@@ -931,7 +1086,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
 
   for (const definition of createDiscoveryDefinitions(
     rules,
-    () => currentCatalogSnapshot() ?? catalog,
+    () => (currentCatalogSnapshot() ?? catalog).map(projectCatalogEntry),
     () => debugRing,
   )) {
     tools.register(definition)
@@ -1202,6 +1357,12 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const scopeNote = scopeKey === undefined ? '' : ', everything outside this preset scope'
   log('info', '[codemode] active: transport [' + rules.options.runToolName + '], discovery ['
     + rules.options.metaTools.join(', ') + '], hiding [' + rules.options.hiddenPrefixes.join(', ') + ']' + scopeNote)
+}
+
+function pipelineHasStageMethods(pipeline: unknown): boolean {
+  if (typeof pipeline !== 'object' || pipeline === null) return false
+  const view = pipeline as { readonly prepare?: unknown; readonly dispatch?: unknown; readonly complete?: unknown }
+  return typeof view.prepare === 'function' && typeof view.dispatch === 'function' && typeof view.complete === 'function'
 }
 
 function toCatalogEntry(definition: unknown): CatalogEntry | undefined {

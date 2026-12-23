@@ -1271,3 +1271,49 @@ describe('installation', () => {
 
 const _optionsTypecheck: GuardOptions = { threshold: 0.9, includeModels: ['m'] }
 void _optionsTypecheck
+
+describe('reasoning collapse breakOff resumeQueue boundary', () => {
+  it('breakOff 必须投递纠偏提示：即使 resumeQueue 存在且收件箱非空也走 steer、不调用 resumeQueue', async () => {
+    const agent = recordingAgent()
+    const test = harness([reasoningChunks(COLLAPSED)], agent)
+    const resumeQueueCalls: unknown[] = []
+    const ctx: ReasoningCollapseContext = {
+      ...test.ctx,
+      agents: { get: () => agent },
+      get: (name: string) => {
+        if (name === 'sessionController') {
+          return { resumeQueue: (req: unknown) => { resumeQueueCalls.push(req); return Promise.resolve({ accepted: true }) } }
+        }
+        return undefined
+      },
+    }
+    ;(agent as { inbox?: unknown }).inbox = { nextTurn: [{ id: 'pending' }], hasPending: true }
+    installReasoningCollapseGuard(ctx, { now: () => 0 })
+
+    await run(test, turnRequest(new AbortController().signal))
+    await settle()
+
+    expect(agent.cancels).toHaveLength(1)
+    expect(agent.steers).toHaveLength(1)
+    expect((agent.steers[0] as { content: Array<{ text: string }> }).content[0]?.text).toBe(RESUME_HINT)
+    expect(resumeQueueCalls).toHaveLength(0)
+  })
+
+  it('cancel 期间同步卸载守卫时，排队的 steer 微任务不再执行', async () => {
+    const agent = recordingAgent()
+    const test = harness([reasoningChunks(COLLAPSED)], agent)
+    let disposeGuard: (() => void) | undefined
+    const baseCancel = agent.cancel!.bind(agent)
+    agent.cancel = (cause, options) => {
+      baseCancel(cause, options)
+      disposeGuard?.()
+    }
+    disposeGuard = installReasoningCollapseGuard(test.ctx, { now: () => 0 })
+
+    await run(test, turnRequest(new AbortController().signal))
+    await settle()
+
+    expect(agent.cancels).toHaveLength(1)
+    expect(agent.steers).toHaveLength(0)
+  })
+})

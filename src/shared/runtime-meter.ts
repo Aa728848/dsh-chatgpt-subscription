@@ -103,9 +103,37 @@ export interface CompactionStatsDto {
   readonly lastIntervalMs?: number
 }
 
+export interface ContextBreakdownToolResultLimitsDto {
+  readonly thresholdChars: number
+  readonly headChars: number
+  readonly tailChars: number
+}
+
+/** Extra fields from the latest compaction/summary record; absent on older events. */
+export interface ContextBreakdownSummaryDiagnosticsDto {
+  readonly summaryEventSeq?: number
+  readonly omittedCount?: number
+  /** Sorted, deduplicated omitted sequence numbers (bounded to MAX_CONTEXT_OMITTED_STORED). */
+  readonly omittedSeqs?: readonly number[]
+  readonly toolResultLimits?: ContextBreakdownToolResultLimitsDto
+}
+
+/** Provider-issued identifiers read from one real session record's finish/failure metadata. */
+export interface ContextBreakdownRequestTraceDto {
+  readonly requestId?: string
+  readonly traceId?: string
+  readonly turn?: number
+  readonly step?: number
+  readonly eventSeq?: number
+}
+
+export const MAX_CONTEXT_OMITTED_STORED = 256
+
 export interface ContextBreakdownDetailDto {
   readonly summary: ContextBreakdownSessionSummaryDto
   readonly compactionStats?: CompactionStatsDto
+  readonly summaryDiagnostics?: ContextBreakdownSummaryDiagnosticsDto
+  readonly requestTrace?: ContextBreakdownRequestTraceDto
   readonly buckets: readonly ContextBreakdownBucketDto[]
   readonly topTools: readonly ContextBreakdownToolEntryDto[]
   readonly totalEstimatedTokens: number

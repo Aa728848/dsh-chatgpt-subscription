@@ -12,8 +12,12 @@ import {
 } from '../../../shared/compact-after-turn.ts'
 import {
   COMPACT_HANDOFF_NOTES_MAX_CHARS,
+  MAX_CONTEXT_OMITTED_STORED,
   RUNTIME_CONTEXT_BREAKDOWN_PATH,
   type ContextBreakdownBucketKind,
+  type ContextBreakdownRequestTraceDto,
+  type ContextBreakdownSummaryDiagnosticsDto,
+  type ContextBreakdownToolResultLimitsDto,
   type CompactionStatsDto,
   type ContextBreakdownResponseDto,
 } from '../../../shared/runtime-meter.ts'
@@ -89,6 +93,84 @@ function formatInterval(ms: number): string {
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `${minutes}m`
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+interface ValidSummaryDiagnostics {
+  readonly omittedSeqs?: readonly number[]
+  readonly omittedCount?: number
+  readonly toolResultLimits?: ContextBreakdownToolResultLimitsDto
+}
+
+function readToolResultLimits(raw: ContextBreakdownToolResultLimitsDto | undefined): ContextBreakdownToolResultLimitsDto | undefined {
+  if (raw === undefined || raw === null || typeof raw !== 'object') return undefined
+  const { thresholdChars, headChars, tailChars } = raw
+  if (!isCount(thresholdChars) || thresholdChars < 1) return undefined
+  if (!isCount(headChars) || !isCount(tailChars)) return undefined
+  return { thresholdChars, headChars, tailChars }
+}
+
+function readSummaryDiagnostics(raw: ContextBreakdownSummaryDiagnosticsDto | undefined): ValidSummaryDiagnostics | undefined {
+  if (raw === undefined || raw === null || typeof raw !== 'object') return undefined
+  const toolResultLimits = readToolResultLimits(raw.toolResultLimits)
+  let omittedSeqs: number[] | undefined
+  let omittedCount: number | undefined
+  if (Array.isArray(raw.omittedSeqs)) {
+    const valid = raw.omittedSeqs.filter(value => isCount(value))
+    const unique = [...new Set(valid)].sort((left, right) => left - right)
+    if (unique.length > 0) {
+      omittedSeqs = unique.slice(0, MAX_CONTEXT_OMITTED_STORED)
+      omittedCount = isCount(raw.omittedCount) && raw.omittedCount >= unique.length ? raw.omittedCount : unique.length
+    }
+  }
+  if (omittedSeqs === undefined && toolResultLimits === undefined) return undefined
+  return {
+    ...(omittedSeqs === undefined ? {} : { omittedSeqs, omittedCount }),
+    ...(toolResultLimits === undefined ? {} : { toolResultLimits }),
+  }
+}
+
+function formatSeqRanges(seqs: readonly number[], hasMoreItems = false): string {
+  const unique = [...new Set(seqs)].sort((left, right) => left - right)
+  if (unique.length === 0) return ''
+  const runs: string[] = []
+  let start = unique[0]!
+  let end = start
+  for (let i = 1; i < unique.length; i += 1) {
+    const value = unique[i]!
+    if (value === end + 1) {
+      end = value
+      continue
+    }
+    runs.push(start === end ? String(start) : `${start}–${end}`)
+    start = value
+    end = value
+  }
+  runs.push(start === end ? String(start) : `${start}–${end}`)
+  const shown = runs.slice(0, 8)
+  if ((runs.length > shown.length || hasMoreItems) && shown[shown.length - 1] !== '…') {
+    shown.push('…')
+  }
+  return shown.join(', ')
+}
+
+function traceIdText(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 200 || value.trim().length === 0) return undefined
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 32 || code === 127) return undefined
+  }
+  return value
+}
+
+function readRequestTrace(raw: ContextBreakdownRequestTraceDto | undefined): { requestId?: string; traceId?: string } | undefined {
+  if (raw === undefined || raw === null || typeof raw !== 'object') return undefined
+  const requestId = traceIdText(raw.requestId)
+  const traceId = traceIdText(raw.traceId)
+  if (requestId === undefined && traceId === undefined) return undefined
+  return {
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(traceId === undefined ? {} : { traceId }),
+  }
 }
 
 async function defaultLoadContextBreakdown(sessionId?: string): Promise<ContextBreakdownResponseDto> {
@@ -169,6 +251,8 @@ export function ContextInspectorDetail(props: ContextInspectorProps): ReactNode 
   const summary = selected?.summary
   const compactPhase = summary?.compactPhase ?? 'off'
   const compactionStats = readCompactionStats(selected?.compactionStats)
+  const summaryDiagnostics = readSummaryDiagnostics(selected?.summaryDiagnostics)
+  const requestTrace = readRequestTrace(selected?.requestTrace)
   // Saving compares only the replaced span with its summary; the retained head was never replaced.
   const compactionSaving = compactionStats !== undefined
     ? Math.round((1 - compactionStats.lastSummaryTokens / compactionStats.lastInputTokens) * 100)
@@ -334,6 +418,22 @@ export function ContextInspectorDetail(props: ContextInspectorProps): ReactNode 
                   {translate(watermarkLabelKey(summary.watermarkStatus))}
                 </strong>
               </div>
+              {requestTrace?.requestId !== undefined && (
+                <div className="dsh-progress-context-metric">
+                  <span className="dsh-progress-context-metric-label">{translate('settingsContextRequestIdLabel')}</span>
+                  <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-request-id">
+                    {requestTrace.requestId}
+                  </strong>
+                </div>
+              )}
+              {requestTrace?.traceId !== undefined && (
+                <div className="dsh-progress-context-metric">
+                  <span className="dsh-progress-context-metric-label">{translate('settingsContextTraceIdLabel')}</span>
+                  <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-trace-id">
+                    {requestTrace.traceId}
+                  </strong>
+                </div>
+              )}
             </div>
 
             <div className="dsh-progress-context-bar" role="img" aria-label={translate('settingsContextBreakdownTitle')}>
@@ -361,6 +461,45 @@ export function ContextInspectorDetail(props: ContextInspectorProps): ReactNode 
               ))}
             </div>
           </section>
+
+          {summaryDiagnostics !== undefined && (
+            <section
+              className="dsh-progress-context-panel"
+              aria-labelledby="dsh-progress-context-summary-title"
+              data-dsh-part="settings-context-summary-details"
+            >
+              <div className="dsh-progress-context-section-title" id="dsh-progress-context-summary-title">
+                {translate('settingsContextSummaryDetailsTitle')}
+              </div>
+              <div className="dsh-progress-context-metrics">
+                {summaryDiagnostics.omittedSeqs !== undefined && (
+                  <div className="dsh-progress-context-metric">
+                    <span className="dsh-progress-context-metric-label">{translate('settingsContextOmittedSeqsLabel')}</span>
+                    <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-omitted-seqs">
+                      {translate('settingsContextOmittedSeqsValue')
+                        .replace('{ranges}', formatSeqRanges(
+                          summaryDiagnostics.omittedSeqs,
+                          (summaryDiagnostics.omittedCount ?? summaryDiagnostics.omittedSeqs.length) > summaryDiagnostics.omittedSeqs.length,
+                        ))
+                        .replace('{n}', String(summaryDiagnostics.omittedCount ?? summaryDiagnostics.omittedSeqs.length))}
+                    </strong>
+                  </div>
+                )}
+                {summaryDiagnostics.toolResultLimits !== undefined && (
+                  <div className="dsh-progress-context-metric">
+                    <span className="dsh-progress-context-metric-label">{translate('settingsContextToolResultLimitsLabel')}</span>
+                    <strong className="dsh-progress-context-metric-value" data-dsh-part="settings-context-tool-result-limits">
+                      {translate('settingsContextToolResultLimitsValue')
+                        .replace('{threshold}', String(summaryDiagnostics.toolResultLimits.thresholdChars))
+                        .replace('{head}', String(summaryDiagnostics.toolResultLimits.headChars))
+                        .replace('{tail}', String(summaryDiagnostics.toolResultLimits.tailChars))}
+                    </strong>
+                  </div>
+                )}
+              </div>
+              <p className="dsh-progress-card-note">{translate('settingsContextSummaryDetailsNote')}</p>
+            </section>
+          )}
 
           {compactionStats !== undefined && (
             <section

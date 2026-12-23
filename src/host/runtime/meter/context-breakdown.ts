@@ -6,12 +6,16 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
+  MAX_CONTEXT_OMITTED_STORED,
   RUNTIME_CONTEXT_BREAKDOWN_PATH,
   type ContextBreakdownBucketDto,
   type ContextBreakdownDetailDto,
+  type ContextBreakdownRequestTraceDto,
   type ContextBreakdownResponseDto,
   type ContextBreakdownSessionSummaryDto,
+  type ContextBreakdownSummaryDiagnosticsDto,
   type ContextBreakdownToolEntryDto,
+  type ContextBreakdownToolResultLimitsDto,
 } from '../../../shared/runtime-meter.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import { resolveEffectiveCacheTtl } from '../../common/cache-liveness.ts'
@@ -26,6 +30,8 @@ import type { CompactAfterTurnController } from '../compact-after-turn/index.ts'
 
 const MAX_LISTED_SESSIONS = 48
 const MAX_EVENTS_SCANNED = 2000
+const MAX_STREAM_RECORDS_SCANNED = 4096
+const MAX_TRACE_ID_CHARS = 200
 const TOP_TOOLS_LIMIT = 8
 /** Conservative token estimate per image block without copying base64 payloads. */
 const ESTIMATED_TOKENS_PER_IMAGE = 1600
@@ -218,6 +224,144 @@ function readReservedOutputOf(
   }
   if (typeof modelDefaultMaxTokens === 'number' && Number.isFinite(modelDefaultMaxTokens) && modelDefaultMaxTokens > 0) {
     return Math.floor(modelDefaultMaxTokens)
+  }
+  return undefined
+}
+
+function nonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function traceIdString(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_TRACE_ID_CHARS) return undefined
+  // Printable opaque identifiers only; never surface raw headers or multi-line payloads.
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 32 || code === 127) return undefined
+  }
+  return value.trim().length > 0 ? value : undefined
+}
+
+/**
+ * Read `omittedSeqs` / `toolResultLimits` from the latest real `compaction/summary` event.
+ * The summary record sits just before `compaction/end`, so scanning only the post-compaction
+ * tail would miss it; older events without both fields return undefined.
+ */
+function readSummaryDiagnostics(allEvents: readonly SessionEventLike[]): ContextBreakdownSummaryDiagnosticsDto | undefined {
+  const floor = Math.max(0, allEvents.length - MAX_EVENTS_SCANNED * 4)
+  for (let i = allEvents.length - 1; i >= floor; i -= 1) {
+    const event = allEvents[i]
+    if (!isRecord(event) || event['type'] !== 'compaction/summary') continue
+    const data = isRecord(event['data']) ? event['data'] : undefined
+    if (data === undefined) return undefined
+
+    let omittedSorted: number[] | undefined
+    let omittedCount: number | undefined
+    const rawOmitted = data['omittedSeqs']
+    if (Array.isArray(rawOmitted)) {
+      const unique = new Set<number>()
+      // Count every valid entry in the array; only the stored `omittedSeqs` preview is capped.
+      for (let j = 0; j < rawOmitted.length; j += 1) {
+        const value = rawOmitted[j]
+        if (nonNegativeInt(value)) unique.add(value)
+      }
+      if (unique.size > 0) {
+        omittedSorted = [...unique].sort((a, b) => a - b)
+        omittedCount = omittedSorted.length
+      }
+    }
+
+    let toolResultLimits: ContextBreakdownToolResultLimitsDto | undefined
+    const rawLimits = data['toolResultLimits']
+    if (isRecord(rawLimits)) {
+      const thresholdChars = rawLimits['thresholdChars']
+      const headChars = rawLimits['headChars']
+      const tailChars = rawLimits['tailChars']
+      if (nonNegativeInt(thresholdChars) && thresholdChars >= 1
+        && nonNegativeInt(headChars) && nonNegativeInt(tailChars)) {
+        toolResultLimits = { thresholdChars, headChars, tailChars }
+      }
+    }
+
+    const omittedSeqs = omittedSorted === undefined
+      ? undefined
+      : omittedSorted.slice(0, MAX_CONTEXT_OMITTED_STORED)
+    if (omittedSeqs === undefined && toolResultLimits === undefined) return undefined
+    const seq = nonNegativeInt(event['seq']) ? event['seq'] : undefined
+    return {
+      ...(seq === undefined ? {} : { summaryEventSeq: seq }),
+      ...(omittedCount === undefined ? {} : { omittedCount }),
+      ...(omittedSeqs === undefined ? {} : { omittedSeqs }),
+      ...(toolResultLimits === undefined ? {} : { toolResultLimits }),
+    }
+  }
+  return undefined
+}
+
+function traceFromFailureLike(value: unknown): { requestId?: string; traceId?: string } | undefined {
+  if (!isRecord(value)) return undefined
+  const requestId = traceIdString(value['requestId'])
+  const traceId = traceIdString(value['traceId'])
+  if (requestId === undefined && traceId === undefined) return undefined
+  return {
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(traceId === undefined ? {} : { traceId }),
+  }
+}
+
+/**
+ * Read provider requestId/traceId from real session records without persisting anything new:
+ * `finish` chunks embedded in `assistant/message` / `assistant/attempt` streams (top-level on
+ * success, inside `reason.failure` on error/aborted), and `turn/end` `reason.error` failures.
+ * Identifiers from different requests are never merged.
+ */
+function readRequestTrace(allEvents: readonly SessionEventLike[]): ContextBreakdownRequestTraceDto | undefined {
+  const floor = Math.max(0, allEvents.length - MAX_EVENTS_SCANNED)
+  for (let i = allEvents.length - 1; i >= floor; i -= 1) {
+    const event = allEvents[i]
+    if (!isRecord(event)) continue
+    const type = event['type']
+    const data = isRecord(event['data']) ? event['data'] : undefined
+    if (data === undefined) continue
+    const eventSeq = nonNegativeInt(event['seq']) ? event['seq'] : undefined
+    const turn = nonNegativeInt(data['turn']) ? data['turn'] : undefined
+
+    if (type === 'assistant/message' || type === 'assistant/attempt') {
+      const stream = data['stream']
+      if (!Array.isArray(stream)) continue
+      const scanned = Math.min(stream.length, MAX_STREAM_RECORDS_SCANNED)
+      for (let j = stream.length - 1; j >= stream.length - scanned && j >= 0; j -= 1) {
+        const record = stream[j]
+        if (!isRecord(record) || record['type'] !== 'chunk') continue
+        const chunk = isRecord(record['chunk']) ? record['chunk'] : undefined
+        if (chunk === undefined || chunk['type'] !== 'finish') continue
+        const reason = isRecord(chunk['reason']) ? chunk['reason'] : undefined
+        const failure = reason !== undefined && isRecord(reason['failure']) ? reason['failure'] : undefined
+        const requestId = traceIdString(chunk['requestId']) ?? traceIdString(failure?.['requestId'])
+        const traceId = traceIdString(chunk['traceId']) ?? traceIdString(failure?.['traceId'])
+        if (requestId === undefined && traceId === undefined) continue
+        const step = nonNegativeInt(data['step']) ? data['step'] : undefined
+        return {
+          ...(requestId === undefined ? {} : { requestId }),
+          ...(traceId === undefined ? {} : { traceId }),
+          ...(turn === undefined ? {} : { turn }),
+          ...(step === undefined ? {} : { step }),
+          ...(eventSeq === undefined ? {} : { eventSeq }),
+        }
+      }
+      continue
+    }
+
+    if (type === 'turn/end' && isRecord(data['reason']) && data['reason']['kind'] === 'error') {
+      const ids = traceFromFailureLike(data['reason']['error'])
+      if (ids !== undefined) {
+        return {
+          ...ids,
+          ...(turn === undefined ? {} : { turn }),
+          ...(eventSeq === undefined ? {} : { eventSeq }),
+        }
+      }
+    }
   }
   return undefined
 }
@@ -453,9 +597,14 @@ export function analyzeSessionContextBreakdown(
     updatedAt,
   }
 
+  const summaryDiagnostics = readSummaryDiagnostics(allEvents)
+  const requestTrace = readRequestTrace(allEvents)
+
   return {
     summary,
     ...(compactionStats ? { compactionStats } : {}),
+    ...(summaryDiagnostics === undefined ? {} : { summaryDiagnostics }),
+    ...(requestTrace === undefined ? {} : { requestTrace }),
     buckets,
     topTools,
     totalEstimatedTokens,

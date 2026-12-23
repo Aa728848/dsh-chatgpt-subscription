@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ProgressUpdatesSettingsSection } from '../../src/client/features/progress-updates/settings-section.tsx'
+import { ContextInspectorDetail } from '../../src/client/features/progress-updates/context-inspector.tsx'
 import type { ProgressSettingsForm, ProgressUpdatesSettingsValues } from '../../src/client/features/progress-updates/settings-binding.ts'
 import { en, zh } from '../../src/client/features/progress-updates/locales.ts'
 import { dictionary as ru } from '../../src/client/locales-ru/progress-updates.ts'
-import type { ContextBreakdownResponseDto } from '../../src/shared/runtime-meter.ts'
+import type { ContextBreakdownDetailDto, ContextBreakdownResponseDto } from '../../src/shared/runtime-meter.ts'
 import type { CompactAfterTurnStateDto, CompactAfterTurnUpdateDto } from '../../src/shared/compact-after-turn.ts'
 
 declare global {
@@ -468,6 +469,181 @@ describe('进展更新一级 + 二级分组 UI', () => {
       expect((zh as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0)
       expect((en as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0)
       expect((ru as Record<string, string>)[key]!.trim().length).toBeGreaterThan(0)
+    }
+  })
+})
+
+
+describe('Context Inspector Alpha summary and request trace details', () => {
+  function basePayload(extra: Partial<ContextBreakdownDetailDto> = {}): ContextBreakdownResponseDto {
+    const summary = {
+      sessionId: 'sess-alpha',
+      estimatedContextTokens: 12_000,
+      contextWindow: 200_000,
+      updatedAt: 1000,
+    }
+    return {
+      sessions: [summary],
+      selectedSessionId: 'sess-alpha',
+      selected: {
+        summary,
+        buckets: [{ kind: 'system' as const, estimatedTokens: 12_000, chars: 38_400, share: 1 }],
+        topTools: [],
+        totalEstimatedTokens: 12_000,
+        eventCount: 4,
+        ...extra,
+      },
+    }
+  }
+
+  async function renderDetail(payload: ContextBreakdownResponseDto, dict: Record<string, string> = zh): Promise<void> {
+    await act(async () => {
+      root.render(createElement(ContextInspectorDetail, {
+        translate: (key: string) => dict[key] ?? key,
+        onBack: () => {},
+        backIcon: null,
+        loadContextBreakdown: async () => payload,
+      }))
+    })
+  }
+
+  const textOf = (name: string): string | null | undefined =>
+    container.querySelector(`[data-dsh-part="${name}"]`)?.textContent
+
+  it('展示摘要省略序号范围、裁剪字符预算与请求追踪，即使没有本地压缩效果统计也独立显示', async () => {
+    const payload = basePayload({
+      summaryDiagnostics: {
+        summaryEventSeq: 44,
+        omittedCount: 6,
+        omittedSeqs: [12, 13, 14, 15, 20, 50],
+        toolResultLimits: { thresholdChars: 8192, headChars: 1024, tailChars: 256 },
+      },
+      requestTrace: { requestId: 'req-abc-1', traceId: 'trace-def-2', turn: 3, step: 1, eventSeq: 50 },
+    })
+    await renderDetail(payload)
+
+    expect(textOf('settings-context-summary-details')).toBeDefined()
+    expect(container.querySelector('[data-dsh-part="settings-context-summary-details"]')?.textContent)
+      .toContain(zh.settingsContextSummaryDetailsTitle)
+    expect(textOf('settings-context-omitted-seqs')).toContain('12–15, 20, 50')
+    expect(textOf('settings-context-omitted-seqs')).toContain('6')
+    const limitsText = textOf('settings-context-tool-result-limits') ?? ''
+    expect(limitsText).toContain('8192')
+    expect(limitsText).toContain('1024')
+    expect(limitsText).toContain('256')
+    expect(textOf('settings-context-request-id')).toBe('req-abc-1')
+    expect(textOf('settings-context-trace-id')).toBe('trace-def-2')
+    expect(container.querySelector('[data-dsh-part="settings-context-compaction-stats"]')).toBeNull()
+  })
+
+  it('旧版 DTO 无新字段时保持现有显示，不渲染新区块或空 ID 行', async () => {
+    await renderDetail(basePayload())
+    expect(container.querySelector('[data-dsh-part="settings-context-body"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-summary-details"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-request-id"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-trace-id"]')).toBeNull()
+  })
+
+  it('部分或非法字段按契约降级：只有 traceId 时不造 requestId，非法 limits/控制字符/过长 ID 不显示', async () => {
+    const onlyTrace = basePayload({
+      summaryDiagnostics: {
+        toolResultLimits: { thresholdChars: 4096, headChars: 512, tailChars: 128 },
+      },
+      requestTrace: { traceId: 'trace-only-99' },
+    })
+    await renderDetail(onlyTrace)
+    expect(textOf('settings-context-trace-id')).toBe('trace-only-99')
+    expect(container.querySelector('[data-dsh-part="settings-context-request-id"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-omitted-seqs"]')).toBeNull()
+    expect(textOf('settings-context-tool-result-limits')).toContain('4096')
+
+    const invalid = basePayload({
+      summaryDiagnostics: {
+        omittedSeqs: [],
+        toolResultLimits: { thresholdChars: Number.NaN, headChars: 10, tailChars: 10 },
+      },
+      requestTrace: { requestId: 'bad\r\nid', traceId: 'x'.repeat(300) },
+    })
+    await renderDetail(invalid)
+    expect(container.querySelector('[data-dsh-part="settings-context-summary-details"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-request-id"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-context-trace-id"]')).toBeNull()
+  })
+
+  it('大量离散省略序号超过 8 段时用省略号收束并保留真实总数', async () => {
+    const payload = basePayload({
+      summaryDiagnostics: {
+        omittedCount: 10,
+        omittedSeqs: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20],
+      },
+    })
+    await renderDetail(payload)
+    const value = textOf('settings-context-omitted-seqs') ?? ''
+    expect(value).toContain('…')
+    expect(value).toContain('10')
+  })
+
+  it('omittedCount 大于截断数组长度（即使只有一段连续区间）也补省略号，避免“1–256（共500）”矛盾', async () => {
+    const full256 = Array.from({ length: 256 }, (_, i) => i + 1)
+    const payload = basePayload({
+      summaryDiagnostics: {
+        omittedCount: 500,
+        omittedSeqs: full256,
+      },
+    })
+    await renderDetail(payload)
+    const value = textOf('settings-context-omitted-seqs') ?? ''
+    expect(value).toContain('1–256')
+    expect(value).toContain('…')
+    expect(value).toContain('500')
+    expect(value.indexOf('…')).toBeGreaterThan(value.indexOf('1–256'))
+
+    // Exactly 256 omitted with no truncation keeps a clean single range without ellipsis.
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await renderDetail(basePayload({
+      summaryDiagnostics: { omittedCount: 256, omittedSeqs: full256 },
+    }))
+    const exactValue = textOf('settings-context-omitted-seqs') ?? ''
+    expect(exactValue).toContain('1–256')
+    expect(exactValue).not.toContain('…')
+  })
+
+  it('三语渲染齐全且界面文案不暴露内部字段名', async () => {
+    const keys = [
+      'settingsContextSummaryDetailsTitle',
+      'settingsContextOmittedSeqsLabel',
+      'settingsContextOmittedSeqsValue',
+      'settingsContextToolResultLimitsLabel',
+      'settingsContextToolResultLimitsValue',
+      'settingsContextSummaryDetailsNote',
+      'settingsContextRequestIdLabel',
+      'settingsContextTraceIdLabel',
+    ] as const
+    const rawFieldNames = /omittedSeqs|toolResultLimits|thresholdChars|headChars|tailChars|requestId|traceId/
+    for (const dict of [zh, en, ru]) {
+      for (const key of keys) {
+        expect(dict[key].trim().length).toBeGreaterThan(0)
+        expect(dict[key]).not.toMatch(rawFieldNames)
+      }
+    }
+
+    for (const dict of [zh, en, ru]) {
+      const payload = basePayload({
+        summaryDiagnostics: {
+          omittedSeqs: [4, 5, 9],
+          toolResultLimits: { thresholdChars: 2000, headChars: 300, tailChars: 200 },
+        },
+        requestTrace: { requestId: 'req-r', traceId: 'tr-r' },
+      })
+      await renderDetail(payload, dict)
+      expect(container.querySelector('[data-dsh-part="settings-context-summary-details"]')?.textContent)
+        .toContain(dict.settingsContextOmittedSeqsLabel)
+      expect(container.textContent).not.toMatch(rawFieldNames)
+      expect(container.textContent).not.toContain('{ranges}')
+      expect(container.textContent).not.toContain('{threshold}')
+      await act(async () => root.unmount())
+      root = createRoot(container)
     }
   })
 })

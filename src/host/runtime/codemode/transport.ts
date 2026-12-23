@@ -1,6 +1,7 @@
 // code_run 按运行时语言与沙箱动态投影参数，但部署内静态恒定；子调用按提交顺序落副作用，日志异步排空。
 
 import { isRecord } from '../../common/json-utils.ts'
+import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { executionHostOf } from '../../common/tool-environment-compat.ts'
@@ -29,6 +30,53 @@ const PROGRESS_UPDATE_TOOL = 'progress_update'
 
 export const ESCALATION_TARGETS = Object.freeze(['workspace-write', 'danger-full-access'] as const)
 export type EscalationTargetMode = (typeof ESCALATION_TARGETS)[number]
+
+const sandboxPermissionsDesc = (subject: string): string =>
+  'The narrowest wider sandbox mode for a one-shot retry of the exact ' + subject + ' the sandbox just denied; the retry asks the user for approval.'
+const retryJustificationDesc = (subject: string): string =>
+  'Required with sandbox_permissions: one sentence for the user explaining why this exact ' + subject
+  + ' needs the wider access. Use the language of the user’s current request.'
+const canonicalSandboxPair = (permissionsDescription: string, justificationDescription: string) => ({
+  sandbox_permissions: Object.freeze({ type: 'string', enum: ESCALATION_TARGETS, description: permissionsDescription }),
+  justification: Object.freeze({ type: 'string', description: justificationDescription }),
+})
+
+// Canonical mirror of @deepseek-ai/dsh-sandbox ESCALATION_SCHEMA_FIELDS (`escalation.ts`); never
+// matched by key name alone so same-named business parameters are not deleted.
+const CANONICAL_SANDBOX_PAIRS = [
+  canonicalSandboxPair(sandboxPermissionsDesc('command'), retryJustificationDesc('command')),
+  canonicalSandboxPair(sandboxPermissionsDesc('operation'), retryJustificationDesc('file operation')),
+  canonicalSandboxPair(
+    'Wider sandbox mode for this complete program execution; requires justification and approval.',
+    'Reason this complete program needs wider access, shown to the user for approval. Use the language of the user’s current request.',
+  ),
+]
+
+/**
+ * Mirror of upstream `omitSandboxParameters`: omit `sandbox_permissions` and `justification`
+ * only when BOTH deeply match one canonical `ESCALATION_SCHEMA_FIELDS` pair. Returns the
+ * original object reference untouched otherwise.
+ */
+export function omitSandboxParameters(parameters: unknown): unknown {
+  if (!isRecord(parameters)) return parameters
+  const properties = parameters['properties']
+  if (parameters['type'] !== 'object' || !isRecord(properties)) return parameters
+  const matches = CANONICAL_SANDBOX_PAIRS.some(expected =>
+    isDeepStrictEqual(properties['sandbox_permissions'], expected.sandbox_permissions)
+    && isDeepStrictEqual(properties['justification'], expected.justification),
+  )
+  if (!matches) return parameters
+  const nextProperties = { ...properties }
+  delete nextProperties['sandbox_permissions']
+  delete nextProperties['justification']
+  const nextRequired = Array.isArray(parameters['required'])
+    ? (parameters['required'] as unknown[]).filter(name => name !== 'sandbox_permissions' && name !== 'justification')
+    : undefined
+  const next: Record<string, unknown> = { ...parameters, properties: nextProperties }
+  if (nextRequired !== undefined && nextRequired.length > 0) next['required'] = nextRequired
+  else delete next['required']
+  return next
+}
 
 export class ToolCallLimitExceededError extends Error {
   constructor(limit: number, callNumber: number, callsPerMinute: number, runToolName = TRANSPORT_TOOL_NAME) {
@@ -121,12 +169,17 @@ export interface CatalogEntry {
 export interface RunAuthority {
   readonly cwd?: string
   readonly sandboxPolicy?: unknown
+  readonly effectiveSandboxPolicy?: unknown
+  readonly supportsExecutionModeScope?: boolean
 }
 
 export interface SandboxEscalationInput {
   readonly requestedMode: EscalationTargetMode
   readonly justification: string
+  /** Call baseline whose mode decides whether widening needs approval. */
   readonly standingPolicy: unknown
+  /** Bound execution host target (`exec.host`) for remote approval prompts; absent for local calls. */
+  readonly host?: unknown
   readonly agent: unknown
   readonly callId: string
   readonly toolName: string
@@ -157,8 +210,10 @@ export interface CodemodeHost {
   stateOwner(agent: unknown): object
   releaseOwner(owner: object): Promise<void>
   awaitPredecessors?(agent: unknown, signal: AbortSignal): Promise<void>
-  runAuthority?(agent: unknown, signal: AbortSignal): Promise<RunAuthority | undefined> | RunAuthority | undefined
+  runAuthority?(agent: unknown, signal: AbortSignal, parentToken?: unknown): Promise<RunAuthority | undefined> | RunAuthority | undefined
   escalateSandbox?(input: SandboxEscalationInput): Promise<unknown>
+  registerExecutionMode?(token: unknown, mode: string): (() => void) | undefined
+  supportsExecutionModeScope?(): boolean
   createImageContext?(content: readonly unknown[]): unknown
   createAudioContext?(content: readonly unknown[]): unknown
   programImage?(attachment: unknown, fallbackPath?: string): unknown
@@ -395,13 +450,24 @@ function resolveFlavor(runtime: PtcRuntimeLike | undefined): TransportFlavor {
   return TYPESCRIPT_FUNCTION_FLAVOR
 }
 
-function escalationGuidance(sandboxMode: unknown): string {
-  return sandboxMode === undefined
-    ? ''
-    : ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+function escalationGuidance(sandboxMode: unknown, nestedInheritance = false): string {
+  if (sandboxMode === undefined) return ''
+  const coverage = nestedInheritance
+    ? ' A sandbox escalation approves this complete program and its nested tool calls for one execution only. Request wider access only after evidence of a denial.'
+    : ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial.'
+  return coverage
+    + ' Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
 }
 
-function buildTransportDescription(runtime: PtcRuntimeLike | undefined): string {
+function remoteDenialGuidance(): string {
+  return ' Remote-host escalation approves only bound tools on that host; this program stays in its local standing sandbox mode, so re-escalating run_code will not widen local access. Use bound remote tools or ask the user to switch the session permission mode instead. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+}
+
+function denialGuidanceFor(host: unknown, sandboxMode: unknown, nestedInheritance: boolean): string {
+  return host !== undefined ? remoteDenialGuidance() : escalationGuidance(sandboxMode, nestedInheritance)
+}
+
+function buildTransportDescription(runtime: PtcRuntimeLike | undefined, nestedInheritance = false): string {
   const flavor = resolveFlavor(runtime)
   const instructions = typeof runtime?.executionInstructions === 'string' && runtime.executionInstructions.length > 0
     ? ` ${runtime.executionInstructions}`
@@ -410,7 +476,7 @@ function buildTransportDescription(runtime: PtcRuntimeLike | undefined): string 
     + instructions
     + " Every call must include a non-empty `code` program; `description` and `timeoutMs` are optional metadata and never a substitute."
     + " Each program starts in the Session's current directory. Running programs keep their initial directory."
-    + escalationGuidance(runtime?.sandboxMode)
+    + escalationGuidance(runtime?.sandboxMode, nestedInheritance)
 }
 
 function buildTransportParameters(runtime: PtcRuntimeLike | undefined): Record<string, unknown> {
@@ -446,10 +512,19 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
   const runToolName = rules.options.runToolName
   const inspections = new WeakMap<object, { readonly blocks: readonly unknown[]; readonly appendToError?: boolean }>()
   const structuredOutputs = new WeakMap<object, readonly PtcOutputBlock[]>()
+  const outputDenialGuidance = new WeakMap<object, string>()
   const omissions = new WeakMap<object, OmissionState>()
+  const nestedInheritance = (): boolean => {
+    try {
+      return host.supportsExecutionModeScope?.() === true
+    } catch {
+      return false
+    }
+  }
   const definition = {
     name: runToolName,
     environment: 'bound' as const,
+    host: 'bound' as const,
     description: buildTransportDescription(undefined),
     parameters: buildTransportParameters(undefined),
     timeoutMs: TRANSPORT_TOOL_TIMEOUT_MS,
@@ -484,6 +559,9 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             host.runtime()?.sandboxMode,
             runToolName,
             value.outputTruncated,
+            nestedInheritance(),
+            undefined,
+            outputDenialGuidance.get(value),
           )
         }
         const logs = (value.logs ?? []).join('\n')
@@ -497,7 +575,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         }
         if (value.sandbox?.denied === true) {
           parts.push('The ' + value.sandbox.mode + ' file sandbox denied an operation.'
-            + escalationGuidance(host.runtime()?.sandboxMode))
+            + (outputDenialGuidance.get(value)
+              ?? denialGuidanceFor(undefined, host.runtime()?.sandboxMode, nestedInheritance())))
         }
         return [{ type: 'text', text: parts.length > 0 ? parts.join('\n') : '(' + runToolName + ' completed with no output)' }]
       },
@@ -619,6 +698,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         ? validateEscalationArgs(input.rawSandboxPermissions, input.rawJustification)
         : undefined
       await host.awaitPredecessors?.(exec.agent, exec.signal)
+      const runInheritance = nestedInheritance() && exec.token !== undefined
       const catalog = host.catalog(exec.agent, exec.toolStep ?? exec.toolSet)
       // 严格匹配到 Shell 外形时才合成程序：仍走完整嵌套执行管线（策略/审批/落盘），
       // 不直接调用 host.callTool，也不把 command 当程序源码送进求值器。
@@ -854,6 +934,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
 
       try {
         let approvedEscalatedMode: EscalationTargetMode | undefined
+        let releaseExecutionMode: (() => void) | undefined
+        let scopedRegistrationAttempted = false
         let lastRunEscalated = false
         let untrackRun: () => void = host.trackRun?.({
           agent: exec.agent,
@@ -864,7 +946,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         const sanitizedCode = sanitizeReplTopLevelReturn(code, runtime.programFormat, runtime.language)
         const attempt = async (): Promise<PtcRunResultLike> => {
           deferredProgramImages.length = 0
-          const authority = await host.runAuthority?.(exec.agent, programSignal)
+          const parentToken = parentTokenOf(exec.parent)
+          const authority = await host.runAuthority?.(exec.agent, programSignal, parentToken)
           const standingPolicy = authority?.sandboxPolicy
           const standingMode = modeOfPolicy(standingPolicy)
           const standingRoot = workspaceRootOfPolicy(standingPolicy)
@@ -878,8 +961,12 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
               ...(standingRoot === undefined ? {} : { workspaceRoot: standingRoot }),
             }) ?? untrackRun
           }
-          let effectivePolicy = standingPolicy
-          let escalated = false
+          // Execution-token overrides let nested tools resolve the approved mode without re-prompting;
+          // without host support, standingPolicy stays the session policy and every child checks its own policy.
+          const scopedModes = authority?.supportsExecutionModeScope === true
+            && typeof host.registerExecutionMode === 'function'
+            && exec.token !== undefined
+          let effectivePolicy = scopedModes ? (authority?.effectiveSandboxPolicy ?? standingPolicy) : standingPolicy
           if (hasRawEscalation) {
             if (standingPolicy === undefined || typeof host.escalateSandbox !== 'function') {
               throw new CodemodeArgsError('sandbox_permissions and justification are not available for this PTC runtime')
@@ -890,7 +977,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 const nextPolicy = await host.escalateSandbox({
                   requestedMode: escalation.sandboxPermissions,
                   justification: escalation.justification,
-                  standingPolicy,
+                  standingPolicy: effectivePolicy,
+                  ...(exec.host === undefined ? {} : { host: exec.host }),
                   agent: exec.agent,
                   callId: String(exec.callId),
                   toolName: runToolName,
@@ -898,10 +986,25 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 })
                 effectivePolicy = nextPolicy
                 approvedEscalatedMode = modeOfPolicy(nextPolicy) as EscalationTargetMode | undefined
-              } else if (typeof standingPolicy === 'object' && standingPolicy !== null) {
-                effectivePolicy = { ...(standingPolicy as Record<string, unknown>), mode: approvedEscalatedMode }
+              } else if (typeof effectivePolicy === 'object' && effectivePolicy !== null) {
+                effectivePolicy = { ...(effectivePolicy as Record<string, unknown>), mode: approvedEscalatedMode }
               }
-              escalated = modeOfPolicy(effectivePolicy) !== modeOfPolicy(standingPolicy)
+            }
+          }
+          // Remote `exec.host` escalation approves bound remote tools only: the local runtime
+          // keeps the session standing policy and `stateOwner`, while `exec.token` above still
+          // carries `effectivePolicy` (callPolicy) so remote child tools inherit the grant.
+          const runtimePolicy = exec.host === undefined ? effectivePolicy : standingPolicy
+          const escalated = runtimePolicy !== undefined && modeOfPolicy(runtimePolicy) !== standingMode
+          // Keep one override per outer run across retained-policy retries; children reference this call's token.
+          if (!scopedRegistrationAttempted && scopedModes && exec.token !== undefined) {
+            scopedRegistrationAttempted = true
+            const runEffectiveMode = modeOfPolicy(effectivePolicy)
+            const scopedMode = runEffectiveMode !== undefined && runEffectiveMode !== standingMode
+              ? runEffectiveMode
+              : undefined
+            if (scopedMode !== undefined) {
+              releaseExecutionMode = host.registerExecutionMode!(exec.token, scopedMode)
             }
           }
           const runMode = standingMode ?? modeOfPolicy(effectivePolicy)
@@ -927,14 +1030,18 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             }],
             ...(escalated ? {} : { stateOwner: owner }),
             ...(authority?.cwd === undefined ? {} : { cwd: authority.cwd }),
-            ...(effectivePolicy === undefined ? {} : { sandboxPolicy: effectivePolicy }),
+            ...(runtimePolicy === undefined ? {} : { sandboxPolicy: runtimePolicy }),
             ...(timeoutMs === undefined ? {} : { timeoutMs }),
             signal: programSignal,
           }
           const spec = typeof runtime.resolve === 'function' ? runtime.resolve(request) : request
           maxSubCalls = resolveSubCallBudget(spec, rules)
+          // Re-read catalog after `runAuthority` so scoped pipeline readiness is settled before schema projection.
+          const runCatalog = runtime.sandboxMode !== undefined
+            ? host.catalog(exec.agent, exec.toolStep ?? exec.toolSet)
+            : catalog
           // 快照只在这一段里可见：程序内的检索与绑定读同一份清单。
-          return await catalogScope.run(catalog, () => runtime.run(spec))
+          return await catalogScope.run(runCatalog, () => runtime.run(spec))
         }
 
         let result: PtcRunResultLike
@@ -958,11 +1065,19 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         } finally {
           workspaceController.signal.removeEventListener('abort', onWorkspaceAbort)
           runController.abort(runToolName + ' settled')
-          await lane.drain()
-          if (!lastRunEscalated && workspaceController.signal.reason instanceof WorkspaceRootChangedError) {
-            await host.releaseOwner(owner)
+          try {
+            // Drain first: sub-calls still in flight when runtime.run settles must keep the granted mode.
+            await lane.drain()
+            if (!lastRunEscalated && workspaceController.signal.reason instanceof WorkspaceRootChangedError) {
+              await host.releaseOwner(owner)
+            }
+          } finally {
+            try {
+              releaseExecutionMode?.()
+            } catch {
+            }
+            untrackRun()
           }
-          untrackRun()
         }
 
         const hasStructuredOutput = Array.isArray(result.output)
@@ -1016,7 +1131,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             : '\nFile sandbox: ' + result.sandbox.mode
               + (result.sandbox.enforcement === undefined ? '' : '; enforcement: ' + result.sandbox.enforcement)
               + (result.sandbox.denied ? '; operation denied' : '') + '.'
-          const hint = result.sandbox?.denied ? escalationGuidance(runtime.sandboxMode) : ''
+          const hint = result.sandbox?.denied ? denialGuidanceFor(exec.host, runtime.sandboxMode, runInheritance) : ''
           const detail = workspaceController.signal.reason instanceof WorkspaceRootChangedError
             ? workspaceController.signal.reason.message
             : result.error.message
@@ -1059,6 +1174,9 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 },
               }),
         }
+        outputDenialGuidance.set(output, output.sandbox?.denied === true
+          ? denialGuidanceFor(exec.host, runtime.sandboxMode, runInheritance)
+          : '')
         if (hasStructuredOutput) {
           structuredOutputs.set(output, outputBlocks)
           if (hasImages && typeof exec === 'object' && exec !== null) {
@@ -1070,6 +1188,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 runtime.sandboxMode,
                 runToolName,
                 output.outputTruncated,
+                runInheritance,
+                exec.host,
               ),
             })
           }
@@ -1084,7 +1204,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
   Object.defineProperty(definition, 'description', {
     enumerable: true,
     configurable: true,
-    get: () => buildTransportDescription(safeRuntime(host)),
+    get: () => buildTransportDescription(safeRuntime(host), nestedInheritance()),
   })
   Object.defineProperty(definition, 'parameters', {
     enumerable: true,
@@ -1133,6 +1253,11 @@ function modeOfPolicy(policy: unknown): string | undefined {
   if (typeof policy !== 'object' || policy === null) return undefined
   const mode = (policy as { mode?: unknown }).mode
   return typeof mode === 'string' ? mode : undefined
+}
+
+function parentTokenOf(parent: unknown): unknown {
+  if (typeof parent !== 'object' || parent === null) return undefined
+  return (parent as { readonly token?: unknown }).token
 }
 
 function workspaceRootOfPolicy(policy: unknown): string | undefined {
@@ -1232,6 +1357,9 @@ function renderStructuredOutputBlocks(
   sandboxMode: unknown,
   runToolName: string,
   outputTruncated?: boolean,
+  nestedInheritance = false,
+  execHost?: unknown,
+  denialGuidanceOverride?: string,
 ): { readonly type: string; readonly [key: string]: unknown }[] {
   const out: { readonly type: string; readonly [key: string]: unknown }[] = []
   let pendingText = ''
@@ -1262,7 +1390,8 @@ function renderStructuredOutputBlocks(
     notes.push('File sandbox enforcement is partial on this host.')
   }
   if (sandbox?.denied === true) {
-    notes.push('The ' + sandbox.mode + ' file sandbox denied an operation.' + escalationGuidance(sandboxMode))
+    notes.push('The ' + sandbox.mode + ' file sandbox denied an operation.'
+      + (denialGuidanceOverride ?? denialGuidanceFor(execHost, sandboxMode, nestedInheritance)))
   }
   if (notes.length > 0) {
     const noteText = notes.join('\n')
@@ -1321,6 +1450,7 @@ export interface TransportExecution {
   readonly toolStep?: unknown
   readonly rootCallId?: unknown
   readonly token?: unknown
+  readonly parent?: unknown
   readonly environment?: unknown
   readonly host?: unknown
   deferContext?(message: unknown): void

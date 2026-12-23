@@ -27,6 +27,7 @@ export interface ResumeChunk {
 /** Live Agent methods the hook calls; optional so an older host shape stays loadable. */
 export interface ResumeAgentLike {
   readonly id?: unknown
+  readonly inbox?: unknown
   steer?(message: unknown): void
   whenIdle?(): Promise<unknown>
 }
@@ -155,6 +156,47 @@ function conversationCall(request: ResumeStreamOptions): boolean {
   return request.purpose === undefined
 }
 
+interface SessionQueueControllerLike {
+  resumeQueue?(request: { sessionId: string }): unknown
+}
+
+function sessionQueueController(ctx: NoAnswerResumeContext): SessionQueueControllerLike | undefined {
+  if (typeof ctx.get !== 'function') return undefined
+  try {
+    const value = ctx.get('sessionController')
+    if (value !== null && typeof value === 'object') return value as SessionQueueControllerLike
+  } catch {
+    // Sibling fiber without declared inject: fall through to the legacy steer path.
+  }
+  return undefined
+}
+
+function hasResumeQueue(ctx: NoAnswerResumeContext): boolean {
+  try {
+    return typeof sessionQueueController(ctx)?.resumeQueue === 'function'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `resumeQueue` only wakes input already waiting in `inbox` and never inserts a message.
+ * Without provably pending inbox work it is a no-op, so callers must check first.
+ */
+function hasPendingInbox(agent: ResumeAgentLike | undefined): boolean {
+  try {
+    const inbox = agent?.inbox
+    if (inbox === null || typeof inbox !== 'object') return false
+    const view = inbox as { readonly hasPending?: unknown; readonly nextTurn?: unknown; readonly nextStep?: unknown }
+    if (typeof view.hasPending === 'boolean') return view.hasPending
+    const nextTurn = Array.isArray(view.nextTurn) ? view.nextTurn.length : 0
+    const nextStep = Array.isArray(view.nextStep) ? view.nextStep.length : 0
+    return nextTurn > 0 || nextStep > 0
+  } catch {
+    return false
+  }
+}
+
 /**
  * Match the answerless-turn failure by code plus the reporting line's phrase, not the whole
  * message: the rest carries diagnostics that may change.
@@ -224,7 +266,40 @@ export function installNoAnswerResume(
   }
 
   /**
-   * Steer one continuation only once the Agent has no turn in flight. `whenIdle` is the
+   * Queue resume when the host exposes `sessionController.resumeQueue` and unclaimed inbox input
+   * is pending: it restores a cold Agent if needed and wakes existing items without a new prompt.
+   * `failed` never falls back to `steer` (e.g. a subagent ownership fence rejection must not be bypassed).
+   */
+  async function tryResumeExistingQueue(
+    agent: ResumeAgentLike,
+    sessionId: string | undefined,
+    attempt: number,
+  ): Promise<'not-applicable' | 'resumed' | 'failed'> {
+    if (sessionId === undefined) return 'not-applicable'
+    const controller = sessionQueueController(ctx)
+    if (typeof controller?.resumeQueue !== 'function') return 'not-applicable'
+    const live = resolveAgent(sessionId) ?? agent
+    if (!hasPendingInbox(live)) return 'not-applicable'
+    try {
+      const result = await controller.resumeQueue({ sessionId })
+      if (result !== null && typeof result === 'object' && (result as { accepted?: unknown }).accepted === false) {
+        ctx.logger?.warn(`no-answer-resume: resumeQueue was not accepted (session ${sessionId})`)
+        return 'failed'
+      }
+      if (!disposed) {
+        ctx.logger?.info?.(
+          `no-answer-resume: resumed pending queue via resumeQueue attempt ${attempt}/${resolved.maxResumes} (session ${sessionId})`,
+        )
+      }
+      return 'resumed'
+    } catch (error) {
+      ctx.logger?.warn(`no-answer-resume: resumeQueue failed (session ${sessionId}): ${describeError(error)}`)
+      return 'failed'
+    }
+  }
+
+  /**
+   * Resume one continuation once the Agent has no turn in flight. `whenIdle` is the
    * point: steering into a running turn is spliced into the inbox with no wake behind it.
    */
   function resume(
@@ -233,28 +308,43 @@ export function installNoAnswerResume(
     attempt: number,
     sessionId: string | undefined,
   ): void {
-    const fire = (): void => {
-      // The queued promise may outlive this plugin; never steer into a released context.
-      if (disposed) return
-      state.pending = false
+    const key = sessionKey(sessionId)
+    const fire = async (): Promise<void> => {
+      // The queued promise may outlive this plugin or the session: never touch a released context.
+      if (disposed || sessions.get(key) !== state) return
       try {
-        agent.steer?.(createResumeMessage(resolved.text))
+        const queueOutcome = await tryResumeExistingQueue(agent, sessionId, attempt)
+        if (disposed || sessions.get(key) !== state || queueOutcome !== 'not-applicable') return
+        const target = resolveAgent(sessionId) ?? agent
+        if (typeof target.steer !== 'function') {
+          ctx.logger?.warn(`no-answer-resume: no steer path to resume (session ${sessionId ?? 'unidentified'})`)
+          return
+        }
+        target.steer(createResumeMessage(resolved.text))
         ctx.logger?.info?.(
           `no-answer-resume: resumed attempt ${attempt}/${resolved.maxResumes} (session ${sessionId ?? 'unidentified'})`,
         )
       } catch (error) {
         ctx.logger?.warn(`no-answer-resume: could not queue the resume: ${describeError(error)}`)
+      } finally {
+        if (sessions.get(key) === state) state.pending = false
       }
     }
-    const idle = typeof agent.whenIdle === 'function' ? agent.whenIdle() : undefined
+    const runFire = (): void => { void fire() }
+    let idle: unknown
+    try {
+      idle = typeof agent.whenIdle === 'function' ? agent.whenIdle() : undefined
+    } catch {
+      idle = undefined
+    }
     if (idle === undefined) {
       ctx.logger?.warn(
         'no-answer-resume: this host cannot report when the Agent is idle; the resume may not be picked up',
       )
-      queueMicrotask(fire)
+      queueMicrotask(runFire)
       return
     }
-    Promise.resolve(idle).then(fire, () => fire())
+    Promise.resolve(idle).then(runFire, runFire)
   }
 
   /**
@@ -280,7 +370,7 @@ export function installNoAnswerResume(
       return
     }
     const agent = resolveAgent(sessionId)
-    if (agent === undefined || typeof agent.steer !== 'function') {
+    if (agent === undefined || (typeof agent.steer !== 'function' && !hasResumeQueue(ctx))) {
       ctx.logger?.warn(
         `no-answer-resume: no Agent to resume (session ${sessionId ?? 'unidentified'})`,
       )

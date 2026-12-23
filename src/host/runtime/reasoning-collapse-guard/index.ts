@@ -532,6 +532,7 @@ export function installReasoningCollapseGuard(
   const breakers = new WeakMap<object, BreakerState>()
   // Session id -> Agent, filled by lifecycle events as a fallback when no registry exists.
   const known = new Map<string, GuardAgentLike>()
+  let disposed = false
 
   const releaseCreated = ctx.on('agent/created', (payload: { agent: unknown }) => {
     remember(payload.agent)
@@ -583,6 +584,9 @@ export function installReasoningCollapseGuard(
    * Stop the attempt and queue at most one resume. The microtask lets cancellation settle
    * before steering, so the wake starts a fresh turn with the kept inbox. Without an Agent the
    * runaway is still cut, and the log says why it could not resume.
+   * Deliberately steers a hint instead of calling `sessionController.resumeQueue`: breaking off
+   * needs the anti-repetition instruction itself, whereas `resumeQueue` adds no message and is a
+   * no-op on an empty inbox (or would consume unrelated queued items without the hint).
    */
   function breakOff(
     state: BreakerState,
@@ -613,6 +617,7 @@ export function installReasoningCollapseGuard(
     const text = state.breaksThisTurn >= 2 ? RESUME_HINT_STRICT : RESUME_HINT
     queueMicrotask(() => {
       state.resuming = false
+      if (disposed) return
       try {
         agent.steer?.(createResumeMessage(text))
       } catch (error) {
@@ -803,6 +808,7 @@ export function installReasoningCollapseGuard(
   }
 
   return () => {
+    disposed = true
     releaseListener(releaseStream)
     releaseListener(releaseCreated)
     releaseListener(releaseDisposed)
