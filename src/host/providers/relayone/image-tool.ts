@@ -12,7 +12,7 @@ import {
   sniffImageMediaType,
 } from '../_shared/image-tool-helpers.ts'
 import {
-  relayOneMediaCredential,
+  relayOneMediaAccess,
   relayOneMediaError,
   relayOneMediaOptions,
   relayOneRecord,
@@ -27,6 +27,7 @@ import {
   RELAYONE_TASKS_URL,
   relayOneHeaders,
   relayOneSafeDetail,
+  relayOneUrlAt,
 } from './types.ts'
 
 export interface RelayOneImageToolOptions {
@@ -56,7 +57,7 @@ function imageUrlsFromTask(payload: unknown): string[] {
 }
 
 async function pollImageTask(
-  taskId: string,
+  taskUrl: string,
   apiKey: string,
   fetchFn: typeof fetch,
   signal: AbortSignal | undefined,
@@ -65,7 +66,7 @@ async function pollImageTask(
 ): Promise<string[]> {
   const deadline = Date.now() + budgetMs
   while (Date.now() <= deadline) {
-    const response = await fetchFn(RELAYONE_TASKS_URL + '/' + encodeURIComponent(taskId), { headers: relayOneHeaders(apiKey, false), signal })
+    const response = await fetchFn(taskUrl, { headers: relayOneHeaders(apiKey, false), signal })
     if (!response.ok) throw await relayOneMediaError(response, 'image task query', apiKey)
     const payload = await response.json() as unknown
     const root = relayOneRecord(payload)
@@ -110,7 +111,7 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
     async execute(args, exec) {
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
       if (prompt === '') throw new HarnessError('Image prompt cannot be empty.', 'RELAYONE_IMAGE_PROMPT_EMPTY')
-      const apiKey = await relayOneMediaCredential(stores)
+      const { apiKey, endpoint } = await relayOneMediaAccess(stores)
       const model = await resolveRelayOneMediaModel(stores, 'image', typeof args.model === 'string' ? args.model : undefined)
       const references = await readLocalImageReferences(args.referenceImagePaths, 'RELAYONE_IMAGE')
       const n = args.n === undefined ? 1 : args.n
@@ -126,9 +127,9 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
         const form = new FormData()
         for (const [key, value] of Object.entries(body)) form.append(key, ['string', 'number', 'boolean'].includes(typeof value) ? String(value) : JSON.stringify(value))
         for (const reference of references) form.append('image', new Blob([reference.data], { type: reference.mediaType }), reference.name)
-        response = await fetchFn(RELAYONE_IMAGE_EDITS_URL, { method: 'POST', headers: relayOneHeaders(apiKey, false), body: form, signal: exec.signal })
+        response = await fetchFn(relayOneUrlAt(RELAYONE_IMAGE_EDITS_URL, endpoint), { method: 'POST', headers: relayOneHeaders(apiKey, false), body: form, signal: exec.signal })
       } else {
-        response = await fetchFn(RELAYONE_IMAGES_URL, { method: 'POST', headers: relayOneHeaders(apiKey), body: JSON.stringify(body), signal: exec.signal })
+        response = await fetchFn(relayOneUrlAt(RELAYONE_IMAGES_URL, endpoint), { method: 'POST', headers: relayOneHeaders(apiKey), body: JSON.stringify(body), signal: exec.signal })
       }
       if (!response.ok) throw await relayOneMediaError(response, references.length > 0 ? 'image edit' : 'image generation', apiKey)
       const payload = await response.json() as unknown
@@ -149,7 +150,7 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
         if (url !== undefined) remoteUrls.push(url)
       }
       if (taskId !== undefined && rawImages.length === 0 && remoteUrls.length === 0) {
-        remoteUrls.push(...await pollImageTask(taskId, apiKey, fetchFn, exec.signal, options.pollIntervalMs ?? 3000, options.generationBudgetMs ?? 600_000))
+        remoteUrls.push(...await pollImageTask(relayOneUrlAt(RELAYONE_TASKS_URL, endpoint) + '/' + encodeURIComponent(taskId), apiKey, fetchFn, exec.signal, options.pollIntervalMs ?? 3000, options.generationBudgetMs ?? 600_000))
       }
       for (const url of remoteUrls) {
         rawImages.push(await fetchPublicGeneratedImage(url, fetchFn, 'RELAYONE_IMAGE', exec.signal, res => relayOneMediaError(res, 'image download')))

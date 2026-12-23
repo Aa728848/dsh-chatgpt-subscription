@@ -2684,11 +2684,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const relayOneStore = new RelayOneCredentialStore()
     const relayOneSettings = new RelayOneSettingsStore()
     const relayOnePool = new RelayOneAccountPool({ store: relayOneStore })
+    const relayOneEndpoint = async () => (await relayOneSettings.read()).endpoint
     const relayOneCatalog = new RelayOneCatalogManager(relayOnePool, {
       fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID),
+      endpoint: relayOneEndpoint,
       onChanged: () => ctx.emit?.('llm/adapters-updated'),
     })
-    const relayOneQuota = new RelayOneQuotaReader(relayOnePool, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) })
+    const relayOneQuota = new RelayOneQuotaReader(relayOnePool, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID), endpoint: relayOneEndpoint })
     const relayOneAdapter = new RelayOneAdapter(relayOneStore, relayOneSettings, relayOneCatalog, {
       fetchFn: modelFetch[RELAYONE_PROVIDER_ID],
       attachments: ctx.attachments,

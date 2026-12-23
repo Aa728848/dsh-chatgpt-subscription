@@ -31,7 +31,7 @@ import { GatewaySummaryRequests } from '../_shared/gateway-responses.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import { latestCodexContextAnchor } from '../codex-chatgpt/codex-remote-compaction.ts'
-import type { RelayOneProtocol } from '../../../shared/relayone-contracts.ts'
+import type { RelayOneEndpointId, RelayOneProtocol } from '../../../shared/relayone-contracts.ts'
 import { lockedProtocolMessage, resolveProtocol } from '../../../shared/protocol-preference.ts'
 import { RelayOneCatalogManager } from './catalog-manager.ts'
 import {
@@ -59,6 +59,7 @@ import {
   RELAYONE_RESPONSES_URL,
   relayOneHeaders,
   relayOneSafeDetail,
+  relayOneUrlAt,
 } from './types.ts'
 import {
   buildRelayOneResponsesRequest,
@@ -114,9 +115,9 @@ interface ClassifiedError extends LlmError {
   relayOneDetail?: string
 }
 
-function protocolUrl(protocol: RelayOneProtocol): string {
-  return protocol === 'openai-responses' ? RELAYONE_RESPONSES_URL
-    : protocol === 'anthropic' ? RELAYONE_MESSAGES_URL : RELAYONE_CHAT_URL
+function protocolUrl(protocol: RelayOneProtocol, endpoint: RelayOneEndpointId | undefined): string {
+  return relayOneUrlAt(protocol === 'openai-responses' ? RELAYONE_RESPONSES_URL
+    : protocol === 'anthropic' ? RELAYONE_MESSAGES_URL : RELAYONE_CHAT_URL, endpoint)
 }
 
 function requiresRelayOneAdaptiveThinking(error: ClassifiedError): boolean {
@@ -287,12 +288,13 @@ export class RelayOneAdapter extends LlmAdapter {
     protocol: RelayOneProtocol,
     body: Record<string, unknown>,
     apiKey: string,
+    endpoint: RelayOneEndpointId | undefined,
     signal: AbortSignal,
     remoteCompaction = false,
   ): Promise<Response> {
     let response: Response
     try {
-      const url = protocolUrl(protocol)
+      const url = protocolUrl(protocol, endpoint)
       response = await this.summaries.send(body, url, apiKey, signal, serialized => this.fetchFn(url, {
         method: 'POST',
         headers: {
@@ -348,10 +350,11 @@ export class RelayOneAdapter extends LlmAdapter {
     model: string,
     scope: string,
     key: string,
+    endpoint: RelayOneEndpointId | undefined,
     signal: AbortSignal,
     activity?: StreamActivity,
   ): Promise<RelayOneRemoteCompactionCheckpoint> {
-    const response = await this.openRequest('openai-responses', withRelayOneCompactionTrigger(body), key, signal, true)
+    const response = await this.openRequest('openai-responses', withRelayOneCompactionTrigger(body), key, endpoint, signal, true)
     let checkpoint: RelayOneRemoteCompactionCheckpoint | null = null
     try {
       for await (const chunk of parseResponsesStream(response, signal, undefined, activity)) {
@@ -429,7 +432,7 @@ export class RelayOneAdapter extends LlmAdapter {
         latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
       )) {
       try {
-        nativeCompaction = await this.remoteCompact(body, entry.id, scope, key, signal, activity)
+        nativeCompaction = await this.remoteCompact(body, entry.id, scope, key, settings.endpoint, signal, activity)
         freshCompaction = nativeCompaction
         this.unsupportedRemoteCompaction.delete(remotePair)
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, true)
@@ -447,7 +450,7 @@ export class RelayOneAdapter extends LlmAdapter {
     // At most one extra request per call, before any chunk is yielded; a successful shape is remembered by key/model.
     const open = async (): Promise<Response> => {
       try {
-        return await this.openRequest(protocol, body, key, signal)
+        return await this.openRequest(protocol, body, key, settings.endpoint, signal)
       } catch (error) {
         const classified = error as ClassifiedError
         if (protocol !== 'anthropic' || forcedAdaptive
@@ -455,7 +458,7 @@ export class RelayOneAdapter extends LlmAdapter {
           || !requiresRelayOneAdaptiveThinking(classified)) throw error
         forcedAdaptive = true
         body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey, true)
-        const retried = await this.openRequest(protocol, body, key, signal)
+        const retried = await this.openRequest(protocol, body, key, settings.endpoint, signal)
         this.forcedAdaptiveThinking.add(adaptivePair)
         return retried
       }

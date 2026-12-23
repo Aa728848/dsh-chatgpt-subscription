@@ -473,6 +473,8 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 
 MOSBRIDGE 在设置卡粘贴 API Key，可添加多个并在账号卡片里手动切换当前使用的那个（不自动轮询）；每个 Key 在入库前先向 `/v1/models` 验证。保存后自动读取主 Key 当前分组可用的模型；无需手工填写分组或协议。可配置对话模型勾选、上下文窗口覆盖、默认推理等级、默认生图/视频模型和独立代理。
 
+「接入地址」可在 `z1rry.cyou`（默认，直连）、`mossbridge.top`（直连）和 `api.z1rry.cyou`（Cloudflare）之间切换，对整条线路生效并立即保存；三者是同一服务，共用 Key 与余额。只接受这份内置清单，不支持填写任意 URL，避免 API Key 被发往未知主机；旧设置缺少该字段时使用默认地址。
+
 `mediaTools: false` 会同时关闭 MOSBRIDGE 生图与视频工具；线路自身的启用开关在执行时仍会再次检查。目录快照只用于同一 Key 的冷启动，不会跨 Key 复用。
 
 ## Claude API

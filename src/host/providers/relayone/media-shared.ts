@@ -1,6 +1,6 @@
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { relayOneSafeDetail } from './types.ts'
-import type { RelayOneModelKind } from '../../../shared/relayone-contracts.ts'
+import type { RelayOneEndpointId, RelayOneModelKind } from '../../../shared/relayone-contracts.ts'
 import type { RelayOneCatalogManager } from './catalog-manager.ts'
 import type { RelayOneCredentialStore, RelayOneSettingsStore } from './token-store.ts'
 import type { RelayOneModelEntry } from './model-catalog.ts'
@@ -17,14 +17,18 @@ export interface RelayOneMediaStores {
    */
   pool?: RelayOneAccountPool | null
 }
-export async function relayOneMediaCredential(stores: RelayOneMediaStores): Promise<string> {
+/**
+ * The key and endpoint one media call uses throughout, so a task is always polled where it was
+ * submitted even if the user switches endpoints while it runs.
+ */
+export async function relayOneMediaAccess(stores: RelayOneMediaStores): Promise<{ apiKey: string; endpoint?: RelayOneEndpointId }> {
   const settings = await stores.settingsStore.read()
   if (!settings.enabled) throw new HarnessError('MOSBRIDGE is disabled. Enable the line before using its media tools.', 'RELAYONE_LINE_DISABLED')
   const credentials = stores.pool != null
     ? await stores.pool.anyCredential().catch(() => null)
     : await stores.store.read()
   if (credentials === null) throw new HarnessError('Configure a MOSBRIDGE API key in the subscription hub first.', 'RELAYONE_NOT_CONFIGURED')
-  return credentials.apiKey
+  return { apiKey: credentials.apiKey, endpoint: settings.endpoint }
 }
 export async function resolveRelayOneMediaModel(
   stores: RelayOneMediaStores,

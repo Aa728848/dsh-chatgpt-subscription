@@ -1031,6 +1031,27 @@ describe('RelayOne selected chat protocols', () => {
     if (protocol === 'anthropic') expect(seen[0]!.body).toMatchObject({ model: 'gpt-6-astra' })
   })
 
+  it.each([
+    { protocol: 'openai-responses', path: '/v1/responses' },
+    { protocol: 'openai-chat', path: '/v1/chat/completions' },
+    { protocol: 'anthropic', path: '/v1/messages' },
+  ] as const)('sends $protocol requests to the selected address and follows a later switch', async ({ protocol, path: expectedPath }) => {
+    const urls: string[] = []
+    const fetchFn = catalogFetch(async url => {
+      urls.push(url)
+      return url.endsWith('/responses') ? responsesText() : url.endsWith('/messages') ? messagesResponse() : chatResponse('locked')
+    })
+    const settings = { ...defaultRelayOneSettings(), protocol }
+    const stores = fakeStores('sk-test', { ...settings, endpoint: 'mossbridge' })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    await collect(adapter.stream(options('gpt-6-astra')))
+    stores.setSettings({ ...settings, endpoint: 'z1rry-cf' })
+    await collect(adapter.stream(options('gpt-6-astra')))
+    expect(urls).toEqual(['https://mossbridge.top' + expectedPath, 'https://api.z1rry.cyou' + expectedPath])
+  })
+
   async function pooledAccount(apiKey = 'sk-test'): Promise<{ pool: RelayOneAccountPool; accountId: string }> {
     let data: PoolData<RelayOnePoolAccount> | null = null
     const pool = new RelayOneAccountPool({ store: null, backend: {

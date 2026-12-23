@@ -11,7 +11,7 @@ import {
   saveGeneratedVideo,
 } from '../_shared/video-tool-helpers.ts'
 import {
-  relayOneMediaCredential,
+  relayOneMediaAccess,
   relayOneMediaError,
   relayOneMediaOptions,
   relayOneRecord,
@@ -20,7 +20,7 @@ import {
   resolveRelayOneMediaModel,
   type RelayOneMediaStores,
 } from './media-shared.ts'
-import { RELAYONE_VIDEO_URL, relayOneHeaders, relayOneSafeDetail } from './types.ts'
+import { RELAYONE_VIDEO_URL, relayOneHeaders, relayOneSafeDetail, relayOneUrlAt } from './types.ts'
 
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024
 const NESTED_KEYS = ['data', 'result', 'output', 'task', 'artifact', 'video', 'response'] as const
@@ -54,7 +54,7 @@ function videoUrl(records: readonly Record<string, unknown>[]): string | undefin
 }
 
 async function pollVideoTask(
-  taskId: string,
+  taskUrl: string,
   apiKey: string,
   fetchFn: typeof fetch,
   signal: AbortSignal | undefined,
@@ -63,7 +63,7 @@ async function pollVideoTask(
 ): Promise<string> {
   const deadline = Date.now() + budgetMs
   while (Date.now() <= deadline) {
-    const response = await fetchFn(RELAYONE_VIDEO_URL + '/' + encodeURIComponent(taskId), { headers: relayOneHeaders(apiKey, false), signal })
+    const response = await fetchFn(taskUrl, { headers: relayOneHeaders(apiKey, false), signal })
     if (!response.ok) throw await relayOneMediaError(response, 'video task query', apiKey)
     const records = collectVideoRecords(await response.json() as unknown, NESTED_KEYS, true)
     const state = extractVideoState(records)
@@ -102,7 +102,8 @@ export function createRelayOneVideoTool(ctx: Context, stores: RelayOneMediaStore
     async execute(args, exec) {
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
       if (prompt === '') throw new HarnessError('Video prompt cannot be empty.', 'RELAYONE_VIDEO_PROMPT_EMPTY')
-      const apiKey = await relayOneMediaCredential(stores)
+      const { apiKey, endpoint } = await relayOneMediaAccess(stores)
+      const submitUrl = relayOneUrlAt(RELAYONE_VIDEO_URL, endpoint)
       const model = await resolveRelayOneMediaModel(stores, 'video', typeof args.model === 'string' ? args.model : undefined)
       const extra = relayOneMediaOptions(args.options, ['model', 'prompt', 'duration', 'size'])
       const body: Record<string, unknown> = {
@@ -110,7 +111,7 @@ export function createRelayOneVideoTool(ctx: Context, stores: RelayOneMediaStore
         ...(args.durationSeconds === undefined ? {} : { duration: args.durationSeconds }),
         ...(typeof args.size === 'string' && args.size.trim() ? { size: args.size.trim() } : {}),
       }
-      const submitted = await fetchFn(RELAYONE_VIDEO_URL, { method: 'POST', headers: relayOneHeaders(apiKey), body: JSON.stringify(body), signal: exec.signal })
+      const submitted = await fetchFn(submitUrl, { method: 'POST', headers: relayOneHeaders(apiKey), body: JSON.stringify(body), signal: exec.signal })
       if (!submitted.ok) throw await relayOneMediaError(submitted, 'video submission', apiKey)
       const payload = await submitted.json() as unknown
       const records = collectVideoRecords(payload, NESTED_KEYS, true)
@@ -118,7 +119,7 @@ export function createRelayOneVideoTool(ctx: Context, stores: RelayOneMediaStore
       let url = videoUrl(records)
       if (url === undefined) {
         if (taskId === undefined) throw new HarnessError('MOSBRIDGE video submission returned neither a task id nor a video URL.', 'RELAYONE_VIDEO_RESPONSE_EMPTY')
-        url = await pollVideoTask(taskId, apiKey, fetchFn, exec.signal, options.pollIntervalMs ?? 5000, options.generationBudgetMs ?? 600_000)
+        url = await pollVideoTask(submitUrl + '/' + encodeURIComponent(taskId), apiKey, fetchFn, exec.signal, options.pollIntervalMs ?? 5000, options.generationBudgetMs ?? 600_000)
       }
       const downloaded = await downloadGeneratedVideo({
         url, fetchFn, signal: exec.signal, maxBytes: MAX_VIDEO_BYTES, maxBytesLabel: '200 MB',

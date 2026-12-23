@@ -1,4 +1,4 @@
-import type { RelayOneCatalogDto } from '../../../shared/relayone-contracts.ts'
+import type { RelayOneCatalogDto, RelayOneEndpointId } from '../../../shared/relayone-contracts.ts'
 import { ScopedCatalogManager } from '../../common/scoped-catalog-manager.ts'
 import {
   mergeRelayOneCatalog,
@@ -20,6 +20,7 @@ import {
   RELAYONE_PRICING_URL,
   relayOneHeaders,
   relayOneSafeDetail,
+  relayOneUrlAt,
 } from './types.ts'
 
 async function responseJson(response: Response, apiKey: string): Promise<unknown> {
@@ -39,6 +40,8 @@ export interface RelayOneCatalogSnapshot {
 
 export interface RelayOneCatalogManagerOptions {
   fetchFn?: typeof fetch
+  /** The selected endpoint; absent means the default one. */
+  endpoint?: () => Promise<RelayOneEndpointId | undefined>
   now?: () => number
   ttlMs?: number
   onChanged?: (entries: readonly RelayOneModelEntry[]) => void
@@ -68,9 +71,10 @@ export class RelayOneCatalogManager {
       ttlMs: options.ttlMs,
       onChanged: options.onChanged,
       fetchModels: async (credentials, fetchFn) => {
+        const endpoint = await options.endpoint?.()
         const [modelsResult, pricingResult] = await Promise.allSettled([
-          fetchFn(RELAYONE_MODELS_URL, { headers: relayOneHeaders(credentials.apiKey, false) }),
-          fetchFn(RELAYONE_PRICING_URL, { headers: { accept: 'application/json', 'user-agent': 'dsh-chatgpt-subscription' } }),
+          fetchFn(relayOneUrlAt(RELAYONE_MODELS_URL, endpoint), { headers: relayOneHeaders(credentials.apiKey, false) }),
+          fetchFn(relayOneUrlAt(RELAYONE_PRICING_URL, endpoint), { headers: { accept: 'application/json', 'user-agent': 'dsh-chatgpt-subscription' } }),
         ])
         if (modelsResult.status === 'rejected') throw modelsResult.reason
         const listing = await responseJson(modelsResult.value, credentials.apiKey)

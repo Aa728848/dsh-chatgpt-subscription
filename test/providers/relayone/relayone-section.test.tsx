@@ -12,7 +12,7 @@ import { RELAYONE_PROVIDER_ID, type RelayOneStatusDto } from '../../../src/share
 function status(overrides: Partial<RelayOneStatusDto> = {}): RelayOneStatusDto {
   return {
     providerId: RELAYONE_PROVIDER_ID, enabled: true, authenticated: true, storagePath: 'encrypted',
-    accounts: [], rotationStrategy: 'sequential', protocol: 'auto', accountProtocols: {},
+    endpoint: 'z1rry', accounts: [], rotationStrategy: 'sequential', protocol: 'auto', accountProtocols: {},
     models: [{ id: 'gpt-6-astra', name: 'gpt-6-astra', kind: 'chat', hint: 'OpenAI · Responses · openai', enabled: true, groups: ['openai'], endpoints: ['openai'], protocol: 'openai-responses', vendor: 'OpenAI', description: null, contextWindow: 256000, defaultContextWindow: 256000, maxOutputTokens: 32768, reasoningEfforts: ['low', 'medium', 'high'], supportsImages: true }],
     mediaModels: [{ id: 'image-one', name: 'image-one', kind: 'image', hint: 'OpenAI · Media · images', enabled: false, groups: ['images'], endpoints: ['image-generation'], protocol: null, vendor: 'OpenAI', description: null, contextWindow: 128000, defaultContextWindow: 128000, maxOutputTokens: 8192, reasoningEfforts: [], supportsImages: false }],
     contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false,
@@ -50,6 +50,7 @@ function mockFetch(initial: RelayOneStatusDto) {
         const selected = patch.enabledModelIds as string[]
         current = { ...current, models: current.models.map(model => ({ ...model, enabled: selected.includes(model.id) })) }
       }
+      if (typeof patch.endpoint === 'string') current = { ...current, endpoint: patch.endpoint as RelayOneStatusDto['endpoint'] }
       if (typeof patch.protocol === 'string') current = { ...current, protocol: patch.protocol as RelayOneStatusDto['protocol'] }
       if (typeof patch.accountProtocols === 'object' && patch.accountProtocols !== null) {
         current = { ...current, accountProtocols: { ...current.accountProtocols, ...(patch.accountProtocols as RelayOneStatusDto['accountProtocols']) } }
@@ -156,6 +157,22 @@ describe('RelayOne settings section', () => {
     expect(toggle.getAttribute('aria-label')).toBe('启用生图工具')
     await act(async () => toggle.click())
     expect(calls.find(call => call.url.endsWith('/relayone/api/settings'))?.body).toMatchObject({ imageTools: true })
+  })
+
+  it('offers every published address before a key exists and saves the chosen one', async () => {
+    const calls = mockFetch(status({ authenticated: false, models: [], mediaModels: [] }))
+    await render()
+    const select = container.querySelector<HTMLSelectElement>('.dshro-endpoint select')!
+    expect(select.value).toBe('z1rry')
+    expect([...select.options].map(option => option.textContent)).toEqual([
+      '直连 · z1rry.cyou', '直连 · mossbridge.top', 'CF 加速 · api.z1rry.cyou',
+    ])
+    await act(async () => {
+      select.value = 'z1rry-cf'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(calls.find(call => call.url.endsWith('/relayone/api/settings'))?.body).toEqual({ endpoint: 'z1rry-cf' })
+    expect(container.querySelector<HTMLSelectElement>('.dshro-endpoint select')!.value).toBe('z1rry-cf')
   })
 
   it('switches the active key through the pool route', async () => {

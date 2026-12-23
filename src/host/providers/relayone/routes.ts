@@ -2,11 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import {
+  RELAYONE_DEFAULT_ENDPOINT,
   RELAYONE_PROVIDER_ID,
   RELAYONE_PROTOCOLS,
   RELAYONE_ROUTE_PREFIX,
+  isRelayOneEndpointId,
   isRelayOneReasoningEffort,
   type RelayOneAccountAction,
+  type RelayOneEndpointId,
   type RelayOneSettingsUpdateDto,
   type RelayOneStatusDto,
 } from '../../../shared/relayone-contracts.ts'
@@ -26,7 +29,7 @@ import {
 } from './token-store.ts'
 import { testRelayOneConnection } from './client.ts'
 import { idleRelayOneQuota, type RelayOneQuotaReader } from './quota.ts'
-import { RELAYONE_MODELS_URL, relayOneHeaders, relayOneSafeDetail } from './types.ts'
+import { RELAYONE_MODELS_URL, relayOneHeaders, relayOneSafeDetail, relayOneUrlAt } from './types.ts'
 import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 /**
@@ -34,8 +37,8 @@ import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAl
  * cheapest authenticated call RelayOne exposes and costs no tokens, which is why both `add`
  * and `test` use it rather than a paid generation.
  */
-async function verifyRelayOneKey(apiKey: string): Promise<void> {
-  const response = await fetch(RELAYONE_MODELS_URL, { headers: relayOneHeaders(apiKey, false) })
+async function verifyRelayOneKey(apiKey: string, endpoint: RelayOneEndpointId | undefined): Promise<void> {
+  const response = await fetch(relayOneUrlAt(RELAYONE_MODELS_URL, endpoint), { headers: relayOneHeaders(apiKey, false) })
   if (response.ok) {
     await response.body?.cancel().catch(() => undefined)
     return
@@ -89,6 +92,7 @@ export async function getRelayOneWebStatus(
     enabled: settings.enabled,
     authenticated: configured,
     storagePath: pool === null ? store.path() : pool.path(),
+    endpoint: settings.endpoint ?? RELAYONE_DEFAULT_ENDPOINT,
     accounts,
     ...(activeAccountId === undefined ? {} : { activeAccountId }),
     rotationStrategy: pool === null ? 'sequential' : await pool.strategy().catch(() => 'sequential' as const),
@@ -123,6 +127,10 @@ function parseSettingsPatch(
     unknownOverrideError: 'contextWindowOverrides contains an unknown chat model',
     isReasoningEffort: isRelayOneReasoningEffort,
   }) as RelayOneSettingsPatch
+  if (body.endpoint !== undefined) {
+    if (!isRelayOneEndpointId(body.endpoint)) throw new Error('invalid endpoint')
+    patch.endpoint = body.endpoint
+  }
   if (body.protocol !== undefined) {
     if (!isProtocolMode(body.protocol, RELAYONE_PROTOCOLS)) throw new Error('invalid protocol')
     patch.protocol = body.protocol
@@ -168,8 +176,11 @@ export function registerRelayOneRoutes(
   const pool = options.accountPool ?? null
   const status = () => getRelayOneWebStatus(store, settingsStore, catalog, options)
 
-  /** Everything that must happen after the set of keys changes. */
-  async function keysChanged(): Promise<void> {
+  /**
+   * Everything that must happen after the set of keys or the endpoint changes. Resetting first
+   * also abandons a refresh still waiting on the old address, which would otherwise be joined.
+   */
+  async function upstreamChanged(): Promise<void> {
     catalog.reset()
     options.quota?.reset()
     ctx.emit?.('llm/adapters-updated')
@@ -190,15 +201,15 @@ export function registerRelayOneRoutes(
     if (apiKey !== '' && apiKey.length > 4096) throw new Error('A valid MOSBRIDGE API key is required.')
     if (action === 'add') {
       if (apiKey === '') throw new Error('A valid MOSBRIDGE API key is required.')
-      await verifyRelayOneKey(apiKey)
+      await verifyRelayOneKey(apiKey, (await settingsStore.read()).endpoint)
       const alias = typeof body.alias === 'string' && body.alias.trim() !== '' ? body.alias.trim() : undefined
       await pool.addAccount({ apiKey, authenticatedAt: Date.now() }, alias)
-      await keysChanged()
+      await upstreamChanged()
       return
     }
     if (action === 'test') {
       if (apiKey === '') throw new Error('A valid MOSBRIDGE API key is required.')
-      await verifyRelayOneKey(apiKey)
+      await verifyRelayOneKey(apiKey, (await settingsStore.read()).endpoint)
       return
     }
     if (action === 'use' && accountId !== undefined) {
@@ -206,7 +217,7 @@ export function registerRelayOneRoutes(
       // request read it. The catalog and quota follow the selected key, so both
       // are re-scoped here rather than on the next timer tick.
       await pool.switchTo(accountId)
-      await keysChanged()
+      await upstreamChanged()
       return
     }
     if (action === 'set-primary' && accountId !== undefined) {
@@ -273,7 +284,7 @@ export function registerRelayOneRoutes(
           const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
           if (apiKey === '' || apiKey.length > 4096) throw new Error('A valid MOSBRIDGE API key is required.')
           if (pool !== null) {
-            await verifyRelayOneKey(apiKey)
+            await verifyRelayOneKey(apiKey, (await settingsStore.read()).endpoint)
             await pool.addAccount({ apiKey, authenticatedAt: Date.now() })
           } else {
             await store.write({ apiKey, authenticatedAt: Date.now() })
@@ -290,7 +301,9 @@ export function registerRelayOneRoutes(
           if (!isSameOriginMutation(request)) return crossOrigin(response)
           const knownAccountIds = new Set(pool === null ? [] : (await pool.listAccounts().catch(() => [])).map(account => account.id))
           const patch = parseSettingsPatch(await readJson(request), catalog, knownAccountIds)
-          await settingsStore.updateSettings(patch)
+          const previous = await settingsStore.read()
+          const next = await settingsStore.updateSettings(patch)
+          if (next.endpoint !== previous.endpoint) await upstreamChanged()
           if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.defaultReasoningEffort !== undefined || patch.protocol !== undefined || patch.accountProtocols !== undefined) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }

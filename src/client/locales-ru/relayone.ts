@@ -1,6 +1,7 @@
 import type { RelayOneLocaleKey } from '../providers/relayone/locales.ts'
 export const dictionary: Record<RelayOneLocaleKey, string> = {
   title: 'MOSBRIDGE', pageDesc: 'Один API-ключ MOSBRIDGE для диалоговых и медиамоделей текущей группы.',
+  endpointSection: 'Адрес подключения', endpointLabel: 'Текущий адрес', endpointHint: 'Все адреса используют одни и те же ключи и баланс. Если текущий не отвечает или соединение обрывается по таймауту, выберите другой и нажмите «Проверить соединение», чтобы увидеть задержку.', endpointDirect: 'Напрямую', endpointCloudflare: 'Cloudflare', switchingEndpoint: 'Переключение и обновление каталога…',
   protocolSection: 'Протокол API', protocolLabel: 'Протокол линии по умолчанию', accountProtocol: 'Протокол аккаунта', protocolHint: 'Авто следует маршрутизации из каталога для каждой модели. Ручная фиксация действует только на чат-запросы: если upstream отклоняет выбранный протокол, запрос завершается ошибкой без автоматического отката.', protocolAuto: 'Авто (по каталогу)', protocolResponses: 'Responses', protocolChat: 'Chat Completions', protocolAnthropic: 'Anthropic Messages', accountProtocolInherit: 'Как у линии',
   keySection: 'API-ключ', keyPlaceholder: 'sk-…', saveKey: 'Сохранить ключ', savingKey: 'Сохранение…', removeKey: 'Удалить ключ', removingKey: 'Удаление…',
   keyConfigured: 'Ключ хранится в зашифрованном виде и не показывается на странице или в журналах.', keyMissing: 'API-ключ не настроен. Создайте токен в консоли MOSBRIDGE и вставьте его здесь.',

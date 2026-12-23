@@ -1,7 +1,10 @@
 import React from 'react'
 import {
+  RELAYONE_DEFAULT_ENDPOINT,
+  RELAYONE_ENDPOINTS,
   RELAYONE_PROTOCOLS,
   RELAYONE_REASONING_EFFORTS,
+  isRelayOneEndpointId,
   isRelayOneReasoningEffort,
   type RelayOneReasoningEffort,
   type RelayOneQuotaDto,
@@ -131,6 +134,13 @@ export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Ele
         {status?.authenticated && <div className="dsha-row"><span className="dsha-label">{t.storagePath}</span><span className="dsha-value">{status.storagePath}</span></div>}
       </AccountPoolSection>
     </div>
+
+    <section className="dsha-group dshro-endpoint">
+      <div className="dsha-grouphead"><h3>{t.endpointSection}</h3></div>
+      <div className="dsha-pref-row"><div><strong>{t.endpointLabel}</strong><p className="dsha-muted">{busy === 'endpoint' ? t.switchingEndpoint : t.endpointHint}</p></div><select className="dsha-select" aria-label={t.endpointLabel} value={status?.endpoint ?? RELAYONE_DEFAULT_ENDPOINT} disabled={busy !== null} onChange={event => { const value = event.currentTarget.value; if (isRelayOneEndpointId(value)) void view.setEndpoint(value).catch(() => undefined) }}>
+        {RELAYONE_ENDPOINTS.map(endpoint => <option key={endpoint.id} value={endpoint.id}>{(endpoint.route === 'cloudflare' ? t.endpointCloudflare : t.endpointDirect) + ' · ' + new URL(endpoint.origin).host}</option>)}
+      </select></div>
+    </section>
 
     <LineProtocolSection
       heading={t.protocolSection}

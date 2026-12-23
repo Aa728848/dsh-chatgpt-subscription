@@ -22,6 +22,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await flushCatalogSnapshots()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   const storages = path.join(home, 'storages')
   const names = await fs.readdir(storages).catch(() => [] as string[])
   for (const name of names) {
@@ -51,8 +52,9 @@ async function fixture(options: { pool?: boolean } = {}) {
     if (url.endsWith('/api/status')) return Response.json({ success: true, data: { quota_per_unit: 500000 } })
     throw new Error('unexpected ' + url)
   }) as unknown as typeof fetch
-  const catalog = new RelayOneCatalogManager(store, { fetchFn })
-  const quota = new RelayOneQuotaReader(store, { fetchFn })
+  const endpoint = async () => (await settings.read()).endpoint
+  const catalog = new RelayOneCatalogManager(store, { fetchFn, endpoint })
+  const quota = new RelayOneQuotaReader(store, { fetchFn, endpoint })
   let poolData: PoolData<RelayOnePoolAccount> | null = null
   const accountPool = options.pool === true
     ? new RelayOneAccountPool({ store: null, backend: {
@@ -132,6 +134,46 @@ describe('RelayOne HTTP routes', () => {
     expect(response.json.value.catalog.state).toBe('idle')
     release?.(Response.json({ data: [] }))
     await f.catalog.refresh(true)
+    f.dispose()
+  })
+
+  it('switches the endpoint and re-reads the catalog and quota there without waiting on the old address', async () => {
+    const f = await fixture()
+    await f.store.write({ apiKey: 'sk-endpoint', authenticatedAt: 1 })
+    const fetchMock = f.fetchFn as unknown as ReturnType<typeof vi.fn>
+    const answer = fetchMock.getMockImplementation() as typeof fetch
+    // The old address never answers, which is the state a user switches away from.
+    fetchMock.mockImplementation((input: RequestInfo | URL) => String(input).startsWith('https://z1rry.cyou/')
+      ? new Promise<Response>(() => undefined) : answer(input))
+    const initial = await f.invoke('GET', '/status')
+    expect(initial.json.value.endpoint).toBe('z1rry')
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+
+    fetchMock.mockClear()
+    const switched = await f.invoke('PATCH', '/settings', { endpoint: 'mossbridge' })
+    expect(switched.status).toBe(200)
+    expect(switched.json.value).toMatchObject({ endpoint: 'mossbridge', catalog: { state: 'ready' }, models: [{ id: 'gpt-6-astra' }], quota: { state: 'ready' } })
+    expect((await f.settings.read()).endpoint).toBe('mossbridge')
+    expect(fetchMock.mock.calls.map(call => String(call[0])).sort()).toEqual([
+      'https://mossbridge.top/api/pricing', 'https://mossbridge.top/api/status',
+      'https://mossbridge.top/api/usage/token', 'https://mossbridge.top/v1/models',
+    ])
+
+    for (const invalid of ['https://evil.example', 'made-up', null, 1]) {
+      expect((await f.invoke('PATCH', '/settings', { endpoint: invalid })).status).toBe(400)
+    }
+    expect((await f.settings.read()).endpoint).toBe('mossbridge')
+    f.dispose()
+  })
+
+  it('verifies a new key against the selected endpoint', async () => {
+    const f = await fixture({ pool: true })
+    await f.invoke('PATCH', '/settings', { endpoint: 'z1rry-cf' })
+    const verify = vi.fn(async (_input: RequestInfo | URL) => Response.json({ data: [] }))
+    vi.stubGlobal('fetch', verify)
+    expect((await f.invoke('POST', '/accounts', { action: 'test', apiKey: 'sk-new' })).status).toBe(200)
+    expect((await f.invoke('POST', '/accounts', { action: 'add', apiKey: 'sk-new' })).status).toBe(200)
+    expect(verify.mock.calls.map(call => String(call[0]))).toEqual(['https://api.z1rry.cyou/v1/models', 'https://api.z1rry.cyou/v1/models'])
     f.dispose()
   })
 

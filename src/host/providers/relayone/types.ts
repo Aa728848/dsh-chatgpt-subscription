@@ -1,13 +1,24 @@
 import {
+  RELAYONE_DEFAULT_ENDPOINT,
+  RELAYONE_ENDPOINTS,
   RELAYONE_PROVIDER_ID,
   RELAYONE_PROVIDER_NAME,
+  type RelayOneEndpointId,
 } from '../../../shared/relayone-contracts.ts'
 
 export const PROVIDER_ID = RELAYONE_PROVIDER_ID
 export const PROVIDER_NAME = RELAYONE_PROVIDER_NAME
 
-/** Site documentation: https://z1rry.cyou/docs#/overview */
-export const RELAYONE_ORIGIN = 'https://z1rry.cyou'
+function endpointOrigin(id: RelayOneEndpointId): string {
+  return RELAYONE_ENDPOINTS.find(endpoint => endpoint.id === id)!.origin
+}
+
+/**
+ * Site documentation: https://z1rry.cyou/docs#/overview
+ * The URLs below address the default endpoint; send requests through `relayOneUrlAt` so the
+ * user's endpoint choice applies.
+ */
+export const RELAYONE_ORIGIN = endpointOrigin(RELAYONE_DEFAULT_ENDPOINT)
 export const RELAYONE_BASE_URL = RELAYONE_ORIGIN + '/v1'
 export const RELAYONE_MODELS_URL = RELAYONE_BASE_URL + '/models'
 export const RELAYONE_PRICING_URL = RELAYONE_ORIGIN + '/api/pricing'
@@ -22,6 +33,11 @@ export const RELAYONE_DOCS_URL = RELAYONE_ORIGIN + '/docs'
 export const RELAYONE_USER_AGENT = 'dsh-chatgpt-subscription (+https://github.com/Aa728848/dsh-chatgpt-subscription)'
 export const RELAYONE_CATALOG_TTL_MS = 5 * 60_000
 export const RELAYONE_MAX_REQUEST_IMAGE_BYTES = 32 * 1024 * 1024
+
+/** Re-home one of the default-endpoint URLs onto the endpoint the user selected. */
+export function relayOneUrlAt(url: string, endpoint: RelayOneEndpointId = RELAYONE_DEFAULT_ENDPOINT): string {
+  return endpointOrigin(endpoint) + url.slice(RELAYONE_ORIGIN.length)
+}
 
 /** Remove a credential echoed by an upstream error before truncating its public detail. */
 export function relayOneSafeDetail(value: unknown, apiKey?: string, limit = 1000): string {

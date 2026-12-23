@@ -1,6 +1,7 @@
 export const NS_RELAYONE = 'dsh-relayone'
 export const zh = {
   title: 'MOSBRIDGE', pageDesc: '一个 MOSBRIDGE API Key，接入当前分组的对话与媒体模型。',
+  endpointSection: '接入地址', endpointLabel: '当前地址', endpointHint: '几个地址共用同一批 Key 和余额。当前地址超时或连不上时换一个，再点“测试连接”查看延迟。', endpointDirect: '直连', endpointCloudflare: 'CF 加速', switchingEndpoint: '正在切换并刷新目录…',
   protocolSection: 'API 协议', protocolLabel: '线路默认协议', accountProtocol: '账号协议', protocolHint: '自动沿用目录为各模型选择的路由；手动锁定仅作用于聊天请求，上游拒绝所选协议时直接报错，不会自动回退。', protocolAuto: '自动（沿用目录路由）', protocolResponses: 'Responses', protocolChat: 'Chat Completions', protocolAnthropic: 'Anthropic Messages', accountProtocolInherit: '继承线路设置',
   keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
   keyConfigured: '密钥已安全保存；不会显示在页面或日志中。', keyMissing: '尚未配置 API Key。请在 MOSBRIDGE 控制台创建令牌后粘贴到这里。',
@@ -38,6 +39,7 @@ export const zh = {
 export type RelayOneLocaleKey = keyof typeof zh
 export const en: Record<RelayOneLocaleKey, string> = {
   title: 'MOSBRIDGE', pageDesc: 'One MOSBRIDGE API key for the chat and media models in its current group.',
+  endpointSection: 'Endpoint', endpointLabel: 'Current address', endpointHint: 'All addresses share the same keys and balance. If the current one times out or cannot be reached, pick another and use Test connection to check its latency.', endpointDirect: 'Direct', endpointCloudflare: 'Cloudflare', switchingEndpoint: 'Switching and refreshing the catalog…',
   protocolSection: 'API protocol', protocolLabel: 'Line default protocol', accountProtocol: 'Account protocol', protocolHint: 'Auto follows the route the catalog declares for each model. A manual lock applies only to chat requests; if upstream rejects it, the request fails instead of falling back automatically.', protocolAuto: 'Auto (follow catalog)', protocolResponses: 'Responses', protocolChat: 'Chat Completions', protocolAnthropic: 'Anthropic Messages', accountProtocolInherit: 'Inherit line setting',
   keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
   keyConfigured: 'The key is stored securely and never rendered or logged.', keyMissing: 'No API key is configured. Create a token in the MOSBRIDGE console and paste it here.',

@@ -11,8 +11,11 @@ import {
 import { dshHomeDir } from '../../common/home.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import {
+  RELAYONE_DEFAULT_ENDPOINT,
   RELAYONE_PROTOCOLS,
+  isRelayOneEndpointId,
   isRelayOneReasoningEffort,
+  type RelayOneEndpointId,
   type RelayOneProtocol,
   type RelayOneReasoningEffort,
 } from '../../../shared/relayone-contracts.ts'
@@ -32,7 +35,8 @@ export interface RelayOneCredentials {
 
 export interface RelayOneSettings {
   enabled: boolean
-  /** Optional only for legacy in-memory literals; parsed/default settings always materialize both. */
+  /** Optional only for legacy in-memory literals, like the two below; parsed/default settings always materialize all three. */
+  endpoint?: RelayOneEndpointId
   protocol?: ProtocolMode<RelayOneProtocol>
   accountProtocols?: Record<string, AccountProtocolMode<RelayOneProtocol>>
   enabledModelIds: string[] | null
@@ -45,6 +49,7 @@ export interface RelayOneSettings {
 
 export interface RelayOneSettingsPatch {
   enabled?: boolean
+  endpoint?: RelayOneEndpointId
   protocol?: ProtocolMode<RelayOneProtocol>
   accountProtocols?: Readonly<Record<string, AccountProtocolMode<RelayOneProtocol>>>
   /** Internal cleanup when an account leaves the pool; never populated from a settings patch route. */
@@ -87,13 +92,14 @@ export class RelayOneCredentialStore extends VerifiedCredentialStore<RelayOneCre
 }
 
 export function defaultRelayOneSettings(): RelayOneSettings {
-  return { enabled: true, protocol: 'auto', accountProtocols: {}, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false }
+  return { enabled: true, endpoint: RELAYONE_DEFAULT_ENDPOINT, protocol: 'auto', accountProtocols: {}, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, imageModel: null, videoModel: null, imageTools: false }
 }
 
 export function parseRelayOneSettings(value: unknown): RelayOneSettings {
   if (!isRecord(value)) return defaultRelayOneSettings()
   return {
     enabled: value.enabled !== false,
+    endpoint: isRelayOneEndpointId(value.endpoint) ? value.endpoint : RELAYONE_DEFAULT_ENDPOINT,
     protocol: parseProtocolMode(value.protocol, RELAYONE_PROTOCOLS) ?? 'auto',
     accountProtocols: parseAccountProtocolOverrides(value.accountProtocols, RELAYONE_PROTOCOLS),
     enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
@@ -111,6 +117,7 @@ export function mergeRelayOneSettings(current: RelayOneSettings, patch: RelayOne
   return parseRelayOneSettings({
     ...current,
     ...patch,
+    endpoint: patch.endpoint === undefined ? current.endpoint : patch.endpoint,
     protocol: patch.protocol === undefined ? current.protocol : patch.protocol,
     accountProtocols,
     contextWindowOverrides: patch.contextWindowOverrides === undefined

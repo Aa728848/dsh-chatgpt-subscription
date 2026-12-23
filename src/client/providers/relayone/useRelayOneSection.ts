@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import type {
   RelayOneAccountAction,
   RelayOneConnectionDto,
+  RelayOneEndpointId,
   RelayOneProtocol,
   RelayOneReasoningEffort,
   RelayOneSettingsUpdateDto,
@@ -64,6 +65,13 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     })
   }, [loadStatus, runAction])
 
+  const setEndpoint = useCallback(async (endpoint: RelayOneEndpointId) => {
+    // The shown latency belongs to the address being left.
+    setConnection(null)
+    await update({ endpoint }, 'endpoint')
+    onModelChange?.()
+  }, [onModelChange, update])
+
   const refreshCatalog = useCallback(async () => {
     await runAction('catalog', async () => {
       adopt(await post<RelayOneStatusDto>('/catalog/refresh', {}))
@@ -81,6 +89,7 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     saveKey,
     testConnection,
     refreshCatalog,
+    setEndpoint,
     setProtocol: (protocol: ProtocolMode<RelayOneProtocol>) => update({ protocol }, 'protocol'),
     setAccountProtocol: (accountId: string, protocol: AccountProtocolMode<RelayOneProtocol>) => update({ accountProtocols: { [accountId]: protocol } }, 'protocol:' + accountId),
     setDefaultEffort: (defaultReasoningEffort: RelayOneReasoningEffort | null) => update({ defaultReasoningEffort }, 'effort'),

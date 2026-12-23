@@ -41,6 +41,7 @@ import {
   feedRelayOneAnthropicPayload,
   processRelayOneAnthropicLine,
 } from '../../../src/host/providers/relayone/mapper-anthropic.ts'
+import { RELAYONE_PRICING_URL, RELAYONE_RESPONSES_URL, relayOneUrlAt } from '../../../src/host/providers/relayone/types.ts'
 import { RELAYONE_PROVIDER_ID } from '../../../src/shared/relayone-contracts.ts'
 
 const listing = {
@@ -495,6 +496,24 @@ describe('RelayOne Anthropic tools and replay', () => {
       ] },
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_a', content: 'ok' }] },
     ])
+  })
+})
+
+describe('RelayOne endpoint preference', () => {
+  it('keeps the default address for legacy or unknown values and preserves the choice across merges', () => {
+    expect(defaultRelayOneSettings().endpoint).toBe('z1rry')
+    for (const endpoint of [undefined, null, 'https://evil.example', 'made-up', 1]) {
+      expect(parseRelayOneSettings({ endpoint }).endpoint).toBe('z1rry')
+    }
+    const switched = mergeRelayOneSettings(defaultRelayOneSettings(), { endpoint: 'mossbridge' })
+    expect(switched.endpoint).toBe('mossbridge')
+    expect(mergeRelayOneSettings(switched, { protocol: 'openai-chat' }).endpoint).toBe('mossbridge')
+  })
+
+  it('changes only the origin of a request URL', () => {
+    expect(relayOneUrlAt(RELAYONE_RESPONSES_URL)).toBe('https://z1rry.cyou/v1/responses')
+    expect(relayOneUrlAt(RELAYONE_RESPONSES_URL, 'mossbridge')).toBe('https://mossbridge.top/v1/responses')
+    expect(relayOneUrlAt(RELAYONE_PRICING_URL, 'z1rry-cf')).toBe('https://api.z1rry.cyou/api/pricing')
   })
 })
 

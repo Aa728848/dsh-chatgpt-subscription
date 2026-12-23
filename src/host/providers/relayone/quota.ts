@@ -1,7 +1,7 @@
-import type { RelayOneQuotaDto } from '../../../shared/relayone-contracts.ts'
+import type { RelayOneEndpointId, RelayOneQuotaDto } from '../../../shared/relayone-contracts.ts'
 import { relayOneCredentialFingerprint, type RelayOneCredentialStore, type RelayOneCredentials } from './token-store.ts'
 import type { RelayOneAccountPool } from './account-pool.ts'
-import { RELAYONE_ORIGIN, relayOneHeaders, relayOneSafeDetail } from './types.ts'
+import { RELAYONE_ORIGIN, relayOneHeaders, relayOneSafeDetail, relayOneUrlAt } from './types.ts'
 
 export const RELAYONE_TOKEN_USAGE_URL = RELAYONE_ORIGIN + '/api/usage/token'
 export const RELAYONE_STATUS_URL = RELAYONE_ORIGIN + '/api/status'
@@ -26,6 +26,8 @@ function percentage(available: number | null, granted: number | null): number | 
 
 export interface RelayOneQuotaOptions {
   fetchFn?: typeof fetch
+  /** The selected endpoint; absent means the default one. */
+  endpoint?: () => Promise<RelayOneEndpointId | undefined>
   ttlMs?: number
   now?: () => number
 }
@@ -43,6 +45,7 @@ async function quotaCredentials(
 /** Credential-scoped New API token quota with a 60-second single-flight cache. */
 export class RelayOneQuotaReader {
   private readonly fetchFn: typeof fetch
+  private readonly endpoint: () => Promise<RelayOneEndpointId | undefined>
   private readonly ttlMs: number
   private readonly now: () => number
   private value = idleRelayOneQuota()
@@ -55,6 +58,7 @@ export class RelayOneQuotaReader {
     options: RelayOneQuotaOptions = {},
   ) {
     this.fetchFn = options.fetchFn ?? fetch
+    this.endpoint = options.endpoint ?? (async () => undefined)
     this.ttlMs = options.ttlMs ?? RELAYONE_QUOTA_TTL_MS
     this.now = options.now ?? Date.now
   }
@@ -82,9 +86,10 @@ export class RelayOneQuotaReader {
     if (this.refreshing !== null) return this.refreshing
     const pending = (async () => {
       try {
+        const endpoint = await this.endpoint()
         const [usageResponse, statusResponse] = await Promise.all([
-          this.fetchFn(RELAYONE_TOKEN_USAGE_URL, { headers: relayOneHeaders(credentials.apiKey, false) }),
-          this.fetchFn(RELAYONE_STATUS_URL, { headers: { accept: 'application/json', 'user-agent': 'dsh-chatgpt-subscription' } }),
+          this.fetchFn(relayOneUrlAt(RELAYONE_TOKEN_USAGE_URL, endpoint), { headers: relayOneHeaders(credentials.apiKey, false) }),
+          this.fetchFn(relayOneUrlAt(RELAYONE_STATUS_URL, endpoint), { headers: { accept: 'application/json', 'user-agent': 'dsh-chatgpt-subscription' } }),
         ])
         if (!usageResponse.ok) throw new Error('MOSBRIDGE token usage query failed (' + usageResponse.status + ').')
         const usage = await usageResponse.json() as unknown

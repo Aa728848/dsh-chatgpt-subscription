@@ -156,6 +156,37 @@ describe('RelayOne video tool', () => {
   })
 })
 
+describe('RelayOne media endpoint', () => {
+  it('polls a task on the endpoint it was submitted to even when the setting changes meanwhile', async () => {
+    const settingsValue: RelayOneSettings = { ...defaultRelayOneSettings(), endpoint: 'mossbridge' }
+    const urls: string[] = []
+    const { stores: media, fetchFn } = await stores(async url => {
+      urls.push(url)
+      if (url.endsWith('/images/generations')) {
+        settingsValue.endpoint = 'z1rry-cf'
+        return Response.json({ data: [{ task_id: 'task-image' }] })
+      }
+      if (url.endsWith('/tasks/task-image')) return Response.json({ data: { status: 'completed', result: { image_urls: ['https://example.com/result.png'] } } })
+      if (url.endsWith('/video/generations')) {
+        settingsValue.endpoint = 'z1rry'
+        return Response.json({ data: { task_id: 'task-video', status: 'pending' } })
+      }
+      if (url.endsWith('/task-video')) return Response.json({ data: { status: 'completed', result: { video_url: 'https://example.com/result.mp4' } } })
+      return url.endsWith('.png')
+        ? new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } })
+        : new Response(Buffer.from('video-bytes'), { status: 200, headers: { 'content-type': 'video/mp4' } })
+    }, settingsValue)
+    const image = createRelayOneImageTool(attachments(), media, { fetchFn, pollIntervalMs: 1 }) as unknown as Executable
+    const video = createRelayOneVideoTool({ get: () => undefined } as unknown as Context, media, { fetchFn, pollIntervalMs: 1, now: () => 1_700_000_000_000 }) as unknown as Executable
+    await image.execute({ prompt: 'image' }, imageExec())
+    await video.execute({ prompt: 'video' }, videoExec())
+    expect(urls).toEqual([
+      'https://mossbridge.top/v1/images/generations', 'https://mossbridge.top/v1/tasks/task-image', 'https://example.com/result.png',
+      'https://api.z1rry.cyou/v1/video/generations', 'https://api.z1rry.cyou/v1/video/generations/task-video', 'https://example.com/result.mp4',
+    ])
+  })
+})
+
 describe('RelayOne media protocol independence', () => {
   it('keeps image and video tools on media endpoints despite chat protocol locks', async () => {
     const settingsValue: RelayOneSettings = {
