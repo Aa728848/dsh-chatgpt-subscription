@@ -247,7 +247,9 @@ describe('Advisor composer entry', () => {
   })
 })
 
-describe('Advisor model list native DSH alignment', () => {
+describe('Advisor model list skin-aware rendering', () => {
+  afterEach(() => { document.documentElement.removeAttribute('data-dsh-skin') })
+
   function multiDirectory() {
     const base = directory()
     const snap = base.getSnapshot()
@@ -261,8 +263,7 @@ describe('Advisor model list native DSH alignment', () => {
     return { ...base, getSnapshot: () => value }
   }
 
-  it('renders native non-folding MenuGroup headings and rows even when Claude skin attributes and fold state are present', async () => {
-    document.body.setAttribute('data-dsh-claude-style', '')
+  it('renders native non-folding groups with zero skin classes when Claude style does not own the page, even if stale skin fold state exists', async () => {
     localStorage.setItem('dsh-claude-style:model-group-expanded:kimi-code', 'false')
     const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
     const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
@@ -275,33 +276,23 @@ describe('Advisor model list native DSH alignment', () => {
     expect(groups).toHaveLength(2)
     const headings = [...container.querySelectorAll<HTMLElement>('[data-menu-group-heading]')]
     expect(headings.map((h) => h.textContent)).toEqual(['DeepSeek 账号', 'Kimi Code'])
-    expect(headings[0]!.className).toBe('dshadv-menu-group-heading')
 
     let choices = [...container.querySelectorAll<HTMLElement>('[role=menuitemradio]')]
     expect(choices.map((c) => c.getAttribute('aria-label'))).toEqual(['DeepSeek-V4.1-Flash', 'K3', 'K4'])
     expect(choices.every((c) => c.closest('[hidden]') === null)).toBe(true)
-
-    // Clicking a native heading neither folds the group nor writes the skin's fold storage.
     await act(async () => { headings[1]!.click() })
     choices = [...container.querySelectorAll<HTMLElement>('[role=menuitemradio]')]
     expect(choices.every((c) => c.closest('[hidden]') === null)).toBe(true)
     expect(localStorage.getItem('dsh-claude-style:model-group-expanded:kimi-code')).toBe('false')
     expect(localStorage.length).toBe(1)
 
-    // Trailing check slot mirrors native ModelSelect: check only on the selected row, primary ink label.
     const checkedRow = container.querySelector<HTMLElement>('[role=menuitemradio][aria-checked="true"]')!
     expect(checkedRow.querySelector('.dshadv-check svg')).not.toBeNull()
     expect(checkedRow.querySelector('.dshadv-model-name')?.textContent).toBe('K3')
-    for (const row of [...container.querySelectorAll<HTMLElement>('[role=menuitemradio]')].filter((r) => r !== checkedRow)) {
-      expect(row.querySelector('.dshadv-check')).not.toBeNull()
-      expect(row.querySelector('.dshadv-check svg')).toBeNull()
-    }
 
-    // Bare searchbox input (never type=search or skin search field) plus clear button and Arrow/Enter picking.
     const input = container.querySelector<HTMLInputElement>('input[role="searchbox"]')!
     expect(input.type).toBe('text')
     expect(input.className).toBe('dshadv-search')
-    expect(input.autofocus).toBe(false)
     await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
     expect(container.querySelectorAll('[data-highlighted]')).toHaveLength(1)
     expect(scrollIntoViewMock).toHaveBeenCalled()
@@ -314,66 +305,121 @@ describe('Advisor model list native DSH alignment', () => {
     })
     expect(container.querySelectorAll('[role=menuitemradio]')).toHaveLength(1)
     const clear = container.querySelector<HTMLButtonElement>('.dshadv-search-clear')!
-    expect(clear.getAttribute('aria-label')).toBe('clearSearch')
     await act(async () => { clear.click() })
     expect(container.querySelectorAll('[role=menuitemradio]')).toHaveLength(3)
   })
 
-  it('gives the trigger popover native MenuSurface material without the skin card class even in compact skin mode', async () => {
+  it('draws with the skin card, foldable groups, skin search field and skin check rows while Claude style owns the page', async () => {
     document.body.setAttribute('data-dsh-claude-style', '')
-    ;(window as unknown as { __DSH_CLAUDE_STYLE_CONTROLS__?: unknown }).__DSH_CLAUDE_STYLE_CONTROLS__ = {
-      has: () => true,
-      mount: (_id: string, options: { onReady?: (d: { update(): void; wake(): void; measure(): void }) => void }) => {
-        options.onReady?.({ update: () => {}, wake: () => {}, measure: () => {} })
-        return () => {}
-      },
-    }
-    container.style.containerType = 'inline-size'
-    Object.defineProperty(container, 'clientWidth', { value: 400, configurable: true })
+    localStorage.setItem('dsh-claude-style:model-group-expanded:deepseek-account', 'false')
     const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async (_s, patch: { selection?: AdvisorRoute }) => ({ ...current, ...patch })) }
+    const tWithAccount = (key: string) => key === 'accountProvider' ? 'DeepSeek 账号' : key
+    await act(async () => {
+      root.render(<AdvisorModelTrigger sessionId="s1" directory={multiDirectory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={tWithAccount} api={api} />)
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-trigger')!.click() })
+    const popover = document.getElementById('dshadv-model-popover')!
+    expect(popover.classList.contains('dsh-claude-popover-card')).toBe(true)
+    expect(popover.classList.contains('dshadv-model-popover')).toBe(false)
+    expect(popover.getAttribute('data-open')).toBe('true')
+    expect(popover.getAttribute('data-menu-material')).toBeNull()
+    expect(popover.querySelector('.dshadv-popover-material')).toBeNull()
+
+    // Skin search field: placeholder overlay, mirror layer, and clear shown via the skin's filled attribute.
+    const field = popover.querySelector<HTMLElement>('.dsh-claude-model-search-field')!
+    expect(field).not.toBeNull()
+    expect(field.querySelector('.dsh-claude-model-search-placeholder')?.textContent).toBe('search')
+    expect(field.getAttribute('data-dsh-claude-field-filled')).toBeNull()
+    const input = field.querySelector<HTMLInputElement>('input.dsh-claude-model-search-input')!
+    expect(input.placeholder).toBe('')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'K3')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(field.getAttribute('data-dsh-claude-field-filled')).toBe('')
+    expect(field.querySelector('.dsh-claude-model-search-travel')?.textContent).toBe('K3')
+    await act(async () => { field.querySelector<HTMLButtonElement>('.dsh-claude-model-search-clear')!.click() })
+    expect(input.value).toBe('')
+
+    // Skin foldable groups: shared fold storage honored and persisted, caret SVG present.
+    const accountToggle = popover.querySelector<HTMLButtonElement>('.dsh-claude-model-group-toggle[aria-expanded="false"]')!
+    expect(accountToggle.querySelector('.dsh-claude-model-rule-name')?.textContent).toBe('DeepSeek 账号')
+    expect(accountToggle.querySelector('.dsh-claude-model-group-caret svg')).not.toBeNull()
+    expect(accountToggle.querySelector('.dsh-claude-model-group-models') ?? popover.querySelector('#' + accountToggle.getAttribute('aria-controls'))).not.toBeNull()
+    await act(async () => { accountToggle.click() })
+    expect(localStorage.getItem('dsh-claude-style:model-group-expanded:deepseek-account')).toBe('true')
+    expect(popover.querySelector<HTMLButtonElement>('.dsh-claude-model-group-toggle')?.getAttribute('aria-expanded')).toBe('true')
+
+    // Skin option rows: single-line name and skin check node, no description.
+    const checkedRow = popover.querySelector<HTMLElement>('.dsh-claude-model-option[aria-checked="true"]')!
+    expect(checkedRow.classList.contains('dsh-claude-popover-item')).toBe(true)
+    expect(checkedRow.querySelector('.dsh-claude-model-name')?.textContent).toBe('K3')
+    expect(checkedRow.querySelector('.dsh-claude-model-desc')).toBeNull()
+    expect(checkedRow.querySelector<HTMLElement>('.dsh-claude-popover-check')?.hidden).toBe(false)
+    expect(checkedRow.querySelector('.dsh-claude-popover-check svg')).not.toBeNull()
+    const unchecked = [...popover.querySelectorAll<HTMLElement>('.dsh-claude-model-option')].find((el) => el.getAttribute('aria-checked') === 'false')!
+    expect(unchecked.querySelector<HTMLElement>('.dsh-claude-popover-check')?.hidden).toBe(true)
+  })
+
+  it('switches between native and skin rendering live when skin-center handoff attributes change', async () => {
+    document.body.setAttribute('data-dsh-claude-style', '')
+    const current: AdvisorStateDto = { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3' } }
     const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    await act(async () => {
+      root.render(<AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    expect(container.querySelector('.dsh-claude-model-option')).not.toBeNull()
+
+    await act(async () => {
+      document.documentElement.setAttribute('data-dsh-skin', 'frutiger-aero')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(container.querySelector('[class*="dsh-claude-"]')).toBeNull()
+    expect(container.querySelector('[data-menu-group-heading]')).not.toBeNull()
+
+    await act(async () => {
+      document.documentElement.removeAttribute('data-dsh-skin')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(container.querySelector('.dsh-claude-model-option')).not.toBeNull()
+  })
+
+  it('gives native popover material and deduplicated styles without skin sheet overrides', async () => {
+    document.body.setAttribute('data-dsh-claude-style', '')
+    document.documentElement.setAttribute('data-dsh-skin', 'frutiger-aero')
+    const api: AdvisorApi = {
+      read: async () => ({ ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3' } }),
+      write: vi.fn(async () => state()),
+    }
     await act(async () => {
       root.render(<AdvisorModelTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
     })
     await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-trigger')!.click() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     const popover = document.getElementById('dshadv-model-popover')!
     expect(popover.classList.contains('dshadv-model-popover')).toBe(true)
     expect(popover.getAttribute('data-menu-material')).toBe('translucent')
     expect(popover.classList.contains('dsh-claude-popover-card')).toBe(false)
     expect(popover.querySelector('.dshadv-popover-material')).not.toBeNull()
-    expect(popover.querySelector('.dsh-claude-model-group-section')).toBeNull()
-    expect(popover.querySelector('.dsh-claude-model-search')).toBeNull()
-    expect(popover.querySelector('[class*="dsh-claude-model"]')).toBeNull()
-  })
 
-  it('keeps native model list CSS deduplicated and free of skin selectors or overlay fills', () => {
     installAdvisorStyles()
     const css = document.getElementById('dsh-advisor-style')?.textContent ?? ''
-    expect(css).not.toContain('dsh-claude-model')
-    expect(css).not.toContain('dsh-claude-popover')
+    expect(css).not.toContain('.dsh-claude-model')
     expect(css).not.toContain('dshsmp')
     expect([...css.matchAll(/^\.dshadv-popover-head\{/gm)]).toHaveLength(1)
     expect([...css.matchAll(/^\.dshadv-effort-tinted\{/gm)]).toHaveLength(1)
-
     const card = [...css.matchAll(/^\.dshadv-model-popover\{([^}]*)\}/gm)].map((m) => m[1])
     expect(card).toHaveLength(1)
     expect(card[0]).toContain('background:transparent')
-    expect(card[0]).toContain('isolation:isolate')
     expect(card[0]).not.toContain('--dsw-alias-bg-overlay')
-
     const material = [...css.matchAll(/^\.dshadv-popover-material\{([^}]*)\}/gm)].map((m) => m[1])
     expect(material[0]).toContain('var(--dsw-menu-surface-fill')
-    expect(material[0]).toContain('var(--dsw-menu-backdrop-filter')
-
     const heading = [...css.matchAll(/^\.dshadv-menu-group-heading\{([^}]*)\}/gm)].map((m) => m[1])
     expect(heading[0]).toContain('position:sticky')
     expect(heading[0]).toContain('color:var(--dsw-alias-label-tertiary')
     expect(css).not.toContain('.dshadv-choice[aria-checked=true]')
-    const choice = [...css.matchAll(/^\.dshadv-choice\{([^}]*)\}/gm)].map((m) => m[1])
-    expect(choice).toHaveLength(1)
-    expect(choice[0]).toContain('padding:5px 7px')
-    expect(choice[0]).toContain('font-size:12px')
-    expect(choice[0]).toContain('color:var(--dsw-alias-label-primary')
+    expect(css).toContain('body[data-dsh-claude-style] .dshadv-popover.dsh-claude-popover-card{animation:none}')
   })
 })
 

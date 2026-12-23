@@ -217,6 +217,28 @@ export interface AdvisorTriggerProps extends AdvisorInjected {
   api?: AdvisorApi
 }
 
+/** The skin stamps body[data-dsh-claude-style] only while it owns the page; html[data-dsh-skin] marks a skin-center handoff to another skin. */
+function hasClaudeStyleOwner(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.body.hasAttribute('data-dsh-claude-style') && !document.documentElement.hasAttribute('data-dsh-skin')
+}
+
+/** Live tracks the skin's page ownership so both card chrome and list switch together when skins swap. */
+function useClaudeStyleActive(): boolean {
+  const [active, setActive] = useState(hasClaudeStyleOwner)
+  useEffect(() => {
+    const update = (): void => setActive(hasClaudeStyleOwner())
+    update()
+    if (typeof MutationObserver === 'undefined') return
+    const bodyObserver = new MutationObserver(update)
+    bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['data-dsh-claude-style'] })
+    const htmlObserver = new MutationObserver(update)
+    htmlObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dsh-skin'] })
+    return () => { bodyObserver.disconnect(); htmlObserver.disconnect() }
+  }, [])
+  return active
+}
+
 /** Tracks the composer row itself: open sidebars can narrow it even on a wide viewport. */
 function useCompactComposerSeat(anchor: React.RefObject<HTMLButtonElement | null>, active: boolean): boolean {
   const [compact, setCompact] = useState(false)
@@ -249,6 +271,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
   const compact = useCompactComposerSeat(anchor, state !== null && state.sessionId === sessionId)
+  const skin = useClaudeStyleActive()
   const directory = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
   useEffect(() => { props.load() }, [props.load])
   useEffect(() => {
@@ -276,7 +299,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   // Keep the advisor identity outside the model name so a compact seat can hide only the name.
   const modelLabel = selected === null ? t('enableFirst') : selected.model
   // Native model-menu width (240-280px family) and PopupSelectView's 320px design cap.
-  const openModelPanel = (target: HTMLElement): void => openPanel(target, 272, 320)
+  const openModelPanel = (target: HTMLElement): void => openPanel(target, skin ? 336 : 272, skin ? 520 : 320)
   return <>
     <button
       ref={anchor}
@@ -297,9 +320,9 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       <span className="dshadv-trigger-caption">{t('label')}</span>
       {active && <span className="dshadv-trigger-label">{modelLabel}</span>}
     </button>
-    {open && createPortal(<div id="dshadv-model-popover" className={embeddedSkin ? 'dshadv-popover dshadv-model-popover dsh-claude-effort-popover' : 'dshadv-popover dshadv-model-popover'} data-open={embeddedSkin ? 'true' : undefined} data-menu-material="translucent" role="dialog" aria-label={t('model')} style={style}
+    {open && createPortal(<div id="dshadv-model-popover" className={skin ? embeddedSkin ? 'dshadv-popover dsh-claude-popover-card dsh-claude-model-popover-sub dsh-claude-effort-popover' : 'dshadv-popover dsh-claude-popover-card dsh-claude-model-popover-sub' : embeddedSkin ? 'dshadv-popover dshadv-model-popover dsh-claude-effort-popover' : 'dshadv-popover dshadv-model-popover'} data-open={skin || embeddedSkin ? 'true' : undefined} data-menu-material={skin ? undefined : 'translucent'} role="dialog" aria-label={t('model')} style={style}
       onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
-      <div className="dshadv-popover-material" aria-hidden="true" />
+      {!skin && <div className="dshadv-popover-material" aria-hidden="true" />}
       <div className="dshadv-popover-head">
         <span className="dshadv-popover-title">{t('label')}</span>
         <button type="button" role="switch" className="dshadv-switch" aria-checked={active} aria-label={t('label')} disabled={pending || selectedSameModel} onClick={() => update({ enabled: !state.enabled })} />
@@ -464,6 +487,17 @@ function updateStuckHeadings(list: HTMLElement): void {
   }
 }
 
+const SKIN_GROUP_EXPANDED_KEY = 'dsh-claude-style:model-group-expanded:'
+
+function readSkinGroupExpanded(id: string): boolean {
+  try { return localStorage.getItem(SKIN_GROUP_EXPANDED_KEY + id) !== 'false' } catch { return true }
+}
+
+function writeSkinGroupExpanded(id: string, open: boolean): void {
+  try { localStorage.setItem(SKIN_GROUP_EXPANDED_KEY + id, String(open)) } catch { /* fold persistence is best effort */ }
+}
+
+/** Same check artwork as the native Menu primitive. */
 function AdvisorCheckIcon(): React.JSX.Element {
   return <svg viewBox="0 0 16 16" width="14" height="14" fill="none" strokeWidth={1} aria-hidden="true"><path vectorEffect="non-scaling-stroke" d="M2.25 8.5L5.49732 11.7473C5.90519 12.1552 6.57263 12.1344 6.95426 11.7018L13.75 4" stroke="currentColor" /></svg>
 }
@@ -472,13 +506,39 @@ function AdvisorClearIcon(): React.JSX.Element {
   return <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
 }
 
-/** Native MenuGroup shape: non-interactive sticky heading and flat rows. No dsh-claude-* classes, or a skin turns this list into its own foldable picker. */
-function CatalogGroupSection({ name, children }: { name: string; children: React.ReactNode }) {
+/** Same group caret artwork the skin's own provider headings draw, rotated by the skin sheet. */
+function AdvisorSkinCaretIcon(): React.JSX.Element {
+  return <svg viewBox="0 0 8 8" width="8" height="8" focusable="false"><path d="M2 3l2 2 2-2" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" /></svg>
+}
+
+/** Same 1.6px stroke check the skin's option rows paint in the accent ink. */
+function AdvisorSkinCheckIcon(): React.JSX.Element {
+  return <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
+}
+
+/** Native MenuGroup shape: non-interactive sticky heading and flat rows. */
+function NativeGroupSection({ name, children }: { name: string; children: React.ReactNode }) {
   const headingId = useId()
   return <section role="group" aria-labelledby={headingId} data-menu-group="" className="dshadv-menu-group">
     <span aria-hidden="true" data-menu-group-start="" className="dshadv-menu-group-start" />
     <div id={headingId} data-menu-group-heading="" className="dshadv-menu-group-heading">{name}</div>
     {children}
+  </section>
+}
+
+/** Foldable skin group mounted only while the skin owns the page; shares the skin's fold preference. */
+function SkinGroupSection({ id, name, children }: { id: string; name: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => readSkinGroupExpanded(id))
+  const contentId = useId()
+  return <section className="dsh-claude-model-group-section" role="group" aria-label={name}>
+    <div className="dsh-claude-model-rule">
+      <button type="button" className="dsh-claude-model-group-toggle" aria-expanded={open} aria-controls={contentId}
+        onClick={() => { const next = !open; writeSkinGroupExpanded(id, next); setOpen(next) }}>
+        <span className="dsh-claude-model-rule-name">{name}</span>
+        <span className="dsh-claude-model-group-caret" aria-hidden="true"><AdvisorSkinCaretIcon /></span>
+      </button>
+    </div>
+    <div className="dsh-claude-model-group-models" id={contentId} hidden={!open}>{children}</div>
   </section>
 }
 
@@ -495,6 +555,7 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
   const { sessionId, locked, reportFailure, t } = props
   const api = props.api ?? advisorApi
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
+  const skin = useClaudeStyleActive()
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState<number | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -510,8 +571,8 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
   const flatModels = visibleGroups.flatMap((group) => group.models.map((model: CatalogModel) => ({ group, model })))
   const activeIndex = highlight !== null && highlight < flatModels.length ? highlight : null
   useEffect(() => {
-    if (listRef.current !== null) updateStuckHeadings(listRef.current)
-  }, [visibleGroups.length, flatModels.length])
+    if (!skin && listRef.current !== null) updateStuckHeadings(listRef.current)
+  }, [skin, visibleGroups.length, flatModels.length])
   useEffect(() => {
     if (activeIndex === null || listRef.current === null) return
     listRef.current.querySelector<HTMLElement>('[data-highlighted]')?.scrollIntoView({ block: 'nearest' })
@@ -526,54 +587,76 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
     update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })
   }
   const activeModel = activeIndex === null ? undefined : flatModels[activeIndex]
+  const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (flatModels.length === 0) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      const next = activeIndex === null ? (step > 0 ? 0 : flatModels.length - 1) : (activeIndex + step + flatModels.length) % flatModels.length
+      setHighlight(next)
+    } else if (event.key === 'Enter' && activeModel !== undefined) {
+      event.preventDefault()
+      pick(activeModel.group, activeModel.model)
+    }
+  }
+  const searchProps = {
+    ref: searchRef,
+    type: 'text',
+    role: 'searchbox',
+    autoComplete: 'off',
+    spellCheck: false,
+    value: query,
+    'aria-label': t('search'),
+    'aria-controls': listId,
+    'aria-activedescendant': activeModel === undefined || activeIndex === null ? undefined : `${listId}-${activeIndex}`,
+    onKeyDown: onSearchKeyDown,
+  }
   let rowIndex = 0
-  return <div className="dshadv-pane">
+  return <div className={skin ? 'dshadv-pane dshadv-pane-skin' : 'dshadv-pane'}>
     {props.compact === true && active && selection !== null && hasReasoning && <div className="dshadv-model-effort">
       <AdvisorReasoningControl selection={selection} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />
     </div>}
-    <div className="dshadv-search-row">
-      <input
-        ref={searchRef}
-        className={query === '' ? 'dshadv-search' : 'dshadv-search dshadv-search-clear-input'}
-        type="text"
-        role="searchbox"
-        autoComplete="off"
-        spellCheck={false}
-        value={query}
-        placeholder={t('search')}
-        aria-label={t('search')}
-        aria-controls={listId}
-        aria-activedescendant={activeModel === undefined || activeIndex === null ? undefined : `${listId}-${activeIndex}`}
-        onChange={(event) => { setQuery(event.target.value); setHighlight(null) }}
-        onKeyDown={(event) => {
-          if (flatModels.length === 0) return
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            const step = event.key === 'ArrowDown' ? 1 : -1
-            const next = activeIndex === null ? (step > 0 ? 0 : flatModels.length - 1) : (activeIndex + step + flatModels.length) % flatModels.length
-            setHighlight(next)
-          } else if (event.key === 'Enter' && activeModel !== undefined) {
-            event.preventDefault()
-            pick(activeModel.group, activeModel.model)
-          }
-        }}
-      />
-      {query !== '' && <button type="button" className="dshadv-search-clear" aria-label={t('clearSearch')} onClick={() => { setQuery(''); setHighlight(null); searchRef.current?.focus() }}><AdvisorClearIcon /></button>}
-    </div>
-    {directory.status === 'loading' && <div className="dshadv-status" role="status">{t('loading')}</div>}
-    {visibleGroups.length === 0 && directory.status !== 'loading' && <div className="dshadv-status" role="status">{t('empty')}</div>}
-    <div ref={listRef} id={listId} className="dshadv-list" role="menu" aria-label={t('model')} hidden={visibleGroups.length === 0} onScroll={(event) => updateStuckHeadings(event.currentTarget)}>
-      {visibleGroups.map((group: ProviderGroup) => <CatalogGroupSection key={group.id} name={group.id === 'deepseek-account' ? t('accountProvider') : group.name}>
-        {group.models.map((model: CatalogModel) => {
-          const index = rowIndex++
-          const checked = selection?.provider === group.id && selection?.model === model.id
-          // Name-only rows with a trailing check match the main model picker's single-line options.
-          return <button key={model.id} id={`${listId}-${index}`} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} tabIndex={-1} data-highlighted={index === activeIndex ? '' : undefined} className="dshadv-choice" disabled={locked || pending} onMouseMove={() => { if (!locked && !pending && index !== activeIndex) setHighlight(index) }} onClick={() => pick(group, model)}>
-            <span className="dshadv-model-copy"><span className="dshadv-model-name">{model.name}</span></span>
-            <span className="dshadv-check" aria-hidden="true">{checked ? <AdvisorCheckIcon /> : null}</span>
-          </button>
-        })}
-      </CatalogGroupSection>)}
-    </div>
+    {skin
+      ? <div className="dsh-claude-model-search">
+        <div className="dsh-claude-model-search-field" data-dsh-claude-field-filled={query !== '' ? '' : undefined}>
+          <input {...searchProps} className="dsh-claude-model-search-input" onChange={(event) => { setQuery(event.target.value); setHighlight(null) }} />
+          <div className="dsh-claude-model-search-mirror" aria-hidden="true"><span className="dsh-claude-model-search-travel">{query}</span></div>
+          <div className="dsh-claude-model-search-placeholder" aria-hidden="true">{t('search')}</div>
+          <div className="dsh-claude-model-search-glow" aria-hidden="true" />
+          <button type="button" className="dsh-claude-model-search-clear" aria-label={t('clearSearch')} tabIndex={query === '' ? -1 : 0} onClick={() => { setQuery(''); setHighlight(null); searchRef.current?.focus() }}><AdvisorClearIcon /></button>
+        </div>
+      </div>
+      : <div className="dshadv-search-row">
+        <input {...searchProps} className={query === '' ? 'dshadv-search' : 'dshadv-search dshadv-search-clear-input'} placeholder={t('search')} onChange={(event) => { setQuery(event.target.value); setHighlight(null) }} />
+        {query !== '' && <button type="button" className="dshadv-search-clear" aria-label={t('clearSearch')} onClick={() => { setQuery(''); setHighlight(null); searchRef.current?.focus() }}><AdvisorClearIcon /></button>}
+      </div>}
+    {directory.status === 'loading' && <div className={skin ? 'dsh-claude-popover-status' : 'dshadv-status'} role="status">{t('loading')}</div>}
+    {visibleGroups.length === 0 && directory.status !== 'loading' && <div className={skin ? 'dsh-claude-popover-status' : 'dshadv-status'} role="status">{t('empty')}</div>}
+    {skin
+      ? <div id={listId} className="dsh-claude-popover-body dshadv-skin-list" role="menu" aria-label={t('model')} hidden={visibleGroups.length === 0}>
+        {visibleGroups.map((group: ProviderGroup) => <SkinGroupSection key={group.id} id={group.id} name={group.id === 'deepseek-account' ? t('accountProvider') : group.name}>
+          {group.models.map((model: CatalogModel) => {
+            const index = rowIndex++
+            const checked = selection?.provider === group.id && selection?.model === model.id
+            return <button key={model.id} id={`${listId}-${index}`} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} tabIndex={-1} data-active={index === activeIndex ? 'true' : undefined} className="dsh-claude-popover-item dsh-claude-model-option" disabled={locked || pending} onClick={() => pick(group, model)}>
+              <span className="dsh-claude-model-copy"><span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span></span>
+              <span className="dsh-claude-popover-check" hidden={!checked} aria-hidden="true">{checked ? <AdvisorSkinCheckIcon /> : null}</span>
+            </button>
+          })}
+        </SkinGroupSection>)}
+      </div>
+      : <div ref={listRef} id={listId} className="dshadv-list" role="menu" aria-label={t('model')} hidden={visibleGroups.length === 0} onScroll={(event) => updateStuckHeadings(event.currentTarget)}>
+        {visibleGroups.map((group: ProviderGroup) => <NativeGroupSection key={group.id} name={group.id === 'deepseek-account' ? t('accountProvider') : group.name}>
+          {group.models.map((model: CatalogModel) => {
+            const index = rowIndex++
+            const checked = selection?.provider === group.id && selection?.model === model.id
+            // Name-only rows with a trailing check match the main model picker's single-line options.
+            return <button key={model.id} id={`${listId}-${index}`} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} tabIndex={-1} data-highlighted={index === activeIndex ? '' : undefined} className="dshadv-choice" disabled={locked || pending} onMouseMove={() => { if (!locked && !pending && index !== activeIndex) setHighlight(index) }} onClick={() => pick(group, model)}>
+              <span className="dshadv-model-copy"><span className="dshadv-model-name">{model.name}</span></span>
+              <span className="dshadv-check" aria-hidden="true">{checked ? <AdvisorCheckIcon /> : null}</span>
+            </button>
+          })}
+        </NativeGroupSection>)}
+      </div>}
   </div>
 }

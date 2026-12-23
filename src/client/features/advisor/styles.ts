@@ -31,10 +31,10 @@ const CSS = `
    two marks the skin writes on the composer's level seat: no skin, no tint. */
 body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigger[data-tint]{--dshadv-seat-ramp:color-mix(in oklch,var(--dsh-claude-effort-low,var(--dsw-alias-brand-primary,#397ee8)),var(--dsh-claude-effort-high,var(--dsw-alias-brand-primary,#397ee8)) calc(var(--dshadv-effort-tint,0)*1%));color:hsl(from var(--dshadv-seat-ramp) calc(h + (359 * clamp(0,(h - 180)*1000,1) - h) * var(--dshadv-effort-tint,0) * 0.0025) s l)}
 .dshadv-effort-popover{padding:8px 6px 6px}.dshadv-skin-effort{display:block}.dshadv-skin-effort [data-disabled]{opacity:.55;pointer-events:none}.dshadv-popover{background:var(--dsw-alias-bg-overlay,#242422);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.32);box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;transform-origin:bottom right;z-index:2147482000;animation:dshadv-pop-in 160ms cubic-bezier(.22,.61,.36,1)}@keyframes dshadv-pop-in{from{opacity:0;transform:scale(.96) translateY(4px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.dshadv-effort-fill,.dshadv-effort-knob{transition:none}.dshadv-popover{animation:none}}
-/* Model chooser card mirrors native MenuSurface: a translucent material layer under
-   the content on an elevated stroke, never --dsw-alias-bg-overlay (skins remap that
-   to a solid tint). Class names stay dshadv-* so no skin's scoped component sheet
-   (body[data-dsh-claude-style] .dsh-claude-*) can restyle this list as its own picker. */
+/* Native branch (no Claude style skin ownership): a MenuSurface-style translucent
+   material layer on an elevated stroke, never --dsw-alias-bg-overlay (skins remap
+   that to a solid tint). Skin-owned markup below carries dsh-claude-* classes and
+   leaves all row, group, search and card paint to the skin's own sheet. */
 .dshadv-model-popover{--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);background:transparent;border:0;border-radius:var(--dsw-radius-lg,16px);box-shadow:var(--dsw-elevation-prominent,0 12px 32px rgba(0,0,0,.12));color:var(--dsw-alias-label-primary,#e8e8e8);isolation:isolate;padding:4px}
 .dshadv-popover-material{border-radius:inherit;inset:0;pointer-events:none;position:absolute;z-index:-1;background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-layer-1,#fff));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%))}
 .dshadv-popover-head{align-items:center;border-bottom:.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;margin:0 2px 2px;padding:4px 7px 6px}
@@ -69,6 +69,10 @@ body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigge
 .dshadv-model-name{overflow:hidden;color:inherit;font-size:12px;line-height:16px;font-weight:400;text-overflow:ellipsis;white-space:nowrap}
 .dshadv-check{display:grid;place-items:center;flex:0 0 14px;color:var(--dsw-alias-label-primary,#e8e8e8)}
 .dshadv-check svg{width:14px;height:14px}
+/* Skin branch chrome only: skin's sheet owns card paint, search field, foldable groups and rows. */
+body[data-dsh-claude-style] .dshadv-popover.dsh-claude-popover-card{animation:none}
+.dshadv-skin-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.dshadv-pane-skin .dsh-claude-popover-item:disabled{cursor:default;opacity:.55}
 /* Off track mixes the theme ink rather than --dsw-specific-selector (a chip fill that sits
    within 1.1:1 of the popover); thumb shadow separates light thumbs from the track, and
    corner-shape:round opts both shapes out of the global superellipse. */
