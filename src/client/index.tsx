@@ -383,7 +383,10 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
 
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'codex-subscription-quota', order: 35, locale: NS,
-    inject: (sessionId) => composerBadgeInject(ctx, sessionId, { withApi: true }),
+    inject: (sessionId) => {
+      const { api = new SubscriptionApi(), ...injected } = composerBadgeInject(ctx, sessionId, { withApi: true })
+      return { ...injected, api }
+    },
   }, CodexComposerQuota))
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'command-code-quota', order: 37, locale: NS_COMMAND_CODE,

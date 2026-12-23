@@ -416,9 +416,14 @@ export class ToolResultPruner extends Service {
   /**
    * Replace an over-budget text middle with the marker while preserving rich block order. Slices
    * count Unicode code points, so surrogate pairs stay intact even when graphemes split.
+   * `limits` replaces the configured budgets for this call only and is validated like plugin config.
    */
-  pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
-    return this.pruneContentWithCounts(blocks)?.content ?? null
+  pruneContent(
+    blocks: readonly ContentBlock[],
+    limits?: { thresholdChars: number; headChars: number; tailChars: number },
+  ): ContentBlock[] | null {
+    const config = limits === undefined ? this.config : resolveConfig(limits)
+    return this.pruneContentWithCounts(blocks, config)?.content ?? null
   }
 
   /**
@@ -426,11 +431,12 @@ export class ToolResultPruner extends Service {
    * handle so the model can page back any omitted slice via `cache_warmup_result`.
    */
   pruneContentWithRef(blocks: readonly ContentBlock[], refId: string): ContentBlock[] | null {
-    return this.pruneContentWithCounts(blocks, refId)?.content ?? null
+    return this.pruneContentWithCounts(blocks, this.config, refId)?.content ?? null
   }
 
   private pruneContentWithCounts(
     blocks: readonly ContentBlock[],
+    config: ResolvedConfig = this.config,
     refId?: string,
   ): { content: ContentBlock[]; charsBefore: number; charsAfter: number } | null {
     const blockLengths = new Array<number>(blocks.length)
@@ -441,10 +447,10 @@ export class ToolResultPruner extends Service {
       blockLengths[i] = len
       totalChars += len
     }
-    if (totalChars <= this.config.thresholdChars) return null
+    if (totalChars <= config.thresholdChars) return null
 
-    let effectiveHead = this.config.headChars
-    let effectiveTail = this.config.tailChars
+    let effectiveHead = config.headChars
+    let effectiveTail = config.tailChars
     let activeMarker = PRUNE_MARKER
     let markerLen = codePointLength(activeMarker)
     if (refId !== undefined) {
@@ -454,7 +460,7 @@ export class ToolResultPruner extends Service {
       // Converge in at most 2 passes so digit-length growth (e.g. 999 -> 1005)
       // when shrinking head/tail can never push the result over thresholdChars.
       for (let pass = 0; pass < 2; pass++) {
-        const overflow = effectiveHead + markerLen + effectiveTail - this.config.thresholdChars
+        const overflow = effectiveHead + markerLen + effectiveTail - config.thresholdChars
         if (overflow <= 0) break
         const shrinkTail = Math.min(effectiveTail, Math.ceil(overflow / 2))
         effectiveTail -= shrinkTail
@@ -464,10 +470,10 @@ export class ToolResultPruner extends Service {
         activeMarker = formatLosslessPruneMarker(refId, recalculatedOmitted, totalChars)
         markerLen = codePointLength(activeMarker)
       }
-      if (effectiveHead + markerLen + effectiveTail > this.config.thresholdChars || effectiveHead + markerLen + effectiveTail >= totalChars) {
+      if (effectiveHead + markerLen + effectiveTail > config.thresholdChars || effectiveHead + markerLen + effectiveTail >= totalChars) {
         // Extremely tiny custom threshold: fall back to the compact official marker.
-        effectiveHead = this.config.headChars
-        effectiveTail = this.config.tailChars
+        effectiveHead = config.headChars
+        effectiveTail = config.tailChars
         activeMarker = PRUNE_MARKER
         markerLen = codePointLength(activeMarker)
       }
@@ -506,7 +512,7 @@ export class ToolResultPruner extends Service {
     }
 
     if (!markerInserted) throw new Error('tool-result prune: failed to locate the removed text span')
-    if (charsAfter > this.config.thresholdChars || charsAfter >= totalChars) {
+    if (charsAfter > config.thresholdChars || charsAfter >= totalChars) {
       throw new Error('tool-result prune: replacement must be smaller and within threshold')
     }
     return { content: pruned, charsBefore: totalChars, charsAfter }
@@ -532,7 +538,7 @@ export class ToolResultPruner extends Service {
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
       const original = session.deriveEventMessage(event) as ToolResultMessageLike
-      const result = this.pruneContentWithCounts(original.content ?? [])
+      const result = this.pruneContentWithCounts(original.content ?? [], this.config)
       if (result === null) continue
       const { content, charsBefore, charsAfter } = result
       const message: ToolResultMessageLike = Object.freeze({
@@ -619,7 +625,7 @@ export class ToolResultPruner extends Service {
         }
       }
 
-      const result = this.pruneContentWithCounts(blocks, storedRefId)
+      const result = this.pruneContentWithCounts(blocks, this.config, storedRefId)
       if (result === null) continue
       const { content, charsBefore, charsAfter } = result
       const message: ToolResultMessageLike = Object.freeze({

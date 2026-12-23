@@ -8,7 +8,6 @@ import { formatCodeRunActivityTitle, type CodeRunSubCallActivity } from './sub-c
 export interface CodeRunBlockContent {
   readonly type?: string
   readonly text?: string
-  readonly [key: string]: unknown
 }
 
 export interface CodeRunBlock {
@@ -26,13 +25,13 @@ export interface CodeRunBlock {
   readonly call?: {
     readonly name?: string
     readonly argsRaw?: string
-  }
+  } | null
   readonly args?: {
     readonly text?: (key: string) => unknown
     readonly complete?: (key: string) => boolean
   }
   readonly meta?: unknown
-  readonly subCalls?: readonly { readonly name?: string; readonly call?: { readonly name?: string } }[]
+  readonly subCalls?: readonly { readonly name?: string; readonly call?: { readonly name?: string } | null }[]
 }
 
 export interface CodeRunDisclosure {
@@ -50,7 +49,6 @@ export interface CodeRunToolViewProps {
   readonly useProgramCallsOpen?: (() => boolean) | undefined
   readonly inspect?: (() => void) | undefined
   readonly t?: ((key: LocaleKey) => string) | undefined
-  readonly [key: string]: unknown
 }
 
 type RowState = 'preparing' | 'running' | 'ok' | 'error' | 'stopped'

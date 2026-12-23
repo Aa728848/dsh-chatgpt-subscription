@@ -15,7 +15,7 @@ export interface MandateBlock {
   readonly isError?: boolean
   readonly content?: readonly MandateContentBlock[]
   readonly argsRaw?: string
-  readonly call?: { readonly name?: string; readonly argsRaw?: string }
+  readonly call?: { readonly name?: string; readonly argsRaw?: string } | null
   readonly args?: {
     readonly text?: (key: string) => unknown
     readonly complete?: (key: string) => boolean
@@ -34,7 +34,6 @@ export interface MandateToolViewProps {
   readonly block?: MandateBlock
   readonly useDisclosure?: (() => MandateDisclosure) | undefined
   readonly t?: ((key: DispatchLedgerLocaleKey) => string) | undefined
-  readonly [key: string]: unknown
 }
 
 const MANDATE_FENCE = '```dsh-mandate-v2'

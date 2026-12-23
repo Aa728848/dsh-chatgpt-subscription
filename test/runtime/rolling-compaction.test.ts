@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -47,11 +47,12 @@ describe('rolling cache eligibility', () => {
 // Use the real DSH pressure loop and durable session. Only the token prices and upstream stream are synthetic.
 async function compact(
   trigger: 'pressure' | 'context-overflow', cached: number | undefined, target = route,
-  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1, changeTask = false, busy }: {
+  { window = 220_000, stepTokens = 10_000, reserved = 0, requestMax, rounds = 1, changeTask = false, busy, viaRange = false }: {
     window?: number; stepTokens?: number; reserved?: number; requestMax?: number
     rounds?: number
     changeTask?: boolean
     busy?: 'checkpoint' | 'native' | 'auto' | 'cancel' | 'conservative' | 'fail'
+    viaRange?: boolean
   } = {},
 ) {
   const ctx = new Context()
@@ -79,7 +80,11 @@ async function compact(
   const before = messages()
   let now = 0
   const meter = new RuntimeMeterCollector({ now: () => now })
-  const rolling = new RollingCompaction(() => cached, (...args) => meter.recordCompaction(...args))
+  const compactedRetained: number[] = []
+  const rolling = new RollingCompaction(() => cached, (sessionId, id, input, summary, retained) => {
+    compactedRetained.push(retained)
+    meter.recordCompaction(sessionId, id, input, summary, retained)
+  })
   const requests: PromptStreamOptions[] = []
   const coordinator = new StepCompaction({
     mode: () => busy === 'conservative' ? 'conservative' : 'cooperative',
@@ -98,8 +103,10 @@ async function compact(
   ctx.provide('tokenMeter', {
     measure: () => {
       measures++
+      const totalTokens = session.surface.nodes.length * stepTokens
       return {
-        totalTokens: session.surface.nodes.length * stepTokens,
+        totalTokens,
+        surfaceTokens: totalTokens,
         nodes: session.surface.nodes.map(seq => ({ seq, tokens: stepTokens, heuristicTokens: stepTokens })),
       }
     },
@@ -108,7 +115,7 @@ async function compact(
   let lookups = 0
   ctx.provide('llm', {
     resolveModelInfo: async () => {
-      lookups++
+      if (!inSummarize) lookups++
       return { context: { contextWindow: window }, defaultMaxTokens: reserved }
     },
     stream: (request: PromptStreamOptions) => listener(request, async function* () {
@@ -117,15 +124,68 @@ async function compact(
       yield { type: 'text-delta', index: 0, text: 'checkpoint' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     }),
+    fileRequestText: () => '',
   })
   const engine = new BasicCompactionEngine(ctx, { auto: !!busy })
+  const retainTailEngine = 'retainTail' in (engine.config as unknown as Record<string, unknown>)
+  // Newer engines also resolve model info inside summarize() to fit the summary output
+  // cap; keep `lookups` measuring pressure-phase lookups and track summary lookups apart.
+  let inSummarize = false
+  const engineSummarizer = engine as unknown as { summarize: (...args: unknown[]) => unknown }
+  const baseSummarize = engineSummarizer.summarize
+  engineSummarizer.summarize = async (...args: unknown[]) => {
+    inSummarize = true
+    try {
+      return await baseSummarize.apply(engine, args)
+    } finally {
+      inSummarize = false
+    }
+  }
+  let regionSpy: ReturnType<typeof vi.spyOn> | undefined
+  let recordCommittedSpy: ReturnType<typeof vi.spyOn> | undefined
+  if (viaRange) {
+    const proto = BasicCompactionEngine.prototype as unknown as {
+      compactRange?: (start: number, end: number, agent: never, options?: unknown, signal?: AbortSignal) => Promise<unknown>
+      compactRegion(start: number, end: number, agent: never, signal?: AbortSignal): Promise<unknown>
+    }
+    // Only synthesize the delegating topology when the installed engine lacks compactRange;
+    // wrapping a real compactRegion that already delegates to this.compactRange would recurse.
+    if (typeof proto.compactRange !== 'function') {
+      const nativeRegion = proto.compactRegion
+      Object.defineProperty(engine, 'compactRange', {
+        configurable: true,
+        writable: true,
+        value(start: number, end: number, agent: never, _options: unknown, signal?: AbortSignal) {
+          return nativeRegion.call(this, start, end, agent, signal)
+        },
+      })
+      Object.defineProperty(engine, 'compactRegion', {
+        configurable: true,
+        writable: true,
+        value: function (
+          this: { compactRange: (start: number, end: number, agent: never, options: unknown, signal?: AbortSignal) => unknown },
+          start: number,
+          end: number,
+          agent: never,
+          signal?: AbortSignal,
+        ) {
+          return this.compactRange(start, end, agent, {}, signal)
+        },
+      })
+    }
+    regionSpy = vi.spyOn(rolling, 'region')
+    recordCommittedSpy = vi.spyOn(
+      rolling as unknown as { recordCommitted: (...args: unknown[]) => void },
+      'recordCommitted',
+    )
+  }
   const guard = installCompactionPolicyGuard(busy ? ctx : {}, {
     rolling, handoff: new CompactionHandoff(() => true), contextWindowFor: () => window,
     ...(busy ? { steps: coordinator } : {}),
   })
   try {
     guard.patchEngine(engine)
-    const agent = { session }
+    const agent = { session, model: { current: () => target }, options: target }
     if (busy) {
       for (const step of [1, 2]) {
         const decision = await ctx.waterfall('agent/pre-step', {
@@ -147,14 +207,22 @@ async function compact(
       now += 15_000
       while (session.surface.nodes.length < 21) {
         session.append('user/message', createUserMessage({ content: [{ type: 'text', text: `request ${round}` }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+        session.append('assistant/message', {
+          turn: 1, step: 20 + round, stream: [],
+          message: createAssistantMessage({ content: [{ type: 'text', text: `reply ${round}` }], source: target }),
+        }, { surfaceOp: 'append' })
       }
-      await engine.compactIfNeeded({ session } as never, 'pressure', new AbortController().signal)
+      await engine.compactIfNeeded(agent as never, 'pressure', new AbortController().signal)
       prefixes.push(messages().findLastIndex(message => checkpointData(message) !== undefined))
     }
     const stats = buildContextBreakdownResponse({
       listSessions: () => [{ id: session.id }], meterCollector: () => meter,
     }).selected?.compactionStats
-    return { before, after: messages(), requests, result, lookups, session, prefixes, stats, accepted, steps, measures }
+    return {
+      before, after: messages(), requests, result, lookups, session, prefixes, stats, accepted, steps, measures,
+      regionCalls: regionSpy?.mock.calls.length, recordCommittedCalls: recordCommittedSpy?.mock.calls.length,
+      compactedRetained, retainTailEngine,
+    }
   } finally {
     guard.dispose()
   }
@@ -228,8 +296,23 @@ describe('DSH pressure compaction', () => {
     expect(Lookup.prototype.resolveModelInfo).toBe(original)
   })
   it('replays the same leading messages and replaces only the middle, preserving the active tail', async () => {
-    const { before, after, requests, result, stats } = await compact('pressure', 180_000)
+    const { before, after, requests, result, stats, retainTailEngine } = await compact('pressure', 180_000)
     expect(requests).toHaveLength(1)
+    if (retainTailEngine) {
+      // Answered-history selection ends the compacted span at an assistant reply, so with a
+      // sub-step retainTokens budget it keeps the whole final Q&A pair (u10 + a10).
+      expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -2))
+      const instruction = requests[0]!.messages!.at(-1)!.content![0]!.text
+      expect(instruction).toContain('last 16')
+      expect(instruction).toContain('question 2')
+      expect(instruction).toContain('superseded')
+      expect(result?.shadowedSeqs).toHaveLength(16)
+      expect(after.slice(0, 3)).toEqual(before.slice(0, 3))
+      expect(after[3]?.content).toContainEqual({ type: 'text', text: 'checkpoint' })
+      expect(after.slice(4)).toEqual(before.slice(-2))
+      expect(stats).toEqual({ count: 1, rollingCount: 1, lastInputTokens: 160_000, lastSummaryTokens: 500, lastRetainedTokens: 20_000 })
+      return
+    }
     expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -1))
     const instruction = requests[0]!.messages!.at(-1)!.content![0]!.text
     expect(instruction).toContain('last 17')
@@ -243,34 +326,58 @@ describe('DSH pressure compaction', () => {
   })
   it.each([
     // Without a request cap the adapter reservation wins. An explicit cap replaces it.
-    { window: 262_144, stepTokens: 11_000, reserved: 0, kept: 2 },
-    { window: 262_144, stepTokens: 11_000, reserved: 90_000, kept: 1 },
-    { window: 262_144, stepTokens: 11_000, reserved: 90_000, requestMax: 10_000, kept: 2 },
-    { window: 1_048_576, stepTokens: 43_000, reserved: 0, kept: 0 },
-  ])('sizes retention against the live Kimi pressure spec %j', async ({ kept, ...limits }) => {
-    const { before, after, lookups, requests, result } = await compact('pressure', 910_000, route, limits)
+    { window: 262_144, stepTokens: 11_000, reserved: 0, kept: 2, alphaShadowed: 16 },
+    { window: 262_144, stepTokens: 11_000, reserved: 90_000, kept: 1, alphaShadowed: 17 },
+    { window: 262_144, stepTokens: 11_000, reserved: 90_000, requestMax: 10_000, kept: 2, alphaShadowed: 16 },
+    { window: 1_048_576, stepTokens: 43_000, reserved: 0, kept: 0, alphaShadowed: 18 },
+  ])('sizes retention against the live Kimi pressure spec %j', async ({ kept, alphaShadowed, ...limits }) => {
+    const { before, after, lookups, requests, result, retainTailEngine } = await compact('pressure', 910_000, route, limits)
     expect(lookups).toBe(1)
     expect(requests).toHaveLength(1)
+    if (retainTailEngine) {
+      const cpIdx = after.findIndex(item => checkpointData(item) !== undefined)
+      expect(cpIdx).toBeGreaterThan(0)
+      expect(result?.shadowedSeqs).toHaveLength(alphaShadowed)
+      expect(after.slice(0, cpIdx)).toEqual(before.slice(0, cpIdx))
+      expect(after.slice(cpIdx + 1)).toEqual(before.slice(-2))
+      return
+    }
     expect(result?.shadowedSeqs).toHaveLength(19 - kept)
     expect(after.slice(0, kept + 1)).toEqual(before.slice(0, kept + 1))
     expect(after.slice(kept + 2)).toEqual(before.slice(-1))
   })
+  it('wraps only compactRange on a delegating engine so rolling.region and recordCommitted run once', async () => {
+    const { requests, stats, regionCalls, recordCommittedCalls } = await compact('pressure', 180_000, route, { viaRange: true })
+    const baseline = await compact('pressure', 180_000)
+    expect(requests).toHaveLength(1)
+    expect(regionCalls).toBe(1)
+    expect(recordCommittedCalls).toBe(1)
+    expect(stats).toEqual(baseline.stats)
+    expect(stats).toMatchObject({ count: 1, rollingCount: 1 })
+  })
   it('decays the preserved prefix, resets with a deep checkpoint, and starts a fresh cycle', async () => {
-    const { requests, prefixes, stats } = await compact('pressure', 180_000, route, { rounds: 5, stepTokens: 9000 })
+    const { requests, prefixes, stats, compactedRetained } = await compact('pressure', 180_000, route, { rounds: 5, stepTokens: 9000 })
     expect(requests).toHaveLength(5)
     expect(prefixes).toEqual([4, 3, 2, 1, 4])
     expect(stats).toMatchObject({ count: 5, rollingCount: 4, lastIntervalMs: 15_000 })
+    expect(compactedRetained).toEqual([27_000, 18_000, 9_000, 0, 27_000])
   })
   it('honors an explicit switch to another task without retaining the old goal', async () => {
-    const { result, stats, after } = await compact('pressure', 180_000, route, { changeTask: true })
-    expect(result?.shadowedSeqs).toHaveLength(19)
+    const { before, result, stats, after, retainTailEngine } = await compact('pressure', 180_000, route, { changeTask: true })
     expect(stats).toMatchObject({ count: 1, rollingCount: 0, lastRetainedTokens: 0 })
+    if (retainTailEngine) {
+      expect(result?.shadowedSeqs).toHaveLength(18)
+      expect(after.slice(2)).toEqual(before.slice(-2))
+      expect(checkpointData(after[1])?.requests).toEqual(['question 8', 'question 9'])
+      return
+    }
+    expect(result?.shadowedSeqs).toHaveLength(19)
     expect(checkpointData(after[1])?.requests).toEqual(['新任务：检查设置'])
   })
   it('replays only the selected visible text through the same-session page tool', async () => {
-    const { session, after } = await compact('pressure', 180_000)
+    const { session, after, retainTailEngine } = await compact('pressure', 180_000)
     const data = checkpointData(after[3])
-    expect(data?.requests).toEqual(['question 9', 'question 10'])
+    expect(data?.requests).toEqual(retainTailEngine ? ['question 8', 'question 9'] : ['question 9', 'question 10'])
     const refId = data?.history
     expect(refId).toBeDefined()
     const exec = { agent: { session } }
@@ -291,15 +398,42 @@ describe('DSH pressure compaction', () => {
     expect(denied).toMatchObject({ ok: false, error: { code: 'HISTORY_UNAVAILABLE' } })
   })
   it('keeps the MiniMax retention policy while reusing the same rolling path', async () => {
-    const { before, after, requests, result } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
+    const { before, after, requests, result, retainTailEngine } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
     expect(requests).toHaveLength(1)
+    if (retainTailEngine) {
+      // MiniMax inherits the engine's default retainTail:false (quote recent dialogue inside
+      // the checkpoint instead of keeping raw tail messages after it).
+      expect(requests[0]!.messages!.slice(0, -1)).toEqual(before)
+      expect(result?.shadowedSeqs).toHaveLength(17)
+      expect(after.slice(0, 4)).toEqual(before.slice(0, 4))
+      expect(after).toHaveLength(5)
+      const checkpointText = JSON.stringify(after[4]?.content ?? [])
+      expect(checkpointText).toContain('recent-messages')
+      expect(checkpointText).toContain('question 10')
+      return
+    }
     expect(requests[0]!.messages!.slice(0, -1)).toEqual(before.slice(0, -4))
     expect(result?.shadowedSeqs).toHaveLength(13)
     expect(after.slice(0, 4)).toEqual(before.slice(0, 4))
     expect(after.slice(5)).toEqual(before.slice(-4))
   })
   it.each([['pressure', undefined], ['context-overflow', 180_000]] as const)('keeps full reduction on %s with %s cached', async (trigger, cached) => {
-    const { before, after, result } = await compact(trigger, cached)
+    const { before, after, result, retainTailEngine } = await compact(trigger, cached)
+    if (retainTailEngine) {
+      if (trigger === 'context-overflow') {
+        // Context overflow selects with retainTokens 0 and keepUnread false so all answered history becomes one checkpoint.
+        expect(result?.shadowedSeqs).toHaveLength(20)
+        expect(after).toHaveLength(2)
+        expect(after[0]).toEqual(before[0])
+        expect(checkpointData(after[1])).toBeDefined()
+      } else {
+        expect(result?.shadowedSeqs).toHaveLength(18)
+        expect(after).toHaveLength(4)
+        expect(after[0]).toEqual(before[0])
+        expect(after.slice(2)).toEqual(before.slice(-2))
+      }
+      return
+    }
     expect(result?.shadowedSeqs).toHaveLength(19)
     expect(after).toHaveLength(3)
     expect(after[0]).toEqual(before[0])

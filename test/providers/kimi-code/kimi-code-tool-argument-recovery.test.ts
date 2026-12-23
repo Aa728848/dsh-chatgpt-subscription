@@ -9,7 +9,8 @@ import {
   TOOL_ARGUMENT_REPEATED_KEY_CODE,
 } from '../../../src/host/providers/kimi-code/tool-argument-guard.ts'
 
-type Listener = (payload: unknown, next: () => Promise<undefined>) => Promise<{ kind: 'retry' } | undefined>
+type RecoveryTestAction = { kind: 'retry' } | undefined
+type Listener = (payload: unknown, next: () => Promise<RecoveryTestAction>) => Promise<RecoveryTestAction>
 
 function host() {
   const listeners = new Map<string, Listener>()
@@ -159,6 +160,149 @@ describe('Kimi tool-argument recovery', () => {
     // The original key has been evicted by this bounded sequence and may recover once more.
     await listener(payload(subject, TOOL_ARGUMENT_REPEATED_KEY_CODE, { step: 1 }), terminal)
     expect(subject.appended).toHaveLength(304)
+    h.dispose()
+  })
+})
+
+function finishPayload(
+  subject: ReturnType<typeof agent>,
+  kind: string,
+  code?: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    agent: subject,
+    turn: 1,
+    step: 1,
+    config: { provider: 'kimi-code', model: 'k3' },
+    reason: {
+      kind,
+      ...(code === undefined ? {} : { failure: { code, message: 'guard stopped the call' } }),
+    },
+    signal: { aborted: false },
+    ...overrides,
+  }
+}
+
+describe('Kimi tool-argument recovery on agent/request-finish', () => {
+  it('subscribes to both request events and disposes every listener', () => {
+    const listeners = new Map<string, (...args: never[]) => unknown>()
+    const ctx = {
+      on(event: string, listener: (...args: never[]) => unknown) {
+        listeners.set(event, listener)
+        return () => { listeners.delete(event) }
+      },
+    } as unknown as RecoveryContext
+    const dispose = installKimiToolArgumentRecovery(ctx)
+    expect(listeners.has('agent/request-error')).toBe(true)
+    expect(listeners.has('agent/request-finish')).toBe(true)
+    expect(listeners.has('agent/disposed')).toBe(true)
+    dispose()
+    expect(listeners.size).toBe(0)
+  })
+
+  it.each([TOOL_ARGUMENT_REPEATED_KEY_CODE, TOOL_ARGUMENT_BYTES_EXCEEDED_CODE])(
+    'recovers a %s error finish with reason.failure.code and config.provider',
+    async (code) => {
+      const h = host()
+      const subject = agent('session-finish-recover')
+      const next = vi.fn(terminal)
+      const listener = h.listeners.get('agent/request-finish')!
+
+      const result = await listener(finishPayload(subject, 'error', code), next)
+      expect(result).toEqual({ kind: 'retry' })
+      expect(next).not.toHaveBeenCalled()
+      expect(subject.appended).toHaveLength(1)
+      h.dispose()
+    },
+  )
+
+  it('considers an aborted finish reason when the turn signal is not aborted', async () => {
+    const h = host()
+    const subject = agent('session-finish-aborted-reason')
+    const listener = h.listeners.get('agent/request-finish')!
+    const result = await listener(
+      finishPayload(subject, 'aborted', TOOL_ARGUMENT_BYTES_EXCEEDED_CODE),
+      terminal,
+    )
+    expect(result).toEqual({ kind: 'retry' })
+    expect(subject.appended).toHaveLength(1)
+    h.dispose()
+  })
+
+  it('never retries a successful finish even if failure-like fields are present', async () => {
+    const h = host()
+    const subject = agent('session-finish-success')
+    const listener = h.listeners.get('agent/request-finish')!
+    for (const kind of ['stop', 'tool-calls', 'max-tokens', 'end-turn', 'unknown']) {
+      const value = finishPayload(subject, kind, TOOL_ARGUMENT_REPEATED_KEY_CODE, {
+        provider: 'kimi-code',
+        failure: { code: TOOL_ARGUMENT_REPEATED_KEY_CODE },
+      })
+      const next = vi.fn(terminal)
+      expect(await listener(value, next)).toBeUndefined()
+      expect(next).toHaveBeenCalledTimes(1)
+    }
+    expect(subject.appended).toHaveLength(0)
+    h.dispose()
+  })
+
+  it('returns next() exact result on every delegating finish path', async () => {
+    const h = host()
+    const subject = agent('session-finish-delegate')
+    const listener = h.listeners.get('agent/request-finish')!
+    const downstream = { kind: 'retry' } as const
+    for (const value of [
+      finishPayload(subject, 'stop', TOOL_ARGUMENT_REPEATED_KEY_CODE),
+      finishPayload(subject, 'error', 'PROVIDER_ERROR'),
+      finishPayload(subject, 'error', TOOL_ARGUMENT_REPEATED_KEY_CODE, { config: { provider: 'minimax-code' } }),
+      finishPayload(subject, 'error', TOOL_ARGUMENT_REPEATED_KEY_CODE, { signal: { aborted: true } }),
+      finishPayload(subject, 'aborted', TOOL_ARGUMENT_REPEATED_KEY_CODE, { signal: { aborted: true } }),
+      { ...finishPayload(subject, 'error', TOOL_ARGUMENT_REPEATED_KEY_CODE), reason: undefined },
+    ]) {
+      const next = vi.fn(async () => downstream)
+      expect(await listener(value, next)).toBe(downstream)
+      expect(next).toHaveBeenCalledTimes(1)
+    }
+    expect(subject.appended).toHaveLength(0)
+    h.dispose()
+  })
+
+  it('shares one per-step recovery budget across both events', async () => {
+    const h = host()
+    const subject = agent('session-shared-budget')
+    const oldListener = h.listeners.get('agent/request-error')!
+    const finishListener = h.listeners.get('agent/request-finish')!
+
+    const firstNext = vi.fn(terminal)
+    expect(await oldListener(payload(subject, TOOL_ARGUMENT_REPEATED_KEY_CODE), firstNext)).toEqual({ kind: 'retry' })
+    expect(firstNext).not.toHaveBeenCalled()
+
+    const secondNext = vi.fn(terminal)
+    expect(await finishListener(
+      finishPayload(subject, 'error', TOOL_ARGUMENT_REPEATED_KEY_CODE),
+      secondNext,
+    )).toBeUndefined()
+    expect(secondNext).toHaveBeenCalledTimes(1)
+    expect(subject.appended).toHaveLength(1)
+    h.dispose()
+  })
+
+  it('delegates once to a failing downstream and on append failure for finish events', async () => {
+    const h = host()
+    const subject = agent('session-finish-failures')
+    const listener = h.listeners.get('agent/request-finish')!
+    const failingNext = vi.fn(async () => { throw new Error('downstream failed') })
+    await expect(listener(
+      finishPayload(subject, 'error', 'PROVIDER_ERROR'),
+      failingNext as never,
+    )).rejects.toThrow('downstream failed')
+    expect(failingNext).toHaveBeenCalledTimes(1)
+
+    const broken = agent('session-finish-append-failure', () => { throw new Error('append failed') })
+    const next = vi.fn(terminal)
+    expect(await listener(finishPayload(broken, 'error', TOOL_ARGUMENT_BYTES_EXCEEDED_CODE), next)).toBeUndefined()
+    expect(next).toHaveBeenCalledTimes(1)
     h.dispose()
   })
 })

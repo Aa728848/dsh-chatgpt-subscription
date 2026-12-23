@@ -211,8 +211,8 @@ function usePanelMotion(): PanelMotion & { anchor: React.MutableRefObject<HTMLBu
 }
 
 export interface AdvisorTriggerProps extends AdvisorInjected {
-  locked: boolean
-  reportFailure: (message: string) => void
+  locked?: boolean
+  reportFailure?: (message: string) => void
   t: Translate
   api?: AdvisorApi
 }
@@ -266,7 +266,7 @@ function useCompactComposerSeat(anchor: React.RefObject<HTMLButtonElement | null
 
 /** Model seat: enable switch plus the advisor model list. Only the compact seat embeds reasoning here. */
 export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
-  const { sessionId, locked, reportFailure, t } = props
+  const { sessionId, locked = false, reportFailure = () => {}, t } = props
   const api = props.api ?? advisorApi
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
@@ -335,7 +335,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
 }
 
 /** Resting rung's place on the skin accent ramp (0-100), or null for switch-off levels that carry no strength. */
-function restingTint(efforts: ReasoningEffort[], id: string | undefined): number | null {
+function restingTint(efforts: readonly ReasoningEffort[], id: string | undefined): number | null {
   if (id === undefined || id === 'none' || id === 'off') return null
   const at = efforts.findIndex((effort: ReasoningEffort) => effort.id === id)
   if (at < 0 || efforts.length < 2) return null
@@ -411,7 +411,7 @@ function AdvisorReasoningControl({ selection, directory, pending, locked, update
 
 /** Reasoning seat: the same effort ladder as the main model, for the advisor model. */
 export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
-  const { sessionId, locked, reportFailure, t } = props
+  const { sessionId, locked = false, reportFailure = () => {}, t } = props
   const api = props.api ?? advisorApi
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)

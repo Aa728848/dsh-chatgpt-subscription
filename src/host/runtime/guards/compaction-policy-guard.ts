@@ -14,6 +14,7 @@ import {
   findAgentContext,
   isObjectRecord,
   patchUnboundMethod,
+  resolveMethodTarget,
   runCleanups,
   scanServiceStore,
   serviceOf,
@@ -81,6 +82,7 @@ interface PolicyLike {
   model: string
   thresholdRatio?: number
   headroomTokens?: number
+  retainTail?: boolean
   retainTokens?: number
   maxTokens?: number
   compactionRetries?: number
@@ -131,11 +133,17 @@ export function installCompactionPolicyGuard(
   const disposers: Array<() => void> = []
   let disposed = false
 
-  const policyFor = (model: string, targetProvider: string): PolicyLike => {
+  const policyFor = (model: string, targetProvider: string, retainTail = false): PolicyLike => {
     if (targetProvider === MINIMAX_COMPACTION_PROVIDER && provider !== MINIMAX_COMPACTION_PROVIDER) {
       return Object.freeze({ provider: targetProvider, model, ...MINIMAX_COMPACTION_POLICY_DEFAULTS })
     }
-    return Object.freeze({ ...defaults, retainTokens: retainTokensFor(model), provider: targetProvider, model })
+    return Object.freeze({
+      ...defaults,
+      retainTokens: retainTokensFor(model),
+      ...(retainTail ? { retainTail: true } : {}),
+      provider: targetProvider,
+      model,
+    })
   }
 
   const observe = (targetProvider: string, model: string): void => {
@@ -154,7 +162,7 @@ export function installCompactionPolicyGuard(
     if (isObjectRecord(record)) observe(readString(record['provider']), readString(record['model']))
   }
 
-  const candidates = (): PolicyLike[] => {
+  const candidates = (retainTail = false): PolicyLike[] => {
     const list: PolicyLike[] = []
     for (const targetProvider of [provider, MINIMAX_COMPACTION_PROVIDER]) {
       const models = observed.get(targetProvider)
@@ -166,13 +174,13 @@ export function installCompactionPolicyGuard(
           : []
       for (const model of seeded) {
         seen.add(model)
-        list.push(policyFor(model, targetProvider))
+        list.push(policyFor(model, targetProvider, retainTail))
       }
       if (models !== undefined) {
         for (const model of models) {
           if (seen.has(model)) continue
           seen.add(model)
-          list.push(policyFor(model, targetProvider))
+          list.push(policyFor(model, targetProvider, retainTail))
         }
       }
     }
@@ -218,8 +226,8 @@ export function installCompactionPolicyGuard(
     }
   }
 
-  const probeFor = (model: string, targetProvider: string): PolicyLike => {
-    const base = policyFor(model, targetProvider)
+  const probeFor = (model: string, targetProvider: string, retainTail = false): PolicyLike => {
+    const base = policyFor(model, targetProvider, retainTail)
     return new Proxy(base, {
       get(target, property, receiver): unknown {
         return Reflect.get(target, property, receiver)
@@ -234,6 +242,8 @@ export function installCompactionPolicyGuard(
     if (!isObjectRecord(config)) return false
     const originalPolicies = config['modelPolicies']
     if (!Array.isArray(originalPolicies)) return false
+    // Engines with a boolean retainTail default to quote retention unless a policy opts into tail retention.
+    const retainTail = typeof config['retainTail'] === 'boolean'
 
     const policies = [...originalPolicies] as PolicyLike[]
     const find = function (this: unknown, predicate: unknown, thisArg: unknown): PolicyLike | undefined {
@@ -245,7 +255,7 @@ export function installCompactionPolicyGuard(
       const explicit = Array.prototype.find.call(originalPolicies, predicate as never, thisArg) as PolicyLike | undefined
       if (explicit !== undefined) return explicit
       // 2. 预置 + 动态观测到的策略。
-      for (const candidate of candidates()) {
+      for (const candidate of candidates(retainTail)) {
         if (match.call(thisArg, candidate, 0, policies)) return candidate
       }
       // 3. 探针：按最后观测模型合成冻结策略。
@@ -253,8 +263,8 @@ export function installCompactionPolicyGuard(
         const observedModels = observed.get(targetProvider)
         const lastModel = observedModels === undefined ? undefined : [...observedModels].at(-1)
         if (lastModel !== undefined) {
-          const probe = probeFor(lastModel, targetProvider)
-          if (match.call(thisArg, probe, 0, policies)) return policyFor(lastModel, targetProvider)
+          const probe = probeFor(lastModel, targetProvider, retainTail)
+          if (match.call(thisArg, probe, 0, policies)) return policyFor(lastModel, targetProvider, retainTail)
         }
       }
       return undefined
@@ -309,14 +319,19 @@ export function installCompactionPolicyGuard(
       if (measure.status === 'patched') restoresForEngine.push(measure.restore)
     }
 
-    for (const name of ['compactIfNeeded', 'compactPressure', 'compactRegion', 'compact', 'summarize'] as const) {
-      if (name === 'compactRegion' && !options.rolling) continue
+    // Engines exposing compactRange delegate compactRegion to it, so wrapping both would
+    // run rolling.region and recordCommitted twice for one compaction.
+    const regionMethod = resolveMethodTarget(engine, 'compactRange') !== undefined
+      ? 'compactRange'
+      : 'compactRegion'
+    for (const name of ['compactIfNeeded', 'compactPressure', regionMethod, 'compact', 'summarize'] as const) {
+      if (name === regionMethod && !options.rolling) continue
       const result = patchUnboundMethod(
         engine,
         name,
         patchedMethods,
         (original) => function (this: unknown, ...args: unknown[]): unknown {
-          if (name === 'compactRegion' && options.rolling) {
+          if ((name === 'compactRange' || name === 'compactRegion') && options.rolling) {
             return options.rolling.region(this, args, next => original.apply(this ?? engine, next))
           }
           observeFrom(args[0])

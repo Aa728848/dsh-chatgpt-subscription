@@ -2227,22 +2227,25 @@ describe('final max_tokens and caller ceilings', () => {
 
 
 describe('claude 5.6 series wire shape and stream guards', () => {
-  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
-    it(id + ': adaptive thinking with prefix binding, server medium default preserved and no fast/temp', () => {
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6'] as const) {
+    it(id + ': mid-convo thinking with prefix binding, managed effort and no fast/temp', () => {
       const b = body({ model: id, temperature: 0.4 }, { fastMode: true })
       const th = thinkingOf(b)
       expect(th).toMatchObject({ type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } })
-      expect(b.output_config).toBeUndefined()
+      expect(b.output_config).toEqual({ effort: 'high' })
       expect(b.temperature).toBeUndefined()
       expect(b.speed).toBeUndefined()
       expect(claudeBodyBindsThinking(b)).toBe(true)
 
       expect(body({ model: id, reasoningEffort: 'high' }).output_config).toEqual({ effort: 'high' })
       expect(body({ model: id, reasoningEffort: 'low' }).output_config).toEqual({ effort: 'low' })
+      expect(body({ model: id, reasoningEffort: 'medium' }).output_config).toEqual({ effort: 'medium' })
 
-      const off = thinkingOf(body({ model: id, reasoningEffort: 'none' }))
-      expect(off).toMatchObject({ type: 'adaptive' })
+      const offBody = body({ model: id, reasoningEffort: 'none' })
+      const off = thinkingOf(offBody)
+      expect(off).toMatchObject({ type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } })
       expect(off?.type).not.toBe('disabled')
+      expect(offBody.output_config).toEqual({ effort: 'high' })
     })
   }
 

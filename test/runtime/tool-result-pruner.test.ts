@@ -326,6 +326,69 @@ describe('内容变换', () => {
     expect(pruned).toEqual([{ type: 'text', text: PRUNE_MARKER }])
     expect(pruner.measureContent(pruned ?? [])).toBe(pruner.config.thresholdChars)
   })
+
+  it('pruneContent 单次 limits 覆盖配置预算且不修改实例配置', () => {
+    const pruner = createPruner({ thresholdChars: 1_000, headChars: 100, tailChars: 100 })
+    const blocks: ContentBlock[] = [{ type: 'text', text: `${'a'.repeat(150)}${'b'.repeat(150)}` }]
+
+    expect(pruner.pruneContent(blocks)).toBeNull()
+    expect(pruner.pruneContent(blocks, { thresholdChars: 200, headChars: 20, tailChars: 10 }))
+      .toEqual([{ type: 'text', text: `${'a'.repeat(20)}${PRUNE_MARKER}${'b'.repeat(10)}` }])
+    expect(pruner.config).toEqual({ thresholdChars: 1_000, headChars: 100, tailChars: 100 })
+    expect(Object.isFrozen(pruner.config)).toBe(true)
+
+    const small = createPruner()
+    const shortBlocks: ContentBlock[] = [{ type: 'text', text: 'c'.repeat(80) }]
+    expect(small.pruneContent(shortBlocks)).not.toBeNull()
+    const wider = small.pruneContent(shortBlocks, { thresholdChars: 60, headChars: 10, tailChars: 10 })
+    expect(wider).toEqual([{ type: 'text', text: `${'c'.repeat(10)}${PRUNE_MARKER}${'c'.repeat(10)}` }])
+  })
+
+  it('pruneContent 拒绝非法 limits 并沿用插件配置的报错', () => {
+    const pruner = createPruner()
+    const blocks: ContentBlock[] = [{ type: 'text', text: 'x'.repeat(300) }]
+    expect(() => pruner.pruneContent(blocks, { thresholdChars: 100, headChars: 80, tailChars: 80 }))
+      .toThrow('ToolResultPruneConfig: headChars + marker + tailChars (199) must be at most thresholdChars (100)')
+    expect(() => pruner.pruneContent(blocks, { thresholdChars: 0, headChars: 0, tailChars: 0 }))
+      .toThrow(/thresholdChars .* positive integer/)
+    expect(() => pruner.pruneContent(blocks, { thresholdChars: 200, headChars: -1, tailChars: 10 }))
+      .toThrow(/headChars .* non-negative integer/)
+    expect(() => pruner.pruneContent(blocks, { thresholdChars: 200, headChars: 10, tailChars: 1.5 }))
+      .toThrow(/tailChars .* non-negative integer/)
+    expect(() => pruner.pruneContent(blocks, {
+      thresholdChars: 200, headChars: 10, tailChars: 10, extra: true,
+    } as never)).toThrow(/unknown key "extra"/)
+
+    expect(pruner.config).toEqual(SMALL)
+    expect(pruner.pruneContent(blocks)).toEqual([{
+      type: 'text',
+      text: `${'x'.repeat(4)}${PRUNE_MARKER}${'x'.repeat(3)}`,
+    }])
+  })
+
+  it('单次 limits 调用后 pruneSession 与无损接口仍使用实例默认配置', async () => {
+    const pruner = createPruner({ ...SMALL, skipProviders: [] })
+    const blocks: ContentBlock[] = [{ type: 'text', text: 'z'.repeat(200) }]
+    const custom = pruner.pruneContent(blocks, { thresholdChars: 150, headChars: 50, tailChars: 50 })
+    expect(custom).toEqual([{ type: 'text', text: `${'z'.repeat(50)}${PRUNE_MARKER}${'z'.repeat(50)}` }])
+    expect(pruner.pruneContent(blocks, undefined)).toEqual(pruner.pruneContent(blocks))
+
+    const mock = createMockSession({
+      provider: 'unmanaged-provider',
+      results: [{ callId: 'call-after-limits', content: blocks }],
+    })
+    const result = pruner.pruneSession(mock.session)
+    expect(result.pruned).toHaveLength(1)
+    expect(result.pruned[0]?.charsAfter).toBe(4 + codePointLength(PRUNE_MARKER) + 3)
+
+    const losslessMock = createMockSession({
+      provider: 'unmanaged-provider',
+      results: [{ callId: 'call-lossless', content: blocks }],
+    })
+    const lossless = await pruner.pruneSessionLossless(losslessMock.session)
+    expect(lossless.pruned).toHaveLength(1)
+    expect(lossless.pruned[0]?.charsAfter).toBe(4 + codePointLength(PRUNE_MARKER) + 3)
+  })
 })
 
 describe('provider 感知的会话修剪', () => {
@@ -620,12 +683,14 @@ describe('宿主级跨 preset 守卫', () => {
     const guard = installToolResultPrunerGuard(host.ctx, { skipProviders: ['kimi-code'] })
     expect(host.listenerCount('agent/pre-step')).toBe(1)
     expect(host.listenerCount('agent/request-error')).toBe(1)
+    expect(host.listenerCount('agent/request-finish')).toBe(1)
     expect(pruner.pruneSession).not.toBe(spy)
 
     guard.dispose()
     expect(pruner.pruneSession).toBe(spy)
     expect(host.listenerCount('agent/pre-step')).toBe(0)
     expect(host.listenerCount('agent/request-error')).toBe(0)
+    expect(host.listenerCount('agent/request-finish')).toBe(0)
 
     const latePruner = createPruner()
     const lateSpy = vi.spyOn(latePruner, 'pruneSession')
@@ -701,7 +766,7 @@ async function emitWaterfall(
 describe('瀑布事件的 next() 转交', () => {
   const ENTER = { kind: 'enter', messages: [] }
 
-  it.each(['agent/pre-step', 'agent/request', 'agent/request-error'])(
+  it.each(['agent/pre-step', 'agent/request', 'agent/request-error', 'agent/request-finish'])(
     '%s 会被调用，并把它的结果原样交回去',
     async (event) => {
       const host = createFakeHost()

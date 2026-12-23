@@ -36,7 +36,7 @@ describe('Package Integrity & BOM Checks', () => {
 
   it('declares an engines.dsh range that covers every supported harness generation', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-    expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.3.1-0')
+    expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.4.1-0')
   })
 
   it('ensures all source, config, and documentation files contain no UTF-8 BOM', () => {
@@ -85,6 +85,38 @@ describe('Package Integrity & BOM Checks', () => {
           `devDependency ${key} range ${devRange} must appear in peerDependency ${key}`,
         ).toBe(true)
       }
+    }
+  })
+
+  it('keeps 0.3.x and adds 0.4.0-alpha.1 peers while leaving vendor dev pins and retired peers unchanged', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
+    const peerDeps = pkg.peerDependencies || {}
+    const devDeps = pkg.devDependencies || {}
+    const rangesOf = (spec: string): string[] => spec.split('||').map((part) => part.trim())
+
+    for (const [key, value] of Object.entries(peerDeps)) {
+      if (!key.startsWith('@deepseek-ai/dsh-')) continue
+      if (!rangesOf(String(value)).includes('^0.3.0-rc.4')) continue
+      expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-alpha.1`).toContain('^0.4.0-alpha.1')
+      if (devDeps[key] !== undefined) {
+        expect(rangesOf(String(value))).toContain('^0.3.0-rc.5')
+      }
+    }
+
+    expect(peerDeps['@deepseek-ai/dsh-tool-executor-native']).toBe(
+      '^0.2.2-alpha.3 || ^0.2.2-rc.1 || ^0.2.2-rc.2 || ^0.2.2-rc.3 || ^0.2.2-rc.5 || ^0.2.3-alpha.1 || ^0.2.3-alpha.2',
+    )
+    expect(devDeps['@deepseek-ai/dsh-tool-executor-native']).toBeUndefined()
+
+    for (const [key, exact, caret, stable] of [
+      ['@deepseek-ai/cordis', '4.2.2-alpha.1', '^4.2.2-alpha.1', '4.2.1'],
+      ['@deepseek-ai/cordis-plugin-loader', '1.2.2-alpha.1', '^1.2.2-alpha.1', '1.2.1'],
+      ['@deepseek-ai/schemastery', '3.20.2-alpha.1', '^3.20.2-alpha.1', '3.20.1'],
+    ] as const) {
+      const peerRanges = rangesOf(peerDeps[key])
+      expect(peerRanges).toContain(exact)
+      expect(peerRanges).toContain(caret)
+      expect(devDeps[key]).toBe(stable)
     }
   })
 

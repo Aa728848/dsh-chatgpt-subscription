@@ -16,7 +16,7 @@ export interface SubagentModelsBlock {
   readonly isError?: boolean
   readonly content?: readonly SubagentModelsBlockContent[]
   readonly argsRaw?: string
-  readonly call?: { readonly name?: string; readonly argsRaw?: string }
+  readonly call?: { readonly name?: string; readonly argsRaw?: string } | null
 }
 
 export interface SubagentModelsDisclosure {
@@ -31,7 +31,6 @@ export interface SubagentModelsToolViewProps {
   readonly block?: SubagentModelsBlock
   readonly useDisclosure?: (() => SubagentModelsDisclosure) | undefined
   readonly t?: ((key: SubagentLocaleKey) => string) | undefined
-  readonly [key: string]: unknown
 }
 
 export interface SubagentModelsProviderInfo {

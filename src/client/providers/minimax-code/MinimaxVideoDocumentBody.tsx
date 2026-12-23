@@ -26,8 +26,6 @@ export interface MinimaxVideoDocumentBodyProps {
   readonly content?: DocumentContentLike | undefined
 
   readonly t?: ((key: MinimaxCodeLocaleKey) => string) | undefined
-
-  readonly [key: string]: unknown
 }
 
 function translate(key: MinimaxCodeLocaleKey): string {

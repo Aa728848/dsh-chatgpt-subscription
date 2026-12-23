@@ -17,6 +17,7 @@ import {
   KIMI_LONG_CONTEXT_WINDOW_THRESHOLD,
   installCompactionPolicyGuard,
 } from '../../src/host/runtime/guards/compaction-policy-guard.ts'
+import { RollingCompaction } from '../../src/host/runtime/guards/rolling-compaction.ts'
 import { resolvedKimiContextWindow } from '../../src/host/providers/kimi-code/client.ts'
 import {
   noteRelayOneRemoteCompactionResult,
@@ -377,6 +378,7 @@ interface Policy {
   model: string
   thresholdRatio?: number
   headroomTokens?: number
+  retainTail?: boolean
   retainRatio?: number
   retainTokens?: number
   maxTokens?: number
@@ -758,6 +760,7 @@ describe('installCompactionPolicyGuard', () => {
     expect(listeners.has('agent/pre-step')).toBe(true)
     expect(listeners.has('agent/request')).toBe(true)
     expect(listeners.has('agent/request-error')).toBe(true)
+    expect(listeners.has('agent/request-finish')).toBe(true)
     store[Symbol('compaction')] = { name: COMPACTION_SERVICE_NAME, value: engine }
     listeners.get('agent/pre-step')!({ agent: createScope(KIMI_COMPACTION_PROVIDER) })
     const { retention } = resolveTargetPolicy(engine.config, {
@@ -766,6 +769,201 @@ describe('installCompactionPolicyGuard', () => {
     })
     expect(retention).toEqual({ retainTokens: KIMI_COMPACTION_POLICY_DEFAULTS.retainTokens })
     guard.dispose()
+  })
+
+  it.each([false, true])('adds retainTail:true to Kimi candidates only when engine config declares boolean retainTail (%s)', async (configValue) => {
+    const engine = new FakeEngine()
+    const withTail = Object.assign(engine.config, { retainTail: configValue })
+    engine.config = withTail as typeof engine.config
+    const guard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    guard.patchEngine(engine)
+
+    const kimi = resolveTargetPolicy(engine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'kimi-for-coding',
+    }).override
+    expect(kimi?.retainTail).toBe(true)
+    const kimiWindow = kimiCodeModelDef('kimi-for-coding')?.contextWindow ?? 0
+    expect(kimi?.retainTokens).toBe(kimiWindow >= KIMI_LONG_CONTEXT_WINDOW_THRESHOLD
+      ? KIMI_LONG_CONTEXT_RETAIN_TOKENS
+      : KIMI_COMPACTION_POLICY_DEFAULTS.retainTokens)
+
+    const longTier = resolveTargetPolicy(engine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'k3.1-pro-highspeed',
+    }).override
+    expect(longTier?.retainTail).toBe(true)
+    expect(longTier?.retainTokens).toBe(KIMI_LONG_CONTEXT_RETAIN_TOKENS)
+
+    const minimax = resolveTargetPolicy(engine.config, {
+      provider: 'minimax-code',
+      model: 'MiniMax-M3',
+    }).override
+    expect(minimax?.retainTail).toBeUndefined()
+
+    await engine.compactIfNeeded(createScope(KIMI_COMPACTION_PROVIDER, 'kimi-k2-retain-tail'))
+    const observed = resolveTargetPolicy(engine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'kimi-k2-retain-tail',
+    }).override
+    expect(observed?.retainTail).toBe(true)
+
+    guard.dispose()
+    expect((engine.config as { retainTail?: boolean }).retainTail).toBe(configValue)
+  })
+
+  it('omits retainTail on old engine configs and lets explicit user policies win', () => {
+    const oldEngine = new FakeEngine()
+    const oldGuard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    oldGuard.patchEngine(oldEngine)
+    const oldOverride = resolveTargetPolicy(oldEngine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'kimi-for-coding',
+    }).override
+    expect(oldOverride).toBeDefined()
+    expect('retainTail' in oldOverride!).toBe(false)
+    oldGuard.dispose()
+
+    const userPolicy: Policy = {
+      provider: KIMI_COMPACTION_PROVIDER, model: 'kimi-for-coding', retainTokens: 999, retainTail: false,
+    }
+    const explicitEngine = new FakeEngine([userPolicy])
+    explicitEngine.config = Object.assign(explicitEngine.config, { retainTail: false }) as typeof explicitEngine.config
+    const explicitGuard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    explicitGuard.patchEngine(explicitEngine)
+    const { override } = resolveTargetPolicy(explicitEngine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'kimi-for-coding',
+    })
+    expect(override).toBe(userPolicy)
+    expect(override?.retainTail).toBe(false)
+    explicitGuard.dispose()
+  })
+
+  describe('region entry selection across engine generations', () => {
+    function regionFixture(compactionId: string) {
+      const session = {
+        id: 'region-session',
+        surface: { nodes: [1, 2, 3, 4, 5], replaceGeneration: 0 },
+        requestHeader: () => ({ config: { provider: KIMI_COMPACTION_PROVIDER, model: 'k3' } }),
+        eventAt: (seq: number) => ({
+          seq,
+          type: 'user/message',
+          data: seq === 2 ? { source: { kind: 'compact-checkpoint', compactionId } } : {},
+        }),
+        deriveEventMessage: (event: { seq: number }) => ({ role: 'user', content: [{ type: 'text', text: `m${event.seq}` }] }),
+      }
+      const meter = {
+        measure: () => ({
+          totalTokens: 50_000,
+          nodes: session.surface.nodes.map(seq => ({ seq, tokens: 10_000 })),
+        }),
+        estimateMessage: () => 500,
+      }
+      return { session, agent: { session }, meter }
+    }
+
+    class OldRegionEngine {
+      config: Record<string, unknown> = {
+        thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, modelPolicies: [],
+      }
+      ctx: { get(name: string): unknown }
+      constructor(meter: unknown) {
+        this.ctx = { get: (name) => (name === 'tokenMeter' ? meter : undefined) }
+      }
+      async compactRegion(_start: number, _end: number, _agent: unknown): Promise<unknown> {
+        return { compactionId: 'old-region', summarySeq: 1 }
+      }
+    }
+
+    class NewRegionEngine {
+      config: Record<string, unknown> = {
+        thresholdRatio: 0.8, headroomTokens: 32_768, retainTail: false, retainRatio: 0.16, modelPolicies: [],
+      }
+      ctx: { get(name: string): unknown }
+      constructor(meter: unknown) {
+        this.ctx = { get: (name) => (name === 'tokenMeter' ? meter : undefined) }
+      }
+      async compactRange(_start: number, _end: number, _agent: unknown, _options?: unknown): Promise<unknown> {
+        return { compactionId: 'new-region', summarySeq: 1 }
+      }
+      async compactRegion(start: number, end: number, agent: unknown, _signal?: unknown): Promise<unknown> {
+        return this.compactRange(start, end, agent, { owner: 'current-turn' })
+      }
+    }
+
+    it('wraps only compactRegion on an old engine and counts once', async () => {
+      const { agent, meter } = regionFixture('old-region')
+      const original = OldRegionEngine.prototype.compactRegion
+      const record = vi.fn()
+      const rolling = new RollingCompaction(() => undefined, record)
+      const regionSpy = vi.spyOn(rolling, 'region')
+      const recordCommittedSpy = vi.spyOn(
+        rolling as unknown as { recordCommitted: (...args: unknown[]) => void },
+        'recordCommitted',
+      )
+      const guard = installCompactionPolicyGuard({}, { rolling })
+      try {
+        const engine = new OldRegionEngine(meter)
+        guard.patchEngine(engine)
+        expect(OldRegionEngine.prototype.compactRegion).not.toBe(original)
+        await engine.compactRegion(1, 4, agent)
+        expect(regionSpy).toHaveBeenCalledTimes(1)
+        expect(recordCommittedSpy).toHaveBeenCalledTimes(1)
+        expect(record).toHaveBeenCalledTimes(1)
+      } finally {
+        guard.dispose()
+      }
+      expect(OldRegionEngine.prototype.compactRegion).toBe(original)
+    })
+
+    it('wraps only compactRange on an engine that also has compactRegion and never double counts', async () => {
+      const { agent, meter } = regionFixture('new-region')
+      const originalRange = NewRegionEngine.prototype.compactRange
+      const originalRegion = NewRegionEngine.prototype.compactRegion
+      const record = vi.fn()
+      const rolling = new RollingCompaction(() => undefined, record)
+      const regionSpy = vi.spyOn(rolling, 'region')
+      const recordCommittedSpy = vi.spyOn(
+        rolling as unknown as { recordCommitted: (...args: unknown[]) => void },
+        'recordCommitted',
+      )
+      const guard = installCompactionPolicyGuard({}, { rolling })
+      try {
+        const engine = new NewRegionEngine(meter)
+        guard.patchEngine(engine)
+        expect(NewRegionEngine.prototype.compactRange).not.toBe(originalRange)
+        expect(NewRegionEngine.prototype.compactRegion).toBe(originalRegion)
+
+        await engine.compactRegion(1, 4, agent)
+        expect(regionSpy).toHaveBeenCalledTimes(1)
+        expect(recordCommittedSpy).toHaveBeenCalledTimes(1)
+        expect(record).toHaveBeenCalledTimes(1)
+
+        await engine.compactRange(1, 4, agent, {})
+        expect(regionSpy).toHaveBeenCalledTimes(2)
+        expect(recordCommittedSpy).toHaveBeenCalledTimes(2)
+        expect(record).toHaveBeenCalledTimes(2)
+      } finally {
+        guard.dispose()
+      }
+      expect(NewRegionEngine.prototype.compactRange).toBe(originalRange)
+      expect(NewRegionEngine.prototype.compactRegion).toBe(originalRegion)
+    })
+
+    it('leaves both region methods untouched without rolling', () => {
+      const originalRange = NewRegionEngine.prototype.compactRange
+      const originalRegion = NewRegionEngine.prototype.compactRegion
+      const guard = installCompactionPolicyGuard({})
+      try {
+        const engine = new NewRegionEngine(regionFixture('no-rolling').meter)
+        guard.patchEngine(engine)
+        expect(NewRegionEngine.prototype.compactRange).toBe(originalRange)
+        expect(NewRegionEngine.prototype.compactRegion).toBe(originalRegion)
+      } finally {
+        guard.dispose()
+      }
+    })
   })
 })
 
@@ -899,7 +1097,7 @@ async function emitWaterfall(
 describe('瀑布事件的 next() 转交', () => {
   const ENTER = { kind: 'enter', messages: [] }
 
-  it.each(['agent/pre-step', 'agent/request', 'agent/request-error'])(
+  it.each(['agent/pre-step', 'agent/request', 'agent/request-error', 'agent/request-finish'])(
     '压缩策略守卫在 %s 上调用 next() 并原样返回它的结果',
     async (event) => {
       const { ctx, listeners } = createHost(undefined)

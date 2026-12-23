@@ -231,8 +231,8 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     supportsImage: true,
     /** Non-default sampling parameters are a 400; omit them. */
     supportsTemperature: false,
-    /** Default effort is medium: adaptive keeps it, whereas mid-convo would force high. */
-    thinkingMode: 'adaptive',
+    /** Snapshot flags supportsMidConvoEffort: mid-convo sends block_binding and effort high when none is named. */
+    thinkingMode: 'mid-convo',
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     /** disabled, manual budget and between_tools are all rejected. */
     canDisableThinking: false,
@@ -316,8 +316,8 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     maxTokens: 128000,
     supportsImage: true,
     supportsTemperature: false,
-    /** Default effort moved from high (5.5) to medium; adaptive preserves it. */
-    thinkingMode: 'adaptive',
+    /** Snapshot flags supportsMidConvoEffort: mid-convo sends block_binding and effort high when none is named. */
+    thinkingMode: 'mid-convo',
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     /** Always-on adaptive thinking: disabled, budget and between_tools are 400s. */
     canDisableThinking: false,

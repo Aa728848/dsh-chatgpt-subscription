@@ -27,6 +27,7 @@ import {
   bundledPresetsRoot,
   installBundledPresets,
   presetTargetRoot,
+  resolvesFromHere,
 } from '../../src/host/runtime/presets/preset-sync.ts'
 import { dshHomeDir } from '../../src/host/common/home.ts'
 import { mountTestSessionData } from './_helpers/create-test-session.ts'
@@ -556,10 +557,17 @@ describe('the effect body both mechanisms are wired through', () => {
 
     expect(existsSync(join(copiedPresetDir(), 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(copiedPresetDir(), 'preset.yml'))).toBe(true)
-    // The copy is the reconciled bundle: the row this installation cannot mount
-    // is deployed disabled, exactly as the legacy path always deployed it.
-    expect(readFileSync(join(copiedPresetDir(), 'agent.cordis.yml'), 'utf8'))
-      .toContain("- id: present\n  name: '@deepseek-ai/dsh-tool-present'\n  disabled: true\n")
+    // The legacy copy is reconciled with resolvesFromHere against the real installation,
+    // not the `resolves` stub passed to installDispatchPreset. Installations shipping
+    // dsh-tool-present keep the row enabled; installations lacking it get disabled: true.
+    const rows = parseYaml(readFileSync(join(copiedPresetDir(), 'agent.cordis.yml'), 'utf8')) as Array<{
+      id?: string
+      name?: string
+      disabled?: boolean
+    }>
+    const presentRow = rows.find(row => row.id === 'present')
+    expect(presentRow?.name).toBe('@deepseek-ai/dsh-tool-present')
+    expect(presentRow?.disabled === true).toBe(!resolvesFromHere('@deepseek-ai/dsh-tool-present'))
   })
 
   it('registers and writes nothing into the discovery root on 0.1.7 and later', async () => {

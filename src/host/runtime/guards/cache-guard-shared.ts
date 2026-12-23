@@ -58,6 +58,7 @@ export const GUARDED_AGENT_EVENTS: readonly string[] = [
   'agent/pre-step',
   'agent/request',
   'agent/request-error',
+  'agent/request-finish',
 ]
 
 const GLOBAL_BUCKET_KEY = Object.freeze({})

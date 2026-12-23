@@ -1,10 +1,11 @@
 /**
  * One guided retry after a Kimi tool-argument stream enters a runaway shape.
  *
- * The failed attempt is already settled before `agent/request-error` runs. The
- * recovery notice is appended AFTER it, so the next same-step deriveMessages()
- * sees the instruction without changing the system prompt or tool declarations.
- * `agent.steer()` is deliberately not used: it targets a later step boundary.
+ * Hosts dispatch either `agent/request-error` (failures only) or `agent/request-finish`
+ * (every settled attempt); both run after a failed attempt is already logged. The
+ * recovery notice appended here lands AFTER it, so the next same-step
+ * deriveMessages() sees the instruction without changing the system prompt or tool
+ * declarations. `agent.steer()` is deliberately not used: it targets a later step boundary.
  */
 
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
@@ -28,12 +29,17 @@ interface AgentLike {
   }
 }
 
-interface RequestErrorLike {
+interface RequestRecoveryPayloadLike {
   readonly agent?: unknown
   readonly turn?: unknown
   readonly step?: unknown
   readonly provider?: unknown
+  readonly config?: { readonly provider?: unknown }
   readonly failure?: { readonly code?: unknown }
+  readonly reason?: {
+    readonly kind?: unknown
+    readonly failure?: { readonly code?: unknown }
+  }
   readonly signal?: { readonly aborted?: unknown }
 }
 
@@ -87,22 +93,30 @@ export function installKimiToolArgumentRecovery(ctx: RecoveryContext): () => voi
     for (const key of [...attempted]) if (key.startsWith(prefix)) attempted.delete(key)
   }
 
-  const disposeRequestError = ctx.on?.('agent/request-error', (async (
-    payload: RequestErrorLike,
-    next: RecoveryNext,
+  const handleRequest = async (
+    finishEvent: boolean,
+    payload: RequestRecoveryPayloadLike,
+    next?: RecoveryNext,
   ): Promise<RecoveryAction> => {
-    const code = payload.failure?.code
-    if (payload.provider !== 'kimi-code' || !isKimiToolArgumentGuardCode(code)) return await next()
-    if (payload.signal?.aborted === true) return await next()
+    const delegate = async (): Promise<RecoveryAction> => next === undefined ? undefined : await next()
+    // Owning a retry short-circuits the waterfall; every non-recovery path delegates.
+    // A successful finish is never retryable even if it carries stray failure fields.
+    if (finishEvent && payload?.reason?.kind !== 'error' && payload?.reason?.kind !== 'aborted') {
+      return await delegate()
+    }
+    const code = finishEvent ? payload?.reason?.failure?.code : payload?.failure?.code
+    const targetProvider = finishEvent ? payload?.config?.provider : payload?.provider
+    if (targetProvider !== 'kimi-code' || !isKimiToolArgumentGuardCode(code)) return await delegate()
+    if (payload?.signal?.aborted === true) return await delegate()
     const agent = payload.agent as AgentLike | undefined
     const sessionId = text(agent?.session?.id) ?? text(agent?.id)
     const turn = number(payload.turn)
     const step = number(payload.step)
     const session = agent?.session
     const append = session?.append
-    if (sessionId === undefined || turn === undefined || step === undefined || session === undefined || append === undefined) return await next()
+    if (sessionId === undefined || turn === undefined || step === undefined || session === undefined || append === undefined) return await delegate()
     const key = `${sessionId}:${turn}:${step}`
-    if (attempted.has(key)) return await next()
+    if (attempted.has(key)) return await delegate()
 
     const message = createKimiToolArgumentRecoveryMessage(code)
     // Own the first recovery only after the model-visible instruction commits.
@@ -111,7 +125,7 @@ export function installKimiToolArgumentRecovery(ctx: RecoveryContext): () => voi
     try {
       append.call(session, 'user/message', message, { surfaceOp: 'append' })
     } catch {
-      return await next()
+      return await delegate()
     }
     attempted.add(key)
     while (attempted.size > MAX_RECOVERY_STEPS) {
@@ -119,7 +133,12 @@ export function installKimiToolArgumentRecovery(ctx: RecoveryContext): () => voi
       if (oldest.done !== true) attempted.delete(oldest.value)
     }
     return { kind: 'retry' }
-  }) as never)
+  }
+
+  const disposeRequestError = ctx.on?.('agent/request-error', ((payload: RequestRecoveryPayloadLike, next?: RecoveryNext) =>
+    handleRequest(false, payload, next)) as never)
+  const disposeRequestFinish = ctx.on?.('agent/request-finish', ((payload: RequestRecoveryPayloadLike, next?: RecoveryNext) =>
+    handleRequest(true, payload, next)) as never)
 
   const disposeDisposed = ctx.on?.('agent/disposed', ((payload: { agent?: unknown }) => {
     clearAgent(payload?.agent)
@@ -127,6 +146,7 @@ export function installKimiToolArgumentRecovery(ctx: RecoveryContext): () => voi
 
   return () => {
     disposeRequestError?.()
+    disposeRequestFinish?.()
     disposeDisposed?.()
     attempted.clear()
   }

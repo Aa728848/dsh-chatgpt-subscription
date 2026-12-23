@@ -51,7 +51,7 @@ const REFERENCE_CATALOG_PATH = path.join(
 const REFERENCE_KEY = 'anthropic-messages'
 
 /** Snapshot entry count this table is transcribed against; both snapshot and table must match it. */
-const REFERENCE_ENTRY_COUNT = 16
+const REFERENCE_ENTRY_COUNT = 18
 
 /**
  * Rows the snapshot cannot verify verbatim: predated/removed ids, plus declared field divergences.
@@ -61,10 +61,8 @@ const LOCALLY_CURATED_MODEL_IDS: readonly string[] = [
   'claude-fable-5-2',
   'claude-haiku-5-5',
   'claude-opus-5-5',
-  'claude-opus-5-6',
   'claude-sonnet-4-5',
   'claude-sonnet-4-5-20250929',
-  'claude-sonnet-5-6',
 ]
 
 /**
@@ -333,7 +331,7 @@ describe('claude model catalog / transcription fidelity', () => {
     expect(modes).toContain('mid-convo')
     expect(modes).toContain('adaptive')
     expect(modes).toContain('budget')
-    // The snapshot's 16 entries all reason, so 'none' has no row to demonstrate
+    // All snapshot entries reason, so 'none' has no row to demonstrate
     // it; the stub below covers that branch instead.
     expect(modes).not.toContain('none')
   })
@@ -341,13 +339,20 @@ describe('claude model catalog / transcription fidelity', () => {
   // Both directions of the mid-convo classification, and the reason this test
   // exists at all: it is the second half that keeps a NEW row from being dropped
   // into the forced-high bucket without anyone deciding to.
-  it('keeps mid-convo to the models whose documented default effort is high', () => {
+  it('keeps mid-convo pinned to documented high-default models and transcribed managed-effort rows', () => {
     const midConvo = CLAUDE_MODELS.filter((model) => model.thinkingMode === 'mid-convo')
     const midConvoIds = midConvo.map((model) => model.id).sort()
 
-    // The exact mid-convo set: this form forces `effort: 'high'` when none is named, so it is correct
-    // only where the vendor documents high as the default. Adding an id requires checking that fact.
-    expect(midConvoIds).toEqual(['claude-fable-5-1', 'claude-opus-5', 'claude-sonnet-5-5'])
+    // This form forces `effort: 'high'` when none is named. Snapshot rows flagged
+    // `supportsMidConvoEffort` without a curated-wins declaration transcribe to it;
+    // the declared medium-default divergences keep 'adaptive' below.
+    expect(midConvoIds).toEqual([
+      'claude-fable-5-1',
+      'claude-opus-5',
+      'claude-opus-5-6',
+      'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
+    ])
 
     // Guard the premise the list above rests on: among the rows the snapshot
     // carries, these are exactly the ones it flags as managed-effort. If the
@@ -360,7 +365,7 @@ describe('claude model catalog / transcription fidelity', () => {
         .filter((entry) => entry.compat?.supportsMidConvoEffort === true)
         .map((entry) => entry.id)
         .sort()
-      // These snapshot rows stay 'adaptive' because mid-convo would outrank their documented medium default.
+      // Curated divergence rows stay 'adaptive'; transcribed managed-effort rows are already in midConvoIds.
       expect(managed).toEqual(
         midConvoIds.filter((id) => snapshotIds.has(id))
           .concat(Array.from(SNAPSHOT_AGREES_BUT_CURATED_WINS)
@@ -929,7 +934,7 @@ describe('claude model catalog / mid-conversation system messages', () => {
 
 describe('claude model catalog / Claude 5.6 series', () => {
   for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6'] as const) {
-    it('carries ' + id + ' with documented 1M/128K, adaptive medium default and prefix binding', () => {
+    it('carries ' + id + ' with transcribed 1M/128K, mid-convo thinking and prefix binding', () => {
       expect(CLAUDE_MODEL_IDS).toContain(id)
       expect(FALLBACK_MODELS.some(model => model.id === id)).toBe(true)
       expect(DEFAULT_VISIBLE_MODEL_IDS).toContain(id)
@@ -937,7 +942,7 @@ describe('claude model catalog / Claude 5.6 series', () => {
       expect(maxOutputTokensFor(id)).toBe(128_000)
       expect(claudeModelSupportsImage(id)).toBe(true)
       expect(claudeModelSupportsTemperature(id)).toBe(false)
-      expect(claudeThinkingMode(id)).toBe('adaptive')
+      expect(claudeThinkingMode(id)).toBe('mid-convo')
       expect(claudeReasoningEfforts(id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
       expect(claudeModelCanDisableThinking(id)).toBe(false)
       expect(resolveClaudeModel(id).bindsThinkingToPrefix).toBe(true)

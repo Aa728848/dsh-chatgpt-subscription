@@ -67,7 +67,7 @@
 
 ## 安装
 
-需要 Node.js ≥ 22.19 与 `@deepseek-ai/dsh` `0.2.1-alpha.5` – `0.3.0-rc.4`。Harness `0.3.0-rc.4` 自身要求 Node.js 24.22.3；插件最低仍为 22.19，以兼容旧代 Harness。
+需要 Node.js ≥ 22.19 与 `@deepseek-ai/dsh` `0.2.1-alpha.5` – `0.4.0-alpha.1`（其中 `0.4.0-alpha.1` 尚未发布到 npm，对应本地源码预览）。`0.3.0-rc.5` 与 `0.4.0-alpha.1` 宿主自身要求 Node.js `^24.22.3 || >=26.13.1`；插件最低仍为 22.19，以兼容旧代 Harness。
 
 ```sh
 dsh plugin --profile web add @eddyskywalker/dsh-chatgpt-subscription

@@ -28,8 +28,6 @@ export interface MinimaxVideoToolViewProps {
   readonly sessionId?: string | undefined
   /** 命名空间化的翻译；缺席时用本文件的中文字典兜底（jsdom 里没有 locale 服务）。 */
   readonly t?: ((key: MinimaxCodeLocaleKey) => string) | undefined
-  /** 兼容槽位交来的其余座位（`loadImage`、`useDisclosure` …），本视图不读。 */
-  readonly [key: string]: unknown
 }
 
 export interface MinimaxVideoBlock {
