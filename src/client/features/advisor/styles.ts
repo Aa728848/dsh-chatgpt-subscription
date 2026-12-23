@@ -34,10 +34,16 @@ body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigge
 .dshadv-off-hint{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;margin:10px 12px;text-align:center}.dshadv-popover-head{align-items:center;border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;padding:9px 12px}
 .dshadv-popover-title{color:var(--dsw-alias-label-primary,#e8e8e8);font-size:13px;font-weight:500}
 .dshadv-popover-foot{border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;padding:2px 4px 8px}
-.dshadv-switch{appearance:none;background:var(--dsw-specific-selector,rgba(127,127,127,.2));border:0;border-radius:9px;cursor:pointer;flex:none;height:18px;padding:2px;width:30px}
-.dshadv-switch:before{background:var(--dsw-alias-bg-overlay,#fff);border-radius:50%;content:'';display:block;height:14px;transition:transform .15s;width:14px}
+/* Off track mixes the theme ink rather than --dsw-specific-selector (a chip fill that sits
+   within 1.1:1 of the popover); thumb shadow separates light thumbs from the track, and
+   corner-shape:round opts both shapes out of the global superellipse. */
+.dshadv-switch{appearance:none;background:color-mix(in srgb,var(--dsw-alias-label-primary,#888) 28%,transparent);border:0;border-radius:999px;box-sizing:border-box;corner-shape:round;cursor:pointer;flex:none;height:20px;margin:0;padding:2px;transition:background-color .15s ease;width:36px}
+.dshadv-switch::before{background:var(--dsw-alias-switch-thumb,#fff);border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.28);content:'';corner-shape:round;display:block;height:16px;margin:0;transition:transform .15s ease,background-color .15s ease;width:16px}
 .dshadv-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary,#397ee8)}
-.dshadv-switch[aria-checked=true]:before{transform:translateX(12px)}
+.dshadv-switch[aria-checked=true]::before{background:var(--dsw-alias-label-primary-foreground,#fff);transform:translateX(16px)}
+.dshadv-switch:disabled{cursor:default;opacity:.5}
+.dshadv-switch:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#397ee8));outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.dshadv-switch,.dshadv-switch::before{transition:none}}
 .dshadv-pane{box-sizing:border-box;flex:1 1 auto;min-height:0;overflow:auto;padding:6px}
 .dshadv-model-effort{border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;margin:0 2px 6px;padding:0 2px 6px}
 .dshadv-search{background:var(--dsw-alias-bg-primary,rgba(0,0,0,.25));border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;margin-bottom:6px;padding:7px 9px;width:100%}
@@ -91,10 +97,6 @@ body:not([data-dsh-claude-style]) .dshadv-choice[aria-checked=true]{color:var(--
 .dshadv-popover-head{align-items:center;border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;padding:9px 12px}
 .dshadv-popover-title{color:var(--dsw-alias-label-primary,#e8e8e8);font-size:13px;font-weight:500}
 .dshadv-popover-foot{border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;padding:2px 4px 8px}
-.dshadv-switch{appearance:none;background:var(--dsw-specific-selector,rgba(127,127,127,.2));border:0;border-radius:9px;cursor:pointer;flex:none;height:18px;padding:2px;width:30px}
-.dshadv-switch:before{background:var(--dsw-alias-bg-overlay,#fff);border-radius:50%;content:'';display:block;height:14px;transition:transform .15s;width:14px}
-.dshadv-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary,#397ee8)}
-.dshadv-switch[aria-checked=true]:before{transform:translateX(12px)}
 .dshadv-pane{box-sizing:border-box;flex:1 1 auto;min-height:0;overflow:auto;padding:6px}
 .dshadv-search{background:var(--dsw-alias-bg-primary,rgba(0,0,0,.25));border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;margin-bottom:6px;padding:7px 9px;width:100%}
 /* Row typography belongs to the skin when it is mounted: scoping these to a page

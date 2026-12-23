@@ -212,6 +212,29 @@ describe('Advisor composer entry', () => {
     expect(css).toContain('.dshadv-effort-trigger{display:none}')
     expect(css).toContain('.dshadv-trigger[data-enabled=true] .dshadv-trigger-label{display:none}')
   })
+
+  it('keeps one high-contrast switch style block without chip-fill or overlay-background colors', () => {
+    installAdvisorStyles()
+    const css = document.getElementById('dsh-advisor-style')?.textContent ?? ''
+    const base = [...css.matchAll(/^\.dshadv-switch\{([^}]*)\}/gm)].map((match) => match[1])
+    expect(base).toHaveLength(1)
+    expect(base[0]).not.toContain('--dsw-specific-selector')
+    expect(base[0]).toContain('box-sizing:border-box')
+    expect(base[0]).toContain('border-radius:999px')
+    expect(base[0]).toContain('corner-shape:round')
+
+    const thumb = [...css.matchAll(/^\.dshadv-switch::before\{([^}]*)\}/gm)].map((match) => match[1])
+    expect(thumb).toHaveLength(1)
+    expect(thumb[0]).toContain('var(--dsw-alias-switch-thumb')
+    expect(thumb[0]).not.toContain('--dsw-alias-bg-overlay')
+    expect(thumb[0]).toContain('box-shadow:')
+    expect(thumb[0]).toContain('corner-shape:round')
+
+    expect(css).toContain('.dshadv-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary')
+    expect(css).toContain('.dshadv-switch[aria-checked=true]::before{background:var(--dsw-alias-label-primary-foreground')
+    expect(css).toContain('.dshadv-switch:disabled{')
+    expect(css).toContain('.dshadv-switch:focus-visible{')
+  })
 })
 
 describe('Advisor effort seat under the Claude skin', () => {
