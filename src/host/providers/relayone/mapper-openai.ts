@@ -27,11 +27,9 @@ import {
   relayOneValidArguments,
 } from './mapper-shared.ts'
 
-const RELAYONE_GPT_TOOL_BATCH_GUIDANCE = 'After a batch of related tool results gives you a meaningful finding or completes a stage, send one short, user-visible assistant text update before the next batch of tool calls, then continue working in the same turn. Say what the results established, not just what you intend to do. Put the update in assistant text, not hidden reasoning or a tool argument. Skip routine batches with nothing new to report, and do not repeat an update already delivered through progress_update. Leave the full recap for the final answer.'
-
 function relayOneGptGuidance(base: string, options: GenerateOptions, entry: RelayOneModelEntry): string {
   if (!/^gpt-/i.test(entry.id) || !options.tools?.length) return base
-  return appendGptEngineeringGuidance(base, options.tools) + '\n\n' + RELAYONE_GPT_TOOL_BATCH_GUIDANCE
+  return appendGptEngineeringGuidance(base, options.tools)
 }
 
 function relayOneGptSystemText(options: GenerateOptions, entry: RelayOneModelEntry): string {

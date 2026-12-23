@@ -44,7 +44,7 @@ describe('Responses payload mapping', () => {
       readImage: async (ref) => ({ ref, data: new Uint8Array([1, 2, 3]) }),
     })
     expect(developerText(payload)).toContain('Be precise.')
-    expect(developerText(payload)).toContain('Progress communication rule')
+    expect(developerText(payload)).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
     expect(payload.input).toContainEqual({
       role: 'user',
       content: [
@@ -191,9 +191,9 @@ describe('Responses payload mapping', () => {
     expect(developerText(payloadWithTools)).toContain('smallest COMPLETE change that addresses the root cause')
     expect(developerText(payloadWithTools)).toContain('Verify proportionally')
     expect(developerText(payloadWithTools)).toContain('do not rerun an equivalent check that already passed')
-    expect(developerText(payloadWithTools)).toContain('Progress communication rule')
-    expect(developerText(payloadWithTools)).toContain('meaningful stage transitions, verified findings, blockers, or before a long wait')
-    expect(developerText(payloadWithTools)).not.toContain('before each tool call')
+    expect(developerText(payloadWithTools)).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along.')
+    expect(developerText(payloadWithTools)).toContain('Say what you just found or finished, and what you\'re doing next.')
+    expect(developerText(payloadWithTools)).not.toContain('Progress communication rule')
   })
 
   it.each([

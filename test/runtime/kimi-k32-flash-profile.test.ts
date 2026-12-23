@@ -202,17 +202,12 @@ describe('Kimi K3.2 Flash static discipline tail section', () => {
     expect(first.sections[1]!.text).toContain('sandbox')
     expect(first.sections[1]!.text).toContain('max effort')
     expect(first.sections[1]!.text).toContain('length and format')
-    // Contract: phase-level paragraphs only, delivered as ordinary visible assistant text in-turn.
-    expect(first.sections[1]!.text).toContain('Narrate by work phases, not by individual tool calls')
-    expect(first.sections[1]!.text).toContain('one self-contained visible paragraph')
-    expect(first.sections[1]!.text).toContain('three to five complete prose sentences')
-    expect(first.sections[1]!.text).toContain('Do not post a one- or two-sentence status fragment after every tool call')
-    expect(first.sections[1]!.text).toContain('do not split one phase into several mini-updates')
-    expect(first.sections[1]!.text).toContain('ordinary assistant text in the reply stream')
-    expect(first.sections[1]!.text).toContain('in the same turn without stopping')
-    expect(first.sections[1]!.text).toContain('progress_update')
-    expect(first.sections[1]!.text).not.toContain('real breakthroughs')
-    expect(first.sections[1]!.text).not.toContain('1–2 plain sentences')
+    // Contract: visible process updates use the host's short checkpoint guidance, independent of progress_update.
+    expect(first.sections[1]!.text).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along.')
+    expect(first.sections[1]!.text).toContain('Say what you just found or finished, and what you\'re doing next.')
+    expect(first.sections[1]!.text).not.toContain('progress_update')
+    expect(first.sections[1]!.text).not.toContain('stay silent through the tool calls')
+    expect(first.sections[1]!.text).not.toContain('three to five complete prose sentences')
     expect(first.sections[1]!.text).toContain(OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE)
     dispose()
 

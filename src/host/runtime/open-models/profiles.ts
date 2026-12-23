@@ -149,15 +149,15 @@ const KIMI_SHARED_DISCIPLINE_PARAGRAPHS = [
 const KIMI_RULE_LINE = 'RULE: Reference exact file paths/symbols; once evidence is sufficient, execute the edit/write or deliver instead of continuing read-only loops.'
 
 // Targets the three limitations in the official K3.2 Flash launch blog (scope overreach, overthinking at
-// Max, over-explaining) plus the DS V4.1 Flash 1214 evidence/caller-verification core. Effort levels are
-// never constrained here: max stays available and on-wire effort is untouched. Do not reference
-// [Open-Model State Anchor] directly; discipline.ts appends that line only while the anchor is active.
+// Max, over-explaining) plus the DS V4.1 Flash 1214 evidence/caller-verification core, and mirrors the
+// host's short progress guidance so plugin-only presets keep the same checkpoint narration cue.
+// Effort levels are never constrained here: max stays available and on-wire effort is untouched.
+// Do not reference [Open-Model State Anchor] directly; discipline.ts appends that line only while active.
 const KIMI_K32_FLASH_DISCIPLINE = [
   '## Kimi K3.2 Flash Execution & Output Guidance',
+  'Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you\'re doing next.',
   'Stay strictly within the files, directories, and topics the task needs. Do not explore unrelated paths or modules; respect sandbox, permission, and approval denials instead of looking for ways around them.',
   'Verify checkable facts with tools instead of long speculation, and act as soon as evidence is enough. Do not re-read unchanged files or repeat a passing check without a reason; after two no-progress attempts, switch to a minimal reproduction or report the blocker. At high or max effort, test hypotheses with small tool calls rather than extending internal deliberation.',
-  // Phase-level visible prose: one complete paragraph at a real stage boundary, not running commentary per tool call.
-  'Narrate by work phases, not by individual tool calls. On multi-step tasks, stay silent through the tool calls inside a phase, then write one self-contained visible paragraph in the user’s language only when that phase is complete and you are ready to begin the next one—for example, after investigation has established the diagnosis and approach and before editing begins, after a coherent implementation is complete and before verification begins, or when a material approach change or blocker requires replanning. Use normally three to five complete prose sentences: state what this phase established or changed, the concrete evidence or result, and what the next phase will do. Do not post a one- or two-sentence status fragment after every tool call or a small batch of calls, and do not split one phase into several mini-updates; fold minor findings into the phase paragraph. Emit it as ordinary assistant text in the reply stream, not only in reasoning blocks or `progress_update` tool calls, and continue with the next phase’s tool calls in the same turn without stopping or waiting for the user. Use no headings or bullet lists, and never let process text replace or lengthen the requested final format.',
   'Batch independent read-only checks and return concise evidence rather than raw logs. Check callers before changing shared behavior, and verify the resulting state before claiming completion.',
   'In code_run/run_code, never pass whole file bodies, full web pages, or long raw logs into inspect({...}) or large return objects: slice, filter, or map to matching lines, keys, or short excerpts inside the program first, and keep total printed/inspect output under ~6,000 chars. When reading a ref:// result with cache_warmup_result, pass query and a small limit/maxBytes to pull only matching slices rather than whole default pages.',
   'Match the length and format the user asked for. A request for one sentence, a brief summary, or a fixed format gets only that: lead with the direct result in plain prose, without extra background, repeated restatements, or unrequested headings and bullet walls.',

@@ -246,7 +246,8 @@ describe('RelayOne OpenAI request mapping', () => {
     const body = buildRelayOneResponsesRequest(options({ system: 'system', tools, reasoningEffort: effort('high') }), NO_RESOLVED_IMAGES, entry('gpt-6-astra'), defaultRelayOneSettings())
     expect(body).toMatchObject({ model: 'gpt-6-astra', stream: true, store: false, reasoning: { effort: 'high', summary: 'auto' } })
     expect(body.instructions).toContain('system\n\n' + GPT_TOOL_GUIDANCE)
-    expect(body.instructions).toContain('send one short, user-visible assistant text update before the next batch')
+    expect(body.instructions).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
+    expect(body.instructions).not.toContain('user-visible assistant text update')
     expect(JSON.stringify(body)).not.toMatch(/responses-lite|originator|x-codex|additional_tools|reasoning.encrypted_content/)
     expect(body.tools).toEqual([{ type: 'function', name: 'lookup', description: 'lookup', strict: false, parameters: { type: 'object' } }])
   })
@@ -277,7 +278,8 @@ describe('RelayOne OpenAI request mapping', () => {
       { type: 'function_call_output', call_id: 'call_a', output: 'ok' },
     ])
     expect(next.instructions).toBe('current instruction')
-    expect(JSON.stringify(next.input)).toContain('send one short, user-visible assistant text update before the next batch')
+    expect(JSON.stringify(next.input)).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
+    expect(JSON.stringify(next.input)).not.toContain('user-visible assistant text update')
   })
   it('replays function calls and keeps orphan outputs as text', () => {
     const assistant = { role: 'assistant', content: [{ type: 'tool-call', id: 'call_a', name: 'lookup', arguments: '{"x":1}' }] } as Message
@@ -307,11 +309,11 @@ describe('RelayOne OpenAI request mapping', () => {
     )
     const messages = body.messages as Record<string, unknown>[]
     expect(messages[0]).toEqual({ role: 'system', content: expect.stringContaining('system\n\n' + GPT_TOOL_GUIDANCE) })
-    expect(messages[0]?.content).toContain('Skip routine batches with nothing new to report')
-    expect(messages[0]?.content).toContain('do not repeat an update already delivered through progress_update')
+    expect(messages[0]?.content).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
+    expect(messages[0]?.content).not.toContain('Skip routine batches')
     expect(GPT_TOOL_GUIDANCE).toContain('Verify proportionally')
-    expect(GPT_TOOL_GUIDANCE).toContain('meaningful stage transitions')
-    expect(GPT_TOOL_GUIDANCE).not.toContain('before each tool call')
+    expect(GPT_TOOL_GUIDANCE).toContain('Say what you just found or finished, and what you\'re doing next.')
+    expect(GPT_TOOL_GUIDANCE).not.toContain('Progress communication rule')
 
     const withoutTools = buildRelayOneResponsesRequest(
       options({ system: 'system' }), NO_RESOLVED_IMAGES, entry('gpt-6-astra'), defaultRelayOneSettings(),
