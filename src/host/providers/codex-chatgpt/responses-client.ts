@@ -757,6 +757,8 @@ interface ToolState {
   started: boolean
 }
 
+const MAX_BACKGROUND_STREAM_RESUMES = 8
+
 export async function* parseResponsesStream(
   response: Response,
   signal?: AbortSignal,
@@ -774,13 +776,19 @@ export async function* parseResponsesStream(
     readonly onUsage?: (usage: unknown) => void
     /** Local estimate of the request this stream answers, persisted beside the server's count. */
     readonly payloadTokens?: number
+    /** Reports the created response id so a background owner can cancel an unfinished job. */
+    readonly onResponseId?: (responseId: string) => void
+    /** Reports that a terminal completed/incomplete event was observed. */
+    readonly onResponseSettled?: () => void
+    /** Reopens a dropped background stream from the last stored event cursor. */
+    readonly resumeResponseStream?: (responseId: string, startingAfter: number, signal?: AbortSignal) => Promise<Response>
   },
 ): AsyncIterable<StreamChunk> {
   if (response.body === null) throw new LlmError('Codex returned no response stream.', 'PROVIDER_ERROR')
-  const reader = response.body.getReader()
+  let reader = response.body.getReader()
   const abortReader = (): void => { void reader.cancel(signal?.reason).catch(() => undefined) }
   signal?.addEventListener('abort', abortReader, { once: true })
-  const decoder = new TextDecoder()
+  let decoder = new TextDecoder()
   let buffer = ''
   let nextIndex = 0
   let textIndex: number | null = null
@@ -790,6 +798,9 @@ export async function* parseResponsesStream(
   let pendingReasoningDelta = ''
   const summary = new ResponsesSummary()
   let sentVisibleSummary = false
+  let responseId: string | undefined
+  let lastSequenceNumber: number | undefined
+  let resumeCount = 0
   let terminal: FinishReason | null = null
   /** Whether the terminal event was an incomplete response, whatever it maps to. */
   let terminalIncomplete = false
@@ -837,6 +848,14 @@ export async function* parseResponsesStream(
 
   const consume = async function* (event: Record<string, unknown>): AsyncIterable<StreamChunk> {
     const type = string(event.type)
+    const eventId = string(record(event.response)?.id)
+    if (eventId !== undefined) {
+      responseId = eventId
+      options?.onResponseId?.(eventId)
+    }
+    const sequence = number(event.sequence_number)
+    // Keepalives advance the connection counter, not the resumable stored-event cursor.
+    if (type !== 'keepalive' && type !== 'response.keepalive' && sequence !== undefined) lastSequenceNumber = sequence
     if (type === 'response.failed' || type === 'error'
       || (type === 'response.completed' && record(event.response)?.status === 'failed')) {
       // Responses errors can carry code/message directly; gateways also wrap them in response.error.
@@ -992,15 +1011,42 @@ export async function* parseResponsesStream(
       } else {
         terminal = { kind: 'stop' }
       }
+      options?.onResponseSettled?.()
       return
     }
+  }
+
+  const reopen = async (): Promise<boolean> => {
+    if (signal?.aborted || options?.resumeResponseStream === undefined || responseId === undefined
+      || lastSequenceNumber === undefined || resumeCount >= MAX_BACKGROUND_STREAM_RESUMES) return false
+    resumeCount += 1
+    const resumed = await options.resumeResponseStream(responseId, lastSequenceNumber, signal)
+    if (resumed.body === null) throw new LlmError('ChatGPT API resumed a background response without a stream.', 'PROVIDER_ERROR')
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+    reader = resumed.body.getReader()
+    buffer = ''
+    decoder = new TextDecoder()
+    return true
   }
 
   try {
     while (terminal === null) {
       if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
-      const { done, value } = await reader.read().catch((error: unknown) => { throw streamFailure(error, signal) })
-      if (done) break
+      let chunk: { done: boolean; value?: Uint8Array }
+      try {
+        chunk = await reader.read()
+      } catch (error) {
+        // A background job keeps running when its SSE connection drops. Reopen that same job from
+        // the last stored-event cursor instead of issuing a second create request.
+        if (await reopen()) continue
+        throw streamFailure(error, signal)
+      }
+      const { done, value } = chunk
+      if (done) {
+        if (await reopen()) continue
+        break
+      }
       // Bytes arriving at all prove the connection is alive, whatever the parser
       // makes of them; a byte-less read is not evidence of anything.
       if (value !== undefined && value.byteLength > 0) activity?.pulse()

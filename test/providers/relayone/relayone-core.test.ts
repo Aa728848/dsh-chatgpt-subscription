@@ -5,7 +5,7 @@ import path from 'node:path'
 import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, StreamChunk } from '../../../src/host/common/llm-compat.ts'
 import { NO_RESOLVED_IMAGES } from '../../../src/host/common/request-images.ts'
-import { GPT_ENGINEERING_GUIDANCE, GPT_PROGRESS_GUIDANCE } from '../../../src/host/common/gpt-engineering-guidance.ts'
+import { GPT_63_ENGINEERING_GUIDANCE, GPT_ENGINEERING_GUIDANCE, GPT_PROGRESS_GUIDANCE } from '../../../src/host/common/gpt-engineering-guidance.ts'
 import {
   catalogSnapshotPath,
   flushCatalogSnapshots,
@@ -327,6 +327,19 @@ describe('RelayOne OpenAI request mapping', () => {
       defaultRelayOneSettings(),
     )
     expect((otherModel.messages as Record<string, unknown>[])[0]).toEqual({ role: 'system', content: 'system' })
+  })
+  it('selects the GPT-6.3 profile for the confirmed model only', () => {
+    const tools = [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>
+    const body = buildRelayOneChatRequest(
+      options({ model: 'gpt-6.3-astra', system: 'system', tools }),
+      NO_RESOLVED_IMAGES,
+      liveEntry('gpt-6.3-astra'),
+      defaultRelayOneSettings(),
+    )
+    const content = (body.messages as Array<{ content?: unknown }>)[0]?.content
+    expect(content).toContain('system\n\n' + GPT_63_ENGINEERING_GUIDANCE + '\n\n' + GPT_PROGRESS_GUIDANCE)
+    expect(content).toContain('never bypass permissions, approvals, sandbox restrictions, or explicit user instructions')
+    expect(content).not.toContain('smallest COMPLETE change')
   })
   it('uses Chat tool declarations and reasoning_effort for non-OpenAI vendors', () => {
     const tools = [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>

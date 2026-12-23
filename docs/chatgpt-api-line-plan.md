@@ -31,6 +31,7 @@ routing headers. Each account owns its API key and Base URL; requests go to
   GPT-6.3 Astra additionally exposes `persistent` as the final picker level; it sends
   `reasoning: { experimental: { persistent: { deadline: "24h" } } }`, `background: true`,
   and the hosted `clock` tool, and omits both `reasoning.effort` and `max_output_tokens`.
+  Its SSE stream resumes the same background response with `GET /v1/responses/{id}?stream=true&starting_after=<last non-keepalive sequence_number>` (at most 8 reconnects), never re-posts after a response ID exists, and best-effort cancels an unfinished job when the local consumer aborts, times out, or cannot resume.
 - `text: { verbosity }` only for models whose catalog entry declares support
 - `service_tier: priority` only when the user enables priority processing
 - Stable prefix: GPT-6.2+ places leading instructions in the first `developer` input

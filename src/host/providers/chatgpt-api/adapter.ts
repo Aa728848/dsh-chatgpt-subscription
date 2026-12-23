@@ -45,6 +45,7 @@ import { codexModelSupportsAudioInput, codexModelSupportsVideoRead } from '../..
 import { videoReadAvailable } from '../../common/video-read-tool.ts'
 import { ChatGptApiCacheStats } from './cache-stats.ts'
 import { ChatGptApiAffinityStore } from './affinity-store.ts'
+import { isPersistentReasoningRequest } from '../../../shared/persistent-mode.ts'
 import {
   CHATGPT_API_RESPONSES_PATH,
   PROVIDER_ID,
@@ -59,6 +60,8 @@ const RETRY_POLICY = createPooledKeyRetryPolicy(
 
 const MAX_FAILOVER_ATTEMPTS = 5
 const MAX_COOLDOWN_MS = 60 * 60_000
+/** An aborted local consumer must not leave a 24-hour background job running and billing. */
+const BACKGROUND_CANCEL_TIMEOUT_MS = 10_000
 
 /** Endpoint+model pairs that refused automatic compaction stay refused for this process. */
 const serverCompactionRejected = new Set<string>()
@@ -225,6 +228,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
     const useAffinity = cachePolicy.affinity && (this.options.cacheAffinity?.() ?? true)
     const preferred = useAffinity && sessionId !== undefined ? await this.affinity.get(sessionId) : undefined
     const tried = new Set<string>()
+    const persistent = isPersistentReasoningRequest(options)
     let lastError: unknown
     for (let attempt = 0; attempt < MAX_FAILOVER_ATTEMPTS; attempt += 1) {
       const { account, credentials } = await this.pool.getEffectiveAccount(
@@ -233,10 +237,18 @@ export class ChatGptApiAdapter extends LlmAdapter {
       )
       tried.add(account.id)
       let emitted = false
+      let backgroundResponseId: string | undefined
+      let responseSettled = false
       try {
         const response = await this.openWithCompactionFallback(commonOptions, images, audio, entry, settings, credentials, cacheKey, signal, account)
         if (useAffinity && sessionId !== undefined) this.affinity.set(sessionId, account.id)
-        for await (const chunk of parseResponsesStream(response, signal, new Set(), activity)) {
+        const streamOptions = persistent ? {
+          onResponseId: (id: string) => { backgroundResponseId = id },
+          onResponseSettled: () => { responseSettled = true },
+          resumeResponseStream: (id: string, cursor: number, resumeSignal?: AbortSignal) =>
+            this.resumeBackgroundResponse(credentials, id, cursor, resumeSignal),
+        } : undefined
+        for await (const chunk of parseResponsesStream(response, signal, new Set(), activity, undefined, streamOptions)) {
           if (chunk.type === 'usage') this.cacheStats.record(chunk.usage)
           if (chunk.type !== 'usage') emitted = true
           yield finishWithProvider(chunk, options.model)
@@ -244,7 +256,8 @@ export class ChatGptApiAdapter extends LlmAdapter {
         return
       } catch (error) {
         lastError = error
-        if (signal.aborted || emitted) throw error
+        // Once a background job exists, re-posting would start a second billable 24-hour job.
+        if (signal.aborted || emitted || backgroundResponseId !== undefined) throw error
         const status = this.statusOf(error)
         const isAuth = status === 401 || status === 403
         const isTransientHttp = status === 429 || status === 408 || (status !== undefined && status >= 500)
@@ -260,9 +273,46 @@ export class ChatGptApiAdapter extends LlmAdapter {
           await this.pool.markCooldown(account.id, cooldown, 'ChatGPT API requested a temporary cooldown.').catch(() => undefined)
         }
         if (!hasAlternative) throw error
+      } finally {
+        if (persistent && backgroundResponseId !== undefined && !responseSettled) {
+          await this.cancelBackgroundResponse(credentials, backgroundResponseId)
+        }
       }
     }
     throw lastError instanceof Error ? lastError : new LlmError('ChatGPT API had no usable account.', 'AUTH')
+  }
+
+  /** Reopen the same background response after an SSE drop; never submit its input again. */
+  private async resumeBackgroundResponse(
+    credentials: ChatGptApiPoolAccount['credentials'],
+    responseId: string,
+    startingAfter: number,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const url = credentials.baseUrl.replace(/\/+$/, '') + CHATGPT_API_RESPONSES_PATH + '/' + encodeURIComponent(responseId)
+      + '?stream=true&starting_after=' + encodeURIComponent(String(startingAfter))
+    let response: Response
+    try {
+      response = await this.fetchFn(url, { method: 'GET', headers: buildChatGptApiHeaders(credentials.apiKey, true), signal })
+    } catch (error) {
+      if (signal?.aborted) throw new LlmError('ChatGPT API background resume was aborted.', 'ABORTED', { cause: error })
+      throw new LlmError('ChatGPT API background resume failed: ' + chatGptApiSafeDetail(error, credentials.apiKey), 'TRANSPORT', { cause: error })
+    }
+    if (response.ok) return response
+    throw classifyChatGptApiResponse(response, credentials.apiKey, await response.text().catch(() => ''))
+  }
+
+  /** Best-effort stop for an accepted background job whose local consumer went away. */
+  private async cancelBackgroundResponse(credentials: ChatGptApiPoolAccount['credentials'], responseId: string): Promise<void> {
+    try {
+      const response = await this.fetchFn(
+        credentials.baseUrl.replace(/\/+$/, '') + CHATGPT_API_RESPONSES_PATH + '/' + encodeURIComponent(responseId) + '/cancel',
+        { method: 'POST', headers: buildChatGptApiHeaders(credentials.apiKey, false), signal: AbortSignal.timeout(BACKGROUND_CANCEL_TIMEOUT_MS) },
+      )
+      await response.text().catch(() => undefined)
+    } catch {
+      // The original abort/timeout wins; cancel is idempotent and avoids turning cleanup into a new failure.
+    }
   }
 
   private async openWithCompactionFallback(

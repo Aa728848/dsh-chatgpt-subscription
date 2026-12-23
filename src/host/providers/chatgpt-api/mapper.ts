@@ -239,7 +239,7 @@ export function buildChatGptApiRequest(
     ...options.messages.slice(0, leadingEnd).map(message => extractSystemText(message.content)),
     persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,
   ].filter((value): value is string => Boolean(value && value.trim() !== ''))
-  const instructions = appendGptEngineeringGuidance(instructionParts.join('\n\n'), options.tools)
+  const instructions = appendGptEngineeringGuidance(instructionParts.join('\n\n'), options.tools, options.model)
   const latestCompaction = latestChatGptApiCompactionIndex(options.messages, options.model)
   const audio = createAudioWireState(codexModelSupportsAudioInput(entry.id), context.audio)
   // Results must go back with the same tools, so once the conversation carries a

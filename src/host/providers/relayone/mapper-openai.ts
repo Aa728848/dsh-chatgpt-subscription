@@ -29,7 +29,7 @@ import {
 
 function relayOneGptGuidance(base: string, options: GenerateOptions, entry: RelayOneModelEntry): string {
   if (!/^gpt-/i.test(entry.id) || !options.tools?.length) return base
-  return appendGptEngineeringGuidance(base, options.tools)
+  return appendGptEngineeringGuidance(base, options.tools, entry.id)
 }
 
 function relayOneGptSystemText(options: GenerateOptions, entry: RelayOneModelEntry): string {

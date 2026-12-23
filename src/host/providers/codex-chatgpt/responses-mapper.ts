@@ -360,7 +360,7 @@ async function assembleResponsesPayload(
   const instructionParts = [
     options.system?.trim(),
     leadingSystemPrompt(options.messages, leadingEnd),
-    gptEngineeringGuidance(options.tools),
+    gptEngineeringGuidance(options.tools, options.model),
     commandToolInstruction(options.tools),
     runCodeInstruction(options.tools),
     persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,

@@ -222,4 +222,110 @@ describe('ChatGPT API adapter', () => {
       if (index === 1) expect((JSON.parse(wire) as Record<string, unknown>).context_management).toBeUndefined()
     }
   })
+
+  it('resumes the same persistent background response after its SSE stream is severed', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-bg' })
+    const encoder = new TextEncoder()
+    const wire = (events: unknown[]) => events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('')
+    const initialEvents = [
+      { type: 'response.created', response: { id: 'resp_bg', status: 'in_progress' }, sequence_number: 0 },
+      { type: 'response.output_text.delta', delta: 'hello', sequence_number: 1 },
+    ]
+    let sent = 0
+    const severed = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent < initialEvents.length) controller.enqueue(encoder.encode(wire([initialEvents[sent++]!])))
+        else controller.error(new TypeError('terminated'))
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === 'https://api.openai.com/v1/responses' && (init?.method ?? 'POST') === 'POST') return severed
+      if (url === 'https://api.openai.com/v1/responses/resp_bg?stream=true&starting_after=1') {
+        return new Response(wire([
+          { type: 'response.output_text.delta', delta: ' world', sequence_number: 2 },
+          { type: 'response.completed', response: { id: 'resp_bg', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hello world' }] }] }, sequence_number: 3 },
+        ]), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      throw new Error('unexpected request ' + url)
+    })
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
+    const chunks = await collect(adapter.stream({ ...options(), model: 'gpt-6.3-astra', reasoningEffort: 'persistent' } as GenerateOptions))
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(String(fetchFn.mock.calls[0]?.[0])).toBe('https://api.openai.com/v1/responses')
+    expect(String(fetchFn.mock.calls[1]?.[0])).toBe('https://api.openai.com/v1/responses/resp_bg?stream=true&starting_after=1')
+    expect(fetchFn.mock.calls[1]?.[1]?.method).toBe('GET')
+    expect(new Headers(fetchFn.mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer sk-bg')
+    expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.type === 'text-delta' ? chunk.text : '').join('')).toBe('hello world')
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  })
+
+  it('cancels an accepted background job when the local consumer aborts', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-bg' })
+    const encoder = new TextEncoder()
+    const frame = (event: unknown) => encoder.encode('data: ' + JSON.stringify(event) + '\n\n')
+    const live = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(frame({ type: 'response.created', response: { id: 'resp_bg', status: 'in_progress' }, sequence_number: 0 }))
+        controller.enqueue(frame({ type: 'response.output_text.delta', delta: 'partial', sequence_number: 1 }))
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === 'https://api.openai.com/v1/responses' && init?.method === 'POST') return live
+      if (url === 'https://api.openai.com/v1/responses/resp_bg/cancel' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ id: 'resp_bg', status: 'cancelled' }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      throw new Error('unexpected request ' + url)
+    })
+    const abort = new AbortController()
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
+    const iterator = adapter.stream({ ...options(), model: 'gpt-6.3-astra', reasoningEffort: 'persistent', signal: abort.signal } as GenerateOptions)[Symbol.asyncIterator]()
+    let text = ''
+    while (!text.includes('partial')) {
+      const next = await iterator.next()
+      if (next.done) break
+      if (next.value.type === 'text-delta') text += next.value.text
+    }
+    expect(text).toBe('partial')
+    abort.abort(new DOMException('user cancelled', 'AbortError'))
+    let failure: unknown
+    try {
+      while (!(await iterator.next()).done) { /* drain until the abort settles */ }
+    } catch (error) { failure = error }
+    expect(failure).toMatchObject({ code: 'ABORTED' })
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(String(fetchFn.mock.calls[1]?.[0])).toBe('https://api.openai.com/v1/responses/resp_bg/cancel')
+    expect(fetchFn.mock.calls[1]?.[1]?.method).toBe('POST')
+    expect(new Headers(fetchFn.mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer sk-bg')
+  })
+
+  it('never re-posts a background job to another account when resuming its stream fails', async () => {
+    await pool.saveAccount({ baseUrl: 'https://first.example', apiKey: 'sk-first' })
+    await pool.saveAccount({ baseUrl: 'https://second.example', apiKey: 'sk-second' })
+    const encoder = new TextEncoder()
+    const broken = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: ' + JSON.stringify({ type: 'response.created', response: { id: 'resp_bg' }, sequence_number: 0 }) + '\n\n'))
+      },
+      pull(controller) { controller.error(new TypeError('terminated')) },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === 'https://first.example/v1/responses' && init?.method === 'POST') return broken
+      if (url.startsWith('https://first.example/v1/responses/resp_bg?stream=true&starting_after=0')) {
+        return new Response(JSON.stringify({ error: { message: 'resume unavailable' } }), { status: 503 })
+      }
+      if (url === 'https://first.example/v1/responses/resp_bg/cancel' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ id: 'resp_bg', status: 'cancelled' }), { status: 200 })
+      }
+      throw new Error('unexpected request ' + url)
+    })
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
+    await expect(collect(adapter.stream({ ...options(), model: 'gpt-6.3-astra', reasoningEffort: 'persistent' } as GenerateOptions))).rejects.toBeTruthy()
+    const posted = fetchFn.mock.calls.filter(call => String(call[0]).endsWith('/v1/responses'))
+    expect(posted).toHaveLength(1)
+    expect(fetchFn.mock.calls.some(call => String(call[0]).includes('second.example'))).toBe(false)
+    expect(fetchFn.mock.calls.some(call => String(call[0]).endsWith('/resp_bg/cancel'))).toBe(true)
+  })
 })

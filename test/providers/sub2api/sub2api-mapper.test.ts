@@ -62,7 +62,7 @@ describe('Sub2API Chat mapper', () => {
     expect(next.instructions).toBe('current')
   })
 
-  it('injects shared GPT engineering and short progress guidance without stale batch narration', () => {
+  it('selects the GPT-6.3 profile with short progress guidance and no stale batch narration', () => {
     const entry = modelEntry({ id: 'gpt-6.3-astra', vendor: 'openai', protocol: 'responses' })
     const body = buildSub2ApiResponsesRequest({
       provider: 'sub2api', model: 'gpt-6.3-astra', system: 'stable',
@@ -72,8 +72,11 @@ describe('Sub2API Chat mapper', () => {
     const developer = (body.input as Array<{ role?: string; content?: Array<{ text?: string }> }>)[0]
     const text = developer?.content?.[0]?.text ?? ''
     expect(developer?.role).toBe('developer')
-    expect(text).toContain('smallest COMPLETE change that addresses the root cause')
+    expect(text).toContain('Follow repository conventions.')
+    expect(text).toContain('never bypass permissions, approvals, sandbox restrictions, or explicit user instructions')
+    expect(text).toContain('or weaken tests to manufacture success')
     expect(text).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
+    expect(text).not.toContain('smallest COMPLETE change')
     expect(text).not.toContain('user-visible assistant text update')
   })
   it.each(['gpt-5.3-codex-spark', 'gpt-6.3-astra:free', 'gpt-6.9-private', 'deepseek-v4-pro', 'custom/gpt-6.3-astra'])('does not infer summary support for %s', id => {

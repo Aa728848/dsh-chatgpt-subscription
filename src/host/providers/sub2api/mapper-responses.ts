@@ -22,7 +22,7 @@ import { latestSub2ApiCompaction } from './remote-compaction.ts'
 
 function gptGuidance(base: string, options: GenerateOptions, entry: Sub2ApiModelEntry): string {
   if (!/^gpt-/i.test(entry.id) || !options.tools?.length) return base
-  return appendGptEngineeringGuidance(base, options.tools)
+  return appendGptEngineeringGuidance(base, options.tools, entry.id)
 }
 
 function gptSystemText(options: GenerateOptions, entry: Sub2ApiModelEntry): string {

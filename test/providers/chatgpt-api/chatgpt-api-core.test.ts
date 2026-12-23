@@ -134,6 +134,20 @@ describe('ChatGPT API request mapper', () => {
     expect((body.tools as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'function', name: 'read_file', strict: false })
   })
 
+  it('uses the GPT-6.3 profile when that model carries tools', () => {
+    const latest = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.3-astra')!
+    const body = buildChatGptApiRequest(options({
+      model: 'gpt-6.3-astra',
+      system: 'You are DSH.',
+      tools: [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: {} } }],
+    }), NO_RESOLVED_IMAGES, { entry: latest, settings, promptCacheKey: 'cache-key' })
+    const developer = JSON.stringify((body.input as Array<Record<string, unknown>>)[0])
+    expect(developer).toContain('You are DSH.')
+    expect(developer).toContain('Follow repository conventions.')
+    expect(developer).toContain('never bypass permissions, approvals, sandbox restrictions, or explicit user instructions')
+    expect(developer).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
+    expect(developer).not.toContain('smallest COMPLETE change')
+  })
   it('maps cache lifetime to the control the model generation supports', () => {
     const newer = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-5.6-sol')!
     const older = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-5.4')!

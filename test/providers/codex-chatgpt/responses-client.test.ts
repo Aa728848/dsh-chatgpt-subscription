@@ -683,6 +683,33 @@ describe('Codex stream failure classification', () => {
     ])))).rejects.toMatchObject({ code: 'SERVER_ERROR' })
   })
 
+  it('resumes a dropped background response from the last stored event without duplicating output', async () => {
+    const observedIds: string[] = []
+    let settled = 0
+    const resume = vi.fn(async (responseId: string, after: number) => {
+      expect(responseId).toBe('resp_background')
+      expect(after).toBe(2)
+      return sse([
+        { type: 'response.output_text.delta', delta: ' world', sequence_number: 5 },
+        { type: 'response.completed', response: { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hello world' }] }] }, sequence_number: 6 },
+      ])
+    })
+    const chunks = await collect(parseResponsesStream(severedStream('socket', [
+      { type: 'response.created', response: { id: 'resp_background' }, sequence_number: 0 },
+      { type: 'keepalive', sequence_number: 1 },
+      { type: 'response.output_text.delta', delta: 'hello', sequence_number: 2 },
+    ]), undefined, new Set(), undefined, undefined, {
+      onResponseId: id => { observedIds.push(id) },
+      onResponseSettled: () => { settled += 1 },
+      resumeResponseStream: resume,
+    }))
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(observedIds).toEqual(['resp_background'])
+    expect(settled).toBe(1)
+    expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.type === 'text-delta' ? chunk.text : '').join('')).toBe('hello world')
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  })
+
   async function codexClient(response: Response): Promise<ResponsesClient> {
     const store = new MemoryTokenStore()
     await store.save({

@@ -196,6 +196,22 @@ describe('Responses payload mapping', () => {
     expect(developerText(payloadWithTools)).not.toContain('Progress communication rule')
   })
 
+  it('uses the GPT-6.3 profile only when the confirmed model carries tools', async () => {
+    const request = (model: string) => ({
+      provider: 'codex-chatgpt', model, system: 'System prompt.',
+      tools: [{ name: 'read_file', description: 'Read', parameters: { type: 'object' } }],
+      messages: [],
+    } as unknown as GenerateOptions)
+    const gpt63 = developerText(await buildResponsesPayload(request('gpt-6.3-astra'), unusedAttachments()))
+    expect(gpt63).toContain('Follow repository conventions.')
+    expect(gpt63).toContain('Verify real behavior or artifacts, not tool success messages')
+    expect(gpt63).toContain('never bypass permissions, approvals, sandbox restrictions, or explicit user instructions')
+    expect(gpt63).toContain('Ask before substituting a result')
+    expect(gpt63).not.toContain('smallest COMPLETE change')
+    const previous = developerText(await buildResponsesPayload(request('gpt-6.2-astra'), unusedAttachments()))
+    expect(previous).toContain('smallest COMPLETE change')
+    expect(previous).not.toContain('Follow repository conventions.')
+  })
   it.each([
     ['low', 'low'], ['medium', 'medium'], ['high', 'high'],
     ['xhigh', 'xhigh'], ['max', 'max'],
