@@ -7,6 +7,8 @@ export const dictionary: Record<AdvisorLocaleKey, string> = {
   disabled: 'Выключен',
   choose: 'Выбрать модель советника',
   search: 'Поиск модели советника',
+  clearSearch: 'Очистить поиск',
+  accountProvider: 'DeepSeek Аккаунт',
   enableFirst: 'Выключен',
   enableHint: 'Включите советника, чтобы выбрать модель.',
   sameModelHint: 'Советник выключен, потому что использует ту же модель, что и текущий диалог. Выберите другую модель советника, чтобы использовать его.',

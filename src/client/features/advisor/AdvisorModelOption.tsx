@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 
@@ -174,7 +174,7 @@ function useAdvisorState(sessionId: string, api: AdvisorApi, reportFailure: (mes
   return { state, pending, update }
 }interface PanelMotion {
   open: boolean
-  openPanel: (anchor: HTMLElement, widthOverride?: number) => void
+  openPanel: (anchor: HTMLElement, widthOverride?: number, maxHeightCap?: number) => void
   close: () => void
   cancelClose: () => void
   scheduleClose: () => void
@@ -187,19 +187,19 @@ function usePanelMotion(): PanelMotion & { anchor: React.MutableRefObject<HTMLBu
   const [open, setOpen] = useState(false)
   const [style, setStyle] = useState<React.CSSProperties | undefined>(undefined)
   const closeTimer = useRef<number | undefined>(undefined)
-  const openPanel = (target: HTMLElement, widthOverride?: number): void => {
+  const openPanel = (target: HTMLElement, widthOverride?: number, maxHeightCap?: number): void => {
     window.clearTimeout(closeTimer.current)
     closeTimer.current = undefined
     const rect = target.getBoundingClientRect()
-    const width = Math.min(widthOverride ?? 320, window.innerWidth - 16)
+    const width = Math.min(widthOverride ?? 272, window.innerWidth - 16)
     setStyle({
       position: 'fixed',
       width,
       // Right-align to the seat: left-aligning would push the panel past its trigger.
       left: Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8)),
       bottom: Math.max(8, window.innerHeight - rect.top + 8),
-      // Use all the room between seat and viewport top; inner scroll only when the viewport itself is short.
-      maxHeight: Math.max(160, rect.top - 24),
+      // Native model cards cap their height and scroll the list inside; only a short viewport shrinks them further.
+      maxHeight: Math.min(maxHeightCap ?? Number.MAX_SAFE_INTEGER, Math.max(160, rect.top - 24)),
     })
     setOpen(true)
   }
@@ -275,6 +275,8 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   const embeddedSkin = compact && active && selected !== null && (selectedModel?.reasoning?.efforts.length ?? 0) > 0 && canMountSkinEffortCard()
   // Keep the advisor identity outside the model name so a compact seat can hide only the name.
   const modelLabel = selected === null ? t('enableFirst') : selected.model
+  // Native model-menu width (240-280px family) and PopupSelectView's 320px design cap.
+  const openModelPanel = (target: HTMLElement): void => openPanel(target, 272, 320)
   return <>
     <button
       ref={anchor}
@@ -286,17 +288,18 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       aria-description={t('privacy')}
       aria-label={`${t('label')} · ${t('model')}`}
       disabled={locked}
-      onPointerEnter={(event) => openPanel(event.currentTarget)}
-      onMouseEnter={(event) => openPanel(event.currentTarget)}
-      onFocus={(event) => openPanel(event.currentTarget)}
-      onClick={(event) => openPanel(event.currentTarget)}
+      onPointerEnter={(event) => openModelPanel(event.currentTarget)}
+      onMouseEnter={(event) => openModelPanel(event.currentTarget)}
+      onFocus={(event) => openModelPanel(event.currentTarget)}
+      onClick={(event) => openModelPanel(event.currentTarget)}
       onPointerLeave={scheduleClose}
     >
       <span className="dshadv-trigger-caption">{t('label')}</span>
       {active && <span className="dshadv-trigger-label">{modelLabel}</span>}
     </button>
-    {open && createPortal(<div id="dshadv-model-popover" className={embeddedSkin ? 'dshadv-popover dsh-claude-popover-card dsh-claude-effort-popover' : 'dshadv-popover'} data-open={embeddedSkin ? 'true' : undefined} role="dialog" aria-label={t('model')} style={style}
+    {open && createPortal(<div id="dshadv-model-popover" className={embeddedSkin ? 'dshadv-popover dshadv-model-popover dsh-claude-effort-popover' : 'dshadv-popover dshadv-model-popover'} data-open={embeddedSkin ? 'true' : undefined} data-menu-material="translucent" role="dialog" aria-label={t('model')} style={style}
       onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
+      <div className="dshadv-popover-material" aria-hidden="true" />
       <div className="dshadv-popover-head">
         <span className="dshadv-popover-title">{t('label')}</span>
         <button type="button" role="switch" className="dshadv-switch" aria-checked={active} aria-label={t('label')} disabled={pending || selectedSameModel} onClick={() => update({ enabled: !state.enabled })} />
@@ -445,29 +448,37 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   </>
 }
 
-const GROUP_EXPANDED_KEY = 'dsh-claude-style:model-group-expanded:'
-
-function readGroupExpanded(id: string): boolean {
-  try { return localStorage.getItem(GROUP_EXPANDED_KEY + id) !== 'false' } catch { return true }
+/** Native provider order puts the account and official lines first; sort a copy so directory state stays untouched. */
+function providerDisplayRank(id: string): number {
+  return id === 'deepseek-account' ? 0 : id === 'deepseek-official' ? 1 : 2
 }
 
-function writeGroupExpanded(id: string, open: boolean): void {
-  try { localStorage.setItem(GROUP_EXPANDED_KEY + id, String(open)) } catch { /* a fold is not worth failing over */ }
+/** Paints MenuGroup's opaque sticky fill only once a heading reaches the scrollport top. */
+function updateStuckHeadings(list: HTMLElement): void {
+  const top = list.getBoundingClientRect().top
+  for (const group of list.querySelectorAll<HTMLElement>(':scope > .dshadv-menu-group')) {
+    const heading = group.querySelector<HTMLElement>(':scope > .dshadv-menu-group-heading')
+    if (heading === null) continue
+    const rect = group.getBoundingClientRect()
+    heading.toggleAttribute('data-stuck', rect.top < top - 1 && rect.bottom > top)
+  }
 }
 
-/** One provider group, foldable with the skin's own class names for the caret, rule and spacing. */
-function CatalogGroupSection({ id, name, children }: { id: string; name: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(() => readGroupExpanded(id))
-  const [contentId] = useState(() => `dshadv-group-${id}`)
-  return <section className="dsh-claude-model-group-section">
-    <div className="dsh-claude-model-rule">
-      <button type="button" className="dsh-claude-model-group-toggle" aria-expanded={open} aria-controls={contentId}
-        onClick={() => { const next = !open; writeGroupExpanded(id, next); setOpen(next) }}>
-        <span className="dsh-claude-model-rule-name">{name}</span>
-        <span className="dsh-claude-model-group-caret" aria-hidden="true" />
-      </button>
-    </div>
-    <div className="dsh-claude-model-group-models" id={contentId} hidden={!open}>{children}</div>
+function AdvisorCheckIcon(): React.JSX.Element {
+  return <svg viewBox="0 0 16 16" width="14" height="14" fill="none" strokeWidth={1} aria-hidden="true"><path vectorEffect="non-scaling-stroke" d="M2.25 8.5L5.49732 11.7473C5.90519 12.1552 6.57263 12.1344 6.95426 11.7018L13.75 4" stroke="currentColor" /></svg>
+}
+
+function AdvisorClearIcon(): React.JSX.Element {
+  return <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+}
+
+/** Native MenuGroup shape: non-interactive sticky heading and flat rows. No dsh-claude-* classes, or a skin turns this list into its own foldable picker. */
+function CatalogGroupSection({ name, children }: { name: string; children: React.ReactNode }) {
+  const headingId = useId()
+  return <section role="group" aria-labelledby={headingId} data-menu-group="" className="dshadv-menu-group">
+    <span aria-hidden="true" data-menu-group-start="" className="dshadv-menu-group-start" />
+    <div id={headingId} data-menu-group-heading="" className="dshadv-menu-group-heading">{name}</div>
+    {children}
   </section>
 }
 
@@ -485,40 +496,84 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
   const api = props.api ?? advisorApi
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
   const [query, setQuery] = useState('')
+  const [highlight, setHighlight] = useState<number | null>(null)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const listId = useId()
   const directory = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
   useEffect(() => { props.load() }, [props.load])
+  const normalizedQuery = query.trim().toLowerCase()
+  const visibleGroups = [...directory.groups]
+    .sort((left, right) => providerDisplayRank(left.id) - providerDisplayRank(right.id))
+    .map((group) => ({ ...group, models: group.models.filter((model: CatalogModel) => normalizedQuery === '' || `${group.name} ${model.name} ${model.id}`.toLowerCase().includes(normalizedQuery)) }))
+    .filter((group) => group.models.length > 0)
+  const flatModels = visibleGroups.flatMap((group) => group.models.map((model: CatalogModel) => ({ group, model })))
+  const activeIndex = highlight !== null && highlight < flatModels.length ? highlight : null
+  useEffect(() => {
+    if (listRef.current !== null) updateStuckHeadings(listRef.current)
+  }, [visibleGroups.length, flatModels.length])
+  useEffect(() => {
+    if (activeIndex === null || listRef.current === null) return
+    listRef.current.querySelector<HTMLElement>('[data-highlighted]')?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex])
   if (state === null || state.sessionId !== sessionId) return null
   const selection = state.selection
-  const normalizedQuery = query.trim().toLowerCase()
-  const visibleGroups = directory.groups.map((group) => ({ ...group, models: group.models.filter((model: CatalogModel) => normalizedQuery === '' || `${group.name} ${model.name} ${model.id}`.toLowerCase().includes(normalizedQuery)) })).filter((group) => group.models.length > 0)
   const selectedModel = selection === null ? undefined : directory.groups.find((group) => group.id === selection.provider)?.models.find((model: CatalogModel) => model.id === selection.model)
   const hasReasoning = (selectedModel?.reasoning?.efforts.length ?? 0) > 0
   const active = state.enabled && !isSameAdvisorModel(directory.current, selection)
+  const pick = (group: ProviderGroup, model: CatalogModel): void => {
+    if (locked || pending) return
+    update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })
+  }
+  const activeModel = activeIndex === null ? undefined : flatModels[activeIndex]
+  let rowIndex = 0
   return <div className="dshadv-pane">
     {props.compact === true && active && selection !== null && hasReasoning && <div className="dshadv-model-effort">
       <AdvisorReasoningControl selection={selection} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />
     </div>}
-    <div className="dsh-claude-model-search dshadv-search-wrap">
-      <div className="dsh-claude-model-search-field">
-        <input className="dsh-claude-model-search-input dshadv-search" type="search" value={query} placeholder={t('search')} aria-label={t('search')} onChange={(event) => setQuery(event.target.value)} />
-      </div>
+    <div className="dshadv-search-row">
+      <input
+        ref={searchRef}
+        className={query === '' ? 'dshadv-search' : 'dshadv-search dshadv-search-clear-input'}
+        type="text"
+        role="searchbox"
+        autoComplete="off"
+        spellCheck={false}
+        value={query}
+        placeholder={t('search')}
+        aria-label={t('search')}
+        aria-controls={listId}
+        aria-activedescendant={activeModel === undefined || activeIndex === null ? undefined : `${listId}-${activeIndex}`}
+        onChange={(event) => { setQuery(event.target.value); setHighlight(null) }}
+        onKeyDown={(event) => {
+          if (flatModels.length === 0) return
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const step = event.key === 'ArrowDown' ? 1 : -1
+            const next = activeIndex === null ? (step > 0 ? 0 : flatModels.length - 1) : (activeIndex + step + flatModels.length) % flatModels.length
+            setHighlight(next)
+          } else if (event.key === 'Enter' && activeModel !== undefined) {
+            event.preventDefault()
+            pick(activeModel.group, activeModel.model)
+          }
+        }}
+      />
+      {query !== '' && <button type="button" className="dshadv-search-clear" aria-label={t('clearSearch')} onClick={() => { setQuery(''); setHighlight(null); searchRef.current?.focus() }}><AdvisorClearIcon /></button>}
     </div>
-    {directory.status === 'loading' && <p>{t('loading')}</p>}
-    {visibleGroups.length === 0 && directory.status !== 'loading' && <p>{t('empty')}</p>}
-    <div className="dshadv-list dsh-claude-model-sub-body">
-      {visibleGroups.map((group: ProviderGroup) => <CatalogGroupSection key={group.id} id={group.id} name={group.name}>
+    {directory.status === 'loading' && <div className="dshadv-status" role="status">{t('loading')}</div>}
+    {visibleGroups.length === 0 && directory.status !== 'loading' && <div className="dshadv-status" role="status">{t('empty')}</div>}
+    <div ref={listRef} id={listId} className="dshadv-list" role="menu" aria-label={t('model')} hidden={visibleGroups.length === 0} onScroll={(event) => updateStuckHeadings(event.currentTarget)}>
+      {visibleGroups.map((group: ProviderGroup) => <CatalogGroupSection key={group.id} name={group.id === 'deepseek-account' ? t('accountProvider') : group.name}>
         {group.models.map((model: CatalogModel) => {
+          const index = rowIndex++
           const checked = selection?.provider === group.id && selection?.model === model.id
-          // Name-only rows: a subtitle under every entry made the advisor list slower to scan.
-          return <button key={model.id} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
-            <span className="dshadv-model-copy dsh-claude-model-copy">
-              <span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span>
-            </span>
-            {checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+          // Name-only rows with a trailing check match the main model picker's single-line options.
+          return <button key={model.id} id={`${listId}-${index}`} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} tabIndex={-1} data-highlighted={index === activeIndex ? '' : undefined} className="dshadv-choice" disabled={locked || pending} onMouseMove={() => { if (!locked && !pending && index !== activeIndex) setHighlight(index) }} onClick={() => pick(group, model)}>
+            <span className="dshadv-model-copy"><span className="dshadv-model-name">{model.name}</span></span>
+            <span className="dshadv-check" aria-hidden="true">{checked ? <AdvisorCheckIcon /> : null}</span>
           </button>
         })}
       </CatalogGroupSection>)}
     </div>
-
   </div>
 }

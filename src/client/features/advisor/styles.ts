@@ -31,9 +31,44 @@ const CSS = `
    two marks the skin writes on the composer's level seat: no skin, no tint. */
 body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigger[data-tint]{--dshadv-seat-ramp:color-mix(in oklch,var(--dsh-claude-effort-low,var(--dsw-alias-brand-primary,#397ee8)),var(--dsh-claude-effort-high,var(--dsw-alias-brand-primary,#397ee8)) calc(var(--dshadv-effort-tint,0)*1%));color:hsl(from var(--dshadv-seat-ramp) calc(h + (359 * clamp(0,(h - 180)*1000,1) - h) * var(--dshadv-effort-tint,0) * 0.0025) s l)}
 .dshadv-effort-popover{padding:8px 6px 6px}.dshadv-skin-effort{display:block}.dshadv-skin-effort [data-disabled]{opacity:.55;pointer-events:none}.dshadv-popover{background:var(--dsw-alias-bg-overlay,#242422);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.32);box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;transform-origin:bottom right;z-index:2147482000;animation:dshadv-pop-in 160ms cubic-bezier(.22,.61,.36,1)}@keyframes dshadv-pop-in{from{opacity:0;transform:scale(.96) translateY(4px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.dshadv-effort-fill,.dshadv-effort-knob{transition:none}.dshadv-popover{animation:none}}
-.dshadv-off-hint{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;margin:10px 12px;text-align:center}.dshadv-popover-head{align-items:center;border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;padding:9px 12px}
-.dshadv-popover-title{color:var(--dsw-alias-label-primary,#e8e8e8);font-size:13px;font-weight:500}
-.dshadv-popover-foot{border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;padding:2px 4px 8px}
+/* Model chooser card mirrors native MenuSurface: a translucent material layer under
+   the content on an elevated stroke, never --dsw-alias-bg-overlay (skins remap that
+   to a solid tint). Class names stay dshadv-* so no skin's scoped component sheet
+   (body[data-dsh-claude-style] .dsh-claude-*) can restyle this list as its own picker. */
+.dshadv-model-popover{--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);background:transparent;border:0;border-radius:var(--dsw-radius-lg,16px);box-shadow:var(--dsw-elevation-prominent,0 12px 32px rgba(0,0,0,.12));color:var(--dsw-alias-label-primary,#e8e8e8);isolation:isolate;padding:4px}
+.dshadv-popover-material{border-radius:inherit;inset:0;pointer-events:none;position:absolute;z-index:-1;background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-layer-1,#fff));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%))}
+.dshadv-popover-head{align-items:center;border-bottom:.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;margin:0 2px 2px;padding:4px 7px 6px}
+.dshadv-popover-title{color:var(--dsw-alias-label-primary,#e8e8e8);font-size:13px;font-weight:500;line-height:20px}
+.dshadv-off-hint{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:18px;margin:8px 8px}
+.dshadv-pane{box-sizing:border-box;display:flex;flex:1 1 auto;flex-direction:column;min-height:0;overflow:hidden}
+.dshadv-model-effort{border-bottom:.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.18));flex:none;margin:2px 4px 4px;padding:0 4px 6px}
+/* Bare 12px input on the card material: the page's global :focus-visible ring draws
+   directly on the input, matching the native model command popup. */
+.dshadv-search-row{flex:none;margin:2px 0 3px;position:relative}
+.dshadv-search{box-sizing:border-box;display:block;width:100%;height:auto;margin:0;padding:5px 7px;border:0;border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;font-size:12px;line-height:normal;outline:none}
+.dshadv-search-clear-input{padding-right:32px}
+.dshadv-model-popover .dshadv-search:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#397ee8));outline-offset:2px}
+.dshadv-search::placeholder{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary,#9a9a9a))}
+.dshadv-search-clear{position:absolute;top:50%;right:3px;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary,#b8b8b8);cursor:pointer}
+.dshadv-search-clear:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18))}
+.dshadv-status{padding:8px;color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:18px}
+.dshadv-list{display:flex;flex-direction:column;min-height:0;overflow-x:hidden;overflow-y:auto}
+/* Native MenuGroup heading: non-interactive sticky label that only takes an opaque
+   fill once pinned over scrolled rows. Groups never fold here. */
+.dshadv-menu-group{position:relative}
+.dshadv-menu-group+.dshadv-menu-group{margin-top:3px}
+.dshadv-menu-group-start{position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
+.dshadv-menu-group-heading{position:sticky;top:0;z-index:1;padding:4px 7px 2px;background:transparent;color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;line-height:16px;font-weight:500}
+.dshadv-menu-group-heading[data-stuck]{background:var(--dsw-alias-menu-group-header-fill,rgba(48,49,54,.94))}
+/* Native model-popup row: compact 26px single line. Selected state is the trailing
+   14px check in primary ink, not a row fill or brand-colored label. */
+.dshadv-choice{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;padding:5px 7px;border:0;border-radius:var(--dsw-radius-md,12px);outline:none;background:transparent;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer}
+.dshadv-choice:hover:not(:disabled),.dshadv-choice[data-highlighted]:not(:disabled),.dshadv-choice:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18))}
+.dshadv-choice:disabled{color:var(--dsw-alias-label-dimmed,rgba(127,127,127,.5));cursor:default}
+.dshadv-model-copy{display:flex;flex:1;flex-direction:column;min-width:0}
+.dshadv-model-name{overflow:hidden;color:inherit;font-size:12px;line-height:16px;font-weight:400;text-overflow:ellipsis;white-space:nowrap}
+.dshadv-check{display:grid;place-items:center;flex:0 0 14px;color:var(--dsw-alias-label-primary,#e8e8e8)}
+.dshadv-check svg{width:14px;height:14px}
 /* Off track mixes the theme ink rather than --dsw-specific-selector (a chip fill that sits
    within 1.1:1 of the popover); thumb shadow separates light thumbs from the track, and
    corner-shape:round opts both shapes out of the global superellipse. */
@@ -44,89 +79,6 @@ body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigge
 .dshadv-switch:disabled{cursor:default;opacity:.5}
 .dshadv-switch:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#397ee8));outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.dshadv-switch,.dshadv-switch::before{transition:none}}
-.dshadv-pane{box-sizing:border-box;flex:1 1 auto;min-height:0;overflow:auto;padding:6px}
-.dshadv-model-effort{border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;margin:0 2px 6px;padding:0 2px 6px}
-.dshadv-search{background:var(--dsw-alias-bg-primary,rgba(0,0,0,.25));border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;margin-bottom:6px;padding:7px 9px;width:100%}
-/* Row typography belongs to the skin when it is mounted: scoping these to a page
-   without it leaves the skin's own padding, size and rhythm untouched. */
-body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;font-weight:500;margin:8px 8px 4px}
-/* The copy wrapper only stacks the row's two lines; the skin owns every glyph
-   and every spacing decision, so nothing here restyles its text. */
-.dshadv-model-copy{display:grid;flex:1;gap:2px;min-width:0}
-/* Our chooser rows are name-only. The skin reserves a two-line floor for a row
-   carrying a description (34px against a 27px single line), so pinning the row
-   back to one line keeps the list as compact as the skin's own name-only rows.
-   Both markers are ours, so the skin's own rows are untouched. */
-body[data-dsh-claude-style] .dshadv-choice.dsh-claude-model-described{min-height:27px}
-body[data-dsh-claude-style] .dshadv-choice .dsh-claude-model-desc{display:none}
-/* Our rows are shorter than the skin's described rows, so the skin's 12px
-   between groups reads as a hole here. Halving it keeps the same rhythm at this
-   row height. Scoped to our two cards, so the skin's own picker is untouched. */
-#dshadv-model-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section,
-#dshsmp-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section{margin-top:6px}
-/* The native picker has no skin caret art; this is the same 12px chevron the
-   skin draws, rotated by the group's own aria-expanded state. */
-body:not([data-dsh-claude-style]) .dsh-claude-model-group-caret{display:block;height:0;width:0;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .15s ease}
-body:not([data-dsh-claude-style]) .dsh-claude-model-group-toggle[aria-expanded=true] .dsh-claude-model-group-caret{transform:rotate(180deg)}
-body:not([data-dsh-claude-style]) .dsh-claude-model-group-toggle{align-items:center;background:transparent;border:0;color:inherit;cursor:pointer;display:flex;font:inherit;padding:0;width:100%}
-body:not([data-dsh-claude-style]) .dshadv-model-name{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body:not([data-dsh-claude-style]) .dshadv-model-desc{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:1.4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body:not([data-dsh-claude-style]) .dshadv-choice{align-items:center;background:transparent;border:0;border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);cursor:pointer;display:flex;font:inherit;font-size:13px;gap:8px;justify-content:space-between;line-height:20px;min-height:30px;padding:0 8px;text-align:left;width:100%}
-body:not([data-dsh-claude-style]) .dshadv-choice:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18))}
-body:not([data-dsh-claude-style]) .dshadv-choice:disabled{cursor:default;opacity:.55}
-body:not([data-dsh-claude-style]) .dshadv-choice[aria-checked=true]{color:var(--dsw-alias-brand-primary,#397ee8)}
-.dshadv-effort{margin-top:0;padding:2px 2px 0;--dshadv-effort-tint:0}
-.dshadv-effort-tinted{--dshadv-ramp:color-mix(in oklch,var(--dsw-alias-brand-primary,#397ee8),var(--dsw-alias-label-primary,#e8e8e8) calc(var(--dshadv-effort-tint)*1%))}
-.dshadv-effort-head{display:flex;align-items:baseline;gap:6px;font-size:11px;margin-bottom:4px}
-.dshadv-effort-label{color:var(--dsw-alias-label-secondary,#b8b8b8)}
-.dshadv-effort-value{color:var(--dshadv-ramp,var(--dsw-alias-label-primary,#e8e8e8));transition:color 200ms ease}
-.dshadv-effort-track{position:relative;height:30px;margin-top:1px;cursor:pointer;touch-action:none}
-.dshadv-effort-track:before{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.22));border-radius:8px;bottom:50%;content:'';height:26px;margin-bottom:-13px;left:0;position:absolute;right:0}
-.dshadv-effort-fill{background:var(--dshadv-ramp,var(--dsw-alias-brand-primary,#397ee8));border-radius:8px 0 0 8px;bottom:50%;height:26px;left:0;margin-bottom:-13px;position:absolute;transition:width 220ms cubic-bezier(.22,.61,.36,1),background 200ms ease;pointer-events:none}
-.dshadv-effort-ticks{inset:0;position:absolute;pointer-events:none}
-.dshadv-effort-tick{background:color-mix(in srgb,var(--dsw-alias-label-primary,#e8e8e8) 30%,transparent);border-radius:50%;height:4px;margin-top:-2px;position:absolute;top:50%;transform:translateX(-50%);width:4px}
-.dshadv-effort-knob{background:#fff;border-radius:5px;box-shadow:0 1px 3px rgba(0,0,0,.45);height:30px;left:0;position:absolute;top:50%;margin-top:-15px;transition:transform 220ms cubic-bezier(.22,.61,.36,1),background-color 200ms ease,box-shadow 200ms ease;width:16px;will-change:transform}
-.dshadv-effort[data-dragging] .dshadv-effort-knob{transition:background-color 200ms ease,box-shadow 200ms ease}
-.dshadv-effort[data-dragging] .dshadv-effort-fill{transition:background 200ms ease}
-.dshadv-effort[data-apex] .dshadv-effort-fill,.dshadv-effort[data-apex] .dshadv-effort-ticks{opacity:0}
-.dshadv-effort[data-apex] .dshadv-effort-track:before{background-color:transparent;background-image:radial-gradient(circle at 2px 2px,color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 85%,transparent) 1.6px,transparent 2px),radial-gradient(circle at 2px 2px,color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 45%,transparent) 1.6px,transparent 2px);background-position:0 0,14px 7px;background-size:14px 13px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 25%,transparent),0 0 10px color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 35%,transparent);animation:dshadv-apex-flow 2.4s linear infinite}
-.dshadv-effort[data-apex] .dshadv-effort-knob{background-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 24%,#fff);box-shadow:0 0 12px color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 80%,transparent),0 0 0 1px color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 38%,transparent)}
-.dshadv-effort[data-apex] .dshadv-effort-value{color:color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 65%,var(--dsw-alias-label-primary,#e8e8e8))}
-@keyframes dshadv-apex-flow{from{background-position:0 0,14px 7px}to{background-position:14px 0,28px 7px}}
-@media(prefers-reduced-motion:reduce){.dshadv-effort[data-apex] .dshadv-effort-track:before{animation:none}}
-.dshadv-popover-head{align-items:center;border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;padding:9px 12px}
-.dshadv-popover-title{color:var(--dsw-alias-label-primary,#e8e8e8);font-size:13px;font-weight:500}
-.dshadv-popover-foot{border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;padding:2px 4px 8px}
-.dshadv-pane{box-sizing:border-box;flex:1 1 auto;min-height:0;overflow:auto;padding:6px}
-.dshadv-search{background:var(--dsw-alias-bg-primary,rgba(0,0,0,.25));border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);font:inherit;margin-bottom:6px;padding:7px 9px;width:100%}
-/* Row typography belongs to the skin when it is mounted: scoping these to a page
-   without it leaves the skin's own padding, size and rhythm untouched. */
-body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;font-weight:500;margin:8px 8px 4px}
-/* The copy wrapper only stacks the row's two lines; the skin owns every glyph
-   and every spacing decision, so nothing here restyles its text. */
-.dshadv-model-copy{display:grid;flex:1;gap:2px;min-width:0}
-/* Our chooser rows are name-only. The skin reserves a two-line floor for a row
-   carrying a description (34px against a 27px single line), so pinning the row
-   back to one line keeps the list as compact as the skin's own name-only rows.
-   Both markers are ours, so the skin's own rows are untouched. */
-body[data-dsh-claude-style] .dshadv-choice.dsh-claude-model-described{min-height:27px}
-body[data-dsh-claude-style] .dshadv-choice .dsh-claude-model-desc{display:none}
-/* Our rows are shorter than the skin's described rows, so the skin's 12px
-   between groups reads as a hole here. Halving it keeps the same rhythm at this
-   row height. Scoped to our two cards, so the skin's own picker is untouched. */
-#dshadv-model-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section,
-#dshsmp-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section{margin-top:6px}
-/* The native picker has no skin caret art; this is the same 12px chevron the
-   skin draws, rotated by the group's own aria-expanded state. */
-body:not([data-dsh-claude-style]) .dsh-claude-model-group-caret{display:block;height:0;width:0;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .15s ease}
-body:not([data-dsh-claude-style]) .dsh-claude-model-group-toggle[aria-expanded=true] .dsh-claude-model-group-caret{transform:rotate(180deg)}
-body:not([data-dsh-claude-style]) .dsh-claude-model-group-toggle{align-items:center;background:transparent;border:0;color:inherit;cursor:pointer;display:flex;font:inherit;padding:0;width:100%}
-body:not([data-dsh-claude-style]) .dshadv-model-name{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body:not([data-dsh-claude-style]) .dshadv-model-desc{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:1.4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body:not([data-dsh-claude-style]) .dshadv-choice{align-items:center;background:transparent;border:0;border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);cursor:pointer;display:flex;font:inherit;font-size:13px;gap:8px;justify-content:space-between;line-height:20px;min-height:30px;padding:0 8px;text-align:left;width:100%}
-body:not([data-dsh-claude-style]) .dshadv-choice:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18))}
-body:not([data-dsh-claude-style]) .dshadv-choice:disabled{cursor:default;opacity:.55}
-body:not([data-dsh-claude-style]) .dshadv-choice[aria-checked=true]{color:var(--dsw-alias-brand-primary,#397ee8)}
 .dshadv-effort{margin-top:0;padding:2px 2px 0;--dshadv-effort-tint:0}
 .dshadv-effort-tinted{--dshadv-ramp:color-mix(in oklch,var(--dsw-alias-brand-primary,#397ee8),var(--dsw-alias-label-primary,#e8e8e8) calc(var(--dshadv-effort-tint)*1%))}
 .dshadv-effort-head{display:flex;align-items:baseline;gap:6px;font-size:11px;margin-bottom:4px}
