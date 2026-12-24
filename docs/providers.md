@@ -228,7 +228,9 @@
   - 已有绑定不因降速而重选。记录保存在本机私有文件 `storages/kimi-code-speed-affinity.json`，每个范围最多保留 32 个候选、512 个绑定。复用的是上游缓存提示，不代表能指定推理节点。
 - **模型、思考与协议特性**：
   - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`、`k3.2-flash`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
-  - **K3.2 Flash（`k3.2-flash`）**：旧 Andante／新 Plus 及以上套餐可用，统一提供最高 1M（1,048,576）上下文（无更小的 256K 变体），原生图片与视频输入，常规输出速度，`low` / `high` / `max` 思考默认 `high` 且不可关闭，支持消息级动态工具；官方未公布订阅额度相对倍率（卡片显示未公布，不猜为 1x）与最大输出 token 上限。官方博客说明 API 按量价将为 $0.30/M 输入、$1.20/M 输出、$0.006/M 缓存输入（与 DS V4.1 Flash 1214 输入/输出价相同），并承诺数周后开放权重（截至 2026-12-22 权重文件尚未发布，事实库不标记已确认开源权重）；
+  - **K3.2 Flash（`k3.2-flash`）**：旧 Andante／新 Plus 及以上均支持最高 1M（1,048,576）上下文、原生图片与视频、消息级动态工具。思考可选 `low` / `high` / `max`，默认及日常推荐 `high`，不可关闭。新老套餐的 **token 额度是 K2.8、K3.1 Pro 等模型的数倍**。官方未给出精确倍率，卡片显示这一比较，不换算成每次请求的消耗倍数。
+  - **Flash 输出与权重**（2026-12-24 核对）：Kimi Code 未公布单次输出的默认值和独立上限。1M 是上下文窗口；[按量开放平台](https://platform.kimi.com/docs/guide/kimi-k3-2-flash-quickstart.md)的 `kimi-k3.2-flash` 参数（`max_completion_tokens` 默认 131,072、最大可设 1,048,576）不适用于推定订阅限制。[发布博客](https://www.kimi.com/en/blog/kimi-k3-2-flash)预告的每百万 token 输入 $0.30、输出 $1.20、缓存输入 $0.006 也不是订阅倍率。官方预告将开放权重，尚未在 [Moonshot AI 模型库](https://huggingface.co/moonshotai/models)查到该型号的权重文件。
+  - **K3.1 Pro 与 K3**：按[官方模型配置](https://www.kimi.com/code/docs/kimi-code/models.html)，旧 Moderato／新 Plus 支持 256K，旧 Allegretto／新 Pro 及以上可用 1M 和 K3.1 Pro 高速版。高速版输出约为普速版的 2–3 倍，额度消耗约为普速版的 2 倍。卡片以 `k3-256k` 为 1×，普速版 2×、高速版 4× 均为插件估算。`k3`、`k3-256k` 已标记「即将下线」，官方未给出具体日期；插件提示但不主动禁用或改选模型。
   - **K3.2 Flash 运行画像（对标 DS V4.1 Flash 1214 策略）**：官方[发布博客](https://www.kimi.com/en/blog/kimi-k3-2-flash)基准图在 `max` 档评测（编码基准用 Claude Code harness，temp=1.0/top-p=0.95）直接对比 1214（1214 列数值亦与 DeepSeek 官方 HF README 逐项吻合）：Terminal-Bench 4.1 60.6 对 61.1、Terminal-Bench Science 47.1 对 46.5、FrontierSWE v2 46.2 对 39.7、SWE-marathon v1.2 48.3 对 46.7、SWE-sweep 13.8 对 13.1、ProgramBench 54.5 对 52.0、AA-Briefcase Elo 1747 对 1634、APEX-Agents 76.2 对 74.0、GPQA-Diamond 93.2 对 92.2；OSWorld v2.1 82.1 对 83.3。整体与 1214 同档（同时低于 Opus 5.5 等前沿模型，HLE-Diamond 39.0 对 67.9），故能力档位记 `standard`（软压缩水位偏移 0%，与 1214 一致），不因 Flash 命名归轻量档。针对官方三项已知局限挂载 `kimi-k32-flash` 画像（精确匹配 `kimi-code/k3.2-flash` 与 OpenDesign 的 `kimi-k3.2-flash`，走「开源模型专项优化」热开关与 `scaffoldingMode`，`minimal` 下关闭，不扩大 `isDeepSeekV41Flash` 以免影响推理回放与示范）：
     - **思考强度不改**：`low/high/max` 与默认 `high`、线上 `reasoning_effort` 全部原样发送，`max` 不被改写为低档；
     - **过度思考（Max）**：静态尾部纪律引导用最小工具验证假设、证据足够即行动；挂接与 1214 同源的无进展分级软提醒（6/10/14 无进展步数或累计 24k/48k/80k 无进展推理字符），但采用**纯软提醒模式**（关闭 32K 硬断流，不取消请求、不截断正常 Max 长推理）；
@@ -247,7 +249,7 @@
   - **压缩诊断**：最近一次压缩用量、账号变化与主请求分开显示。状态接口保留最近 20 次有会话标识的辅助请求，含重试、上游请求标识和脱敏前缀比较，不计入主请求命中率。
   - **共享化边界**：结果预览与分级重复提醒可覆盖其他受控线路；静态前缀排序和 in-flight 冷启动协调已复用到 Codex、Step、Claude、MiniMax。账号亲和、warm 跳过和 hosted media 仍按各线路证据与 `promptCacheOverrides` 启用；等待续热另按线路策略开放给 Qoder 与 MiniMax，Kimi 的 TTL、协议字段和错误词表不向外复制。
   - **慢预填充与断流**：首 chunk 前允许等待 360 秒，专用响应头传输兜底为 420 秒；首 chunk 后按 120 秒传输活动预算检测断流。看门狗 TIMEOUT 不自动重试，避免上游已接收长前缀后重复写入缓存并消耗额度。
-- **额度窗口**：展示 5 小时、7 天、月度会员共享池、月度 Kimi Code 池四个窗口与加油包余额。
+- **额度窗口**：按[官方会员权益](https://www.kimi.com/code/docs/kimi-code/membership.html)，新老**个人套餐**均已取消周限额，保留 **5 小时滚动窗口**，并与 Kimi 会员共享**月总额度**。同一账号的设备和 API Key 共用额度；开启加油包后，订阅额度用尽可继续扣减加油包余额。按[官方错误参考](https://www.kimi.com/code/docs/kimi-code/error-reference.html)，企业版成员仍可能受 7 天窗口限制。插件按账号返回的数据展示，兼容周窗口及单列的 Kimi Code 月度池。
 
 ### 宿主路由（`/kimi-code/api`）
 

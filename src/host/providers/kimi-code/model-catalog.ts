@@ -2,12 +2,17 @@
  * Static catalog of the models the Kimi Code subscription serves.
  *
  * Transcribed from the official model table at
- * https://www.kimi.com/code/docs/en/kimi-code/models.html. Model version names
- * (K3, K3.2 Flash, K2.8 Preview) are NOT valid request ids: only the ids below may appear in
- * a request body, or the service answers 401 "Your model id does not exist".
+ * https://www.kimi.com/code/docs/en/kimi-code/models.html. Use wire IDs, not display names:
+ * the service can route a mistyped ID to K2.8 Preview without thinking.
  */
 
-import type { KimiCodeReasoningEffort, KimiCodeThinkingType } from '../../../shared/kimi-code-contracts.ts'
+import {
+  KIMI_CODE_MODEL_DESCRIPTIONS_EN,
+  type KimiCodeDescriptionKey,
+  type KimiCodeModelPlan,
+  type KimiCodeReasoningEffort,
+  type KimiCodeThinkingType,
+} from '../../../shared/kimi-code-contracts.ts'
 import { MAX_MESSAGE_BODY_BYTES } from '../../common/request-images.ts'
 
 /**
@@ -19,7 +24,7 @@ import { MAX_MESSAGE_BODY_BYTES } from '../../common/request-images.ts'
 export const LONG_CONTEXT_MESSAGE_BODY_BYTES = 24 * 1024 * 1024
 
 /** One model the Kimi Code endpoint serves to subscription accounts. */
-export interface KimiCodeCatalogModel {
+export interface KimiCodeCatalogModel extends KimiCodeModelPlan {
   /** Exact model id to put on the wire. */
   id: string
   /** Display name shown in the picker. */
@@ -27,11 +32,8 @@ export interface KimiCodeCatalogModel {
   /** Marketing version the id maps to, e.g. K3. */
   version: string
   /**
-   * Context window used unless the user overrides it. For `k3` this is deliberately the Moderato-tier
-   * 256K bound rather than the 1M the model can reach: the server rejects a request that exceeds the
-   * signed-in plan's entitlement with a 401, so a session that silently grew past 256K on a Moderato
-   * account would fail hard instead of compacting. Allegretto-and-above users raise it with the
-   * context-window override.
+   * Default to the Plus/Moderato 256K bound for k3 and k3.1-pro. Exceeding the plan entitlement
+   * returns 403 instead of triggering compaction. Pro/Allegretto and above can opt into 1M.
    */
   contextWindow: number
   /** Context the highest tier unlocks, when it is larger than {@link contextWindow}. */
@@ -61,12 +63,11 @@ export interface KimiCodeCatalogModel {
    * not say, which is not the same as "can be switched off".
    */
   thinkingType?: KimiCodeThinkingType
-  /** Subscription tier needed for the full model, when not every member has it. */
-  minimumPlan: string | null
   /** Subscription tier needed for the full context window, when it differs. */
   contextPlan: string | null
   /** One-line description from the official table. */
   description: string
+  descriptionKey: KimiCodeDescriptionKey
   /**
    * Whether the model accepts message-level tool declarations. Taken from the capability list the
    * official client and live listing ship for each model, which is more specific than the wire
@@ -74,17 +75,12 @@ export interface KimiCodeCatalogModel {
    * kimi-for-coding, k3.1-pro, k3.1-pro-highspeed and k3.2-flash -> declared.
    */
   supportsDynamicTools: boolean
-  /**
-   * Relative quota cost of this model against the cheapest one.
-   *
-   * `null` where the official table publishes no multiplier for the id. The
-   * number is never guessed: this field is the only place a user can see why
-   * one model spends quota faster than another, so an invented 1x would
-   * understate a model that is really 2x or 3x.
-   */
-  quotaMultiplier: number | null
   /** How fast the model emits output. */
   speed: 'regular' | 'highspeed'
+}
+
+function describeModel(descriptionKey: KimiCodeDescriptionKey) {
+  return { descriptionKey, description: KIMI_CODE_MODEL_DESCRIPTIONS_EN[descriptionKey] }
 }
 
 /**
@@ -108,7 +104,8 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     defaultReasoningEffort: 'high',
     minimumPlan: 'Moderato',
     contextPlan: 'Allegretto',
-    description: 'The most capable flagship coding model: 2.8T parameters, 1M context window. The 1M context consumes about twice the quota of k3-256k.',
+    ...describeModel('descK3'),
+    retiringSoon: true,
     supportsDynamicTools: true,
     quotaMultiplier: 2,
     speed: 'regular',
@@ -127,7 +124,8 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     defaultReasoningEffort: 'high',
     minimumPlan: 'Moderato',
     contextPlan: null,
-    description: 'The 256K context version of K3, available to every Moderato member and above. Costs about half the quota of k3 with 1M context, and does not accept video input.',
+    ...describeModel('descK3Short'),
+    retiringSoon: true,
     supportsDynamicTools: true,
     quotaMultiplier: 1,
     speed: 'regular',
@@ -147,7 +145,7 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     defaultReasoningEffort: 'max',
     minimumPlan: null,
     contextPlan: null,
-    description: 'Performance close to K3 with more efficient thinking, and up to 1M context on every plan. Good at code completion and routine development tasks.',
+    ...describeModel('descK28Preview'),
     supportsDynamicTools: true,
     quotaMultiplier: 1,
     speed: 'regular',
@@ -169,7 +167,7 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     defaultReasoningEffort: 'high',
     minimumPlan: 'Allegretto',
     contextPlan: null,
-    description: 'The high-speed version of K2.7 Code with the same coding ability and roughly 5-6x faster output, at 3x quota usage. Requires the Allegretto plan or above.',
+    ...describeModel('descK27Highspeed'),
     supportsDynamicTools: false,
     quotaMultiplier: 3,
     speed: 'highspeed',
@@ -180,10 +178,6 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     id: 'k3.1-pro',
     name: 'K3.1 Pro',
     version: 'K3.1 Pro',
-    // Same shape as k3 and for the same reason: the published default is the Plus/Moderato 256K bound, and
-    // a Moderato session that silently grew to 1M would be refused instead of compacting. That refusal is
-    // an account-limit 403 carrying "Your current plan supports only k3.1-pro up to 256K context"
-    // (error-reference.html), which is a plan bound rather than a bad request.
     contextWindow: 262_144,
     maxContextWindow: 1_048_576,
     maxTokens: 32_768,
@@ -201,14 +195,11 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     thinkingType: 'only',
     minimumPlan: 'Moderato',
     contextPlan: 'Allegretto',
-    description: 'The K3.1 Pro flagship: 2.8T parameters, a 256K context window on Plus/Moderato and 1M on Pro/Allegretto and above. Thinking runs at low/high/max, defaults to high, and cannot be disabled.',
+    ...describeModel('descK31Pro'),
     supportsDynamicTools: true,
-    // The official pages state no figure for this id. Recorded as 2 by decision.
-    // the regular version is treated as consuming what K3 consumes, which the
-    // models page states as "k3 (1M) 消耗约为 k3-256k 两倍". A third-party
-    // measurement puts K3.1 Pro about 1.5-1.8x above K3, so this is a ruling
-    // about what to display rather than a transcription of the table.
+    // The service gives no rate against k3-256k. The display estimate uses K3 (1M) as a proxy.
     quotaMultiplier: 2,
+    quotaHint: 'estimated',
     speed: 'regular',
   },
   {
@@ -231,12 +222,11 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     thinkingType: 'only',
     minimumPlan: 'Allegretto',
     contextPlan: null,
-    description: 'The high-speed K3.1 Pro with a 1M context window and faster output, at about twice the quota of the regular version. Requires the Pro/Allegretto plan or above.',
+    ...describeModel('descK31Highspeed'),
     supportsDynamicTools: true,
-    // The only official statement is "消耗约为普速版两倍" — a comparison inside
-    // the K3.1 pair. With the regular version recorded as 2, the multiplier
-    // against k3-256k is 2 x 2 = 4.
+    // Only the comparison with regular Pro is published, so 2 × its estimated cost is also an estimate.
     quotaMultiplier: 4,
+    quotaHint: 'estimated',
     speed: 'highspeed',
   },
   {
@@ -258,10 +248,11 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     // Plan labels on this card use the legacy ladder; the description names both.
     minimumPlan: 'Andante',
     contextPlan: null,
-    description: 'A Flash model balancing speed, cost, and performance: 1M context window, native image and video input, and low/high/max thinking (default high; cannot be disabled). Available on legacy Andante / new Plus plans and above.',
+    ...describeModel('descK32Flash'),
     supportsDynamicTools: true,
-    // The official table publishes no quota multiplier for this id.
+    // https://www.kimi.com/code/docs/en/kimi-code/membership.html compares token allowances, not cost rates.
     quotaMultiplier: null,
+    quotaHint: 'flash-allowance',
     speed: 'regular',
   },
 ]

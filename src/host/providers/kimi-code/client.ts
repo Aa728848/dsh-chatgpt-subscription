@@ -707,6 +707,7 @@ export function buildModelOptions(
 ): KimiCodeModelOption[] {
   const enabled = new Set(enabledModelIds)
   return catalog.map((model) => {
+    const definition = kimiCodeModelDef(model.id)
     const override = contextWindowOverrides[model.id]
     const contextWindow = typeof override === 'number' && Number.isFinite(override) && override > 0
       ? override
@@ -735,16 +736,14 @@ export function buildModelOptions(
       ...(defaultEffort === undefined ? {} : { defaultReasoningEffort: defaultEffort }),
       ...(thinkingType === undefined ? {} : { thinkingType }),
       wire: model.protocol ?? wireForModel(model.id),
-      // The live catalog carries capabilities but not the marketing copy, so
-      // the static registry fills the gaps rather than the card showing blanks.
-      description: model.description ?? kimiCodeModelDef(model.id)?.description ?? null,
-      supportsVideo: model.supportsVideo ?? (kimiCodeModelDef(model.id)?.inputModalities.includes('video') ?? false),
-      minimumPlan: model.minimumPlan ?? kimiCodeModelDef(model.id)?.minimumPlan ?? null,
-      // The live catalog publishes no quota multiplier, so this comes only from
-      // the shipped registry and is null for an id the registry has no row for.
-      // Guessing 1x for an unknown id would understate a 2x or 3x model on the
-      // one page whose purpose is telling the user what actually costs more.
-      quotaMultiplier: kimiCodeModelDef(model.id)?.quotaMultiplier ?? null,
+      // Plan notices belong to the exact wire ID, not to a display name or model family.
+      description: model.description ?? definition?.description ?? null,
+      ...(model.description === undefined && definition ? { descriptionKey: definition.descriptionKey } : {}),
+      supportsVideo: model.supportsVideo ?? (definition?.inputModalities.includes('video') ?? false),
+      minimumPlan: model.minimumPlan ?? definition?.minimumPlan ?? null,
+      quotaMultiplier: definition?.quotaMultiplier ?? null,
+      ...(definition?.quotaHint ? { quotaHint: definition.quotaHint } : {}),
+      ...(definition?.retiringSoon ? { retiringSoon: true } : {}),
       // Resolved through the shared helper so the card cannot drift from what
       // the request builder will actually do with the same catalog.
       supportsDynamicTools: dynamicToolsForEntry(model.id, catalog) && toolUseForEntry(model.id, catalog),
@@ -932,7 +931,7 @@ export function parseUsageWindows(payload: unknown): KimiCodeUsageWindow[] {
     windows.push(parsed)
   }
 
-  // Official shape: usages.{limit_5h,limit_7d,limit_month_total,limit_month_code}
+  // Personal plans no longer require a weekly window. Honor it when supplied, e.g. for enterprise members.
   const usages = asRecord(root.usages) ?? asRecord(root.usageWindows)
   if (usages !== undefined) {
     const keys = [
@@ -946,7 +945,7 @@ export function parseUsageWindows(payload: unknown): KimiCodeUsageWindow[] {
     }
   }
 
-  // Alternative shape: top-level usage (the 7-day pool) plus limits[].
+  // The legacy usage + limits[] shape encodes its weekly pool at the top level.
   const topLevel = asRecord(root.usage)
   if (topLevel !== undefined && seen.size === 0) {
     push('limit_7d', topLevel, WINDOW_DESCRIPTORS.limit_7d)

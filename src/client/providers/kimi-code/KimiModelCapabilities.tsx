@@ -7,10 +7,6 @@ import { useLineDict } from '../../common/line-locale.ts'
 import { effortLadder, wireLabel } from './labels.ts'
 import { NS_KIMI_CODE, zh } from './locales.ts'
 
-/** Render one quota multiplier the way the official table states it: "2x", "3x". The value is
- * transcribed, never computed — the service is the only party that knows how a request is billed,
- * so this shows what the model table declares.
- */
 function formatMultiplier(value: number): string {
   return `${value}x`
 }
@@ -40,6 +36,8 @@ export function KimiModelCapabilities({ models }: KimiModelCapabilitiesProps): R
             // shown in the notes cell, because it is the one cost fact a user
             // compares across rows).
             const ladder = effortLadder(model)
+            const quotaLabel = model.quotaHint === 'estimated' ? t.quotaEstimated : t.quotaCost
+            const localizedDescription = model.descriptionKey ? t[model.descriptionKey] : undefined
             const facts = [
               model.id,
               wireLabel(model.wire, t),
@@ -54,7 +52,7 @@ export function KimiModelCapabilities({ models }: KimiModelCapabilitiesProps): R
               ...(model.minimumPlan ? [t.capPlan.replace('{plan}', model.minimumPlan)] : []),
               ...(model.quotaMultiplier === null
                 ? []
-                : [`${t.quotaCost}: ${formatMultiplier(model.quotaMultiplier)}`]),
+                : [`${quotaLabel}: ${formatMultiplier(model.quotaMultiplier)}`]),
             ]
             return (
               <tr key={model.id}>
@@ -75,18 +73,16 @@ export function KimiModelCapabilities({ models }: KimiModelCapabilitiesProps): R
                       : <span className="dsha-cap-off">{t.capNoTools}</span>}
                 </td>
                 <td className="dsha-cap-notes">
-                  {model.quotaMultiplier === null
-                    // An unpublished multiplier is stated, not left blank: this line is the only cost fact the table carries, so a
-                    // missing line would read as a row that was skipped. No number is invented — the official table publishes none
-                    // for these ids. Its own line like a published multiplier, in the tertiary "off" tone rather than the primary
-                    // tone a real value gets.
-                    ? <div className="dsha-cap-off">{t.quotaCost} {t.quotaUnknown}</div>
-                    : (
-                      <span className="dsha-cap-cost">
-                        {t.quotaCost} {formatMultiplier(model.quotaMultiplier)}
-                      </span>
-                    )}
-                  {model.description ?? ''}
+                  {model.quotaMultiplier === null ? (
+                    <div className="dsha-cap-off">
+                      {model.quotaHint === 'flash-allowance' ? t.flashAllowance : `${t.quotaCost} ${t.quotaUnknown}`}
+                    </div>
+                  ) : (
+                    <span className="dsha-cap-cost">
+                      {quotaLabel} {formatMultiplier(model.quotaMultiplier)}
+                    </span>
+                  )}
+                  {localizedDescription ?? model.description}
                 </td>
               </tr>
             )

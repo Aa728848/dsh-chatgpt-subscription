@@ -43,6 +43,12 @@ afterEach(() => {
 })
 
 describe('parseUsageWindows', () => {
+  it('keeps the rolling five-hour and shared monthly limits without synthesizing a weekly limit', () => {
+    const { limit_5h, limit_month_total } = USAGE_PAYLOAD.usages
+    const windows = parseUsageWindows({ usages: { limit_5h, limit_month_total } })
+    expect(windows.map(({ id }) => id)).toEqual(['limit_5h', 'limit_month_total'])
+  })
+
   it('reads every window the service reports with its reset time', () => {
     const windows = parseUsageWindows(USAGE_PAYLOAD)
     expect(windows.map((window) => window.id)).toEqual([

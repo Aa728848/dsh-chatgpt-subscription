@@ -68,6 +68,7 @@ const AS_OF_OPENDESIGN_FLASH_ECO_1214 = '2026-12-21'
 const AS_OF_K3_2_FLASH = '2026-12-22'
 const AS_OF_K3_2_FLASH_GATEWAYS = '2026-12-23'
 const AS_OF_HY4_1_FLASH = '2026-12-24'
+const AS_OF_KIMI_CODE = '2026-12-24'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -425,12 +426,12 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     identity: 'exact',
     canonicalId: 'k3',
     resolvedVersion: 'K3',
-    asOf: AS_OF,
+    asOf: AS_OF_KIMI_CODE,
     fields: {
       contextWindowTokens: confirmedFact(
         262_144,
         KIMI_CODE_MODEL_DOC,
-        'The Kimi Code default is 262144; the model can reach 1048576 on the Allegretto context tier.',
+        'Plus/Moderato allows 262144; Pro/Allegretto and above unlock 1048576.',
       ),
       reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC),
       defaultReasoningEffort: confirmedFact('high', KIMI_CODE_MODEL_DOC),
@@ -445,7 +446,7 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     identity: 'exact',
     canonicalId: 'k3-256k',
     resolvedVersion: 'K3',
-    asOf: AS_OF,
+    asOf: AS_OF_KIMI_CODE,
     fields: {
       contextWindowTokens: confirmedFact(262_144, KIMI_CODE_MODEL_DOC),
       reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC),
@@ -493,12 +494,12 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     identity: 'exact',
     canonicalId: 'k3.1-pro',
     resolvedVersion: 'K3.1 Pro',
-    asOf: AS_OF,
+    asOf: AS_OF_KIMI_CODE,
     fields: {
       contextWindowTokens: confirmedFact(
         262_144,
         KIMI_CODE_MODEL_DOC,
-        'The Kimi Code entry defaults to 262144; 1048576 is available on the Allegretto context tier.',
+        'Plus/Moderato allows 262144; Pro/Allegretto and above unlock 1048576.',
       ),
       reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC),
       defaultReasoningEffort: confirmedFact(
@@ -510,15 +511,30 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     },
   }),
   defineModelFactsRecord({
+    id: 'k3.1-pro-highspeed',
+    provider: 'kimi-code',
+    wireId: 'k3.1-pro-highspeed',
+    identity: 'exact',
+    canonicalId: 'k3.1-pro-highspeed',
+    resolvedVersion: 'K3.1 Pro Highspeed',
+    asOf: AS_OF_KIMI_CODE,
+    fields: {
+      contextWindowTokens: confirmedFact(1_048_576, KIMI_CODE_MODEL_DOC, 'Available on Pro/Allegretto and above.'),
+      reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC, 'Thinking cannot be disabled.'),
+      defaultReasoningEffort: confirmedFact('high', KIMI_CODE_MODEL_DOC),
+      inputModalities: confirmedFact(['text', 'image', 'video'], KIMI_CODE_MODEL_DOC),
+    },
+  }),
+  defineModelFactsRecord({
     id: 'k3.2-flash',
     provider: 'kimi-code',
     wireId: 'k3.2-flash',
     identity: 'exact',
     canonicalId: 'k3.2-flash',
     resolvedVersion: 'K3.2 Flash',
-    asOf: AS_OF_K3_2_FLASH,
+    asOf: AS_OF_KIMI_CODE,
     fields: {
-      // Weight files are announced for coming weeks but not downloadable as of asOf, so openWeights is left unrecorded.
+      // A planned weight release is not evidence that the files are available.
       architecture: notDisclosedFact(
         KIMI_K32_FLASH_BLOG,
         'Launch blog describes a smaller model for speed and cost efficiency without publishing parameter count or attention architecture.',
@@ -530,7 +546,11 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       ),
       maxOutputTokens: notDisclosedFact(
         KIMI_CODE_MODEL_DOC,
-        'The official model table publishes no maximum output token figure; local request budgeting derives the cap from the context window.',
+        'Kimi Code publishes a context window, not an independent output ceiling. The plugin budgets output locally.',
+      ),
+      defaultMaxOutputTokens: notDisclosedFact(
+        KIMI_CODE_MODEL_DOC,
+        'The completion default documented for the pay-as-you-go API is not a Kimi Code subscription default.',
       ),
       reasoningEfforts: confirmedFact(
         ['low', 'high', 'max'],

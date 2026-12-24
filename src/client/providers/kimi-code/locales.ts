@@ -1,3 +1,4 @@
+import { KIMI_CODE_MODEL_DESCRIPTIONS_EN } from '../../../shared/kimi-code-contracts.ts'
 import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 
@@ -47,8 +48,18 @@ export const zh = {
   capNoTools: '不支持工具',
   speedRegular: '标准',
   speedHighspeed: '高速 (约 6×)',
+  retiringSoon: '即将下线',
+  descK3: '上一代 2.8T 旗舰模型。Plus／Moderato 支持 256K，Pro／Allegretto 及以上支持 1M。1M 版的额度消耗约为 K3 256K 的两倍。',
+  descK3Short: 'K3 的 256K 版本，Plus／Moderato 及以上可用。不支持视频，额度消耗约为 K3 1M 版的一半。',
+  descK28Preview: 'K2.8 Preview 的综合表现接近 K3，思考效率更高，适合代码补全和日常开发。Plus／Andante 及以上支持 1M 上下文。',
+  descK27Highspeed: 'K2.7 Code 高速版，Pro／Allegretto 及以上可用。编程能力与普速版一致，输出速度约为 5–6 倍，额度消耗为 3 倍。',
+  descK31Pro: '3T 级旗舰模型。Plus／Moderato 支持 256K，Pro／Allegretto 及以上支持 1M。思考有低、高、最高三档，默认高档，不能关闭。',
+  descK31Highspeed: 'Pro／Allegretto 及以上可用，支持 1M 上下文。输出速度约为 K3.1 Pro 普速版的 2–3 倍，额度消耗约为普速版的两倍。',
+  descK32Flash: '新 Plus／旧 Andante 及以上均支持 1M 上下文、图片和视频输入。思考有低、高、最高三档，默认高档，不能关闭。',
   quotaCost: '额度倍率',
+  quotaEstimated: '预估额度倍率',
   quotaUnknown: '未公布',
+  flashAllowance: '新老套餐的 token 额度均为 K2.8、K3.1 Pro 的数倍，具体倍率未公布。',
   minimumPlan: '所需套餐',
   enhanced: '思考设置',
   defaultReasoningEffortHint: '可用档位随已勾选模型的能力变化；切换档位会使当前会话缓存失效。',
@@ -221,8 +232,12 @@ export const en: Record<keyof typeof zh, string> = {
   capNoTools: 'No tools',
   speedRegular: 'Regular',
   speedHighspeed: 'HighSpeed (~6x)',
+  retiringSoon: 'Retiring soon',
+  ...KIMI_CODE_MODEL_DESCRIPTIONS_EN,
   quotaCost: 'Quota cost',
+  quotaEstimated: 'Estimated quota cost',
   quotaUnknown: 'Not published',
+  flashAllowance: 'Both legacy and new plans offer several times the token quota of K2.8 and K3.1 Pro. The exact multiplier is not published.',
   minimumPlan: 'Required plan',
   enhanced: 'Thinking',
   defaultReasoningEffort: 'Default thinking level',

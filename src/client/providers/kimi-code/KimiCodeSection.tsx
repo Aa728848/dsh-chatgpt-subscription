@@ -556,6 +556,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             id: model.id,
             name: model.name,
             hint: [
+              ...(model.retiringSoon ? [t.retiringSoon] : []),
               wireLabel(model.wire, t),
               ...(model.thinkingType === 'only' ? [t.capThinkingOnly] : []),
               ...(model.supportsVideo ? [t.capVideo] : []),

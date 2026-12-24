@@ -1,6 +1,5 @@
-/** Kimi Code 账号卡片里的额度区。 这张卡与其余线路的账号卡是同一张壳（别名、徽标、操作按钮都在 `AccountPoolSection` 里）， 换掉的只是额度那一块：档位名用
- * Georgia 字标，右侧压一条五线谱，音符按档位换成对应的插图。 只有一条进度条，按 Kimi 自己的额度结构折算：7 天额度是 5 个 5 小时额度，月额度是 25 个， 所以「近 5
- * 小时用掉多少」折进大窗口之后是 `5小时% ÷ 5`（月额度则 ÷ 25）。条子上蓝色那一截 就是这段最近的消耗，深色那一截是除此之外的已用，底槽是剩下的。
+/** Kimi 账号只画一条额度进度。近期用量按展示比例折入月度总量；仅当接口确实返回周窗口
+ * 且没有月度窗口时，才按周折算。折算只影响分段，不改变接口给出的已用百分比。
  */
 import React, { useEffect, useRef, useState } from 'react'
 import type { PoolAccountQuotaDto, PoolAccountQuotaWindowDto } from '../../../shared/account-pool-contracts.ts'
@@ -124,14 +123,13 @@ export function KimiQuotaCard(props: KimiQuotaCardProps): React.ReactElement {
     ? SHORT_PER_MONTH
     : weekWindow !== null ? SHORT_PER_WEEK : 1
 
-  // 条子画的是哪一个窗口，标题就照那个窗口说：老套餐只有 7 天，写成「总使用量」会
-  // 让人以为看到了整个周期；有月额度时，它才真的是这个周期的总量。
+  // 没有月度窗口时，标题要指明实际周期，避免把企业成员的周用量误读为月总量。
   const headline = monthlyWindow !== null
     ? t.kqTotal
     : weekWindow !== null ? t.kqWindow7d : t.kqWindow5h
 
   const totalPercent = Math.min(100, used(carrier))
-  // 近 5 小时的消耗折进大窗口；它不会超过大窗口已用的部分（5 小时本来就包含在 7 天里）。
+  // 近 5 小时的估算份额不能超过大窗口实际已用的部分。
   // 两截都收到两位小数，否则 18 − 17.8 会以 0.1999999999999993 的形式量进宽度里。
   const recentPercent = Math.round(Math.min(totalPercent, used(shortWindow) / factor) * 100) / 100
   const restPercent = Math.round(Math.max(0, totalPercent - recentPercent) * 100) / 100

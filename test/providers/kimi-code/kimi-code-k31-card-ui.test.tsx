@@ -12,6 +12,7 @@ import type { KimiCodeModelOption, KimiCodeRequestDiagnostic, KimiCodeWebStatus 
 import { KimiCodeSection } from '../../../src/client/providers/kimi-code/KimiCodeSection.tsx'
 import { zh } from '../../../src/client/providers/kimi-code/locales.ts'
 import { formatDate } from '../../../src/client/common/format.ts'
+import { buildModelOptions } from '../../../src/host/providers/kimi-code/client.ts'
 
 function model(overrides: Partial<KimiCodeModelOption> = {}): KimiCodeModelOption {
   return {
@@ -203,6 +204,27 @@ describe('kimi-code K3.1 Pro card', () => {
     expect(pro?.querySelector('.dsh-mcl-hint')?.textContent).toContain(zh.capThinkingOnly)
     // ...and the declared video input is reported, not withheld.
     expect(pro?.querySelector('.dsh-mcl-hint')?.textContent).toContain(zh.capVideo)
+  })
+
+  it('keeps retiring models selectable and separates token allowances from cost estimates', async () => {
+    const ids = ['k3', 'k3-256k', 'k3.1-pro', 'k3.1-pro-highspeed', 'k3.2-flash', 'k3.2-flash-highspeed']
+    const models = buildModelOptions(ids.map((id) => id === 'k3' ? { id, description: 'Live K3' } : { id }), ids, {})
+    const node = await mount(status({ models }))
+    const choices = [...node.querySelectorAll<HTMLButtonElement>('.dsh-mcl-option')]
+    expect(choices).toHaveLength(ids.length)
+    expect(choices.every((row) => !row.disabled && row.getAttribute('aria-checked') === 'true')).toBe(true)
+    expect(choices.filter((row) => row.textContent?.includes(zh.retiringSoon)).map((row) => row.title))
+      .toEqual(['k3', 'k3-256k'])
+    const notes = [...node.querySelectorAll<HTMLElement>('.dsha-cap-notes')]
+    expect(notes[0]?.textContent).toContain('Live K3')
+    expect(notes[1]?.textContent).toContain(zh.descK3Short)
+    expect(notes[2]?.textContent).toContain(`${zh.quotaEstimated} 2x`)
+    expect(notes[3]?.textContent).toContain(`${zh.quotaEstimated} 4x`)
+    expect(notes[4]?.textContent).toContain(zh.descK32Flash)
+    expect(notes[4]?.textContent).toContain(zh.flashAllowance)
+    expect(notes[4]?.querySelector('.dsha-cap-cost')).toBeNull()
+    expect(notes[5]?.textContent).toContain(zh.quotaUnknown)
+    expect(notes[5]?.textContent).not.toContain(zh.flashAllowance)
   })
 
   it('states the recorded multiplier on each K3.1 Pro row', async () => {

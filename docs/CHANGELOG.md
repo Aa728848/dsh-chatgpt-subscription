@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **[Kimi Code] 补充模型额度和下线提醒**：内置模型说明随界面语言切换，注明 K3.2 Flash 可用的 token 额度是 K2.8、K3.1 Pro 的数倍，以及 K3.1 Pro 两档倍率是估算值。K3 和 K3 256K 会显示「即将下线」，不改变已选模型。
+
 ## 2.7.0 - 2026-12-24
 
 - **[多线路] 同步 Hy4.1 flash 上线信息**：WorkBuddy 国区目录新增限免的 `hy4.1-flash` 与付费计费行 `hy4.1-flash-paid`，可选模型、上下文与图片能力在离线时也能正确显示；OpenCode Go 与 Zen 的实时目录已把沿用旧 ID 的模型改显为 Hy4.1 flash／Hy4.1 flash Free，冷启动快照也已补齐；Command Code 的新 `tencent/hy4.1-flash` 已加入离线目录并按官方模型卡显示图片输入与高档思考。腾讯 TokenHub 当前套餐文档尚未列出这款新模型，原套餐目录保持不变。

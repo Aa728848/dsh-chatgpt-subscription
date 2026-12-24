@@ -42,8 +42,32 @@ export type KimiCodeThinkingType = 'only' | 'no' | 'both'
 export const KIMI_CODE_REASONING_EFFORTS: readonly KimiCodeReasoningEffort[] =
   ['low', 'high', 'max', 'none']
 
+/** The host supplies English fallback text even to clients without the matching translation key. */
+export const KIMI_CODE_MODEL_DESCRIPTIONS_EN = {
+  descK3: 'Previous-generation flagship: 2.8T parameters, 256K context on Plus/Moderato and up to 1M on Pro/Allegretto and above. The 1M context consumes about twice the quota of k3-256k.',
+  descK3Short: 'The 256K context version of K3, available on Plus/Moderato and above. Costs about half the quota of k3 with 1M context, and does not accept video input.',
+  descK28Preview: 'K2.8 Preview offers performance close to K3 with more efficient thinking. Good for code completion and everyday development, with up to 1M context on Plus/Andante and above.',
+  descK27Highspeed: 'The high-speed version of K2.7 Code with the same coding ability and roughly 5–6x faster output, at 3x quota usage. Requires Pro/Allegretto or above.',
+  descK31Pro: 'The K3.1 Pro flagship: 3T-class parameters, a 256K context window on Plus/Moderato and 1M on Pro/Allegretto and above. Thinking runs at low/high/max, defaults to high, and cannot be disabled.',
+  descK31Highspeed: 'K3.1 Pro Highspeed offers 1M context and about 2–3x the output speed at about twice the quota of the regular version. Requires Pro/Allegretto or above.',
+  descK32Flash: 'A Flash model balancing speed, cost, and performance: 1M context window, native image and video input, and low/high/max thinking (default high; cannot be disabled). Available on legacy Andante / new Plus plans and above.',
+} as const
+
+export type KimiCodeDescriptionKey = keyof typeof KIMI_CODE_MODEL_DESCRIPTIONS_EN
+
+/** Subscription metadata from Kimi Code, independent of request capabilities. */
+export interface KimiCodeModelPlan {
+  /** Legacy plan name used by the catalog; null for unrestricted or unknown models. */
+  minimumPlan: string | null
+  /** Relative cost on the k3-256k scale. A token allowance comparison is not a numeric rate. */
+  quotaMultiplier: number | null
+  quotaHint?: 'estimated' | 'flash-allowance'
+  /** Advisory only. The live catalog determines whether the model is still available. */
+  retiringSoon?: boolean
+}
+
 /** One model offered by the Kimi Code coding endpoint. */
-export interface KimiCodeModelOption {
+export interface KimiCodeModelOption extends KimiCodeModelPlan {
   id: string
   name: string
   /** Enabled models are the ones DSH offers in the conversation model picker. */
@@ -84,6 +108,8 @@ export interface KimiCodeModelOption {
   wire: KimiCodeWire
   /** Human description from the official model table. */
   description: string | null
+  /** Present only for bundled descriptions. Text supplied by the live catalog takes precedence. */
+  descriptionKey?: KimiCodeDescriptionKey
   /** Whether the model accepts video input as well as images. */
   supportsVideo: boolean
   /**
@@ -102,18 +128,6 @@ export interface KimiCodeModelOption {
    * coding session on the model.
    */
   supportsToolUse: boolean
-  /** Subscription tier the model needs, when it is not open to every member. */
-  minimumPlan: string | null
-  /**
-   * Quota this model consumes relative to the cheapest one on the line.
-   *
-   * From the official model table and registry rulings: k3 is 2x, k3-256k and
-   * kimi-for-coding are 1x, kimi-for-coding-highspeed is 3x. `null` means no
-   * multiplier is recorded for this id (unpublished or absent from the registry) —
-   * the live catalog publishes none, so it is reported as unknown rather than
-   * guessed at 1x.
-   */
-  quotaMultiplier: number | null
 }
 
 /** One quota window reported for the signed-in account. */
