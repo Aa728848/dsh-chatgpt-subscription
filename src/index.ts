@@ -573,8 +573,6 @@ export interface Config {
   /** 输出语言：auto 跟随对话（默认）、zh、en、ru。 */
   progressUpdatesLanguage?: Volatile<ProgressUpdateLanguage>
   advisorFeatureEnabled?: Volatile<boolean>
-  /** 是否显示本插件的顾问入口与会话岛活动；与是否注册工具相互独立。 */
-  advisorUiEnabled?: Volatile<boolean>
   advisorEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
   advisorModel?: Volatile<string>
@@ -747,7 +745,6 @@ export interface ConfigInput {
   progressUpdatesNudgeThreshold?: number
   progressUpdatesLanguage?: ProgressUpdateLanguage
   advisorFeatureEnabled?: boolean
-  advisorUiEnabled?: boolean
   advisorEnabled?: boolean
   advisorProvider?: string
   advisorModel?: string
@@ -827,8 +824,6 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('进展更新的输出语言：auto 跟随对话语言。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()
     .description('启用本插件的内置顾问；关闭后重载插件或重启生效。'),
-  advisorUiEnabled: z.boolean().default(true).volatile()
-    .description('显示输入栏的顾问入口与会话岛顾问活动标识；关闭后仍保留工具本身。'),
   advisorEnabled: z.boolean().default(false).volatile()
     .description('新对话默认开启顾问；开启后会把对话和工具结果发给所选顾问模型。'),
   advisorProvider: z.string().default('').volatile()

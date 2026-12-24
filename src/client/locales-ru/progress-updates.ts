@@ -275,8 +275,6 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsAdvisorEnabledName: 'Советник',
   settingsAdvisorFeatureName: 'Встроенный советник',
   settingsAdvisorFeatureNote: 'Полностью отключает советника этого плагина, не затрагивая другие плагины и линии подписки; перезагрузите плагин или перезапустите DSH',
-  settingsAdvisorUiName: 'Показывать элементы советника',
-  settingsAdvisorUiNote: 'Показывает выбор модели и усилий советника в поле ввода и активность советника на панели сессии. При скрытии инструмент остаётся доступен',
   settingsAdvisorDefaultName: 'Включать по умолчанию в новых диалогах',
   settingsAdvisorEnabledNote: 'Включать советника по умолчанию в новых диалогах; он использует последнюю выбранную модель советника, а если выбора ещё не было — первую доступную',
   settingsAdvisorConfigure: 'Настроить',

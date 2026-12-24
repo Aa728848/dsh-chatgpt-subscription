@@ -48,7 +48,6 @@
     progressUpdatesNudgeThreshold: 24     # 连续多少步工具调用未汇报时温和提醒（1–50，热生效）
     progressUpdatesLanguage: auto         # auto | zh | en | ru（热生效）
     advisorFeatureEnabled: true           # 是否加载本插件内置顾问；关闭后重载插件或重启生效
-    advisorUiEnabled: true                # 显示输入栏顾问入口与会话岛顾问活动；关闭后工具仍可用（热生效）
     advisorEnabled: false                 # 新对话默认关闭顾问；单个对话可在输入栏顾问弹层单独覆盖
     advisorProvider: ''                   # 新对话默认顾问 Provider
     advisorModel: ''                      # 新对话默认顾问模型

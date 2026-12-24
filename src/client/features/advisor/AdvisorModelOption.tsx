@@ -10,7 +10,6 @@ import { ADVISOR_STATE_PATH, isSameAdvisorModel, type AdvisorRoute, type Advisor
 import { canMountSkinEffortCard, mountSkinEffortCard, setSkinEffortDisabled, type AdvisorEffortDrive, type AdvisorEffortSource } from './skin-effort-card.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
 import { ADVISOR_COMPACT_MAX_WIDTH } from './styles.ts'
-import type { ProgressSettingsForm } from '../progress-updates/settings-binding.ts'
 
 type ProviderGroup = ModelDirectoryState['groups'][number]
 type CatalogModel = ProviderGroup['models'][number]
@@ -136,7 +135,6 @@ export interface AdvisorInjected {
   sessionId: string
   directory: AdvisorDirectoryStore
   load: () => void
-  settings?: ProgressSettingsForm
 }
 export interface AdvisorOptionProps extends AdvisorInjected {
   locked: boolean
@@ -174,16 +172,7 @@ function useAdvisorState(sessionId: string, api: AdvisorApi, reportFailure: (mes
     }).finally(() => { if (mounted.current) setPending(false) })
   }, [api, reportFailure, sessionId, t])
   return { state, pending, update }
-}
-
-function useAdvisorUiEnabled(settings?: ProgressSettingsForm): boolean {
-  return useSyncExternalStore(
-    callback => settings?.subscribe(callback) ?? (() => {}),
-    () => settings?.getSnapshot().value?.advisorUiEnabled !== false,
-  )
-}
-
-interface PanelMotion {
+}interface PanelMotion {
   open: boolean
   openPanel: (anchor: HTMLElement, widthOverride?: number, maxHeightCap?: number) => void
   close: () => void
@@ -279,7 +268,6 @@ function useCompactComposerSeat(anchor: React.RefObject<HTMLButtonElement | null
 export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
   const { sessionId, locked = false, reportFailure = () => {}, t } = props
   const api = props.api ?? advisorApi
-  const uiEnabled = useAdvisorUiEnabled(props.settings)
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
   const compact = useCompactComposerSeat(anchor, state !== null && state.sessionId === sessionId)
@@ -302,7 +290,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       document.removeEventListener('keydown', escape, true)
     }
   }, [open])
-  if (!uiEnabled || state === null || state.sessionId !== sessionId) return null
+  if (state === null || state.sessionId !== sessionId) return null
   const selected = state.selection
   const selectedModel = selected === null ? undefined : directory.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
   const selectedSameModel = isSameAdvisorModel(directory.current, selected)
@@ -425,7 +413,6 @@ function AdvisorReasoningControl({ selection, directory, pending, locked, update
 export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
   const { sessionId, locked = false, reportFailure = () => {}, t } = props
   const api = props.api ?? advisorApi
-  const uiEnabled = useAdvisorUiEnabled(props.settings)
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
   const compact = useCompactComposerSeat(anchor, state !== null && state.sessionId === sessionId)
@@ -450,7 +437,7 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   // The compact menu owns the only effort surface; discard a separate popover when the row shrinks.
   useEffect(() => { if (compact) close() }, [compact])
   const snapshot = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
-  if (!uiEnabled || state === null || state.sessionId !== sessionId || !state.enabled || state.selection === null || isSameAdvisorModel(snapshot.current, state.selection)) return null
+  if (state === null || state.sessionId !== sessionId || !state.enabled || state.selection === null || isSameAdvisorModel(snapshot.current, state.selection)) return null
   const selected = state.selection
   const model = snapshot.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
   const efforts = model?.reasoning?.efforts ?? []
