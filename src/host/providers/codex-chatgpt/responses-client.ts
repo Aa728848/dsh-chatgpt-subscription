@@ -751,6 +751,8 @@ function perRequestNonce(): number {
 interface ToolState {
   index: number
   id: string
+  /** First upstream call id; later conflicting frames cannot replace it. */
+  callId?: string
   itemId?: string
   outputIndex?: number
   name: string
@@ -817,10 +819,10 @@ export async function* parseResponsesStream(
   const toolsByOutputIndex = new Map<number, ToolState>()
 
   const toolFor = (event: Record<string, unknown>, item?: Record<string, unknown>): ToolState => {
-    const incomingItemId = string(event.item_id) ?? string(item?.id)
-    const itemId = incomingItemId === '' ? undefined : incomingItemId
-    const incomingCallId = string(item?.call_id) ?? string(event.call_id)
-    const callId = incomingCallId === '' ? undefined : incomingCallId
+    const itemId = [string(event.item_id), string(item?.id)]
+      .find((value): value is string => value !== undefined && value !== '')
+    const callId = [string(item?.call_id), string(event.call_id)]
+      .find((value): value is string => value !== undefined && value !== '')
     const outputIndex = number(event.output_index)
     // Different frames can omit one identifier or carry a stale value for another.
     // Treat all three as aliases of the same output slot.
@@ -831,7 +833,8 @@ export async function* parseResponsesStream(
       const key = itemId ?? (outputIndex === undefined ? `tool-${tools.length}` : `index-${outputIndex}`)
       tool = {
         index: nextIndex++,
-        id: acceptIdentity(`call_${key}`, incomingCallId),
+        id: acceptIdentity(`call_${key}`, callId),
+        callId,
         itemId,
         outputIndex,
         name: acceptIdentity('', item?.name ?? event.name),
@@ -844,7 +847,13 @@ export async function* parseResponsesStream(
       if (tool.itemId === undefined) tool.itemId = itemId
       if (!toolsByItemId.has(itemId)) toolsByItemId.set(itemId, tool)
     }
-    if (callId !== undefined && !toolsByCallId.has(callId)) toolsByCallId.set(callId, tool)
+    if (callId !== undefined) {
+      if (tool.callId === undefined) {
+        tool.callId = callId
+        tool.id = callId
+      }
+      if (!toolsByCallId.has(callId)) toolsByCallId.set(callId, tool)
+    }
     if (outputIndex !== undefined) {
       if (tool.outputIndex === undefined) tool.outputIndex = outputIndex
       if (!toolsByOutputIndex.has(outputIndex)) toolsByOutputIndex.set(outputIndex, tool)
@@ -941,7 +950,6 @@ export async function* parseResponsesStream(
         // plugin's video_read tool, and the raw call stays in the replay.
         if (type === 'response.output_item.done') {
           const tool = toolFor(event, item)
-          tool.id = acceptIdentity(tool.id, item.call_id)
           tool.name = VIDEO_READ_TOOL_NAME
           tool.arguments = JSON.stringify(videoCallArguments(item))
           if (!tool.started) {
@@ -957,8 +965,7 @@ export async function* parseResponsesStream(
         return
       }
       const tool = toolFor(event, item ?? undefined)
-      tool.id = acceptIdentity(tool.id, item?.call_id)
-      tool.name = acceptIdentity(tool.name, item?.name)
+      if (tool.name === '') tool.name = acceptIdentity(tool.name, item?.name)
       const initial = string(item?.arguments) ?? ''
       if (!tool.started) {
         tool.started = true
@@ -978,8 +985,7 @@ export async function* parseResponsesStream(
     }
     if (type === 'response.function_call_arguments.delta') {
       const tool = toolFor(event)
-      tool.id = acceptIdentity(tool.id, event.call_id)
-      tool.name = acceptIdentity(tool.name, event.name)
+      if (tool.name === '') tool.name = acceptIdentity(tool.name, event.name)
       const delta = string(event.delta) ?? ''
       if (!tool.started) {
         tool.started = true
@@ -997,8 +1003,7 @@ export async function* parseResponsesStream(
     }
     if (type === 'response.function_call_arguments.done') {
       const tool = toolFor(event)
-      tool.id = acceptIdentity(tool.id, event.call_id)
-      tool.name = acceptIdentity(tool.name, event.name)
+      if (tool.name === '') tool.name = acceptIdentity(tool.name, event.name)
       const finalArguments = string(event.arguments)
       if (finalArguments !== undefined) tool.arguments = finalArguments
       return

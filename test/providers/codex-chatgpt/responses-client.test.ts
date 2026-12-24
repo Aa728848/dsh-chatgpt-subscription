@@ -161,6 +161,29 @@ describe('Responses streaming', () => {
     expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'tool-calls' } })
   })
 
+  it('prefers the response output slot over a conflicting call_id on a delta', async () => {
+    const chunks = await collect(parseResponsesStream(sse([
+      {
+        type: 'response.output_item.added', output_index: 0,
+        item: { type: 'function_call', id: 'fc_read', call_id: 'call_read', name: 'read_file', arguments: '{"path":"a"}' },
+      },
+      {
+        type: 'response.output_item.added', output_index: 1,
+        item: { type: 'function_call', id: 'fc_bash', call_id: 'call_bash', name: 'bash', arguments: '' },
+      },
+      {
+        type: 'response.function_call_arguments.delta', item_id: 'fc_stale', call_id: 'call_read',
+        output_index: 1, delta: '{"command":"pwd"}',
+      },
+      { type: 'response.completed', response: {} },
+    ])))
+
+    expect(chunks.filter((chunk) => chunk.type === 'block-end')).toEqual([
+      { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'call_read', name: 'read_file', arguments: '{"path":"a"}' } },
+      { type: 'block-end', index: 1, block: { type: 'tool-call', id: 'call_bash', name: 'bash', arguments: '{"command":"pwd"}' } },
+    ])
+  })
+
   it('drops an unnamed invalid slot while keeping a valid parallel call and its replay', async () => {
     const chunks = await collect(parseResponsesStream(sse([
       {
