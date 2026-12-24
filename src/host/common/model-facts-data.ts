@@ -52,6 +52,8 @@ const VERCEL_AI_GATEWAY_CACHE_DOC = 'https://vercel.com/docs/ai-gateway/models-a
 const CLAUDE_MODELS_OVERVIEW = 'https://platform.claude.com/docs/en/models/overview'
 const OPENCODE_ZEN_MODELS = 'https://opencode.ai/zen/v1/models'
 const OPENCODE_GO_MODELS = 'https://opencode.ai/inference/go/v1/models'
+const HUNYUAN_HY41_FLASH_MODEL_CARD = 'https://huggingface.co/tencent/Hy4.1-flash'
+const COMMAND_CODE_MODELS = 'https://api.commandcode.ai/provider/v1/models'
 const RELAYONE_PRICING = 'https://api.z1rry.cyou/api/pricing'
 const MODELS_DEV_CATALOG = 'https://models.dev/api.json'
 
@@ -65,6 +67,7 @@ const AS_OF_VERCEL_TOKEN_PASS = '2026-12-17'
 const AS_OF_OPENDESIGN_FLASH_ECO_1214 = '2026-12-21'
 const AS_OF_K3_2_FLASH = '2026-12-22'
 const AS_OF_K3_2_FLASH_GATEWAYS = '2026-12-23'
+const AS_OF_HY4_1_FLASH = '2026-12-24'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -1119,6 +1122,99 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       reasoningEfforts: confirmedFact(['low', 'high', 'max'], KIMI_CODE_MODEL_DOC, 'The gateway listing is payload-qualified; MOSBRIDGE follows the vendor ladder rather than inheriting generic low/medium/high.'),
       defaultReasoningEffort: confirmedFact('high', KIMI_CODE_MODEL_DOC),
       inputModalities: confirmedFact(['text', 'image'], KIMI_CODE_MODEL_DOC, 'The vendor accepts image and video; the MOSBRIDGE adapter maps text and image inputs only.'),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'hy4.1-flash',
+    provider: 'workbuddy-subscription',
+    wireId: 'hy4.1-flash',
+    identity: 'exact',
+    canonicalId: 'hy4.1-flash',
+    resolvedVersion: 'Hy4.1 flash',
+    asOf: AS_OF_HY4_1_FLASH,
+    fields: {
+      architecture: confirmedFact('Hybrid sparse attention + SWA (1:3) MoE; 220B total (including 64B Engram), 12B active, 42 layers', HUNYUAN_HY41_FLASH_MODEL_CARD),
+      contextWindowTokens: confirmedFact(1_000_000, WORKBUDDY_GATEWAY_CONFIG, 'The authenticated CN /v3/config row reports maxAllowedSize=1000000 and maxInputTokens=960000; its defaultLength is 300000 and intl does not list this id.'),
+      maxOutputTokens: confirmedFact(64_000, WORKBUDDY_GATEWAY_CONFIG, 'The CN /v3/config row reports maxOutputTokens=64000.'),
+      reasoningEfforts: confirmedFact(['high'], WORKBUDDY_GATEWAY_CONFIG, 'supportedEfforts lists high only and canDisableThinking is false.'),
+      defaultReasoningEffort: confirmedFact('high', WORKBUDDY_GATEWAY_CONFIG),
+      inputModalities: confirmedFact(['text', 'image'], WORKBUDDY_GATEWAY_CONFIG, 'supportsImages=true; WorkBuddy maps image attachments on this route.'),
+      openWeights: confirmedFact(true, HUNYUAN_HY41_FLASH_MODEL_CARD),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'hy4.1-flash-paid',
+    provider: 'workbuddy-subscription',
+    wireId: 'hy4.1-flash-paid',
+    identity: 'provider-alias',
+    canonicalId: 'hy4.1-flash',
+    resolvedVersion: 'Hy4.1 flash',
+    asOf: AS_OF_HY4_1_FLASH,
+    fields: {
+      architecture: confirmedFact('Hybrid sparse attention + SWA (1:3) MoE; 220B total (including 64B Engram), 12B active, 42 layers', HUNYUAN_HY41_FLASH_MODEL_CARD),
+      contextWindowTokens: confirmedFact(1_000_000, WORKBUDDY_GATEWAY_CONFIG, 'The authenticated CN /v3/config row reports maxAllowedSize=1000000 and maxInputTokens=960000; its defaultLength is 300000 and intl does not list this id.'),
+      maxOutputTokens: confirmedFact(64_000, WORKBUDDY_GATEWAY_CONFIG, 'The CN /v3/config row reports maxOutputTokens=64000.'),
+      reasoningEfforts: confirmedFact(['high'], WORKBUDDY_GATEWAY_CONFIG, 'supportedEfforts lists high only and canDisableThinking is false.'),
+      defaultReasoningEffort: confirmedFact('high', WORKBUDDY_GATEWAY_CONFIG),
+      inputModalities: confirmedFact(['text', 'image'], WORKBUDDY_GATEWAY_CONFIG, 'supportsImages=true; WorkBuddy maps image attachments on this route.'),
+      openWeights: confirmedFact(true, HUNYUAN_HY41_FLASH_MODEL_CARD),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'hy4-flash',
+    provider: 'opencode-go',
+    wireId: 'hy4-flash',
+    identity: 'provider-alias',
+    canonicalId: 'tencent/hy4-flash',
+    resolvedVersion: 'Hy4.1 flash',
+    asOf: AS_OF_HY4_1_FLASH,
+    fields: {
+      architecture: confirmedFact('Hybrid sparse attention + SWA (1:3) MoE; 220B total (including 64B Engram), 12B active, 42 layers', HUNYUAN_HY41_FLASH_MODEL_CARD),
+      contextWindowTokens: confirmedFact(1_048_576, OPENCODE_GO_MODELS, 'The live Go listing now names id hy4-flash "Hy4.1 flash" and reports limit.context=1048576; its canonical_id and release_date still carry the previous Hy4 flash metadata.'),
+      maxOutputTokens: confirmedFact(65_536, OPENCODE_GO_MODELS, 'limit.output=65536; this is the route ceiling, not a recommended default.'),
+      reasoningEfforts: confirmedFact(['none', 'high'], OPENCODE_GO_MODELS, 'capabilities.reasoning.effort lists none and high; Go exposes both values.'),
+      inputModalities: confirmedFact(['text', 'image'], OPENCODE_GO_MODELS, 'modalities.input lists text and image MIME types.'),
+      openWeights: confirmedFact(true, HUNYUAN_HY41_FLASH_MODEL_CARD),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'hy4-flash-free',
+    provider: 'opencode-zen',
+    wireId: 'hy4-flash-free',
+    identity: 'provider-alias',
+    canonicalId: 'tencent/hy4-flash',
+    resolvedVersion: 'Hy4.1 flash Free',
+    asOf: AS_OF_HY4_1_FLASH,
+    fields: {
+      architecture: confirmedFact('Hybrid sparse attention + SWA (1:3) MoE; 220B total (including 64B Engram), 12B active, 42 layers', HUNYUAN_HY41_FLASH_MODEL_CARD),
+      contextWindowTokens: confirmedFact(1_048_576, OPENCODE_ZEN_MODELS, 'The live Zen listing now names id hy4-flash-free "Hy4.1 flash Free" and reports limit.context=1048576; its canonical_id and release_date still carry the previous Hy4 flash metadata.'),
+      maxOutputTokens: confirmedFact(65_536, OPENCODE_ZEN_MODELS, 'limit.output=65536; this is the route ceiling, not a recommended default.'),
+      reasoningEfforts: confirmedFact(['none', 'high'], OPENCODE_ZEN_MODELS, 'The raw listing advertises none and high; the Zen adapter whitelist exposes only high as a selectable effort.'),
+      inputModalities: confirmedFact(['text', 'image'], OPENCODE_ZEN_MODELS, 'modalities.input lists text and image MIME types.'),
+      openWeights: confirmedFact(true, HUNYUAN_HY41_FLASH_MODEL_CARD),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'tencent/hy4.1-flash',
+    provider: 'command-code',
+    wireId: 'tencent/hy4.1-flash',
+    identity: 'exact',
+    canonicalId: 'tencent/hy4.1-flash',
+    resolvedVersion: 'Hy4.1 flash',
+    asOf: AS_OF_HY4_1_FLASH,
+    fields: {
+      architecture: confirmedFact('Hybrid sparse attention + SWA (1:3) MoE; 220B total (including 64B Engram), 12B active, 42 layers', HUNYUAN_HY41_FLASH_MODEL_CARD),
+      contextWindowTokens: confirmedFact(1_024_000, COMMAND_CODE_MODELS, 'The live catalog reports context_length=1024000 for tencent/hy4.1-flash.'),
+      maxOutputTokens: notDisclosedFact<number>(COMMAND_CODE_MODELS, 'The live row declares no output cap; the overlay keeps maxTokens=null so the provider chooses.'),
+      reasoningEfforts: confirmedFact(['high'], HUNYUAN_HY41_FLASH_MODEL_CARD, 'The official model card supports high (default, thinking enabled) and no_think; the route overlay exposes the positive high level only.'),
+      defaultReasoningEffort: confirmedFact('high', HUNYUAN_HY41_FLASH_MODEL_CARD),
+      inputModalities: confirmedFact(['text', 'image'], HUNYUAN_HY41_FLASH_MODEL_CARD, 'The model natively accepts text and image inputs; Command Code maps attachments on this route.'),
+      openWeights: confirmedFact(true, HUNYUAN_HY41_FLASH_MODEL_CARD),
     },
   }),
 

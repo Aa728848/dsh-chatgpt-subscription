@@ -19,6 +19,16 @@ const kimiK32Flash = {
   go: { training: false, zdr: true, limited_regions: false, monthly_usage: { go: 15, 'go-plus': 60, 'go-teams': 20 } },
 }
 
+const hy41Flash = {
+  id: 'hy4-flash', object: 'model', type: 'chat', name: 'Hy4.1 flash', canonical_id: 'tencent/hy4-flash',
+  release_date: '2026-11-30',
+  capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['none', 'high'] } },
+  modalities: { input: ['text', 'image/jpeg', 'image/png'], output: ['text'] },
+  limit: { context: 1_048_576, output: 65_536 },
+  api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+  go: { training: false, zdr: true, limited_regions: false, monthly_usage: { go: 100, 'go-plus': 200, 'go-teams': 105 } },
+}
+
 describe('OpenCode Go model catalog and quota', () => {
   it('uses only declared model capabilities and preserves tri-state selection', () => {
     const entries = parseOpenCodeGoModelEntries(rawModels)!
@@ -54,6 +64,23 @@ describe('OpenCode Go model catalog and quota', () => {
       monthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
     })
     expect(resolveOpenCodeGoModel(entries, 'kimi-k3.2-flash').name).toBe('Kimi K3.2 Flash')
+  })
+
+  it('publishes Hy4.1 flash through the retained legacy wire id without a static catalog override', () => {
+    const entries = parseOpenCodeGoModelEntries([hy41Flash])!
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      id: 'hy4-flash',
+      name: 'Hy4.1 flash',
+      canonicalId: 'tencent/hy4-flash',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 65_536,
+      reasoningEfforts: ['none', 'high'],
+      supportsTools: true,
+      supportsImages: true,
+      protocol: 'chat-completions',
+      monthlyUsage: { go: 100, 'go-plus': 200, 'go-teams': 105 },
+    })
   })
 
   it('keeps aggregated chat entries when tools are declared unsupported', () => {

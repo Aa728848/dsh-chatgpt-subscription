@@ -807,6 +807,36 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     canDisableThinking: false,
     description: 'Kimi 首个 Flash 模型，主打速度、成本与性能的平衡，面向日常高频任务和低延迟场景。',
   },
+  // 2026-12-24 CN /v3/config read. Both rows are published under the same display name;
+  // the paid row carries an explicit `-paid` id while the base id is the limited-time free tier.
+  {
+    id: 'hy4.1-flash',
+    name: 'Hy4.1 flash',
+    contextWindow: 300000,
+    maxContextWindow: 1000000,
+    maxTokens: 64000,
+    regions: ['cn'],
+    credits: { cn: '0.00' },
+    supportsImage: true,
+    reasoningEfforts: ['high'],
+    defaultReasoningEffort: 'high',
+    canDisableThinking: false,
+    description: '更轻量、更高效的日常主力模型。适合日常办公等高频、规模化场景',
+  },
+  {
+    id: 'hy4.1-flash-paid',
+    name: 'Hy4.1 flash',
+    contextWindow: 300000,
+    maxContextWindow: 1000000,
+    maxTokens: 64000,
+    regions: ['cn'],
+    credits: { cn: '0.03' },
+    supportsImage: true,
+    reasoningEfforts: ['high'],
+    defaultReasoningEffort: 'high',
+    canDisableThinking: false,
+    description: '更轻量、更高效的日常主力模型。适合日常办公等高频、规模化场景',
+  },
 ]
 
 /**

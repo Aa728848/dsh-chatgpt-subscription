@@ -27,6 +27,7 @@ export type OpenModelFamily =
   | 'ling-open'
   | 'hunyuan-hy3'
   | 'hunyuan-hy4'
+  | 'hunyuan-hy41-flash'
   | 'longcat-open'
   | 'gpt-oss'
   | 'mistral-large-4'
@@ -155,6 +156,7 @@ export const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.
   'hy4': 'hunyuan-hy4',
   'hy4-preview': 'hunyuan-hy4',
   'hy4-flash': 'hunyuan-hy4',
+  'hy4.1-flash': 'hunyuan-hy41-flash',
   'longcat-2.0': 'longcat-open',
   'longcat-2.0:free': 'longcat-open',
   'longcat-2.5': 'longcat-open',
@@ -222,9 +224,17 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
   }),
   'workbuddy-subscription': Object.freeze({
     'kimi-k3.2-flash': 'kimi-k32-flash',
+    // The paid row is the gateway's billing alias for the same Hy4.1 flash model.
+    'hy4.1-flash-paid': 'hunyuan-hy41-flash',
   }),
   'opencode-go': Object.freeze({
     'kimi-k3.2-flash': 'kimi-k32-flash',
+    // Go kept the Hy4 flash wire id when it replaced the serving model with Hy4.1 flash.
+    'hy4-flash': 'hunyuan-hy41-flash',
+  }),
+  'opencode-zen': Object.freeze({
+    // Zen's free tier also kept the legacy canonical id while renaming the served model.
+    'hy4-flash-free': 'hunyuan-hy41-flash',
   }),
   'relayone': Object.freeze({
     'qwen-3.8-flash': 'qwen-open',

@@ -146,7 +146,7 @@ describe('Command Code model catalog against the official registry', () => {
 
   it('offers every visible model in the offline fallback', () => {
     const visible = fixture.models.filter((model) => !model.hidden).map((model) => model.id)
-    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast', 'google/gemini-helium', 'claude-sonnet-5-6', 'claude-opus-5-6'])
+    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'tencent/hy4.1-flash', 'gpt-6.3-astra', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-ultrafast', 'google/gemini-helium', 'claude-sonnet-5-6', 'claude-opus-5-6'])
   })
 
   it('describes the live-only Gemini Helium row without inventing an output cap', () => {
@@ -217,6 +217,26 @@ describe('Command Code model catalog against the official registry', () => {
     expect(reasoningEffortsFor('minimax/minimax-m4')).toEqual([])
     expect(declaredMaxOutputTokens('minimax/minimax-m4')).toBeUndefined()
     expect(FALLBACK_MODELS.find((model) => model.id === 'minimax/minimax-m4')?.contextWindow).toBe(1000000)
+  })
+
+  it('declares the live-only Hy4.1 flash from its public row and official model card without inventing an output cap', () => {
+    const id = 'tencent/hy4.1-flash'
+    expect(fixture.models.some((model) => model.id === id)).toBe(false)
+    expect(commandCodeModelDef(id)).toMatchObject({
+      name: 'Hy4.1 flash',
+      inputModalities: ['text', 'image'],
+      reasoningEfforts: ['high'],
+      contextWindow: 1024000,
+      maxTokens: null,
+      hidden: false,
+    })
+    expect(inputModalitiesFor(id)).toEqual(['text', 'image'])
+    expect(reasoningEffortsFor(id)).toEqual(['high'])
+    expect(declaredMaxOutputTokens(id)).toBeUndefined()
+    expect(FALLBACK_MODELS.find((model) => model.id === id)?.contextWindow).toBe(1024000)
+    // The gateway's older Hy4 entries remain distinct models.
+    expect(commandCodeModelDef('tencent/hy4-flash')).toBeUndefined()
+    expect(commandCodeModelDef('tencent/hy4-preview')?.contextWindow).toBe(1048576)
   })
 
 })

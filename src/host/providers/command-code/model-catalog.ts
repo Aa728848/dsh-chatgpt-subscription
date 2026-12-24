@@ -1013,6 +1013,17 @@ export const COMMAND_CODE_MODELS: readonly CommandCodeModelDef[] = [
  * capability is not inferred from the model name. */
 export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = [
   {
+    id: 'tencent/hy4.1-flash',
+    name: 'Hy4.1 flash',
+    // Live-only id: public /provider/v1/models publishes the 1,024,000-token window and Chat Completions.
+    // Image input and the lone positive high reasoning level follow the official Hy4.1 flash model card.
+    inputModalities: ['text', 'image'],
+    reasoningEfforts: ['high'],
+    contextWindow: 1024000,
+    maxTokens: null,
+    hidden: false,
+  },
+  {
     id: 'gpt-6.3-astra',
     name: 'GPT-6.3 Astra',
     inputModalities: ['text', 'image'],
@@ -1092,6 +1103,13 @@ export interface ShippedDefaultMigration {
 
 /** Default-selection deltas recognized by `resolveEnabledModelIds` in `./routes.ts`. */
 export const SHIPPED_DEFAULT_MIGRATIONS: readonly ShippedDefaultMigration[] = [
+  {
+    version: '1.100.3',
+    added: [
+      'tencent/hy4.1-flash',
+    ],
+    retired: [],
+  },
   {
     version: '1.100.1',
     added: [

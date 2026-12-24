@@ -22,6 +22,17 @@ describe('opencode-zen catalog codec', () => {
     expect(byId.get('deepseek-v4-pro')?.reasoningEfforts).toEqual(['high'])
     expect(byId.get('glm-5.3')?.reasoningEfforts).toEqual(['low', 'high'])
     expect(byId.get('glm-5.3-flash')?.reasoningEfforts).toEqual(['low', 'high'])
+    expect(byId.get('hy4-flash-free')).toMatchObject({
+      name: 'Hy4.1 flash Free',
+      canonicalId: 'tencent/hy4-flash',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 65_536,
+      reasoningEfforts: ['high'],
+      supportsTools: true,
+      supportsImages: true,
+      free: true,
+      protocol: 'chat-completions',
+    })
     for (const [id, canonicalId] of [['claude-opus-5-6', 'anthropic/claude-opus-5-6'], ['claude-sonnet-5-6', 'anthropic/claude-sonnet-5-6']] as const) {
       expect(byId.get(id), id).toMatchObject({
         canonicalId, contextWindow: 1_000_000, maxOutputTokens: 128_000,
@@ -79,6 +90,23 @@ describe('opencode-zen catalog codec', () => {
     expect(live).toHaveLength(1)
     expect(live[0]).toMatchObject({ id: 'free-model', free: true, supportsImages: true, supportsTools: true, protocol: 'chat-completions' })
     expect(live[0]?.reasoningEfforts).toEqual(['low', 'high', 'xhigh', 'max'])
+  })
+
+  it('reads the Hy4.1 flash rename on the retained free wire id', () => {
+    const live = parseOpenCodeZenModelEntries([{
+      id: 'hy4-flash-free',
+      name: 'Hy4.1 flash Free',
+      canonical_id: 'tencent/hy4-flash',
+      type: 'chat',
+      description: "Tencent's lower-cost Hy4 tier for everyday agent and productivity tasks, with image understanding and a 1M-token context window.",
+      modalities: { input: ['text', 'image/jpeg', 'image/png'], output: ['text'] },
+      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['none', 'high'] } },
+      limit: { context: 1_048_576, output: 65_536 },
+      cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+      api: { 'chat-completions': { base_url: 'https://opencode.ai/zen/v1' } },
+    }]) ?? []
+    expect(live).toHaveLength(1)
+    expect(live[0]).toEqual(OPENCODE_ZEN_MODEL_CATALOG.find((entry) => entry.id === 'hy4-flash-free'))
   })
 
   it('keeps a model whose listing names only the Messages shape', () => {

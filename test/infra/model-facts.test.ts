@@ -251,6 +251,58 @@ describe('model fact records', () => {
     expect(confirmedValue(relay.fields.inputModalities)).toEqual(['text', 'image'])
   })
 
+  it('records the 2026-12-24 Hy4.1 flash rows without crossing the legacy wire ids into other routes', () => {
+    for (const [wireId, identity, canonicalId] of [
+      ['hy4.1-flash', 'exact', 'hy4.1-flash'],
+      ['hy4.1-flash-paid', 'provider-alias', 'hy4.1-flash'],
+    ] as const) {
+      const workbuddy = requireRecord('workbuddy-subscription', wireId)
+      expect(workbuddy.identity, wireId).toBe(identity)
+      expect(workbuddy.canonicalId, wireId).toBe(canonicalId)
+      expect(workbuddy.resolvedVersion, wireId).toBe('Hy4.1 flash')
+      expect(workbuddy.asOf, wireId).toBe('2026-12-24')
+      expect(confirmedValue(workbuddy.fields.contextWindowTokens), wireId).toBe(1_000_000)
+      expect(confirmedValue(workbuddy.fields.maxOutputTokens), wireId).toBe(64_000)
+      expect(confirmedValue(workbuddy.fields.reasoningEfforts), wireId).toEqual(['high'])
+      expect(confirmedValue(workbuddy.fields.defaultReasoningEffort), wireId).toBe('high')
+      expect(confirmedValue(workbuddy.fields.inputModalities), wireId).toEqual(['text', 'image'])
+      expect(confirmedValue(workbuddy.fields.openWeights), wireId).toBe(true)
+    }
+
+    const go = requireRecord('opencode-go', 'hy4-flash')
+    expect(go.identity).toBe('provider-alias')
+    expect(go.resolvedVersion).toBe('Hy4.1 flash')
+    expect(go.canonicalId).toBe('tencent/hy4-flash')
+    expect(go.fields.contextWindowTokens?.notes).toContain('previous Hy4 flash metadata')
+    expect(confirmedValue(go.fields.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(go.fields.maxOutputTokens)).toBe(65_536)
+    expect(confirmedValue(go.fields.reasoningEfforts)).toEqual(['none', 'high'])
+    expect(confirmedValue(go.fields.inputModalities)).toEqual(['text', 'image'])
+
+    const zen = requireRecord('opencode-zen', 'hy4-flash-free')
+    expect(zen.identity).toBe('provider-alias')
+    expect(zen.resolvedVersion).toBe('Hy4.1 flash Free')
+    expect(zen.canonicalId).toBe('tencent/hy4-flash')
+    expect(zen.fields.reasoningEfforts?.notes).toContain('whitelist exposes only high')
+    expect(confirmedValue(zen.fields.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(zen.fields.maxOutputTokens)).toBe(65_536)
+    expect(confirmedValue(zen.fields.inputModalities)).toEqual(['text', 'image'])
+
+    const commandCode = requireRecord('command-code', 'tencent/hy4.1-flash')
+    expect(commandCode.identity).toBe('exact')
+    expect(commandCode.resolvedVersion).toBe('Hy4.1 flash')
+    expect(commandCode.canonicalId).toBe('tencent/hy4.1-flash')
+    expect(confirmedValue(commandCode.fields.contextWindowTokens)).toBe(1_024_000)
+    expect(commandCode.fields.maxOutputTokens?.status).toBe('not-disclosed')
+    expect(confirmedValue(commandCode.fields.reasoningEfforts)).toEqual(['high'])
+    expect(confirmedValue(commandCode.fields.defaultReasoningEffort)).toBe('high')
+    expect(confirmedValue(commandCode.fields.inputModalities)).toEqual(['text', 'image'])
+    expect(confirmedValue(commandCode.fields.openWeights)).toBe(true)
+
+    expect(resolveModelFacts('tencent-tokenhub', 'hy4.1-flash')).toBeUndefined()
+    expect(resolveModelFacts('opencode-go', 'hy4.1-flash')).toBeUndefined()
+  })
+
   it('records the GLM 5.1, 5.3 and 5.4 field-level facts', () => {
     const glm51 = requireRecord('glm-coding-plan', 'GLM-5.1').fields
     expect(confirmedValue(glm51.contextWindowTokens)).toBe(202_752)

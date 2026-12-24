@@ -56,11 +56,13 @@ export function parseOpenCodeZenModelEntries(value: unknown): OpenCodeZenModelEn
   }, true)
 }
 
-/** Cold-start snapshot from the public Zen listing (free tier first); replaced wholesale by live fetches. */
+/** Cold-start snapshot transcribed from the public Zen listing (2026-12-24, free tier first); replaced wholesale by live fetches. */
 export const OPENCODE_ZEN_MODEL_CATALOG: readonly OpenCodeZenModelEntry[] = [
   { id: 'big-pickle', name: 'Big Pickle', description: null, canonicalId: null, contextWindow: 200_000, maxOutputTokens: 32_000, reasoningEfforts: [], supportsTools: true, supportsImages: false, free: true, protocol: 'chat-completions' },
   { id: 'mimo-v2.6-flash-free', name: 'MiMo-V2.6-Flash Free', description: null, canonicalId: 'xiaomi/mimo-v2.6-flash', contextWindow: 200_000, maxOutputTokens: 32_000, reasoningEfforts: [], supportsTools: true, supportsImages: true, free: true, protocol: 'chat-completions' },
   { id: 'deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash Free', description: null, canonicalId: 'deepseek/deepseek-v4.1-flash-1017', contextWindow: 200_000, maxOutputTokens: 32_000, reasoningEfforts: ['low', 'high', 'max'], supportsTools: true, supportsImages: true, free: true, protocol: 'chat-completions' },
+  // The listing renamed this legacy wire id from Hy4 flash to Hy4.1 flash; its canonical_id and release_date still name the old generation.
+  { id: 'hy4-flash-free', name: 'Hy4.1 flash Free', description: "Tencent's lower-cost Hy4 tier for everyday agent and productivity tasks, with image understanding and a 1M-token context window.", canonicalId: 'tencent/hy4-flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, reasoningEfforts: ['high'], supportsTools: true, supportsImages: true, free: true, protocol: 'chat-completions' },
   { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', description: null, canonicalId: 'deepseek/deepseek-v4.1-flash-1017', contextWindow: 1_000_000, maxOutputTokens: 384_000, reasoningEfforts: ['low', 'high', 'max'], supportsTools: true, supportsImages: true, free: false, protocol: 'chat-completions' },
   { id: 'deepseek-v4.1-flash-fast', name: 'DeepSeek V4.1 Flash Fast', description: null, canonicalId: 'deepseek/deepseek-v4.1-flash-1214', contextWindow: 1_000_000, maxOutputTokens: 384_000, reasoningEfforts: ['low', 'high', 'max'], supportsTools: true, supportsImages: true, free: false, protocol: 'chat-completions' },
   { id: 'deepseek-v4.1-flash-ultra-fast', name: 'DeepSeek V4.1 Flash Ultra Fast', description: null, canonicalId: 'deepseek/deepseek-v4.1-flash-1017', contextWindow: 1_000_000, maxOutputTokens: 384_000, reasoningEfforts: ['low', 'high', 'max'], supportsTools: true, supportsImages: true, free: false, protocol: 'chat-completions' },

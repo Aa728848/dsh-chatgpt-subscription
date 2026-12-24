@@ -48,4 +48,26 @@ describe('WorkBuddy model catalog', () => {
     expect(modelsForRegion('cn').some((model) => model.id === 'kimi-k3.2-flash')).toBe(true)
     expect(modelsForRegion('intl').some((model) => model.id === 'kimi-k3.2-flash')).toBe(false)
   })
+
+  it('serves both CN Hy4.1 flash rows with the live configuration facts', () => {
+    for (const [id, credits] of [['hy4.1-flash', '0.00'], ['hy4.1-flash-paid', '0.03']] as const) {
+      const model = resolveWorkBuddyModel(id)
+      expect(model).toMatchObject({
+        id,
+        name: 'Hy4.1 flash',
+        contextWindow: 300_000,
+        maxContextWindow: 1_000_000,
+        maxTokens: 64_000,
+        regions: ['cn'],
+        credits: { cn: credits },
+        supportsImage: true,
+        reasoningEfforts: ['high'],
+        defaultReasoningEffort: 'high',
+        canDisableThinking: false,
+      })
+      expect(FALLBACK_MODELS.filter((entry) => entry.id === id)).toHaveLength(1)
+      expect(modelsForRegion('cn').some((entry) => entry.id === id)).toBe(true)
+      expect(modelsForRegion('intl').some((entry) => entry.id === id)).toBe(false)
+    }
+  })
 })

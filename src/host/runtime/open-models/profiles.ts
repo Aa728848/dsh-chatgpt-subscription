@@ -354,6 +354,9 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   'ling-open': defineProfile('ling-open', 'Ling', 'hybrid-linear-sparse', 256_000),
   'hunyuan-hy3': defineProfile('hunyuan-hy3', 'Hunyuan-Hy3', 'dense-full', 256_000),
   'hunyuan-hy4': defineProfile('hunyuan-hy4', 'Hunyuan-Hy4', 'block-sparse', 1_000_000),
+  // Official model card: 30 SWA layers (512-token window) plus 12 sparse-attention layers, native 1M.
+  // No repository-measured runtime tactics yet, so keep the generic guards without a custom discipline block.
+  'hunyuan-hy41-flash': defineProfile('hunyuan-hy41-flash', 'Hunyuan-Hy4.1-Flash', 'swa-deep', 1_048_576),
   'longcat-open': defineProfile('longcat-open', 'LongCat', 'block-sparse', 1_000_000),
   'gpt-oss': defineProfile('gpt-oss', 'gpt-oss', 'swa-short', 128_000, {
     prefixCacheGuard: false,
