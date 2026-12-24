@@ -471,19 +471,14 @@ function recordAttempt(
     }
     return refreshLedger({ ...state, runs, pending: boundedPending, counters })
   }
-  // 复用一个 denied 运行：它此前的身体一次都没落地，所以账本以**这次**尝试为准——
-  // 正文哈希、工具名与 header 版本/prompt_ref 都换成新的，attempts 历史仍然保留。
+  // 被拒时契约还未生效。重试换用整份契约（包括策略和 followup），不能沿用被拒的授权范围。
+  // 首次调用标识仍用于匹配尚未释放的预约；保留尝试历史用于审计和并发判重。
   const base = existing.state === 'denied'
     ? {
-      ...existing,
-      mandate_version: header.mandate_version,
-      prompt_ref: header.prompt_ref,
-      role: header.role,
-      review_chain: header.review_chain,
-      review_target: header.review_target,
-      review_axis: header.review_axis,
-      body_sha256: sha256Hex(body),
-      tool,
+      ...createRun(header, attempt, tool, seq, at, body),
+      createdByCallId: existing.createdByCallId,
+      attempts: existing.attempts,
+      attemptTotals: existing.attemptTotals,
     }
     : existing
   const run = applyAttemptToRun(base, attempt)

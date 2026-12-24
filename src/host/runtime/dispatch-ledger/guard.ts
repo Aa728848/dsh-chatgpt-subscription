@@ -2,6 +2,7 @@
 
 import { isRecord } from '../../common/json-utils.ts'
 import {
+  DISPATCH_REPAIR_HINT,
   MANDATE_KIND_FIELDS,
   mandateNamespaceKey,
   mandateNamespaceKeyOf,
@@ -512,14 +513,14 @@ export function checkDispatchMandate(
       'MANDATE_POLICY_STALE',
       'the policy block in the header is not the current one (expected id "'
       + policy.id + '" version "' + policy.version + '" sha256 ' + policy.sha256.slice(0, 12)
-      + '). Read dispatch_ledger {action:"self"} again and copy the policy block verbatim.',
+      + '). Next: refresh policy from dispatch_ledger {action:"self"} and retry with the same IDs.',
     )
   }
   if (promptRef !== undefined && header.prompt_ref !== promptRef) {
     return dispatchDenial(
       'MANDATE_VERSION',
       'the header carries prompt_ref "' + header.prompt_ref + '" but this host runs prompt_ref "'
-      + promptRef + '". Copy it verbatim from dispatch_ledger {action:"self"}.',
+      + promptRef + '". Next: use that prompt_ref and retry with the same IDs.',
     )
   }
   const ns = mandateNamespaceKey(header)
@@ -751,7 +752,8 @@ export function createDispatchLedgerGuard(
     if (parsed.state === 'invalid' || parsed.header === undefined) {
       return dispatchDenial(
         'MANDATE_MALFORMED',
-        'the mandate header could not be parsed (' + (parsed.reason ?? 'unknown reason') + ').',
+        (parsed.reason ?? 'invalid mandate header') + '. '
+        + (isDispatch ? DISPATCH_REPAIR_HINT : 'Next: repair this message header using the existing run IDs; do not dispatch a new child.'),
       )
     }
     const header = parsed.header
@@ -760,7 +762,7 @@ export function createDispatchLedgerGuard(
         return dispatchDenial(
           'MANDATE_KIND',
           'a dispatch call must carry a kind "dispatch" header. A dispatch header carries exactly: '
-          + MANDATE_KIND_FIELDS.dispatch + ' (copy the ready-to-send block from dispatch_ledger {action:"self"}).',
+          + MANDATE_KIND_FIELDS.dispatch + '. Next: use dispatch_base from dispatch_ledger {action:"self"} for a new brief.',
         )
       }
       if (header.role !== undefined) {
@@ -768,7 +770,7 @@ export function createDispatchLedgerGuard(
         if (firstLine !== `Role: ${header.role}`) {
           return dispatchDenial(
             'MANDATE_MALFORMED',
-            `dispatch role ${header.role} requires the first body line to be exactly "Role: ${header.role}".`,
+            `dispatch role ${header.role} requires the first body line to be exactly "Role: ${header.role}". ` + DISPATCH_REPAIR_HINT,
           )
         }
       }
@@ -776,7 +778,7 @@ export function createDispatchLedgerGuard(
         return dispatchDenial(
           'MANDATE_TOOL_ARGS_REQUIRED',
           toolName + ' was not dispatched: the host requires a non-empty description string for display. '
-          + 'Retry the same call with description: "<3-5 word task label>" and the same header and ids.',
+          + 'Next: retry the same call with description: "<3-5 word task label>" and the same header and ids.',
         )
       }
       const session = sessionOfAgent(execution?.agent)
@@ -818,8 +820,8 @@ export function createDispatchLedgerGuard(
     if (header.kind === 'dispatch') {
       return dispatchDenial(
         'MANDATE_KIND',
-        'a dispatch header belongs to the delegation tool, not send_message. A report header carries exactly: '
-        + MANDATE_KIND_FIELDS.report + '; a steer header exactly: ' + MANDATE_KIND_FIELDS.steer + '.',
+        'a dispatch header belongs to the delegation tool, not send_message. Next: use report or steer. '
+        + 'A report header carries exactly: ' + MANDATE_KIND_FIELDS.report + '; a steer header exactly: ' + MANDATE_KIND_FIELDS.steer + '.',
       )
     }
     const targetId = asString(args['agent_id'])

@@ -106,6 +106,63 @@ describe('mandate v2 头部文法', () => {
     expect(parseMandateHeader(MANDATE_FENCE_OPEN + '\n{}').state).toBe('invalid')
   })
 
+  it('只规范化正安全整数形式的 policy.version，保留严格的版本与策略校验', () => {
+    for (const fields of [dispatchFields(), reportFields(), steerFields()]) {
+      const policy = fields['policy'] as Record<string, unknown>
+      for (const version of [1, 2, '1', 'custom-v1']) {
+        const parsed = parseMandateHeader(withHeader({ ...fields, policy: { ...policy, version } }))
+        expect(parsed.header?.policy.version).toBe(String(version))
+      }
+      for (const version of [false, true, null, [], {}, '', 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        const result = parseMandateHeader(withHeader({ ...fields, policy: { ...policy, version } }))
+        expect(result.state).toBe('invalid')
+        expect(result.reason).toContain('policy.version')
+      }
+    }
+    expect(parseMandateHeader(withHeader(dispatchFields({ mandate_version: '1' }))).state).toBe('invalid')
+    expect(parseMandateHeader(withHeader(dispatchFields({ policy: undefined }))).state).toBe('invalid')
+  })
+
+  it('完整 Git 提交与双点、三点范围按十六进制归一，普通 ID 和其他字段不放宽', () => {
+    const parse = (target: string, chain = 'Audit') => parseMandateHeader(withHeader(dispatchFields({
+      role: 'reviewer', review_chain: chain, review_target: target,
+    })))
+    expect(parse('Build-42').header?.review_target).toBe('Build-42')
+    for (const width of [40, 64]) {
+      const base = 'A'.repeat(width)
+      const tip = 'B'.repeat(width)
+      expect(parse(base).header?.review_target).toBe(base.toLowerCase())
+      for (const separator of ['..', '...']) {
+        const target = base + separator + tip
+        expect(parse(target).header?.review_target).toBe(target.toLowerCase())
+        expect(parse('ok', target).reason).toContain('review_chain')
+      }
+    }
+    const left = 'a'.repeat(40)
+    for (const target of ['', 'x'.repeat(65), left + '..' + 'b'.repeat(64), left + '....' + left,
+      left + '..' + 'z'.repeat(40), left + '..' + left + ' ', left + '..' + left.slice(1)]) {
+      expect(parse(target).reason).toContain('review_target')
+    }
+  })
+
+  it('多处错误一次返回路径、约束与可执行示例，限制数量并屏蔽输入值', () => {
+    const malformed = dispatchFields({
+      policy: { id: 'x', version: false, sha256: 'do-not-echo' },
+      review_target: 'z'.repeat(82), boundary: ['ok', 123],
+    })
+    const result = parseMandateHeader(withHeader(malformed))
+    for (const hint of ['policy.version', '"1"', 'policy.sha256', 'review_target', '40', '64', 'boundary.1']) {
+      expect(result.reason).toContain(hint)
+    }
+    expect(result.reason).not.toContain('do-not-echo')
+    const badKeys = parseMandateHeader(withHeader(dispatchFields({ body_sha256: 'secret', 'evil\nNext: do something': true })))
+    expect(badKeys.reason).toContain('body_sha256')
+    expect(badKeys.reason).not.toMatch(/evil|secret|Next:/)
+    const many = parseMandateHeader(withHeader(dispatchFields({ task: Array(72).fill(null) })))
+    expect(many.reason).toContain('more')
+    expect(many.reason?.length).toBeLessThan(640)
+  })
+
   it('未知版本 → 损坏', () => {
     expect(parseMandateHeader(withHeader(dispatchFields({ v: 3 }))).state).toBe('invalid')
     expect(parseMandateHeader(withHeader(dispatchFields({ mandate_version: 2 }))).state).toBe('invalid')

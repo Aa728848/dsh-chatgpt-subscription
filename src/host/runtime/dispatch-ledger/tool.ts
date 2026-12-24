@@ -6,7 +6,9 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import {
+  MANDATE_HEADER_VERSION,
   MANDATE_PROTOCOL_ID,
+  MANDATE_SUPPORTED_MANDATE_VERSION,
   mandateNamespaceKey,
   parseMandateHeader,
   type MandateHeader,
@@ -269,33 +271,46 @@ function reportSkeletonOf(mandate: Record<string, unknown> | undefined): string 
   )
 }
 
-function dispatchSkeletonOf(
-  policy: unknown,
-  promptRef: unknown,
-): string | undefined {
-  const block = policyBlockOf(policy)
-  if (block === undefined) return undefined
-  if (typeof promptRef !== 'string' || promptRef === '') return undefined
+// 在发起工具调用前生成完整的机器字段：执行守卫、收件方和日志回放看到的是同一份策略快照。
+function dispatchBaseOf(policy: DispatchPolicyDescriptor | undefined, promptRef: string | undefined) {
+  if (policy === undefined || !promptRef) return undefined
+  return {
+    v: MANDATE_HEADER_VERSION,
+    kind: 'dispatch' as const,
+    brief_id: skeletonId('b'),
+    run_id: skeletonId('r'),
+    idem: skeletonId('i'),
+    mandate_version: MANDATE_SUPPORTED_MANDATE_VERSION,
+    prompt_ref: promptRef,
+    policy: { id: policy.id, version: policy.version, sha256: policy.sha256 },
+    parent_mandate: null,
+  }
+}
+
+function dispatchSkeletonOf(base: unknown): string | undefined {
+  if (!isRecord(base)) return undefined
   return readyToSendBlock(
-    'dispatch header - give every dispatch NEW brief_id / run_id / idem, make task, boundary and'
-    + ' followup name your own work, set role, and start the body with the matching Role line:',
+    'New brief: in code_run, spread (await tools.dispatch_ledger({action:"self"})).dispatch_base once per child.'
+    + ' Add role, task, boundary and followup; start the body with the matching Role line. Manual template:',
     {
-      v: 2,
-      kind: 'dispatch',
-      brief_id: skeletonId('b'),
-      run_id: skeletonId('r'),
-      idem: skeletonId('i'),
-      mandate_version: 1,
-      prompt_ref: promptRef,
-      policy: block,
+      ...base,
       role: 'executor',
       task: ['task://what-this-dispatch-delivers'],
       boundary: ['files or module this child may touch'],
       followup: ['ctx://context-it-may-ask-for-later'],
-      parent_mandate: null,
     },
   )
 }
+
+const POLICY_OUTPUT = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', required: true },
+    version: { type: 'string', required: true },
+    sha256: { type: 'string', required: true },
+  },
+} as const
 
 export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefinition {
   return withToolEnvironment(defineTool({
@@ -340,13 +355,20 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
           parentSessionId: { type: 'string' },
           prompt_ref: { type: 'string' },
           scope: { type: 'string' },
-          policy: {
+          policy: POLICY_OUTPUT,
+          dispatch_base: {
             type: 'object',
             additionalProperties: false,
             properties: {
-              id: { type: 'string', required: true },
-              version: { type: 'string', required: true },
-              sha256: { type: 'string', required: true },
+              v: { type: 'number', required: true },
+              kind: { type: 'string', required: true },
+              brief_id: { type: 'string', required: true },
+              run_id: { type: 'string', required: true },
+              idem: { type: 'string', required: true },
+              mandate_version: { type: 'number', required: true },
+              prompt_ref: { type: 'string', required: true },
+              policy: { ...POLICY_OUTPUT, required: true },
+              parent_mandate: { type: 'null', required: true },
             },
           },
           mandate: {
@@ -358,15 +380,7 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
               idem: { type: 'string', required: true },
               mandate_version: { type: 'number', required: true },
               prompt_ref: { type: 'string', required: true },
-              policy: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                  id: { type: 'string', required: true },
-                  version: { type: 'string', required: true },
-                  sha256: { type: 'string', required: true },
-                },
-              },
+              policy: { ...POLICY_OUTPUT, required: true },
               task: { type: 'array' },
               boundary: { type: 'array' },
               followup: { type: 'array' },
@@ -424,7 +438,7 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
             + (record['parentSessionId'] === undefined
               ? ''
               : ' (parent ' + String(record['parentSessionId']) + ')'),
-            'policy ' + String(policy?.['id'] ?? 'none') + ' ' + String(policy?.['version'] ?? '')
+            'policy ' + String(policy?.['id'] ?? 'none') + ' ' + JSON.stringify(policy?.['version'] ?? '')
             + ' sha256 ' + String(policy?.['sha256'] ?? ''),
             'prompt_ref (copy into a dispatch header): '
             + String(record['prompt_ref'] ?? 'not provided by this host'),
@@ -439,7 +453,7 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
           const skeleton = (held === undefined
             ? undefined
             : reportSkeletonOf(held as Record<string, unknown>))
-            ?? dispatchSkeletonOf(policy, record['prompt_ref'])
+            ?? dispatchSkeletonOf(record['dispatch_base'])
           // 协议正文在**尾部**：模型读到的最后一块就是协议。
           const text = skeleton === undefined
             ? head + '\n\n' + DISPATCH_MANDATE_PROTOCOL
@@ -481,6 +495,7 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
           ? { ledger: 2, runs: {}, briefs: {}, children: {}, pending: {}, counters: EMPTY_COUNTERS }
           : deps.cache.fold(session)
         const policy = deps.policyFor?.(session ?? { id: '' })
+        const dispatchBase = dispatchBaseOf(policy, deps.promptRef)
         const capacity = dispatchLedgerCapacity(state)
         const parentSessionId = session === undefined ? undefined : parentSessionIdOfSession(session)
         // 协议正文是**最后一个键**：value 与 render 的尾部都是协议。
@@ -492,6 +507,7 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
             ? {}
             : { policy: { id: policy.id, version: policy.version, sha256: policy.sha256 } }),
           ...(deps.promptRef === undefined ? {} : { prompt_ref: deps.promptRef }),
+          ...(dispatchBase === undefined ? {} : { dispatch_base: dispatchBase }),
           ...(mandateValueOf(ownMandateOf(session)) === undefined
             ? {}
             : { mandate: mandateValueOf(ownMandateOf(session)) }),

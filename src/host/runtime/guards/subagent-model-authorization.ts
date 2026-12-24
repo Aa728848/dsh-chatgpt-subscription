@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { hasRegister } from '../../common/settings-compat.ts'
 import { SUBAGENT_ROLE_IDS, type SubagentRole, type SubagentRoleModelsDto } from '../../../shared/contracts.ts'
-import { parseMandateHeader } from '../dispatch-ledger/header.ts'
+import { DISPATCH_REPAIR_HINT, parseMandateHeader } from '../dispatch-ledger/header.ts'
 import { sessionAgentPreset } from '../prompt-injection.ts'
 
 export const SUBAGENT_MODEL_SELECTION_NAMESPACE = 'subagent-model-selection'
@@ -1247,10 +1247,13 @@ function dispatchRoleRequestOf(args: unknown): { role?: SubagentRole; invalidRea
 }
 
 function dispatchRoleRequiredReason(toolName: string, invalidReason?: string): string {
-  const detail = invalidReason === undefined ? '' : ` Its Mandate header is invalid (${invalidReason}).`
-  return 'subagent model selection: Dispatch delegates role-defined subagents only; generic unroled subagents belong to other presets.'
-    + detail
-    + ` On "${toolName}", start prompt with a kind "dispatch" dsh-mandate-v2 header (run dispatch_ledger {action:"self"} for the ready-to-send block) `
+  const prefix = 'subagent model selection: Dispatch delegates role-defined subagents only; generic unroled subagents belong to other presets.'
+  if (invalidReason !== undefined) {
+    return prefix + ' Invalid Mandate: ' + invalidReason + '. ' + DISPATCH_REPAIR_HINT
+      + ' Template: dispatch_ledger {action:"self"}.'
+  }
+  return prefix
+    + ` Next: on "${toolName}", start prompt with a kind "dispatch" dsh-mandate-v2 header (run dispatch_ledger {action:"self"} for the ready-to-send block) `
     + 'with role set to executor, uiux, optimizer, or reviewer and first body line "Role: <role>".'
 }
 

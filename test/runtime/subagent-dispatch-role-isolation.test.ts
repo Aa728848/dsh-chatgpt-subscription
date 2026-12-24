@@ -25,13 +25,14 @@ const HOST_ROUTES: readonly AllowedModelRoute[] = [POOL_A, POOL_B, EXECUTOR, UIU
 const NO_SESSIONS = { get: () => undefined }
 const POLICY = dispatchPolicyDescriptor({ tools: ['subagent', 'subagent_fork'], routes: HOST_ROUTES })
 
-function mandate(role?: SubagentRole, body?: string): string {
+function mandate(role?: SubagentRole, body?: string, overrides: Record<string, unknown> = {}): string {
   const fields = {
     v: 2, kind: 'dispatch', brief_id: 'b-iso', run_id: 'r-iso', idem: 'i-iso',
     mandate_version: 1, prompt_ref: 'plan-v1',
     policy: { id: POLICY.id, version: POLICY.version, sha256: POLICY.sha256 },
     ...(role === undefined ? {} : { role }),
     task: ['task://slice'], boundary: ['src/**'], followup: ['ctx://slice'], parent_mandate: null,
+    ...overrides,
   }
   return MANDATE_FENCE_OPEN + '\n' + JSON.stringify(fields) + '\n' + MANDATE_FENCE_CLOSE
     + '\n' + (body ?? (role === undefined ? 'do work' : `Role: ${role}\n\nDo the work`))
@@ -87,6 +88,21 @@ describe('Dispatch role isolation (strict Dispatch preset sessions)', () => {
       expect(denial).toContain('generic unroled subagents belong to other presets')
       expect(denial).toContain('dispatch_ledger {action:"self"}')
     }
+  })
+
+  it('keeps reviewer routing strict for normalized mandates and surfaces invalid fields before dispatch', () => {
+    const policy = pref({ reviewer: REVIEWER })
+    const check = (version: unknown, route: AllowedModelRoute) => {
+      const prompt = mandate('reviewer', undefined, {
+        policy: { ...POLICY, version }, review_chain: 'ui', review_target: 'a'.repeat(40) + '..' + 'b'.repeat(40),
+      })
+      return delegationDenialReason(dispatchAgent(), 'subagent', { prompt, ...route }, policy, NO_SESSIONS)
+    }
+    expect(check(1, REVIEWER)).toBeUndefined()
+    expect(check(1, POOL_A)).toContain('Dispatch role "reviewer"')
+    const failure = check(false, REVIEWER)
+    expect(failure).toContain('policy.version')
+    expect(failure).toContain('Next:')
   })
 
   it('forces an available configured role route that lies outside the generic pool', () => {

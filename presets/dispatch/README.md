@@ -190,16 +190,21 @@ preset 的 persona 只保留短引导：首次委派前调用一次 `dispatch_le
 
 1. **协调者首次委派前**调用一次 `dispatch_ledger {action:"self"}`。这次返回的**尾部**就是
    **Mandate v2 协议正文**：字段说明、流程与拒绝码全在里面。
-2. **优先照抄 `self` 或收到的派发头**：结果里、协议正文之前有一块"复制即可"的头部——
-   协调者拿到的是 dispatch 骨架（`policy` 与 `prompt_ref` 已填好，三个 id 每次渲染现造）；
-   子代理若收到的任务书已带合法 `dsh-mandate-v2` 头部，可直接复用其中的 `brief_id` / `run_id` / `idem` / `mandate_version` / `prompt_ref` / `policy`（无需额外调用一次 `self`，仅在头部缺失或需核验时调用）。
-   骨架生成后先用真解析器自检，判不出 `ok` 就不打印，所以它永远是合法头部。
-3. 手写也行，但**每个 kind 只带自己的字段**：`dispatch` 带可选 role、task/boundary/followup/parent_mandate；
-   reviewer 另带 `review_chain`、`review_target`，双向审查再带 `review_axis`；
-   `report` 只带 status，`steer` 只带 grant。多带一个字段就是"抄错了角色"。
-4. 头部里的 `policy` 与 `prompt_ref` **原样抄** `self` 的返回——模型不能自拟：策略块抄错会被
-   判成 `MANDATE_POLICY_STALE`，修订号抄错会被判成 `MANDATE_VERSION`。
-5. 把用不到的字段写成 `null` 与**不写等价**（schema 本来就 nullable）：`"grant":null` 不再是错误。
+2. **为每个新工作项单独取一次 `self.dispatch_base`**。宿主生成三个新 ID、协议和委派版本、当前 `policy` 与 `prompt_ref`，并把首次运行的 `parent_mandate` 设为 `null`。Code Mode 可直接展开，避免手抄策略；并行任务不要共用一个对象。普通文本结果中的派发骨架使用同一份数据，渲染前会自检。
+
+   ```ts
+   const { dispatch_base } = await tools.dispatch_ledger({ action: "self" })
+   if (!dispatch_base) throw new Error("当前宿主未提供派遣元数据")
+   const header = {
+     ...dispatch_base, role: "executor", task: ["task://validate"],
+     boundary: ["test/runtime/**"], followup: [],
+   }
+   const prompt = ["```dsh-mandate-v2", JSON.stringify(header), "```", "Role: executor", "核对测试覆盖范围。"].join("\n")
+   ```
+
+3. 只补任务需要的字段。Dispatch 必须指定 `role`，正文首行须与之匹配；审查者还要给出 `review_chain` 和 `review_target`，仅双向审查指定 `review_axis`。普通 ID 仍限 1–64 个 `[A-Za-z0-9._:-]` 字符。审查目标还接受两个等长的完整 Git 提交哈希（各 40 或 64 位十六进制）用 `..` 或 `...` 连接，保留两个端点和分隔符。完整哈希统一按小写计入审查额度。
+4. 手填时不要改写 `policy` 或 `prompt_ref`。`policy.version` 为字符串；兼容正安全整数的数字写法（如 `1` 转为 `"1"`），再核对当前策略。过期策略仍报 `MANDATE_POLICY_STALE`，提示词修订不符仍报 `MANDATE_VERSION`。缺少宿主策略或提示词引用时不生成派遣基底，回放也不会用当前配置填补旧记录。
+5. 子代理回复时沿用收到的身份、策略和修订号，不能使用新派遣的 `dispatch_base`。`report` 另带 `status`，`steer` 另带 `grant`；仅可空字段（如 `grant`）允许 `null`。
 
 `dispatch_ledger {action:"ledger"}` 查账本条目：按当前会话或整棵委派树，可按工作项 / 运行 /
 幂等键 / 状态过滤。
@@ -221,15 +226,9 @@ preset 的 persona 只保留短引导：首次委派前调用一次 `dispatch_le
 
 ### 拒绝码
 
-协议正文里列出的拒绝码就是守卫真的能抛的那些：头部损坏、kind 不对、命名空间重复、工作项被占、
-血缘缺失或指错、策略过期、版本不符、不是你的父 / 不是你的子、扩权越界、你不持有这份 Mandate、
-账本满了，以及审查目标缺失、审查模式越界和审查额度耗尽。拿到拒绝就按协议改：命名空间**永不重用**，换一次运行就要同时换新的 `run_id` 与
-`idem`，并把 `parent_mandate` 指到被接替的那一次运行。
-
-审查额度耗尽会锁定当前用户任务：即使更换新的 `review_chain` 也不能再派 reviewer；下一次真实用户消息开始新任务后才重新允许审查。
-
-kind 违规（多带 / 少带字段）的拒绝文案尾部会**直接列出该方向允许携带的字段集**，照它删或补
-字段通常一次就过——这正是子代理以前"逐个字段试错四轮"的那一段。
+- **派遣前格式错误**：`MANDATE_MALFORMED` 会指出错误路径和修正方式。按 `Next:` 一次修正列出的问题，保留有效的 `brief_id`、`run_id`、`idem` 重试一次。此时没有子代理可等，不占审查额度，也不触发复盘；仍失败就报告具体阻塞，不要反复试填。
+- **真正派发后**：原编号组合不可再派。给同一工作项开下一次运行时，保留 `brief_id`，更换 `run_id` 与 `idem`，并把 `parent_mandate` 指到上一次已结算的运行。
+- **额度用尽**：更换 `review_chain` 不会重置当前用户任务的审查额度，由主代理直接验收。只有新的真实用户消息才开始下一项用户任务。
 
 ## 刻意不配置的项
 

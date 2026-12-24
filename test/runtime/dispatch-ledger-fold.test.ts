@@ -268,6 +268,28 @@ describe('账本折叠：PTC 路径', () => {
     expect(state.pending).toEqual({})
   })
 
+  it('重放历史的三次 PTC 调用：前两次仍是预检拒绝，成功只记一次且按最终契约授权', () => {
+    const tip = 'b'.repeat(40)
+    const original = dispatchFields({ role: 'reviewer', review_chain: 'ui', review_target: tip })
+    const policy = original['policy'] as Record<string, unknown>
+    const numeric = { ...original, policy: { ...policy, version: 1 }, followup: ['ctx://denied'] }
+    const first = withHeader({ ...numeric, review_target: 'a'.repeat(40) + '..' + tip })
+    const second = withHeader(numeric)
+    const third = withHeader({ ...original, followup: ['ctx://granted'] })
+    const denial = 'Error: DISPATCH_LEDGER_V2:MANDATE_MALFORMED: rejected before dispatch'
+    const state = fold([
+      ptcStart(1, 'a', first), ptcSettle(2, 'a', first, true, denial),
+      ptcStart(3, 'b', second), ptcSettle(4, 'b', second, true, denial),
+      ptcStart(5, 'c', third), ptcSettle(6, 'c', third, false, 'started'),
+    ])
+    expect(state.counters).toMatchObject({ duplicates: 0, malformed: 0 })
+    expect(Object.values(state.runs)).toHaveLength(1)
+    expect(state.runs[nsOf('b-7f', 'r-1', 'i-1')]).toMatchObject({
+      state: 'booked', policy, review_target: tip, followup: ['ctx://granted'],
+      attemptTotals: { total: 3, guardDenied: 2, succeeded: 1, unknown: 0 },
+    })
+  })
+
   it('PTC 的守卫拒绝被识别成 guard_denied', () => {
     const state = fold([
       ptcStart(1, 'call-1:ptc:1', withHeader(dispatchFields())),

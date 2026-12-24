@@ -173,6 +173,39 @@ describe('调度账本守卫：派发', () => {
     expect(denial?.startsWith('DISPATCH_LEDGER_V2:MANDATE_MALFORMED:')).toBe(true)
   })
 
+  it('还原审查请求：数字策略版本和完整范围一次派发，大小写变化不能重复审查', () => {
+    const { guard, cache } = harness()
+    const target = 'a'.repeat(40) + '..' + 'b'.repeat(40)
+    const reviewer = { role: 'reviewer', review_chain: 'ui', review_target: target, policy: { ...POLICY, version: 1 } }
+    const first = withHeader(dispatchFields(reviewer))
+    const events = [nativeCall(1, 'call-a', first)]
+    const session = makeSession('root', events)
+    expect(guard(dispatch(first, session, 'call-a'))).toBeUndefined()
+    events.push(nativeResult(2, 'call-a', false, 'started'))
+    expect(cache.fold(session).runs[nsOf('b-7f', 'r-1', 'i-1')]).toMatchObject({ policy: POLICY, review_target: target })
+    const duplicate = withHeader(dispatchFields({
+      ...reviewer, brief_id: 'b-2', run_id: 'r-2', idem: 'i-2', review_target: target.toUpperCase(),
+    }))
+    expect(guard(dispatch(duplicate, session, 'call-b'))).toContain('MANDATE_REVIEW_LIMIT')
+  })
+
+  it('修正错误保留编号，不替换过期策略或修订号，也不消耗审查名额', () => {
+    const guard = createDispatchLedgerGuard({ policyFor: () => POLICY, promptRef: 'plan-v3' })
+    const session = makeSession('root', [])
+    const reviewer = { role: 'reviewer', review_chain: 'audit', review_target: 'tip' }
+    const call = (id: string, fields: Record<string, unknown>) =>
+      guard(dispatch(withHeader(dispatchFields({ ...reviewer, ...fields })), session, id))
+    const denial = call('bad', { policy: { ...POLICY, version: null }, review_target: 'z'.repeat(82) })
+    for (const hint of ['MANDATE_MALFORMED', 'policy.version', 'review_target', 'Next:', 'same valid IDs']) {
+      expect(denial).toContain(hint)
+    }
+    expect(call('stale', { policy: { ...POLICY, version: 2 } })).toContain('MANDATE_POLICY_STALE')
+    expect(call('hash', { policy: { ...POLICY, version: 1, sha256: '0'.repeat(64) } })).toContain('MANDATE_POLICY_STALE')
+    expect(call('revision', { prompt_ref: 'old-prompt' })).toContain('MANDATE_VERSION')
+    expect(call('good', {})).toBeUndefined()
+    expect(call('again', {})).toContain('MANDATE_DUPLICATE')
+  })
+
   it('第一次派发 → 放行', () => {
     const { guard } = harness()
     const prompt = withHeader(dispatchFields())

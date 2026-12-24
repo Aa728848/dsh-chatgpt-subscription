@@ -8,6 +8,7 @@ import {
 } from '../../src/host/runtime/dispatch-ledger/tool.ts'
 import {
   createDispatchLedgerCache,
+  createDispatchLedgerGuard,
   type DispatchLedgerSessionLike,
   type DispatchLedgerSessions,
 } from '../../src/host/runtime/dispatch-ledger/guard.ts'
@@ -419,6 +420,38 @@ function childPrompt(seq: number, prompt: string): DispatchLedgerEventLike {
 }
 
 describe('dispatch_ledger 工具：可复制的头部骨架', () => {
+  it('Code Mode 直接展开 dispatch_base；实际派发与手工骨架使用同一快照且不同工作项的 ID 独立', async () => {
+    const cache = createDispatchLedgerCache()
+    const deps = { cache, policyFor: () => POLICY, promptRef: 'plan-v3' }
+    const tool = createDispatchLedgerTool(deps)
+    const session = makeSession('root', [])
+    const args = { action: 'self' }
+    const context = await run(tool, args, session)
+    const base = context['dispatch_base'] as Record<string, unknown>
+    expect(base).toMatchObject({ v: 2, kind: 'dispatch', policy: POLICY, prompt_ref: deps.promptRef, mandate_version: 1, parent_mandate: null })
+    expect(parseFence(fencesOf(render(tool, args, context))[0]!).header).toMatchObject(base)
+    const other = (await run(tool, args, session))['dispatch_base'] as Record<string, unknown>
+    for (const key of ['brief_id', 'run_id', 'idem']) expect(base[key]).not.toBe(other[key])
+    const header = {
+      ...base, role: 'reviewer', task: ['task://verify'], boundary: ['src/**'], followup: [],
+      review_chain: 'review', review_target: 'a'.repeat(40) + '..' + 'b'.repeat(40),
+    }
+    const prompt = withHeader(header, 'Role: reviewer\nReview this diff')
+    const guard = createDispatchLedgerGuard(deps)
+    const execution = { name: 'subagent', agent: { session }, callId: 'one', arguments: { description: 'Audit the diff', prompt } }
+    expect(guard(execution)).toBeUndefined()
+    expect(guard({ ...execution, callId: 'two' })).toContain('MANDATE_DUPLICATE')
+    expect(cache.fold(session).runs).toEqual({})
+  })
+
+  it('没有宿主策略或提示词版本时不生成可派遣的元数据', async () => {
+    for (const deps of [{ policyFor: () => POLICY }, { promptRef: 'plan-v3' }]) {
+      const tool = createDispatchLedgerTool({ cache: createDispatchLedgerCache(), ...deps })
+      const context = await run(tool, { action: 'self' }, makeSession('root', []))
+      expect(context).not.toHaveProperty('dispatch_base')
+    }
+  })
+
   it('协调者拿到 dispatch 骨架，且它就是一份合法头部', async () => {
     const tool = createDispatchLedgerTool({
       cache: createDispatchLedgerCache(),

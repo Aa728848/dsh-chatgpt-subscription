@@ -17,6 +17,8 @@ export const MANDATE_FENCE_OPEN = '```' + MANDATE_PROTOCOL_ID
 
 export const MANDATE_FENCE_CLOSE = '```'
 
+export const DISPATCH_REPAIR_HINT = 'Next: fix the listed fields and retry once with the same valid IDs. No child started; if still invalid, report the blocker instead of polling.'
+
 export type MandateKind = 'dispatch' | 'report' | 'steer'
 
 export type MandateReportStatus = 'ready' | 'hand_back' | 'blocked' | 'failed' | 'dropped'
@@ -67,14 +69,31 @@ export interface MandateParseResult {
   readonly body?: string
 }
 
-const ID_SCHEMA = z.string().min(1).max(64).regex(MANDATE_ID_PATTERN)
+const ID_MAX = 64
+const ID_SCHEMA = z.string().min(1).max(ID_MAX).regex(MANDATE_ID_PATTERN)
+// 长目标只放行同一 Git 对象格式的完整提交范围。十六进制大小写不能让同一目标重复占用额度。
+const GIT_TARGET = /^(?:[a-f0-9]{40}(?:\.{2,3}[a-f0-9]{40})?|[a-f0-9]{64}(?:\.{2,3}[a-f0-9]{64})?)$/i
+const REVIEW_TARGET_SCHEMA = z.string().transform((value, ctx) => {
+  if (GIT_TARGET.test(value)) return value.toLowerCase()
+  if (value.length <= ID_MAX && MANDATE_ID_PATTERN.test(value)) return value
+  ctx.addIssue({
+    code: 'custom',
+    message: `invalid target (${value.length} chars); use a 1-64 character ID [A-Za-z0-9._:-]`
+      + ' or two full Git hashes (both 40 or both 64 hex) joined by .. or ...',
+  })
+  return z.NEVER
+})
 const TASK_REFERENCE_SCHEMA = z.string().min(1).max(160)
 const BOUNDARY_SCHEMA = z.string().min(1).max(120)
 const CONTEXT_SCHEMA = z.string().min(1).max(120)
 
 const POLICY_SCHEMA = z.strictObject({
   id: z.string().min(1).max(64),
-  version: z.string().min(1).max(32),
+  // 只修正 JSON 数字的表示，不替换过期版本，也不把 null、布尔值或对象转成字符串。
+  version: z.preprocess(
+    value => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value) : value,
+    z.string().min(1).max(32),
+  ),
   sha256: z.string().regex(/^[0-9a-f]{12,64}$/),
 })
 
@@ -99,7 +118,7 @@ const HEADER_SCHEMA = z.strictObject({
   policy: POLICY_SCHEMA,
   role: z.enum(SUBAGENT_ROLE_IDS).optional(),
   review_chain: ID_SCHEMA.optional(),
-  review_target: ID_SCHEMA.optional(),
+  review_target: REVIEW_TARGET_SCHEMA.optional(),
   review_axis: z.enum(['standards', 'spec']).optional(),
   task: z.array(TASK_REFERENCE_SCHEMA).max(4).optional(),
   boundary: z.array(BOUNDARY_SCHEMA).max(16).optional(),
@@ -160,6 +179,24 @@ function kindViolation(header: MandateHeader): string | undefined {
   return undefined
 }
 
+// 诊断只给字段路径与约束。未知键名可能来自正文，不回显任意文本，也不让一串坏字段淹没纠偏提示。
+function schemaFailure(issues: readonly z.core.$ZodIssue[]): string {
+  const details = issues.slice(0, 4).map(issue => {
+    const field = issue.path.join('.') || 'header'
+    if (issue.code === 'unrecognized_keys') {
+      const keys = issue.keys.slice(0, 3).map(key => /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(key) ? key : '<unknown>')
+      return field + ': remove unknown field(s) ' + keys.join(', ')
+    }
+    if (field === 'policy.version') return field + ': ' + issue.message + '; copy the version string from self.policy, e.g. "1"'
+    if (issue.code === 'invalid_format') {
+      return field + (field === 'policy.sha256' ? ': copy 12-64 lowercase hex digits from self.policy' : ': use only [A-Za-z0-9._:-]')
+    }
+    return field + ': ' + issue.message
+  })
+  if (issues.length > details.length) details.push('+' + (issues.length - details.length) + ' more')
+  return details.join('; ')
+}
+
 export function parseMandateHeader(text: unknown): MandateParseResult {
   if (typeof text !== 'string') return { state: 'none' }
   const trimmed = text.trimStart()
@@ -172,7 +209,7 @@ export function parseMandateHeader(text: unknown): MandateParseResult {
   if (close < 0) return { state: 'invalid', reason: 'the mandate block is not closed' }
   const json = rest.slice(1, close)
   if (Buffer.byteLength(json, 'utf8') > MANDATE_HEADER_MAX_BYTES) {
-    return { state: 'invalid', reason: 'the mandate header exceeds the byte budget' }
+    return { state: 'invalid', reason: `the mandate header exceeds ${MANDATE_HEADER_MAX_BYTES} bytes; keep the brief outside the fence` }
   }
   let parsed: unknown
   try {
@@ -182,7 +219,7 @@ export function parseMandateHeader(text: unknown): MandateParseResult {
   }
   const result = HEADER_SCHEMA.safeParse(parsed)
   if (!result.success) {
-    return { state: 'invalid', reason: 'the mandate header does not match the v2 schema' }
+    return { state: 'invalid', reason: schemaFailure(result.error.issues) }
   }
   const header = result.data
   const violation = kindViolation(header)
