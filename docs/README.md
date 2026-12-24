@@ -26,5 +26,6 @@
 
 ## 单线接入记录与历史归档
 
+- [Kimi Code AgentSwarm 静态研究报告](kimiswarm_reporter.md)：记录安装包版本、状态协议与工具生命周期的只读研究结论，供溯源参考，不作为当前插件行为规范。
 - 当前保留在 `docs/*-line-plan.md` 中的单线设计文档记录了对应近期线路的上游常量来源、协议决策与未验证边界。
 - 更早期的线路接入计划、协议探针记录、阶段性审计文档以及面向维护者的[技术更新记录归档](archive/changelog-technical.md)统一收归至 [`docs/archive/`](archive/)，仅供溯源，不再作为当前行为依据。
