@@ -825,8 +825,8 @@ export async function* parseResponsesStream(
     // Different frames can omit one identifier or carry a stale value for another.
     // Treat all three as aliases of the same output slot.
     let tool = itemId === undefined ? undefined : toolsByItemId.get(itemId)
-    tool ??= callId === undefined ? undefined : toolsByCallId.get(callId)
     tool ??= outputIndex === undefined ? undefined : toolsByOutputIndex.get(outputIndex)
+    tool ??= callId === undefined ? undefined : toolsByCallId.get(callId)
     if (tool === undefined) {
       const key = itemId ?? (outputIndex === undefined ? `tool-${tools.length}` : `index-${outputIndex}`)
       tool = {
