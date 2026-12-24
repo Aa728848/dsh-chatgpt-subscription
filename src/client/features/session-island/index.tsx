@@ -7,6 +7,7 @@ import {
   type PluginIslandActivity,
   type SessionsServiceLike,
 } from '../codemode/sub-call-activity.ts'
+import type { ProgressSettingsForm } from '../progress-updates/settings-binding.ts'
 
 export const ADVISOR_ACTIVITY_ID = 'dsh-chatgpt-advisor'
 export const MEDIA_ACTIVITY_ID = 'dsh-chatgpt-media'
@@ -45,11 +46,16 @@ function observeToolSet(
   sessions: SessionsServiceLike | undefined,
   sessionId: unknown,
   toolNames: ReadonlySet<string>,
+  settings?: ProgressSettingsForm,
 ): { getSnapshot: () => readonly PluginIslandActivity[]; subscribe: (listener: () => void) => () => void } {
   let cached: readonly PluginIslandActivity[] = EMPTY_ACTIVITIES
   return {
     getSnapshot: () => {
       try {
+        if (settings?.getSnapshot().value?.advisorUiEnabled === false) {
+          cached = EMPTY_ACTIVITIES
+          return cached
+        }
         const binding = sessions?.binding?.(sessionId)
         if (binding === undefined) {
           cached = EMPTY_ACTIVITIES
@@ -68,6 +74,8 @@ function observeToolSet(
     subscribe: (listener) => {
       const offs: Array<() => void> = []
       try {
+        const offSettings = settings?.subscribe(listener)
+        if (typeof offSettings === 'function') offs.push(offSettings)
         const binding = sessions?.binding?.(sessionId)
         const offEvents = binding?.eventSource?.subscribe?.(listener)
         if (typeof offEvents === 'function') offs.push(offEvents)
@@ -153,8 +161,9 @@ function observePanelToolSet(
   sessionId: unknown,
   toolNames: ReadonlySet<string>,
   text: string,
+  settings?: ProgressSettingsForm,
 ): { getSnapshot: () => readonly SessionPanelActivityItemLike[]; subscribe: (listener: () => void) => () => void } {
-  const source = observeToolSet(sessions, sessionId, toolNames)
+  const source = observeToolSet(sessions, sessionId, toolNames, settings)
   let raw: readonly PluginIslandActivity[] = EMPTY_ACTIVITIES
   let mapped: readonly SessionPanelActivityItemLike[] = []
   return {
@@ -187,7 +196,7 @@ function registerActivityIcons(slots: SessionIslandSlotsLike | undefined): void 
   }
 }
 
-export function installSessionIslandActivities(ctx: SessionIslandContextLike): void {
+export function installSessionIslandActivities(ctx: SessionIslandContextLike, settings?: ProgressSettingsForm): void {
   const t = typeof ctx.locale?.bind === 'function'
     ? ctx.locale.bind(NS)
     : ((key: LocaleKey) => (key === 'sessionIslandAdvisor' ? '顾问评审' : '媒体任务'))
@@ -201,7 +210,7 @@ export function installSessionIslandActivities(ctx: SessionIslandContextLike): v
       scope.effect(() => svc.register({
         id: ADVISOR_ACTIVITY_ID,
         title: () => t('sessionIslandAdvisor'),
-        observe: sessionId => observePanelToolSet(sessions, sessionId, ADVISOR_TOOLS, t('sessionIslandAdvisor')),
+        observe: sessionId => observePanelToolSet(sessions, sessionId, ADVISOR_TOOLS, t('sessionIslandAdvisor'), settings),
       }), 'dsh-chatgpt-subscription: session panel advisor activity')
       scope.effect(() => svc.register({
         id: MEDIA_ACTIVITY_ID,
@@ -221,7 +230,7 @@ export function installSessionIslandActivities(ctx: SessionIslandContextLike): v
         () => svc.registerSource({
           id: ADVISOR_ACTIVITY_ID,
           title: () => t('sessionIslandAdvisor'),
-          observe: (sessionId) => observeToolSet(sessions, sessionId, ADVISOR_TOOLS),
+          observe: (sessionId) => observeToolSet(sessions, sessionId, ADVISOR_TOOLS, settings),
         }),
         'dsh-chatgpt-subscription: session island advisor activity',
       )

@@ -83,6 +83,8 @@ export interface ProgressUpdatesSettingsValues {
   mediaTools?: boolean
   /** Missing key reads as on; disabling the built-in advisor applies after reload. */
   advisorFeatureEnabled?: boolean
+  /** Missing key reads as on; hides composer controls and advisor island activity without unregistering the tool. */
+  advisorUiEnabled?: boolean
   advisorEnabled?: boolean
   advisorSessionTokenBudget?: number
   advisorMaxTokens?: number
@@ -146,6 +148,7 @@ export type ProgressUpdatesField =
   | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'advisorFeatureEnabled'
+  | 'advisorUiEnabled'
   | 'teamPolicyCacheGuard'
   | 'scaffoldingMode'
   | 'runtimeMeter'

@@ -575,6 +575,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'mediaTools'
     | 'teamPolicyCacheGuard'
     | 'advisorFeature'
+    | 'advisorUi'
     | 'advisor'
     | 'advisorBudget'
     | 'advisorOutput'
@@ -735,6 +736,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // Advisor fields fall back to the host schema defaults, so the UI matches runtime.
   const advisorFeatureEnabled = value.advisorFeatureEnabled !== false
+  const advisorUiEnabled = value.advisorUiEnabled !== false
   const advisorEnabled = value.advisorEnabled === true
   const advisorBudget = typeof value.advisorSessionTokenBudget === 'number'
     ? value.advisorSessionTokenBudget : ADVISOR_LIMITS.budget.fallback
@@ -1959,6 +1961,28 @@ if (detailView === 'advisor') {
           </CardRow>
 
           <CardRow
+            part="settings-row-advisor-ui"
+            brand="#3f7d8c"
+            mark={<AdvisorMark />}
+            name={translate('settingsAdvisorUiName')}
+            note={unavailable
+              ?? (failure?.row === 'advisorUi' ? failure.text : translate('settingsAdvisorUiNote'))}
+            danger={failure?.row === 'advisorUi' || unavailable !== undefined}
+            enabled={advisorUiEnabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={advisorUiEnabled}
+              aria-label={translate('settingsAdvisorUiName')}
+              className="dsh-progress-switch"
+              data-dsh-part="settings-advisor-ui-switch"
+              disabled={!writable}
+              onClick={() => { write('advisorUi', 'advisorUiEnabled', !advisorUiEnabled) }}
+            />
+          </CardRow>
+
+          <CardRow
             part="settings-row-advisor-enabled"
             brand="#3f7d8c"
             mark={<AdvisorMark />}
@@ -2536,7 +2560,7 @@ if (detailView === 'advisor') {
       action: translate('settingsAdvisorConfigure'),
       onOpen: openAdvisorDetail,
       subKeys: [
-        'settingsAdvisorFeatureName', 'settingsAdvisorDefaultName', 'settingsAdvisorSessionBudgetName', 'settingsAdvisorMaxTokensName',
+        'settingsAdvisorFeatureName', 'settingsAdvisorUiName', 'settingsAdvisorDefaultName', 'settingsAdvisorSessionBudgetName', 'settingsAdvisorMaxTokensName',
         'settingsAdvisorContextName', 'settingsAdvisorTimeoutName', 'settingsAdvisorRetriesName',
       ],
     },

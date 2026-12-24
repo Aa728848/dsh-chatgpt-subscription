@@ -61,6 +61,7 @@ import { installOpenDesignStyles } from './providers/opendesign/styles.ts'
 import { setupMermaidObserver } from './features/mermaid/renderer.ts'
 import { createVideoCommandHost, installVideoCommand } from './providers/minimax-code/video-command-host.tsx'
 import { installProgressUpdatesClient } from './features/progress-updates/index.ts'
+import { createProgressSettingsForm } from './features/progress-updates/settings-binding.ts'
 import { installProgressUpdatesStyles } from './features/progress-updates/styles.ts'
 import { dictionaries as progressUpdatesDicts, NS_PROGRESS_UPDATES, type ProgressUpdatesLocaleKey } from './features/progress-updates/locales.ts'
 import { WorkBuddyComposerQuota } from './providers/workbuddy/WorkBuddyComposerQuota.tsx'
@@ -459,11 +460,16 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     }
   })
   // Advisor expands models inline, so native and redrawn selectors both work without keyed detail panes.
+  const advisorUiSettings = createProgressSettingsForm(ctx as never)
+  if (advisorUiSettings !== undefined) ctx.effect(() => () => advisorUiSettings.dispose(), 'dsh-advisor: UI settings')
   ctx.slots.inject('conversation.input.right', () => {
     try {
       const inject = (sessionId: string): AdvisorInjected => {
         const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
-        return { sessionId: String(sessionId), directory: directory.store, load: () => { void directory.load().catch(() => undefined) } }
+        return {
+          sessionId: String(sessionId), directory: directory.store, load: () => { void directory.load().catch(() => undefined) },
+          ...(advisorUiSettings === undefined ? {} : { settings: advisorUiSettings }),
+        }
       }
       const modelRow = ctx.slots.register({
         name: 'conversation.input.right', id: 'advisor-model', order: 52, locale: NS_ADVISOR, inject,
@@ -564,7 +570,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     }),
   }, CodeRunToolView))
   // DSH 0.2.3-alpha.4+ session island: running advisor reviews and long media tasks on the collapsed capsule.
-  installSessionIslandActivities(ctx as never)
+  installSessionIslandActivities(ctx as never, advisorUiSettings)
   // Mandate card occupies `tool.call.toolview` for subagent tools. `priority: -10` is required: the host already registered these keys at priority 0, and a duplicate at the same priority throws inside apply, rolling back every client registration. Lowest priority renders.
   for (const key of ['subagent', 'subagent_fork'] as const) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
@@ -590,7 +596,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   installSwarmSessionPanel(ctx)
 
   // Progress Updates client half: transcript rows, sidebar panel and its own settings section.
-  installProgressUpdatesClient(ctx)
+  installProgressUpdatesClient(ctx, advisorUiSettings === undefined ? undefined : { settings: advisorUiSettings })
 
   // Session-details quota card; when its slot is active the bottom composer capsules hide, otherwise they remain.
   installSessionQuotaPanel(ctx)

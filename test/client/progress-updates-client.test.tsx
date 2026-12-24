@@ -503,9 +503,14 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => { row.click() })
 
     expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(7)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(8)
     expect(container.textContent).toContain(zh.settingsAdvisorDetailHint)
     expect(container.querySelector('[data-dsh-part="settings-advisor-feature-switch"]')!.getAttribute('aria-checked')).toBe('true')
+    const uiSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-ui-switch"]')!
+    expect(uiSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { uiSwitch.click() })
+    expect(form.writes).toContainEqual(['advisorUiEnabled', false])
+    expect(uiSwitch.getAttribute('aria-checked')).toBe('false')
     expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')!.getAttribute('aria-checked')).toBe('false')
     expect(container.querySelector('[data-dsh-part="settings-advisor-budget"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-advisor-output"]')).not.toBeNull()
