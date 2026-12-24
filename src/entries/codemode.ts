@@ -605,7 +605,23 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   let liveShareAlias: { readonly name: string; readonly definition: object; readonly dispose: () => void } | undefined
   const initialRuntime = runtimeOf()
   if (initialRuntime !== undefined) void loadPtcRuntimeClassesFor(initialRuntime, ctx)
-  const retention = createRetention(runtimeOf, { retainedIdleTimeoutMs: rules.options.retainedIdleTimeoutMs })
+  const retention = createRetention(runtimeOf, {
+    retainedIdleTimeoutMs: rules.options.retainedIdleTimeoutMs,
+    onIdleRelease: (owner: object) => {
+      // Idle release bypasses runtime.reportStateLoss (protected); emit the same event so both this plugin's
+      // retainedStates reminder and host PTC consumers observe that variables for this owner were discarded.
+      const rt = runtimeOf()
+      const rawRt = unwrapRuntimeInstance(rt) ?? (typeof rt === 'object' && rt !== null ? rt : undefined)
+      const st = ensureRetainedState(owner, false)
+      if (rawRt !== undefined) st.runtimes.add(rawRt)
+      st.pending = true
+      st.notifiedByEvent = true
+      const emit = (context as { readonly emit?: (event: string, data: unknown) => void }).emit
+      if (typeof emit === 'function' && rt !== undefined) {
+        try { emit.call(context, 'ptc-runtime/state-lost', { runtime: rawRt ?? rt, owner }) } catch { /* host listener failures cannot undo release */ }
+      }
+    },
+  })
   interface RetainedState {
     readonly runtimes: WeakSet<object>
     pending: boolean
@@ -1160,6 +1176,22 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     }
   }
 
+  // Frozen per deployment (root registry registrations, never per-turn MCP state) so normal-turn tools:sdk stays byte-constant.
+  let deploymentToolNamesSnapshot: readonly string[] | undefined
+  const sectionAvailableTools = (): readonly string[] => {
+    if (deploymentToolNamesSnapshot !== undefined) return deploymentToolNamesSnapshot
+    const candidates = ['read', 'glob', 'grep', 'edit', 'write', 'read_image', 'ask_user_question', 'subagent', 'bash', 'pwsh', 'win_bash']
+    const found = candidates.filter((name) => {
+      try {
+        if (rootRegistry !== undefined) return rootRegistry.sourceView.get(name, undefined) !== undefined
+        if (typeof tools.get === 'function') return tools.get(name, undefined) !== undefined
+      } catch { return false }
+      return false
+    })
+    deploymentToolNamesSnapshot = Object.freeze(found)
+    return deploymentToolNamesSnapshot
+  }
+
   const sectionText = (context?: unknown): string => {
     const runtime = runtimeOf()
     const scope = typeof context === 'object' && context !== null
@@ -1186,6 +1218,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       programFormat: runtime?.programFormat,
       nativeToolsOnly: rules.options.nativeToolsOnly,
       nativeTools: rules.options.nativeTools.filter(nativeToolVisible),
+      availableTools: sectionAvailableTools(),
       compactSection: rules.options.compactSection,
       liveShareViewer: liveShareTurns.isViewerDriven(context),
     })

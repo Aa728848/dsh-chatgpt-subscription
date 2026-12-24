@@ -6,6 +6,8 @@ import { CodeRunFailedError, WorkspaceRootChangedError, type ActiveRunHandle, ty
 export interface CodemodeRetentionOptions {
   /** 0 disables idle release. */
   readonly retainedIdleTimeoutMs?: number
+  /** Invoked after an idle release closes an environment that stayed released; never called for explicit reset/dispose. */
+  readonly onIdleRelease?: (owner: object) => void
 }
 
 const CORDIS_ORIGINAL_DESCRIPTION = 'cordis.original'
@@ -52,6 +54,18 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined, opt
   const idleTimers = new Map<object, ReturnType<typeof setTimeout>>()
   let disposed = false
 
+  const runIdleRelease = (owner: object, releaseKey: unknown): void => {
+    const releasing = release(owner).then(() => {
+      // owner() may have re-registered a new environment while this release was in flight; only report real loss.
+      if (!live.has(owner) && !disposed && options.onIdleRelease !== undefined) {
+        try { options.onIdleRelease(owner) } catch { /* observer failures must not break release bookkeeping */ }
+      }
+    }).catch(() => undefined).finally(() => {
+      if (idleReleases.get(releaseKey) === releasing) idleReleases.delete(releaseKey)
+    })
+    idleReleases.set(releaseKey, releasing)
+  }
+
   const clearIdleTimer = (owner: object): void => {
     const timer = idleTimers.get(owner)
     if (timer === undefined) return
@@ -71,10 +85,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined, opt
         return
       }
       const releaseKey = key ?? owner
-      const releasing = release(owner).catch(() => undefined).finally(() => {
-        if (idleReleases.get(releaseKey) === releasing) idleReleases.delete(releaseKey)
-      })
-      idleReleases.set(releaseKey, releasing)
+      runIdleRelease(owner, releaseKey)
     }, idleTimeoutMs)
     timer.unref?.()
     idleTimers.set(owner, timer)
@@ -260,10 +271,7 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined, opt
       // 空闲会话切换工作区根目录/SSH 环境时，主动释放已保留的常驻 PTC worker。
       const owner = ownersBySession.get(key)
       if (owner === undefined || !live.has(owner)) return
-      const releasing = release(owner).catch(() => undefined).finally(() => {
-        if (idleReleases.get(key) === releasing) idleReleases.delete(key)
-      })
-      idleReleases.set(key, releasing)
+      runIdleRelease(owner, key)
     },
     reset(agent: unknown, notify?: () => void): Promise<void> {
       if (disposed) return Promise.reject(new Error('PTC tool executor disposed'))

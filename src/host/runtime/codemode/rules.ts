@@ -166,6 +166,11 @@ export interface SectionInput {
   readonly nativeToolsOnly?: boolean
   readonly nativeTools?: readonly string[]
   readonly compactSection?: boolean
+  /**
+   * Deployment-level snapshot of registered tool names used to omit absent shells / standard tools from mappings.
+   * Callers pass a frozen per-deployment list (not live per-turn MCP state) so normal-turn section text stays byte-constant.
+   */
+  readonly availableTools?: readonly string[]
   /** This model request belongs to a turn started or steered by a LiveShare viewer. */
   readonly liveShareViewer?: boolean
 }
@@ -180,6 +185,18 @@ export function buildCodemodeSectionText(input: SectionInput): string {
   const run = shared && input.runToolName === DEFAULT_RUN_TOOL_NAME ? LIVE_SHARE_RUN_TOOL_NAME : input.runToolName
   const nativeNames = [run, ...(input.nativeTools ?? []).filter((name) => name !== run)]
   const nativeOnly = input.nativeToolsOnly === true
+  const availableSet = input.availableTools === undefined ? undefined : new Set(input.availableTools)
+  const shellNames = ['bash', 'pwsh', 'win_bash'].filter((name) =>
+    availableSet === undefined || availableSet.has(name) || nativeNames.includes(name))
+  const shellCliRefs = shellNames.map((name) => '`tools.' + name + '`').join(' / ')
+  const shellShapeText = [
+    ...(shellNames.includes('bash') && shellNames.includes('pwsh')
+      ? ['`bash` / `pwsh` → foreground `{ kind, cwd, exitCode, stdout: { text, truncated }, stderr: { text, truncated } }` (background/promoted variants also exist)']
+      : shellNames.filter((n) => n !== 'win_bash').map((n) => '`' + n + '` → foreground `{ kind, cwd, exitCode, stdout: { text, truncated }, stderr: { text, truncated } }`')),
+    ...(shellNames.includes('win_bash')
+      ? ['`win_bash` → `{ exitCode, stdout, stderr }` with plain-string streams (plus `jobId` for background jobs, `stdoutTruncated` / `stdoutSpillPath` on overflow)']
+      : []),
+  ].map((part) => ' · ' + part).join('')
   const sharedGuidance = shared
     ? [
         '',
@@ -209,7 +226,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
         : (retained
           ? '- Retained TypeScript REPL (`await tools.<name>({...}`): pass filtered results to `inspect(...)` or leave a final expression; avoid top-level `return`.'
           : '- Async TypeScript body (`await tools.<name>({...}`): filter and aggregate inside the program before returning.'),
-      '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `bash`/`pwsh` → `.stdout.text`, `web_fetch` → `.body`); run independent read-only calls with `Promise.all` and execute CLIs via `tools.bash`/`tools.pwsh`/`tools.win_bash`.',
+      '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `web_fetch` → `.body.content`' + (shellNames.includes('win_bash') ? ', `win_bash` → `.stdout`' : '') + (shellNames.some((n) => n !== 'win_bash') ? ', `bash`/`pwsh` → `.stdout.text`' : '') + '); run independent read-only calls with `Promise.all` and execute CLIs via ' + (shellCliRefs || 'a registered shell tool') + '.',
       '- Discover hidden tools on demand with `tools.' + searchTool + '({ query })`, `tools.' + describeTool + '({ name })`, or `tools.' + listTool + '({})`.',
     ]
     return [...compactLines, ...sharedGuidance].join('\n')
@@ -239,7 +256,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
         '```',
       ]
   const commonProgramTools = ['read', 'glob', 'grep', 'edit', 'write', 'read_image', 'ask_user_question', 'subagent', 'bash', 'pwsh', 'win_bash']
-    .filter((name) => !nativeNames.includes(name))
+    .filter((name) => !nativeNames.includes(name) && (availableSet === undefined || availableSet.has(name)))
   const whitelistGuidance = nativeOnly
     ? [
         'Whenever another instruction names a non-whitelist tool, it means the corresponding `tools.<name>(...)` call inside ' + run + ', never a top-level call.'
@@ -272,7 +289,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
       : '- Only what you inspect(...values), return, or console.log reaches the conversation; every intermediate result stays in the program, so filter and aggregate there instead of returning raw payloads.',
     '- Every `' + run + '` call must include a non-empty `code` program. `description` and `timeoutMs` are metadata only and never a substitute; a metadata-only call is rejected and executes nothing.',
     '- File, search, and shell tool results are named-field objects, never bare strings — read the field, not the envelope (`job_list` and `list_agents` are the only bare arrays):',
-    '  `read` → `{ path, offset, lines: [{ number, text }], totalLines }` · `glob` → `{ root, paths }` · `grep` → `{ matches: [{ path, lineNumber, line }] }` · `edit` → `{ path, before, after }` · `write` → `{ path, operation, before, after }` · `bash` / `pwsh` → foreground `{ kind, cwd, exitCode, stdout: { text, truncated }, stderr: { text, truncated } }` (background/promoted variants also exist) · `win_bash` → `{ exitCode, stdout, stderr }` with plain-string streams · `web_fetch` → `{ url, statusCode, body, truncated }` · `job_output` → `{ text, job }` · `read_image` → `{ path, image }` · `skill` → `{ name, content }` · `subagent` → `{ kind, name }`.',
+    '  `read` → `{ path, offset, lines: [{ number, text }], totalLines }` · `glob` → `{ root, paths }` · `grep` → `{ matches: [{ path, lineNumber, line }] }` · `edit` → `{ path, before, after }` · `write` → `{ path, operation, before, after }`' + shellShapeText + ' · `web_fetch` → `{ url, statusCode, body: { kind: "html" | "text", content: string }, truncated }` · `job_output` → `{ text, job }` · `read_image` → `{ path, image }` · `skill` → `{ name, content }` · `subagent` → `{ kind, name }`.',
     '- When a result is marked `truncated: true`, its text is an incomplete prefix: do not `JSON.parse` it as a complete payload; fetch a narrower URL, page the endpoint, or request a smaller representation.',
     python
       ? '- Read the field: `page["lines"]`, `match["text"]`. Calling `.split()`, `.splitlines()` or `in` on the envelope itself is always wrong.'
@@ -282,20 +299,21 @@ export function buildCodemodeSectionText(input: SectionInput): string {
     !python && retained
       ? '- Tool argument objects and evaluated values must be lossless JSON: **never leave `undefined` in an object property value** — `{ a: x.opt }` fails the call when `x.opt === undefined`. Omit the key, write `x.opt ?? null`, or inspect it with `inspect(x)`.'
       : '- Tool argument objects and `return` values must be lossless JSON: **never leave `undefined` in an object property value** — `{ a: x.opt }` fails the call when `x.opt === undefined`. Omit the key, write `x.opt ?? null`, or print it with `inspect` / `console.log`.',
-    '- Parameter keys: `read`, `edit`, `write`, and `read_image` take `file_path` (not `path`); `glob` and `grep` take `path`; `bash`, `pwsh`, and `win_bash` take `workdir` (not `cwd`).',
+    '- Parameter keys: `read`, `edit`, `write`, and `read_image` take `file_path` (not `path`); `glob` and `grep` take `path`' + (shellNames.length > 0 ? '; ' + shellNames.map((name) => '`' + name + '`').join(', ') + ' take `workdir` (not `cwd`)' : '') + '.',
     '- Before `edit`, read the file and copy an `old_string` that occurs exactly once; `old_string` and `new_string` must differ. Use `glob` to confirm an unknown path before `read` or `edit`: a missing path is a tool error, not an empty result.',
     // 程序文本本身的两类陷阱：写错了连求值都进不去，报错还没有行号。措辞只描述事实，不给自动改写。
     ...(python ? [] : [
-      '- Paths and regexes: write a Windows path with forward slashes (`C:/Users/...`) or wrap it in `String.raw`; a literal `C:\\Users` inside an ordinary string is read as the escape `\\U` and the program never starts (`Expected unicode escape`). Regex backslashes (`\\d`, `\\.`) have the same trap — double them or use `String.raw`.',
+      '- Paths and regexes: write a Windows path with forward slashes (`C:/Users/...`) or wrap it in `String.raw`; a literal `C:\\Users` inside an ordinary string is read as the escape `\\U` and the program never starts (`Expected unicode escape`). Inside ordinary JS strings regex escapes also collapse silently (backslash-s becomes s, backslash-b becomes backspace) — build grep patterns with String.raw tagged templates or regex literals, or double backslashes.',
       ...(retained
         ? [
-            '- Modules in the retained REPL: CommonJS `require` / `module` and host packages like `import(\'vscode\')` are unavailable; dynamic `await import(\'./src/x.ts\')` resolves relative to the session\'s initial working directory (whereas `process.cwd()` and relative file paths follow the current session directory on each call).',
+            '- Modules in the retained REPL: dynamic import works — `await import(\'node:fs\')` is a built-in and `await import(\'./src/x.ts\')` resolves relative to the session\'s initial working directory (whereas `process.cwd()` and relative file paths follow the current session directory on each call); imported local `.ts` files must contain erasable TypeScript only (no enum, namespace, or constructor parameter properties). Static top-level `import`/`export` is a SyntaxError under script grammar (`sourceType: module`); CommonJS `require` / `module` and host packages like `import(\'vscode\')` are unavailable.',
             '- Retained REPL scope: each call copies prior top-level bindings into a fresh scope (mutating an object persists; reassigning a primitive only updates that call\'s copy). Either use a copied name or redeclare it — never self-reference in `let x = x + 1`, avoid `var` inside blocks, and never declare `__$binding_*` identifiers.',
+            '- Retained environment lifetime: variables survive only while the same retained environment stays alive. After idle release (default 30 minutes without calls), sandbox mode change, workspace-root change, reset, or process restart, retained variables are cleared and a <system-reminder> will tell you when a fresh environment is active — recreate variables there instead of assuming they persisted.',
           ]
         : [
             '- A program is not a module: `import(\'./src/x.ts\')` and `import(\'vscode\')` cannot resolve — the program runs in a fresh process with no module graph. Read files with `tools.read`; `await import(\'node:fs\')` works only for Node built-ins.',
           ]),
-      '- `process.env` is empty inside the program: `os.tmpdir()` and credentialed CLIs (`gh`, `git`, `npm`) spawned via `node:child_process` miss `TEMP`, `HOME`, `APPDATA`, and auth tokens. Run shell and CLI commands through the shell tool this session registers instead: `tools.bash` (POSIX), `tools.pwsh` (Windows), or `tools.win_bash` (Windows deployments that replace pwsh with a pinned bash). Only registered names exist on `tools`; when unsure which one is present, check `typeof tools.pwsh === "function"` inside the same program rather than spending a failed run on each guess.',
+      '- `process.env` is empty inside the program: on Windows `os.tmpdir()` then returns a bogus relative `undefined\\temp` path, and credentialed CLIs (`gh`, `git`, `npm`) spawned via `node:child_process` miss `TEMP`, `HOME`, `APPDATA`, and auth tokens. Run shell and CLI commands through the registered shell tool on `tools` — ' + (shellCliRefs || '`tools.win_bash` / `tools.bash` / `tools.pwsh` (whichever is registered)') + ' (only registered names exist on `tools`; when unsure check `typeof tools.<name> === "function"`).',
     ]),
     '- Prefer batching multi-step read/search chains inside one ' + run + ' program instead of issuing many sequential single-tool turns.',
     '- Independent read-only calls may overlap under Promise.all; mutating calls run alone, in submission order.',

@@ -619,6 +619,108 @@ describe('projectToolResult 预算与保守边界', () => {
     expect(result.metrics.strategy).toBe('verbatim-unparsed')
   })
 
+  it('非失败的 code_run 文本含 toolError/error 字样时不按 shell errors 统计误报', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const content = [
+      'sub2api gpt-6.3-astra',
+      ...Array.from({ length: 60 }, (_, i) => `  ${i}  return totals.toolError > 0 || totals.errorCount > 0 // normalizeToolErrorFamily ${i}`),
+    ].join('\n')
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'code-nonerr-shell',
+      content,
+      isError: false,
+      budget: STEADY,
+      store,
+    })
+    expect(result.metrics.strategy).not.toBe('shell-output')
+    expect(result.preview ?? '').not.toContain('errors:')
+  })
+
+  it('带显式退出码标记的 run_code Shell 文本仍可走 shell-output', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const content = ['$ npm run build', ...Array.from({ length: 400 }, (_, i) => `module ${i} compiled with normal informational output`), '[exit code: 0]'].join('\n')
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'code-shell-exit',
+      content,
+      isError: false,
+      budget: STEADY,
+      store,
+    })
+    expect(result.metrics.strategy).toBe('shell-output')
+    expect(result.preview).toContain('exit code: 0')
+  })
+
+  it('code_run 程序失败投影保留主异常与完整 Hint，不走 shell errors 计数且不截断 Hint 尾部', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const hintBody = 'Hint: Tool results are named-field objects rather than bare strings; use web_fetch body.content field here to finish the sentence completely.'
+    const content = [
+      'Error: program failed (exception): TypeError: k.body?.slice is not a function',
+      '    at C:\\w\\.ptc-repl-9.js:1:99',
+      '    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)',
+      'Captured output:',
+      ...Array.from({ length: 300 }, (_, i) => `line ${i} with error identifier filler ${i}`),
+      'File sandbox: danger-full-access.',
+      hintBody,
+    ].join('\n')
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'code-prog-err',
+      content,
+      isError: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed).toBe(true)
+    expect(result.metrics.strategy).toBe('program-error')
+    expect(result.preview).toContain('TypeError: k.body?.slice is not a function')
+    expect(result.preview).toContain(hintBody)
+    expect(result.preview).not.toContain('errors:')
+    expect(result.preview!.length).toBeLessThanOrEqual(STEADY.maxChars)
+  })
+
+  it('超紧预算下 code_run 失败的非可选 Hint 仍不被整段丢弃', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const content = [
+      'Error: program failed (exception): Error: boom in program execution happened right here',
+      ...Array.from({ length: 100 }, (_, i) => `captured output filler line ${i} with some length`),
+      'Hint: Use String.raw for regex patterns in code_run programs.',
+    ].join('\n')
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'code-prog-err-tight',
+      content,
+      isError: true,
+      budget: WARMUP,
+      store,
+    })
+    expect(result.changed, JSON.stringify(result.metrics)).toBe(true)
+    expect(result.metrics.strategy).toBe('program-error')
+    expect(result.preview).toContain('Hint: Use String.raw')
+  })
+
+  it('Shell 日志末尾的 Hint 也不会被 tail 的 160 字截断切掉', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const hintLine = 'Hint: ' + 'x'.repeat(200) + 'END_OF_HINT_MARKER'
+    const content = [
+      '$ npm run build',
+      ...Array.from({ length: 60 }, (_, i) => `src/mod-${i}.ts(1,1): error TS1005: missing token ${i} in a very long generated diagnostic message used to exceed the steady preview budget comfortably`),
+      '[exit code: 2]',
+      hintLine,
+    ].join('\n')
+    const result = await projectToolResult({
+      toolName: 'win_bash',
+      sessionId: 'shell-with-hint',
+      content,
+      isError: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.metrics.strategy).toBe('shell-output')
+    expect(result.preview).toContain('END_OF_HINT_MARKER')
+  })
+
   it('不写任何日志（原文不进日志）', async () => {
     const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
     const methods = ['log', 'info', 'warn', 'error', 'debug'] as const

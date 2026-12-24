@@ -567,6 +567,80 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     expect(d3.messages[0]?.content[0]?.text).toContain('fresh persistent PTC environment')
   })
 
+  it('codemode 常驻空闲释放发出 ptc-runtime/state-lost 并在下一轮 pre-step 投递一次重置提醒', async () => {
+    vi.useFakeTimers()
+    try {
+      const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
+      const registered = new Map<string, { name: string; execute?: (args: unknown, exec: unknown) => Promise<unknown> }>()
+      const externalLoss: Array<{ owner?: unknown }> = []
+      let onStateLostInternal: ((loss: { runtime: unknown; owner: unknown }) => void) | undefined
+      const runtime = {
+        language: 'typescript' as const,
+        programFormat: 'scoped-repl' as const,
+        retainsState: true,
+        async run() { return { output: [{ type: 'text', text: 'ok' }] } },
+        async release() {},
+      }
+      const tools = {
+        register: (def: { name: string; execute?: (args: unknown, exec: unknown) => Promise<unknown> }) => {
+          registered.set(def.name, def)
+          return () => undefined
+        },
+        setRoot: () => () => undefined,
+        execute: async () => ({ results: [] }),
+        get: (name: string) => registered.get(name),
+      }
+      const ctx = {
+        tools,
+        ptcRuntime: runtime,
+        get: (name: string) => (name === 'ptcRuntime' ? runtime : undefined),
+        on: (event: string, fn: (...args: unknown[]) => unknown) => {
+          const list = listeners.get(event) ?? []
+          list.push(fn)
+          listeners.set(event, list)
+          if (event === 'ptc-runtime/state-lost') onStateLostInternal = fn as typeof onStateLostInternal
+          return () => undefined
+        },
+        emit: (event: string, data: unknown) => {
+          if (event === 'ptc-runtime/state-lost') externalLoss.push(data as { owner?: unknown })
+          for (const fn of listeners.get(event) ?? []) fn(data)
+        },
+        effect: () => undefined,
+        logger: { info: () => undefined, warn: () => undefined, debug: () => undefined },
+      }
+      applyCodemode(ctx as never, { retainedIdleTimeoutMs: 1_000 })
+      // Register an external host listener after apply so we also verify emitted events reach non-plugin subscribers.
+      expect(onStateLostInternal).toBeDefined()
+
+      const preStep = listeners.get('agent/pre-step')?.[0] as ((payload: unknown, next: () => Promise<unknown>) => Promise<{ messages: Array<{ id?: string; content: Array<{ text?: string }> }> }>) | undefined
+      const sessionEvent = listeners.get('session/event')?.[0]
+      expect(preStep).toBeDefined()
+      expect(sessionEvent).toBeDefined()
+
+      const agent = { session: { id: 'idle-loss-live', firstLiveSeq: 0 } }
+      await registered.get('code_run')!.execute!({ code: 'const v = 42' }, {
+        callId: 'c-idle-loss',
+        rootCallId: 'c-idle-loss',
+        agent,
+        signal: new AbortController().signal,
+      })
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      const d1 = await preStep!({ agent }, async () => ({ kind: 'enter', messages: [] }))
+      expect(d1.messages).toHaveLength(1)
+      expect(d1.messages[0]?.content[0]?.text).toContain('<system-reminder>')
+      expect(d1.messages[0]?.content[0]?.text).toContain('fresh persistent PTC environment')
+      expect(isRealUserMessage(d1.messages[0] as never)).toBe(false)
+      expect(externalLoss.some((loss) => loss.owner === agent)).toBe(true)
+
+      sessionEvent!(agent.session, { type: 'user/message', data: { id: d1.messages[0]?.id } })
+      const d2 = await preStep!({ agent }, async () => ({ kind: 'enter', messages: [] }))
+      expect(d2.messages).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('codemode 在本地子调用（无 environment）下也向真实 ToolExecutionPipeline 传递 parent.token', async () => {
     const toolsPkg = '@deepseek-ai/dsh-tools'
     const mod = await import(toolsPkg) as Record<string, unknown>

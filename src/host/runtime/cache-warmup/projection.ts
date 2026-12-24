@@ -256,9 +256,70 @@ function looksLikeShellOutput(text: string): boolean {
   return errors >= 1
 }
 
+/** Program transport failures (`code_run` / `run_code`): keep the exception and `Hint:` lines non-optional. */
+function buildProgramErrorSections(text: string, budgetMaxChars: number): PreviewSection[] {
+  const nonEmpty = text.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '')
+  const hints: string[] = []
+  for (const line of nonEmpty) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('Hint:') && hints.length < 3) hints.push(clip(trimmed, 520))
+  }
+  const finiteBudget = Number.isFinite(budgetMaxChars) ? budgetMaxChars : 8_000
+  const headBudget = Math.min(1_600, Math.max(320, finiteBudget - 1_400))
+  const head: string[] = []
+  let headUsed = 0
+  for (const line of nonEmpty) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('Hint:') || trimmed.startsWith('File sandbox:') || /^at\s/.test(trimmed)) continue
+    const clipped = clip(trimmed, 360)
+    if (head.length >= 10 || headUsed + clipped.length + 1 > headBudget) {
+      if (head.length > 0) break
+      continue
+    }
+    head.push(clipped)
+    headUsed += clipped.length + 1
+  }
+  const shownHints: string[] = []
+  let hintUsed = 0
+  const hintBudget = Math.min(1_200, Math.max(320, finiteBudget - headUsed - 600))
+  for (const hint of hints) {
+    if (hintUsed + hint.length + 1 > hintBudget) continue
+    shownHints.push(hint)
+    hintUsed += hint.length + 1
+  }
+  if (shownHints.length === 0 && hints.length > 0) {
+    const fitChars = Math.max(120, Math.min(520, finiteBudget - headUsed - 120))
+    shownHints.push(clip(hints[0]!, fitChars))
+  }
+  const contextTail: string[] = []
+  for (const line of nonEmpty.slice(-8)) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('Hint:') || trimmed.startsWith('File sandbox:')) continue
+    contextTail.push(clip(trimmed, 160))
+  }
+  const sections: PreviewSection[] = []
+  if (head.length > 0) sections.push({ lines: head })
+  // Non-optional so fitSections never drops it when budget gets tight; clip limit is 520, not head/tail's 160.
+  if (shownHints.length > 0) sections.push({ lines: shownHints })
+  const sandbox = nonEmpty.find((line) => line.trim().startsWith('File sandbox:'))
+  if (sandbox !== undefined) sections.push({ lines: [clip(sandbox.trim(), 200)], optional: true })
+  if (contextTail.length > 0) sections.push({ lines: ['tail:', ...contextTail], optional: true })
+  if (sections.length === 0) sections.push({ lines: ['program failed (no error text)'] })
+  return sections
+}
+
 function buildShellSections(text: string): PreviewSection[] | undefined {
   const lines = text.split('\n')
   const errors: string[] = []
+  const hintLines: string[] = []
+  for (const rawLine of lines) {
+    const trimmedLine = rawLine.trim()
+    if (trimmedLine.startsWith('Hint:') && hintLines.length < 3 && !hintLines.includes(clip(trimmedLine, 520))) {
+      hintLines.push(clip(trimmedLine, 520))
+    }
+  }
+  const hintCost = hintLines.reduce((sum, h) => sum + h.length + 1, 0)
+  const errorsBudget = Math.max(1_200, SHELL_ERROR_MAX_CHARS - hintCost - 120)
   let errorCount = 0
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index]!
@@ -309,7 +370,7 @@ function buildShellSections(text: string): PreviewSection[] | undefined {
   let shownChars = 0
   for (const line of errors) {
     if (shownErrors.length >= SHELL_ERROR_MAX_LINES) break
-    if (shownChars + line.length + 1 > SHELL_ERROR_MAX_CHARS) break
+    if (shownChars + line.length + 1 > errorsBudget) break
     shownErrors.push(line)
     shownChars += line.length + 1
   }
@@ -328,6 +389,7 @@ function buildShellSections(text: string): PreviewSection[] | undefined {
     sections.push({ lines: body })
   }
   const nonEmpty = lines.map((line) => line.trimEnd()).filter((line) => line.trim() !== '')
+  if (hintLines.length > 0) sections.push({ lines: hintLines })
   const head = nonEmpty.slice(0, 5).map((line) => `  ${clip(line.trim(), 160)}`)
   const tail = nonEmpty.slice(-5).map((line) => `  ${clip(line.trim(), 160)}`)
   if (head.length > 0) sections.push({ lines: ['head:', ...head], optional: true })
@@ -1642,7 +1704,7 @@ function isSuccessfulTestEvidence(text: string, evidence: TestEvidence): boolean
   return true
 }
 
-function planPlainTextProjection(rawText: string, toolName: string): ProjectionPlan {
+function planPlainTextProjection(rawText: string, toolName: string, isError = false): ProjectionPlan {
   const text = stripAnsi(rawText)
   if (looksLikeContract(text)) return { kind: 'verbatim', strategy: 'verbatim-contract' }
   if (looksLikeSourceCode(text)) return { kind: 'verbatim', strategy: 'verbatim-source-code' }
@@ -1663,7 +1725,9 @@ function planPlainTextProjection(rawText: string, toolName: string): ProjectionP
 
   if (looksLikeGlobResult(text)) return { kind: 'preview', strategy: 'glob-results', sections: buildGlobSections(text) }
 
-  if (looksLikeShellOutput(text)) {
+  // Non-error program outputs often contain source identifiers like `toolError`; do not count them as shell errors.
+  const shellExitMarker = /(?:exit code|exited with code|process exited with code)[:=\s]+-?\d+|\[exit code: -?\d+\]|^EXIT=-?\d+$/im.test(text)
+  if (looksLikeShellOutput(text) && (!isPtcTransportName(toolName) || shellExitMarker)) {
     const sections = buildShellSections(text)
     if (sections === undefined) return { kind: 'verbatim', strategy: 'verbatim-unparsed' }
     return { kind: 'preview', strategy: 'shell-output', sections }
@@ -1681,8 +1745,12 @@ function planProjection(
   budgetMaxChars = Number.POSITIVE_INFINITY,
   spillRecovered = false,
   preserveVerbatim = false,
+  isError = false,
 ): ProjectionPlan {
   if (TOOL_SUBAGENT.test(toolName)) return { kind: 'verbatim', strategy: 'verbatim-subagent-report' }
+  if (isPtcTransportName(toolName) && /^Error:\s*program failed\s*\(/m.test(text)) {
+    return { kind: 'preview', strategy: 'program-error', sections: buildProgramErrorSections(text, budgetMaxChars) }
+  }
   const retrieval = TOOL_RETRIEVAL.test(toolName)
   // 宿主明确给出 false 才按新意图门控回退；核心旧调用不传该字段时保留原策略。
   if (retrieval && navigation === false) return { kind: 'verbatim', strategy: 'verbatim-intent' }
@@ -1764,7 +1832,7 @@ function planProjection(
     if (composite !== undefined) return composite
     return { kind: 'verbatim', strategy: 'verbatim-unparsed' }
   }
-  return planPlainTextProjection(text, toolName)
+  return planPlainTextProjection(text, toolName, isError)
 }
 
 function footerFor(refId: string): string {
@@ -1805,6 +1873,7 @@ async function decide(args: {
     budget.maxChars,
     spill.recovered,
     input.preserveVerbatim === true,
+    input.isError === true,
   )
   const partialSpillEligible = planned.kind === 'verbatim'
     && spill.spilled
@@ -1829,7 +1898,7 @@ async function decide(args: {
     : planned
 
   // 失败结果只允许「完整失败集」型预览，计数型摘要一律不换。
-  if (input.isError === true && plan.strategy !== 'test-failure' && plan.strategy !== 'shell-output') {
+  if (input.isError === true && plan.strategy !== 'test-failure' && plan.strategy !== 'shell-output' && plan.strategy !== 'program-error') {
     return { reason: 'verbatim-unparsed' }
   }
 

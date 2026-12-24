@@ -63,6 +63,7 @@ export type ProjectionStrategy =
   | 'test-success'
   | 'test-failure'
   | 'shell-output'
+  | 'program-error'
   | 'grep-results'
   | 'glob-results'
   | 'structured-rows'

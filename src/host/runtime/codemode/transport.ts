@@ -1145,6 +1145,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 language: runtime.language,
                 programFormat: runtime.programFormat,
                 timeoutMaxMs: runtime.timeout?.maxMs,
+                shellTools: availableShellToolNames(catalog),
               })
           throw new CodeRunFailedError('program failed (' + result.error.kind + '): ' + failureText + logsText + sandboxText + hint + errorHint + truncation)
         }
@@ -1768,6 +1769,10 @@ function directShellCallOf(args: unknown): DirectShellCall | undefined {
     ...description === undefined ? {} : { description },
     raw: parsed.raw,
   }
+}
+
+function availableShellToolNames(catalog: readonly CatalogEntry[]): string[] {
+  return SHELL_TOOL_NAMES.filter((name) => catalog.some((entry) => entry.name === name))
 }
 
 function shellToolOf(catalog: readonly CatalogEntry[]): CatalogEntry | undefined {
