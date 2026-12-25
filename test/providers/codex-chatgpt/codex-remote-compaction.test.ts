@@ -207,6 +207,38 @@ describe('Codex remote compaction v2', () => {
     expect(JSON.stringify(thirdInput)).toContain('next task')
   })
 
+  it('uses native compaction for a DSH compaction transaction below the automatic threshold', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fetchFn = vi.fn<typeof fetch>(async (_input, init) => {
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      if ((body.input as Record<string, unknown>[]).at(-1)?.type === 'compaction_trigger') return sse([
+        { type: 'response.output_item.done', item: compaction },
+        { type: 'response.completed', response: { id: 'compact-manual', output: [compaction] } },
+      ])
+      const answer = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'summary' }] }
+      return sse([
+        { type: 'response.output_item.done', item: answer },
+        { type: 'response.completed', response: { id: 'summary-answer', output: [answer] } },
+      ])
+    })
+    const client = await clientWith(fetchFn)
+    const highThreshold = () => ({ ...capabilities, contextWindow: 1_000_000, autoCompactTokenLimit: 1_000_000 })
+    const summaryRequest = { ...options('summarize this history'), purpose: 'compaction' } as GenerateOptions
+    await collect(client.stream(summaryRequest, highThreshold))
+    expect(bodies).toHaveLength(2)
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[1]!.input).toContainEqual(compaction)
+    expect(bodies[1]!.input).not.toContainEqual({ type: 'compaction_trigger' })
+
+    vi.stubEnv('DSH_CODEX_REMOTE_COMPACTION', '0')
+    bodies.length = 0
+    await collect(client.stream(summaryRequest, highThreshold))
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]!.input)).not.toContain('compaction_trigger')
+    vi.unstubAllEnvs()
+  })
+
   it('persists the server count with the answer and schedules the next request from it', async () => {
     const bodies: Record<string, unknown>[] = []
     const fetchFn = vi.fn<typeof fetch>(async (_input, init) => {

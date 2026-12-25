@@ -48,7 +48,13 @@ function buildAdapter(bodies: Array<Record<string, unknown>>) {
     if (url.endsWith('/v1/models')) return new Response(JSON.stringify(models), { status: 200 })
     if (url.endsWith('/api/pricing')) return new Response(JSON.stringify(pricing), { status: 200 })
     expect(url).toBe(RELAYONE_RESPONSES_URL)
-    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    bodies.push(body)
+    if (Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger') {
+      const compaction = { type: 'compaction', id: 'cp-relay-effort', encrypted_content: 'opaque-checkpoint' }
+      return new Response('data: ' + JSON.stringify({ type: 'response.output_item.done', item: compaction }) + '\n\n'
+        + 'data: ' + JSON.stringify({ type: 'response.completed', response: { output: [compaction] } }) + '\n\n', { status: 200 })
+    }
     return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [], usage: { input_tokens: 2, output_tokens: 1 } } }) + '\n\n', { status: 200 })
   }) as unknown as typeof fetch
   const stores = fakeStores()
@@ -71,5 +77,8 @@ describe('RelayOne auxiliary request effort', () => {
     await send(adapter, { sessionId: 'sess-a', purpose: 'compaction' })
     expect((bodies[0]!.reasoning as { effort?: string } | undefined)?.effort).toBe('high')
     expect((bodies[1]!.reasoning as { effort?: string } | undefined)?.effort).toBe('high')
+    expect((bodies[2]!.reasoning as { effort?: string } | undefined)?.effort).toBe('high')
+    expect((bodies[1]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[2]!.input).toContainEqual(expect.objectContaining({ type: 'compaction' }))
   })
 })

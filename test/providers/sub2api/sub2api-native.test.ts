@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { Sub2ApiAdapter } from '../../../src/host/providers/sub2api/adapter.ts'
 import { Sub2ApiAccountPool } from '../../../src/host/providers/sub2api/account-pool.ts'
@@ -132,6 +132,46 @@ describe('Sub2ApiAdapter native protocols', () => {
     expect(bodies[3]?.input).toContainEqual({ role: 'user', content: [{ type: 'input_text', text: 'after' }] })
     expect(bodies[3]?.input).not.toContainEqual({ type: 'compaction_trigger' })
     expect(readSub2ApiCacheStats()).toMatchObject({ requests: 3, cacheReadTokens: 12 })
+  })
+
+  it('forces native compaction for a DSH compaction transaction below the automatic threshold', async () => {
+    const entry = modelEntry({ id: 'gpt-6-astra', vendor: 'openai', protocol: 'responses' })
+    const pool = new Sub2ApiAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(nativeCredentials('responses'), '原生 GPT')
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-sub2api-forced', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(requestBodyText(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [
+            { type: 'response.output_item.done', item: compaction },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+        : [
+            { type: 'response.output_text.delta', delta: 'summary' },
+            { type: 'response.completed', response: { output: [], usage: { input_tokens: 100, output_tokens: 2 } } },
+          ]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    }
+    const configured = settings({ contextWindowOverrides: { 'gpt-6-astra': 1_000_000 } })
+    const adapter = new Sub2ApiAdapter(pool, { read: async () => configured } as Sub2ApiSettingsStore, catalog([entry]), { accountPool: pool, fetchFn })
+    const summaryRequest = {
+      provider: 'sub2api', model: entry.id, sessionId: 'forced-session', purpose: 'compaction',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }],
+    } as unknown as GenerateOptions
+    await collect(adapter.stream(summaryRequest))
+    expect(bodies).toHaveLength(2)
+    expect((bodies[0]?.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[1]?.input).toContainEqual(compaction)
+
+    vi.stubEnv('DSH_SUB2API_REMOTE_COMPACTION', '0')
+    bodies.length = 0
+    await collect(adapter.stream(summaryRequest))
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]?.input)).not.toContain('compaction_trigger')
+    vi.unstubAllEnvs()
   })
 
   it('schedules remote compaction from the previous server count', async () => {

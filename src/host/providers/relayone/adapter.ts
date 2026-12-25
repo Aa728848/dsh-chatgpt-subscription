@@ -83,6 +83,8 @@ import {
   latestRelayOneCompaction,
   noteRelayOneRemoteCompactionResult,
   projectFreshRelayOneCompaction,
+  relayOneRemoteCompactionEnabled,
+  relayOneRemoteCompactionOwns,
   relayOneCheckpointFromOutputItems,
   shouldCompactRelayOneTokens,
   withRelayOneCompactionMetadata,
@@ -414,17 +416,22 @@ export class RelayOneAdapter extends LlmAdapter {
     let body = this.buildRequest(protocol, requestOptions, images, entry, settings, scope, sessionKey, forcedAdaptive)
     const payloadTokens = protocol === 'openai-responses' && requestOptions.purpose === undefined
       ? estimateRelayOnePayloadTokens(body) : undefined
-    if (protocol === 'openai-responses'
-      && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
-      && requestOptions.purpose === undefined && !this.unsupportedRemoteCompaction.has(remotePair)
-      && payloadTokens !== undefined
-      && shouldCompactRelayOneTokens(
-        payloadTokens,
-        settings.contextWindowOverrides[entry.id] ?? entry.contextWindow,
-        sessionId,
-        entry.id,
-        latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
-      )) {
+    // A DSH compaction request asks for native compression now. Main turns still
+    // compact only at the provider's threshold; other auxiliary calls stay untouched.
+    const requestedCompaction = requestOptions.purpose === 'compaction'
+      && relayOneRemoteCompactionEnabled() && relayOneRemoteCompactionOwns(sessionId, entry.id)
+    if (protocol === 'openai-responses' && !this.unsupportedRemoteCompaction.has(remotePair)
+      && (requestedCompaction || (requestOptions.purpose === undefined
+        && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
+        && relayOneRemoteCompactionEnabled() && relayOneRemoteCompactionOwns(sessionId, entry.id)
+        && payloadTokens !== undefined
+        && shouldCompactRelayOneTokens(
+          payloadTokens,
+          settings.contextWindowOverrides[entry.id] ?? entry.contextWindow,
+          sessionId,
+          entry.id,
+          latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
+        )))) {
       try {
         nativeCompaction = await this.remoteCompact(body, entry.id, scope, key, settings.endpoint, signal, activity)
         freshCompaction = nativeCompaction

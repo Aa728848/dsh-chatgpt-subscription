@@ -716,6 +716,47 @@ describe('RelayOne adapter protocol integration', () => {
     ])
   })
 
+  it('forces native compaction for a DSH compaction transaction below the automatic threshold', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const compaction = { type: 'compaction', id: 'cp-relay-forced', encrypted_content: 'opaque-checkpoint' }
+    const fetchFn = catalogFetch(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const trigger = Array.isArray(body.input) && body.input.at(-1)?.type === 'compaction_trigger'
+      const events = trigger
+        ? [
+            { type: 'response.output_item.done', item: compaction },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+        : [
+            { type: 'response.output_text.delta', delta: 'summary' },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    })
+    const stores = fakeStores('sk-test', {
+      ...defaultRelayOneSettings(),
+      contextWindowOverrides: { 'gpt-6-astra': 1_000_000 },
+    })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const summaryRequest = {
+      ...options('gpt-6-astra'), sessionId: 'relay-forced-session', purpose: 'compaction',
+    } as GenerateOptions
+    await collect(adapter.stream(summaryRequest))
+    expect(bodies).toHaveLength(2)
+    expect((bodies[0]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[1]!.input).toContainEqual(compaction)
+
+    vi.stubEnv('DSH_RELAYONE_REMOTE_COMPACTION', '0')
+    bodies.length = 0
+    await collect(adapter.stream(summaryRequest))
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]!.input)).not.toContain('compaction_trigger')
+    vi.unstubAllEnvs()
+  })
+
   it('schedules native compaction from the previous server count', async () => {
     const bodies: Array<Record<string, unknown>> = []
     const compaction = { type: 'compaction', id: 'cp-relay-anchor', encrypted_content: 'opaque-checkpoint' }

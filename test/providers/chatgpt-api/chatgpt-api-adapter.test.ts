@@ -147,20 +147,11 @@ describe('ChatGPT API adapter', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'context_management is not supported' } }), { status: 400 }))
       .mockResolvedValueOnce(sse('after fallback'))
     const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
-    expect(await adapter.serverCompactionOwns(MODEL)).toBe(true)
     const chunks = await collect(adapter.stream(options()))
     expect(fetchFn).toHaveBeenCalledTimes(2)
     const second = JSON.parse(String(fetchFn.mock.calls[1]?.[1]?.body)) as Record<string, unknown>
     expect(second.context_management).toBeUndefined()
-    expect(await adapter.serverCompactionOwns(MODEL)).toBe(false)
     expect(chunks.some(chunk => chunk.type === 'text-delta' && chunk.text === 'after fallback')).toBe(true)
-  })
-
-  it('releases ChatGPT API compaction ownership when server compaction is switched off', async () => {
-    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: vi.fn() as unknown as typeof fetch })
-    expect(await adapter.serverCompactionOwns(MODEL)).toBe(true)
-    await settingsStore.write({ ...defaultChatGptApiSettings(), serverCompaction: false })
-    expect(await adapter.serverCompactionOwns(MODEL)).toBe(false)
   })
 
   it('keeps one session on the account that warmed its prefix cache', async () => {

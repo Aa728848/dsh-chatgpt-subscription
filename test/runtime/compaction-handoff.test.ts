@@ -232,7 +232,6 @@ describe('local compaction task evidence', () => {
     const facts = { enabled: true, pendingWork: false, contextTokens: 120_000, contextWindow: 200_000,
       cacheTtlMs: 1_800_000, cacheRemainingMs: 160_000, cacheAlive: true, softRatio: 0.6 }
     expect(planIdleExpiryCompaction(facts)).toEqual({ kind: 'compact-now' })
-    expect(planIdleExpiryCompaction({ ...facts, serverCompactionAvailable: true })).toEqual({ kind: 'none' })
     expect(planIdleExpiryCompaction({ ...facts, unfinishedWork: true })).toEqual({ kind: 'schedule', delayMs: 100_000 })
     expect(planIdleExpiryCompaction({ ...facts, unfinishedWork: true, pendingWork: true })).toEqual({ kind: 'none' })
   })

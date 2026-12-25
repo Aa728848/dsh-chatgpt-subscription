@@ -486,77 +486,18 @@ describe('installCompactionPolicyGuard', () => {
     guard.dispose()
   })
 
-  it('lets native Codex skip pressure but keeps overflow recovery', async () => {
+  it('keeps every compression trigger in the transaction so its model request can prefer the server', async () => {
     const engine = new FakeEngine()
-    const spy = vi.spyOn(engine, 'compactIfNeeded')
+    const pressure = vi.spyOn(engine, 'compactIfNeeded')
     const manual = vi.spyOn(engine, 'compactNow')
     const guard = installCompactionPolicyGuard(createHost(undefined).ctx)
     guard.patchEngine(engine)
     const agent = { config: { provider: 'codex-chatgpt', model: 'gpt-6.2-astra' } }
     await engine.compactIfNeeded(agent, 'pressure')
-    expect(spy).not.toHaveBeenCalled()
-    await engine.compactNow(agent)
-    expect(manual).not.toHaveBeenCalled()
     await engine.compactIfNeeded(agent, 'context-overflow')
-    expect(spy).toHaveBeenCalledTimes(1)
-    vi.stubEnv('DSH_CODEX_REMOTE_COMPACTION', '0')
-    await engine.compactIfNeeded(agent, 'pressure')
-    expect(spy).toHaveBeenCalledTimes(2)
-    await engine.compactNow(agent)
-    expect(manual).toHaveBeenCalledTimes(1)
-    vi.unstubAllEnvs()
-    guard.dispose()
-  })
-
-  it('keeps ChatGPT API server compaction first until its availability disappears', async () => {
-    const engine = new FakeEngine()
-    const pressure = vi.spyOn(engine, 'compactIfNeeded')
-    const manual = vi.spyOn(engine, 'compactNow')
-    let available = true
-    const guard = installCompactionPolicyGuard(createHost(undefined).ctx, {
-      serverCompactionOwns: async ({ provider }) => provider === 'chatgpt-api' && available,
-    })
-    guard.patchEngine(engine)
-    const agent = { config: { provider: 'chatgpt-api', model: 'gpt-6.2-sol' } }
-
-    await engine.compactIfNeeded(agent, 'pressure')
-    await engine.compactNow(agent)
-    expect(pressure).not.toHaveBeenCalled()
-    expect(manual).not.toHaveBeenCalled()
-
-    await engine.compactIfNeeded(agent, 'context-overflow')
-    expect(pressure).toHaveBeenCalledTimes(1)
-
-    available = false
-    await engine.compactIfNeeded(agent, 'pressure')
     await engine.compactNow(agent)
     expect(pressure).toHaveBeenCalledTimes(2)
     expect(manual).toHaveBeenCalledTimes(1)
-    guard.dispose()
-  })
-
-  it('lets RelayOne use native pressure compaction until its upstream refuses', async () => {
-    resetRelayOneRemoteCompaction()
-    const engine = new FakeEngine()
-    const spy = vi.spyOn(engine, 'compactIfNeeded')
-    const guard = installCompactionPolicyGuard(createHost(undefined).ctx)
-    guard.patchEngine(engine)
-    const agent = { config: { provider: 'relayone', model: 'gpt-6.2-astra' }, session: { id: 'relay-guard-session' } }
-    await engine.compactIfNeeded(agent, 'pressure')
-    expect(spy).not.toHaveBeenCalled()
-    await engine.compactIfNeeded(agent, 'context-overflow')
-    expect(spy).toHaveBeenCalledTimes(1)
-    noteRelayOneRemoteCompactionResult('relay-guard-session', 'gpt-6.2-astra', false)
-    await engine.compactIfNeeded(agent, 'pressure')
-    expect(spy).toHaveBeenCalledTimes(2)
-    noteRelayOneRemoteCompactionResult('relay-guard-session', 'gpt-6.2-astra', true)
-    await engine.compactIfNeeded(agent, 'pressure')
-    expect(spy).toHaveBeenCalledTimes(2)
-    vi.stubEnv('DSH_RELAYONE_REMOTE_COMPACTION', '0')
-    await engine.compactIfNeeded(agent, 'pressure')
-    expect(spy).toHaveBeenCalledTimes(3)
-    vi.unstubAllEnvs()
-    resetRelayOneRemoteCompaction()
     guard.dispose()
   })
 

@@ -3,7 +3,6 @@ import type { RollingCompaction } from './rolling-compaction.ts'
 import type { StepCompaction } from '../compaction/step-compaction.ts'
 import type { CompactionHandoff } from '../compaction/handoff.ts'
 import { replaceCompactionInstruction, type PromptMessage } from '../../infra/hub/compaction-prompt.ts'
-import { nativeRemoteCompactionOwns, type ServerCompactionOwnership } from '../compaction/ownership.ts'
 import { kimiCodeModelDef } from '../../providers/kimi-code/model-catalog.ts'
 import { MINIMAX_CODE_MODELS } from '../../providers/minimax-code/model-catalog.ts'
 import {
@@ -64,8 +63,6 @@ export interface CompactionPolicyGuardOptions {
   longContextRetainTokens?: number
   contextWindowFor?: (model: string) => number | undefined
   maxTokens?: number
-  /** Providers whose server-side path must handle local compaction and manual compaction while available. */
-  serverCompactionOwns?: ServerCompactionOwnership
 }
 
 export interface CompactionPolicyGuard {
@@ -354,31 +351,6 @@ export function installCompactionPolicyGuard(
               }
             }
             return original.apply(this ?? engine, nextArgs)
-          }
-          // Available server compaction owns pressure, model switches and the manual loop.
-          // Overflow and an explicitly unavailable/refused server path keep local recovery.
-          const serverFirst = name === 'compactPressure' || name === 'compactNow' || name === 'compact'
-            || (name === 'compactIfNeeded' && args[1] !== 'context-overflow')
-          if (serverFirst) {
-            const targetProvider = readFieldFromSource(args[0], 'provider')
-            if (targetProvider !== undefined) {
-              const target = {
-                provider: targetProvider,
-                model: readFieldFromSource(args[0], 'model'),
-                sessionId: readSessionIdFrom(args[0]),
-              }
-              let owned: boolean | Promise<boolean>
-              try {
-                owned = options.serverCompactionOwns?.(target) ?? nativeRemoteCompactionOwns(target)
-              } catch {
-                return proceedLocally()
-              }
-              if (typeof owned === 'boolean') {
-                if (owned) return null
-              } else {
-                return Promise.resolve(owned).then(value => value ? null : proceedLocally(), proceedLocally)
-              }
-            }
           }
           return proceedLocally()
         },

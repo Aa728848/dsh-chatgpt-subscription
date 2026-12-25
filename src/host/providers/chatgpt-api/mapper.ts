@@ -217,7 +217,8 @@ function cacheControls(settings: ChatGptApiSettings, id: string): Record<string,
   return {}
 }
 
-export function chatGptApiCompactionThreshold(contextWindow: number): number {
+export function chatGptApiCompactionThreshold(contextWindow: number, immediate = false): number {
+  if (immediate) return 1000
   return Math.max(1000, Math.min(Math.floor(contextWindow * 0.9), 10_000_000))
 }
 
@@ -365,7 +366,9 @@ export function buildChatGptApiRequest(
     ...(supportsPromptCacheOptions(entry.id) || context.promptCacheKey === undefined
       ? {} : { prompt_cache_key: context.promptCacheKey }),
     ...cacheControls(settings, entry.id),
-    ...(compaction ? { context_management: [{ type: 'compaction', compact_threshold: chatGptApiCompactionThreshold(chatGptApiContextWindow(entry, settings.contextWindowOverrides)) }] } : {}),
+    // A DSH compaction transaction asks the provider to compress now, not only at
+    // its automatic threshold. The endpoint's refusal path still removes the field.
+    ...(compaction ? { context_management: [{ type: 'compaction', compact_threshold: chatGptApiCompactionThreshold(chatGptApiContextWindow(entry, settings.contextWindowOverrides), options.purpose === 'compaction') }] } : {}),
   }
   return request
 }

@@ -270,17 +270,20 @@ export class ResponsesClient {
         }
       let payload = built.payload
       const images = built.images
-      // Only main-turn requests schedule native compaction, so only they pay for the estimate.
+      // A DSH compaction request asks for native compression now, even below the
+      // provider's automatic threshold. Ordinary turns keep using that threshold.
+      const requestedCompaction = options.purpose === 'compaction' && codexRemoteCompactionEnabled()
+      // Only main-turn requests schedule native compaction by size, so only they pay for the estimate.
       const payloadTokens = options.purpose === undefined && codexRemoteCompactionEnabled()
         ? estimateCodexPayloadTokens(payload)
         : undefined
       if (!remoteCompactionAttempted
         && nativeCompaction === undefined
-        && payloadTokens !== undefined
-        && shouldCompactCodexTokens(
-          codexCompactionPressure(payloadTokens, latestCodexContextAnchor(attemptOptions.messages, attemptOptions.model)),
-          wireCapabilities,
-        )) {
+        && (requestedCompaction || (payloadTokens !== undefined
+          && shouldCompactCodexTokens(
+            codexCompactionPressure(payloadTokens, latestCodexContextAnchor(attemptOptions.messages, attemptOptions.model)),
+            wireCapabilities,
+          )))) {
         remoteCompactionAttempted = true
         try {
           nativeCompaction = await this.remoteCompact(

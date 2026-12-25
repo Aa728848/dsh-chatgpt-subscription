@@ -53,6 +53,8 @@ import {
   noteSub2ApiSessionProtocol,
   projectFreshSub2ApiCompaction,
   shouldCompactSub2ApiTokens,
+  sub2ApiRemoteCompactionEnabled,
+  sub2ApiRemoteCompactionOwns,
   sub2ApiCheckpointFromOutputItems,
   withSub2ApiCompactionMetadata,
   withSub2ApiCompactionTrigger,
@@ -519,17 +521,22 @@ export class Sub2ApiAdapter extends LlmAdapter {
       let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey, audio)
       let payloadTokens = protocol === 'responses' && requestOptions.purpose === undefined
         ? estimateSub2ApiPayloadTokens(body) : undefined
-      if (protocol === 'responses' && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
-        && requestOptions.purpose === undefined
-        && !this.unsupportedRemoteCompaction.has(remotePair)
-        && payloadTokens !== undefined
-        && shouldCompactSub2ApiTokens(
-          payloadTokens,
-          settings.contextWindowOverrides[entry.id] ?? entry.contextWindow,
-          sessionId,
-          entry.id,
-          latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
-        )) {
+      // A DSH compaction request asks for native compression now. Main turns still
+      // compact only at the provider's threshold; other auxiliary calls stay untouched.
+      const requestedCompaction = requestOptions.purpose === 'compaction'
+        && sub2ApiRemoteCompactionEnabled() && sub2ApiRemoteCompactionOwns(sessionId, entry.id)
+      if (protocol === 'responses' && !this.unsupportedRemoteCompaction.has(remotePair)
+        && (requestedCompaction || (requestOptions.purpose === undefined
+          && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
+          && sub2ApiRemoteCompactionEnabled() && sub2ApiRemoteCompactionOwns(sessionId, entry.id)
+          && payloadTokens !== undefined
+          && shouldCompactSub2ApiTokens(
+            payloadTokens,
+            settings.contextWindowOverrides[entry.id] ?? entry.contextWindow,
+            sessionId,
+            entry.id,
+            latestCodexContextAnchor(requestOptions.messages, entry.id, PROVIDER_ID),
+          )))) {
         try {
           checkpoint = await this.remoteCompact(credentials, body, entry.id, scope, signal, activity, sessionKey)
           freshCompaction = checkpoint

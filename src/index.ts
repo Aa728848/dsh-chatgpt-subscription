@@ -431,7 +431,6 @@ import {
   type CompactionRouteContext,
   type CompactionStreamOptions,
 } from './host/runtime/compaction-route/index.ts'
-import { nativeRemoteCompactionOwns, type ServerCompactionOwnership } from './host/runtime/compaction/ownership.ts'
 import {
   installSessionTitleGuard,
   type SessionTitleGuardContext,
@@ -1192,16 +1191,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const flashGeneration: FlashGenerationResolver = route => resolveDeepSeekFlashGeneration(route,
     id => zenCatalog.entriesNow().find(entry => entry.id === id)?.canonicalId)
 
-  // Server-owned lines decide their own trigger. Claude API still enters through DSH's
-  // compaction call because its adapter turns that request into native server compaction.
-  const chatgptApiServerCompaction: { owns?: (model: string) => Promise<boolean> } = {}
-  const serverCompactionOwns: ServerCompactionOwnership = target => {
-    if (nativeRemoteCompactionOwns(target)) return true
-    if (target.provider !== CHATGPT_API_PROVIDER_ID || target.model === undefined
-      || chatgptApiServerCompaction.owns === undefined) return false
-    return chatgptApiServerCompaction.owns(target.model)
-  }
-
   // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
   let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
@@ -1542,7 +1531,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       steps: stepCompaction,
       rolling,
       handoff,
-      serverCompactionOwns,
       contextWindowFor: (model) =>
         resolvedKimiContextWindow(model, kimiCodePreferences.status().contextWindowOverrides),
     })
@@ -1933,15 +1921,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         const budget = pressureBudget(agent, provider, sessionId)
         const activity = sessionActivity(provider, sessionId, budget.model)
         const liveness = sessionLiveness(sessionId, provider, budget.model)
-        let serverCompactionAvailable = false
-        try {
-          serverCompactionAvailable = await serverCompactionOwns({ provider, model: budget.model, sessionId })
-        } catch {
-          // An unavailable availability probe falls back to local scheduling.
-        }
         return planIdleExpiryCompaction({
           enabled: resolveCompactBeforeCacheExpiry(pluginConfig),
-          serverCompactionAvailable,
           pendingWork: cacheWaitPendingWork?.(sessionId) ?? false,
           unfinishedWork: handoff.evidence.inProgress(agent.session),
           ...budget,
@@ -2775,7 +2756,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
       promptCache: promptCacheOverrides[CHATGPT_API_PROVIDER_ID],
     })
-    chatgptApiServerCompaction.owns = model => chatgptApiAdapter.serverCompactionOwns(model)
     const chatgptApiClaim = claimProviderRoute(ctx, {
       providerId: CHATGPT_API_PROVIDER_ID, label: CHATGPT_API_PROVIDER_NAME, adapter: chatgptApiAdapter,
     })

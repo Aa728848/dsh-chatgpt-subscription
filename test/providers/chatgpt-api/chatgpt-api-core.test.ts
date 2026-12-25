@@ -134,6 +134,15 @@ describe('ChatGPT API request mapper', () => {
     expect((body.tools as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'function', name: 'read_file', strict: false })
   })
 
+  it('requests immediate native compaction for a DSH compaction transaction', () => {
+    const body = buildChatGptApiRequest({ ...options({}), purpose: 'compaction' }, NO_RESOLVED_IMAGES, { entry, settings })
+    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 1000 }])
+    const disabled = buildChatGptApiRequest({ ...options({}), purpose: 'compaction' }, NO_RESOLVED_IMAGES, {
+      entry, settings: { ...settings, serverCompaction: false },
+    })
+    expect(disabled.context_management).toBeUndefined()
+  })
+
   it('uses the GPT-6.3 profile when that model carries tools', () => {
     const latest = chatGptApiFallbackEntries().find(candidate => candidate.id === 'gpt-6.3-astra')!
     const body = buildChatGptApiRequest(options({
