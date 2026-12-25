@@ -14,6 +14,8 @@ export interface SessionScope {
   proxyKey: string
   turnIdentity: string
   identity: string
+  /** Digest of the conversation environment independent of the DSH session id; lets a fork prove compatibility. */
+  profile: string
   tools: string
   system: string
   reusable: boolean
@@ -57,7 +59,10 @@ export function sessionScope(
   // session can share an initialized process, but never a conversation or a tool bridge.
   const owner = reusable ? id : options.sessionId || id
   const proxyKey = digest([launch.proxyEnv])
+  // Unlike identity and connection, profile omits the owner id so a fork whose environment
+  // matches can adopt the native conversation instead of replaying a truncated history.
+  const profile = digest([cwd, launch.command, launch.args, launch.version, tools, system, toolMode, proxyKey])
   const connection = digest([owner, cwd, launch.command, launch.args, launch.version, generation, tools, system, toolMode, proxyKey])
   const auxiliary = options.purpose !== undefined && options.purpose !== 'assistant'
-  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, proxyKey, turnIdentity, identity, toolMode }
+  return { id, cwd, launch, generation, tools, system, reusable, auxiliary, connection, proxyKey, turnIdentity, identity, profile, toolMode }
 }

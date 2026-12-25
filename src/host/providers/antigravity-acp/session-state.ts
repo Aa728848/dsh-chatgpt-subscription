@@ -40,7 +40,9 @@ export interface AcpSessionRef {
   model: string
   /** Opaque digest of the isolated session identity; absent on legacy records. */
   identity?: string
-  /** True when the covered history is only a lossy projection of the DSH conversation. */
+  /** Digest of the environment without the DSH session id; lets a matching fork adopt this pointer. */
+  profile?: string
+  /** Stored-schema flag for a lossy initial projection; kept for compatibility and never blocks reuse. */
   lossy?: boolean
   /** True when this session received its catalogue through systemPrompt.append and dsh_call. */
   gateway?: boolean
@@ -103,6 +105,14 @@ export interface AcpSessionStateStore {
   settle(dshSessionId: string, turnId: string, disposition?: 'keep' | 'discard'): Promise<void>
   /** Atomically replace the pointer and clear its marker only while both still belong to this turn. */
   commit?(dshSessionId: string, turnId: string, ref: Omit<AcpSessionRef, 'updatedAt'>): Promise<boolean>
+  /** List settled pointers that no in-flight marker references, newest first, for fork adoption. */
+  adoptable?(): Promise<Array<{ dshSessionId: string; ref: AcpSessionRef }>>
+  /**
+   * Atomically move one unchanged, still-settled pointer to another DSH session and write a
+   * reservation marker on the target. Fails closed if either side has a pending marker, another
+   * marker already names this ACP session, or the target already owns a completed pointer.
+   */
+  transfer?(fromDshSessionId: string, toDshSessionId: string, expected: AcpSessionRef, next: Omit<AcpSessionRef, 'updatedAt'>, turnId: string): Promise<boolean>
   /** Forget every pointer, e.g. after signing out of the account. */
   clear(): Promise<void>
 }
@@ -166,6 +176,56 @@ export class AntigravityAcpSessionStateStore implements AcpSessionStateStore {
     return serializePathOperation(this.filePath, async () => {
       const document = await this.load()
       return document.pending[dshSessionId]
+    })
+  }
+
+  async adoptable(): Promise<Array<{ dshSessionId: string; ref: AcpSessionRef }>> {
+    return serializePathOperation(this.filePath, async () => {
+      const document = await this.load()
+      const busy = new Set(Object.values(document.pending).map(marker => marker.acpSessionId))
+      const owners = new Map<string, number>()
+      for (const ref of Object.values(document.sessions)) {
+        owners.set(ref.acpSessionId, (owners.get(ref.acpSessionId) ?? 0) + 1)
+      }
+      return Object.entries(document.sessions)
+        .filter(([dshSessionId, ref]) => document.pending[dshSessionId] === undefined && ref.unverified !== true
+          && !busy.has(ref.acpSessionId) && owners.get(ref.acpSessionId) === 1)
+        .map(([dshSessionId, ref]) => ({ dshSessionId, ref }))
+        .sort((left, right) => right.ref.updatedAt - left.ref.updatedAt)
+    })
+  }
+
+  async transfer(
+    fromDshSessionId: string, toDshSessionId: string, expected: AcpSessionRef,
+    next: Omit<AcpSessionRef, 'updatedAt'>, turnId: string,
+  ): Promise<boolean> {
+    return serializePathOperation(this.filePath, async () => {
+      if (fromDshSessionId === toDshSessionId || turnId === '' || next.acpSessionId !== expected.acpSessionId) return false
+      const document = await this.load()
+      const current = document.sessions[fromDshSessionId]
+      if (current === undefined || current.unverified === true
+        || current.acpSessionId !== expected.acpSessionId || current.covered !== expected.covered
+        || current.fingerprint !== expected.fingerprint) return false
+      if (document.sessions[toDshSessionId] !== undefined || document.pending[toDshSessionId] !== undefined
+        || document.pending[fromDshSessionId] !== undefined) return false
+      for (const marker of Object.values(document.pending)) {
+        if (marker.acpSessionId === expected.acpSessionId) return false
+      }
+      const at = this.now()
+      delete document.sessions[fromDshSessionId]
+      document.sessions[toDshSessionId] = { ...next, updatedAt: at }
+      // Reserve the native session on the target until its own begin() replaces this marker,
+      // so no concurrent fork can claim the pointer between transfer and prompt dispatch.
+      document.pending[toDshSessionId] = {
+        turnId, acpSessionId: next.acpSessionId, cwd: next.cwd, covered: next.covered,
+        fingerprint: next.fingerprint, tools: next.tools, model: next.model,
+        ...(next.identity === undefined ? {} : { identity: next.identity }),
+        ...(next.effort === undefined ? {} : { effort: next.effort }),
+        startedAt: at,
+      }
+      this.prune(document)
+      await this.persist(document)
+      return true
     })
   }
 
@@ -300,6 +360,7 @@ function parseRef(value: unknown, now: number, unverified = false): AcpSessionRe
     tools: record.tools,
     model: record.model,
     ...(typeof record.identity === 'string' && record.identity !== '' ? { identity: record.identity } : {}),
+    ...(typeof record.profile === 'string' && record.profile !== '' ? { profile: record.profile } : {}),
     ...(typeof record.lossy === 'boolean' ? { lossy: record.lossy } : {}),
     ...(typeof record.gateway === 'boolean' ? { gateway: record.gateway } : {}),
     ...(typeof record.effort === 'string' && record.effort !== '' ? { effort: record.effort } : {}),

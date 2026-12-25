@@ -232,7 +232,6 @@ interface BoundSession {
   usageCursor: AcpUsageCursor | null
   covered: number
   fingerprint: string
-  lossy: boolean
 }
 
 interface LiveTurn extends BoundSession {
@@ -563,7 +562,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
     if (parked) {
       if (parked.client.alive && parked.scope.identity === scope.identity && parked.scope.proxyKey === scope.proxyKey && parked.scope.generation === scope.generation
-        && !parked.lossy && canContinue(options.messages, parked.covered, parked.fingerprint)) {
+        && canContinue(options.messages, parked.covered, parked.fingerprint)) {
         this.dormant.delete(id)
         clearTimeout(parked.timer)
         try {
@@ -585,22 +584,68 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         await state?.delete(id, entry.acpSessionId).catch(() => undefined)
       }
     }
+    const adopted = await this.adoptFork(call)
+    if (adopted) return adopted
     const stream = await this.open(call)
     return scope.reusable && options.messages.some(m => m.role === 'assistant')
       ? this.recoveryStream(stream, 'replay', 'replayed') : stream
   }
 
   private usablePersisted(entry: AcpSessionRef, options: GenerateOptions, scope: SessionScope): boolean {
-    if (entry.unverified || entry.lossy || entry.identity !== scope.identity || entry.cwd !== scope.cwd) return false
-    // The pointer covers the request, not its answer. A saved warning in that answer
-    // identifies a bad session even before the first resume after an upgrade.
-    const answer = options.messages[entry.covered]
-    if (answer?.role === 'assistant') {
-      const text = new AcpPromptText()
-      for (const block of answer.content) if (block.type === 'text') text.push(block.text)
-      if (text.invalidArgument) return false
+    if (entry.unverified || entry.identity !== scope.identity || entry.cwd !== scope.cwd) return false
+    return !hasInvalidArgumentAnswer(options.messages, entry.covered)
+      && canContinue(options.messages, entry.covered, entry.fingerprint)
+  }
+
+  /**
+   * ACP servers without session/fork can still continue a fork on a parent native conversation.
+   * Adopt only a settled pointer whose non-owner environment matches and whose covered DSH prefix
+   * is unchanged, and move the pointer atomically so one ACP session has exactly one DSH owner.
+   * Reusing a lossy initial projection is deliberate: later increments stay complete on the
+   * native session, whereas cold-replaying a long history truncates different early turns every time.
+   */
+  private async adoptFork(call: Call): Promise<AsyncGenerator<StreamChunk> | undefined> {
+    const { scope, options, signal } = call
+    const state = this.options.sessionState
+    if (!scope.reusable || !state?.adoptable || !state.transfer) return undefined
+    const candidates = await state.adoptable().catch(() => [])
+    for (const candidate of candidates) {
+      const otherId = candidate.dshSessionId
+      const entry = candidate.ref
+      this.checkScope(scope, signal)
+      if (otherId === scope.id || this.starting.has(otherId) || this.live.has(otherId)) continue
+      if (entry.profile !== scope.profile || entry.cwd !== scope.cwd) continue
+      if (!canContinue(options.messages, entry.covered, entry.fingerprint)
+        || hasInvalidArgumentAnswer(options.messages, entry.covered)) continue
+      let busy = false
+      for (const running of this.running) {
+        if (!running.closed && running.acpSessionId === entry.acpSessionId) { busy = true; break }
+      }
+      if (busy) continue
+      // Release the parent's parked handle without session/close, which would close the native
+      // conversation on the server. If transfer loses a race, the durable pointer stays intact.
+      for (const dormant of [...this.dormant.values()]) {
+        if (dormant.acpSessionId === entry.acpSessionId) await this.closeDormant(dormant, true)
+      }
+      const next: Omit<AcpSessionRef, 'updatedAt'> = {
+        acpSessionId: entry.acpSessionId, cwd: entry.cwd, covered: entry.covered,
+        fingerprint: entry.fingerprint, tools: entry.tools, model: entry.model,
+        identity: scope.identity, profile: scope.profile,
+        ...(entry.gateway === undefined ? {} : { gateway: entry.gateway }),
+        ...(entry.effort === undefined ? {} : { effort: entry.effort }),
+      }
+      if (!(await state.transfer(otherId, scope.id, entry, next, `adopt:${randomUUID()}`).catch(() => false))) continue
+      const adopted: AcpSessionRef = { ...next, updatedAt: entry.updatedAt }
+      for (const method of ['resume', 'load'] as const) {
+        const stream = await this.open(call, undefined, { entry: adopted, method })
+        if (stream) return this.recoveryStream(stream, method, 'restored')
+      }
+      // Restore never dispatched a prompt, so the reservation marker can be left for the cold
+      // start below to overwrite via begin(); drop only the target pointer first.
+      await state.delete(scope.id, entry.acpSessionId).catch(() => undefined)
+      return undefined
     }
-    return canContinue(options.messages, entry.covered, entry.fingerprint)
+    return undefined
   }
 
   /** Cold start, durable restore and parked reuse share one pre-dispatch ownership boundary. */
@@ -671,7 +716,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       const turn: LiveTurn = {
         scope, client, bridge, features, acpSessionId: sessionId, queue,
         turnId: randomUUID(), journaled: false, consumer: 0,
-        covered: prompt.coveredMessages, fingerprint: prompt.fingerprint, lossy: prompt.lossy,
+        covered: prompt.coveredMessages, fingerprint: prompt.fingerprint,
         model: options.model, effort, autoMode, toolActivity: new ToolActivity(autoMode?.status),
         settled: undefined, promptDone: undefined, detached: false, detachTimer: undefined,
         replay: undefined, closing: undefined, surfaced: new Set(),
@@ -869,7 +914,6 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           sessionId: turn.acpSessionId, prompt: steering.blocks,
         }, signal))
         if (result?.stopReason !== undefined) terminalReason(result)
-        turn.lossy ||= steering.lossy
       } catch (error) {
         turn.parkable = false
         await this.closeTurn(turn)
@@ -1235,13 +1279,17 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const reusable = outcome?.status === 'completed' || outcome?.status === 'cancelled'
     if (owned && turn.scope.reusable && generation === this.generation) {
       if (!reusable) this.lastRecovery = undefined
-      if (reusable && turn.parkable && !turn.lossy) {
+      if (reusable && turn.parkable) {
         await this.park(turn)
         return
       }
       // An uncertain prompt keeps its marker, including after a process crash.
       if (turn.journaled && outcome && outcome.status !== 'interrupted') {
-        await this.options.sessionState?.settle(id, turn.turnId, 'discard').catch(() => undefined)
+        // A pure account/quota refusal does not corrupt the native conversation: keep the last
+        // settled pointer so the next attempt after recovery resumes instead of cold-replaying.
+        const keep = outcome.status === 'rejected' && outcome.error.code === 'ACP_UPSTREAM_BLOCKED'
+          && turn.toolActivity.bridge === 0 && turn.surfaced.size === 0
+        await this.options.sessionState?.settle(id, turn.turnId, keep ? 'keep' : 'discard').catch(() => undefined)
       }
     }
     await closeAcpSession(turn.client, turn.acpSessionId)
@@ -1267,7 +1315,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     try {
       if (state && turn.journaled) {
         if (canResume) {
-          const ref = { acpSessionId, cwd: scope.cwd, identity: scope.identity, tools: scope.tools,
+          const ref = { acpSessionId, cwd: scope.cwd, identity: scope.identity, profile: scope.profile, tools: scope.tools,
             covered: turn.covered, fingerprint: turn.fingerprint, model: turn.model,
             ...(bridge.usesGateway ? { gateway: true } : {}),
             ...(turn.effort === undefined ? {} : { effort: turn.effort }) }
@@ -1293,7 +1341,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     if (previous) await this.closeDormant(previous, true)
     const entry: DormantTurn = {
       scope, client, bridge, acpSessionId, features: turn.features, sessionsUsed: turn.sessionsUsed,
-      covered: turn.covered, fingerprint: turn.fingerprint, lossy: turn.lossy,
+      covered: turn.covered, fingerprint: turn.fingerprint,
       model: turn.model, effort: turn.effort, usageCursor: turn.usageCursor,
       autoMode: turn.autoMode,
       interrupted: turn.settled?.status === 'cancelled', timer: undefined,
@@ -1518,6 +1566,16 @@ function needsAuth(error: unknown, authMethods: readonly string[]): boolean {
 
 function numberField(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined
+}
+
+// A pointer covers the request, not its answer; a saved 400 warning identifies a bad session
+// even before the first resume after an upgrade.
+function hasInvalidArgumentAnswer(messages: readonly Message[], covered: number): boolean {
+  const answer = messages[covered]
+  if (answer?.role !== 'assistant') return false
+  const text = new AcpPromptText()
+  for (const block of answer.content) if (block.type === 'text') text.push(block.text)
+  return text.invalidArgument
 }
 
 /** A pooled client can flush unbound or stale frames before session setup completes. */

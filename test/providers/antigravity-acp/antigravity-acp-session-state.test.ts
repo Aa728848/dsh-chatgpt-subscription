@@ -458,4 +458,85 @@ describe('Antigravity ACP durable session state', () => {
       space.dispose()
     }
   })
+
+  it('roundtrips profile, ignores malformed profile, and lists only settled unshared adoptable pointers', async () => {
+    const space = workspace()
+    try {
+      writeFileSync(space.file, JSON.stringify({
+        version: SESSION_STATE_VERSION,
+        sessions: {
+          parent: { ...pointer, acpSessionId: 's10', profile: 'prof-a', updatedAt: 10 },
+          newer: { ...pointer, acpSessionId: 's11', profile: 'prof-a', updatedAt: 30 },
+          selfPending: { ...pointer, acpSessionId: 's12', profile: 'prof-a', updatedAt: 40 },
+          markerReferencesSession: { ...pointer, acpSessionId: 's13', profile: 'prof-a', updatedAt: 41 },
+          duplicated: { ...pointer, acpSessionId: 's14', profile: 'prof-a', updatedAt: 42 },
+          duplicatedTwin: { ...pointer, acpSessionId: 's14', profile: 'prof-a', updatedAt: 43 },
+          malformed: { ...pointer, acpSessionId: 's15', profile: 42, updatedAt: 12 },
+          unverified: { ...pointer, acpSessionId: 's16', unverified: true, updatedAt: 13 },
+        },
+        pending: {
+          selfPending: { ...pending, turnId: 't1', acpSessionId: 's99', startedAt: 44 },
+          otherOwner: { ...pending, turnId: 't2', acpSessionId: 's13', startedAt: 45 },
+        },
+      }), 'utf8')
+      const store = new AntigravityAcpSessionStateStore(space.file, () => 50)
+      expect(await store.read('parent')).toMatchObject({ profile: 'prof-a' })
+      expect(await store.read('malformed')).not.toHaveProperty('profile')
+      const list = await store.adoptable()
+      // Newest first; self-pending, referenced elsewhere, duplicated, unverified and
+      // malformed-profile (valid pointer, no profile field) handling is explicit.
+      expect(list.map(entry => entry.dshSessionId)).toEqual(['newer', 'malformed', 'parent'])
+      expect(list.find(entry => entry.dshSessionId === 'malformed')?.ref).not.toHaveProperty('profile')
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('transfer moves a pointer atomically with a reservation marker and admits only one claimant', async () => {
+    const space = workspace()
+    try {
+      const store = new AntigravityAcpSessionStateStore(space.file, () => 20)
+      await store.write('parent', { ...pointer, profile: 'prof-a' })
+      const expected = (await store.read('parent'))!
+      const next = {
+        acpSessionId: expected.acpSessionId, cwd: expected.cwd, covered: expected.covered,
+        fingerprint: expected.fingerprint, tools: expected.tools, model: expected.model,
+        identity: 'fork-identity', profile: 'prof-a',
+      }
+      // Stale prefix or wrong session must fail without touching the source.
+      await expect(store.transfer('parent', 'fork', { ...expected, covered: 99 }, next, 'res-0')).resolves.toBe(false)
+      await expect(store.transfer('parent', 'fork', expected, { ...next, acpSessionId: 'other' }, 'res-0')).resolves.toBe(false)
+      expect(await store.read('parent')).toBeDefined()
+
+      const [first, second] = await Promise.all([
+        new AntigravityAcpSessionStateStore(space.file, () => 21).transfer('parent', 'fork-a', expected, { ...next }, 'res-a'),
+        new AntigravityAcpSessionStateStore(space.file, () => 22).transfer('parent', 'fork-b', expected, { ...next }, 'res-b'),
+      ])
+      expect([first, second].filter(Boolean)).toHaveLength(1)
+      const winner = first ? 'fork-a' : 'fork-b'
+      const loser = first ? 'fork-b' : 'fork-a'
+      expect(await store.read('parent')).toBeUndefined()
+      expect(await store.read(winner)).toMatchObject({ acpSessionId: 's1', profile: 'prof-a' })
+      const reservation = await store.readPending(winner)
+      expect(reservation?.turnId).toMatch(/^res-/)
+      expect(reservation?.acpSessionId).toBe('s1')
+      // While reserved (and before begin), the winner's ACP session is not adoptable.
+      expect(await store.adoptable()).toEqual([])
+
+      // The winner's own begin() replaces the reservation and commit settles it.
+      await store.begin(winner, { ...pending, turnId: 'real-turn', acpSessionId: 's1' })
+      await expect(store.commit?.(winner, 'real-turn', next)).resolves.toBe(true)
+      expect(await store.readPending(winner)).toBeUndefined()
+      expect(await store.read(loser)).toBeUndefined()
+      // An already-settled winner pointer is adoptable again once no marker references it,
+      // and a settled claim clears its own marker via settle('keep').
+      await store.transfer(winner, loser, (await store.read(winner))!, { ...next, acpSessionId: 's1' }, 'res-c')
+      expect(await store.read(winner)).toBeUndefined()
+      await store.settle(loser, 'res-c', 'keep')
+      expect(await store.read(loser)).toBeDefined()
+      expect(await store.readPending(loser)).toBeUndefined()
+    } finally {
+      space.dispose()
+    }
+  })
 })
