@@ -481,7 +481,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 
 ## 插件自身更新
 
-Hub 总览右上角的更新控件保留手动 npm 检查与更新，并在「自动热更新」中提供自动开关和自定义 registry。自动更新**默认关闭**，仅 npm registry 安装且当前 DSH 同时提供原生 `listVersions` / `updateBundle` 事务时可启用；本地链接、`file:`、源码工作树和旧版 DSH 不允许开启。开启后启动延迟检查一次，之后每 6 小时检查，页面读取的仅为本地状态，不会因此额外请求 npm。
+Hub 总览右上角的刷新图标用于手动检查与更新；旁边的「自动更新」会在标题下方展开设置面板，提供自动开关和自定义 npm 源。需要处理的结果（不兼容、更新失败、待重启等）直接显示在标题下方，例行检查结果只在面板内显示。自动更新**默认关闭**，仅 npm registry 安装且当前 DSH 同时提供原生 `listVersions` / `updateBundle` 事务时可启用；本地链接、`file:`、源码工作树和旧版 DSH 不允许开启。开启后启动延迟检查一次，之后每 6 小时检查，页面读取的仅为本地状态，不会因此额外请求 npm。
 
 自动更新只接受带 `latest` 标签的稳定、未弃用、声明 DSH bundle 且明确兼容**本机正在运行的 DSH 版本**的目标。宿主先返回目标的兼容性，再在删除旧版前复核同一个精确版本；预发布、弃用、非 bundle、元数据缺失或不兼容目标只提示，不安装，也不回选其他版本。目标精确版本的 package.json 还必须能读取并匹配包名/版本，且显式声明非空 `engines.dsh`；仅有 bundle 声明而没有 DSH 兼容要求时同样拒绝。自定义 registry 仅接受无 userinfo、query 和 fragment 的 http(s) URL，例如 `https://registry.npmmirror.com/`；候选查询实际应答的 registry 会作为安装的首选源，但 DSH 可能按 profile 配置在已知 registry 不可用或陈旧时回退到其他已知源，插件无法提供严格单源保证；非配置内的自定义 URL 通常按单源计划执行。任何实际目标仍须通过宿主的精确版本兼容校验。带版本豁免的目标也跳过，因为豁免只是用户放行，不是目标与本机 DSH 真实兼容的证明；豁免记录无法读取时按兼容性无法证明处理。
 

@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiEnvelope } from '../../shared/contracts.ts'
 import { UPDATE_APPLY_PATH, UPDATE_AUTO_PATH, UPDATE_CHECK_PATH, UPDATE_PACKAGE_NAME, updateAddCommand } from '../../shared/update-contracts.ts'
-import type { UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateCheckDto, UpdateFailureDto, UpdateRollback } from '../../shared/update-contracts.ts'
+import type { UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateCheckDto, UpdateFailureDto, UpdateOutcomeDto, UpdateRollback } from '../../shared/update-contracts.ts'
 import { formatPoolLabel } from '../common/account-pool-labels.ts'
+import { formatDate } from '../common/format.ts'
 import type { NS } from '../providers/codex-chatgpt/locales.ts'
 
 type Translate = PropsLocale<typeof NS>['t']
@@ -17,7 +18,7 @@ type Phase = 'idle' | 'checking' | 'checked' | 'applying' | 'applied'
 
 const REFRESH_SVG = '<svg class="dsh-hub-update-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8a6 6 0 1 1-6-6c1.68 0 3.29.67 4.49 1.83L14 5.33"/><path d="M14 2v3.33h-3.33"/></svg>'
 
-class UpdateApplyError extends Error {
+class UpdateRequestError extends Error {
   constructor(
     readonly code: string | null,
     message: string,
@@ -25,7 +26,7 @@ class UpdateApplyError extends Error {
     readonly restoredVersion?: string,
   ) {
     super(message)
-    this.name = 'UpdateApplyError'
+    this.name = 'UpdateRequestError'
   }
 }
 
@@ -52,14 +53,17 @@ async function postAuto(patch: UpdateAutoPatchDto): Promise<UpdateAutoStatusDto>
   const response = await fetch(UPDATE_AUTO_PATH, {
     method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch),
   })
-  return readEnvelope<UpdateAutoStatusDto>(response)
+  const body = await response.json() as { ok: true; value: UpdateAutoStatusDto } | UpdateFailureDto
+  if (!body.ok) throw new UpdateRequestError(body.error.code, body.error.message)
+  if (!response.ok) throw new UpdateRequestError(null, `Request failed (${response.status})`)
+  return body.value
 }
 
 async function postApply(): Promise<UpdateApplyDto> {
   const response = await fetch(UPDATE_APPLY_PATH, { method: 'POST', credentials: 'same-origin' })
   const body = await response.json() as { ok: true; value: UpdateApplyDto } | UpdateFailureDto
-  if (!body.ok) throw new UpdateApplyError(body.error.code, body.error.message, body.error.rollback, body.error.restoredVersion)
-  if (!response.ok) throw new UpdateApplyError(null, `Request failed (${response.status})`)
+  if (!body.ok) throw new UpdateRequestError(body.error.code, body.error.message, body.error.rollback, body.error.restoredVersion)
+  if (!response.ok) throw new UpdateRequestError(null, `Request failed (${response.status})`)
   return body.value
 }
 
@@ -71,20 +75,30 @@ function appliedText(applied: UpdateApplyDto, t: Translate): string {
 }
 
 function failureText(failure: unknown, t: Translate): string {
-  if (!(failure instanceof UpdateApplyError)) return failure instanceof Error ? failure.message : String(failure)
+  if (!(failure instanceof UpdateRequestError)) return failure instanceof Error ? failure.message : String(failure)
   if (failure.rollback === 'restored') {
     return `${formatPoolLabel(t('hubUpdateFailedRestored'), { version: failure.restoredVersion ?? '' })} ${failure.message}`
   }
   if (failure.rollback === 'failed') return `${t('hubUpdateFailedRollbackFailed')}: ${failure.message}`
   if (failure.rollback === 'skipped') return `${t('hubUpdateFailedRollbackSkipped')}: ${failure.message}`
+  if (failure.code === 'unsupported-install') return t('hubUpdateUnsupportedInstall')
   return failure.message
+}
+
+function settingsFailureText(failure: unknown, t: Translate): string {
+  if (failure instanceof UpdateRequestError) {
+    if (failure.code === 'invalid-settings') return t('hubUpdateAutoRegistryInvalid')
+    if (failure.code === 'auto-unavailable') return t('hubUpdateAutoUnavailable')
+  }
+  return failure instanceof Error ? failure.message : String(failure)
 }
 
 function statusOf(check: UpdateCheckDto, applied: UpdateApplyDto | null, t: Translate): { text: string; danger: boolean } | null {
   if (applied !== null) return { text: appliedText(applied, t), danger: false }
   if (check.reason === 'registry-unreachable') return { text: t('hubUpdateCheckFailed'), danger: true }
   if (check.current === null) return { text: formatPoolLabel(t('hubUpdateLatestWithUnknownCurrent'), { version: check.latest ?? '' }), danger: false }
-  if (check.reason === 'latest-unavailable' || check.reason === 'compatibility-unavailable') return { text: t('hubUpdateCompatibilityUnavailable'), danger: true }
+  if (check.reason === 'latest-unavailable' || check.reason === 'not-a-bundle') return { text: t('hubUpdateAutoNoLatest'), danger: true }
+  if (check.reason === 'compatibility-unavailable') return { text: t('hubUpdateCompatibilityUnavailable'), danger: true }
   if (!check.updateAvailable) return { text: formatPoolLabel(t('hubUpdateUpToDate'), { version: check.current }), danger: false }
   const values = { version: check.latest ?? '', current: check.current }
   if (check.canApply) return { text: formatPoolLabel(t('hubUpdateAvailable'), values), danger: false }
@@ -98,57 +112,76 @@ function statusOf(check: UpdateCheckDto, applied: UpdateApplyDto | null, t: Tran
   return { text: formatPoolLabel(t('hubUpdateManualOnly'), values), danger: false }
 }
 
-function autoStatusText(auto: UpdateAutoStatusDto, t: Translate): { text: string; danger: boolean; recovery: string | null } | null {
+interface AutoStatus {
+  text: string
+  danger: boolean
+  /** Shown in the header without opening the panel: the user has to act on it or know about it. */
+  attention: boolean
+  recovery: string | null
+}
+
+function routine(text: string): AutoStatus {
+  return { text, danger: false, attention: false, recovery: null }
+}
+
+function notice(text: string): AutoStatus {
+  return { text, danger: false, attention: true, recovery: null }
+}
+
+function warning(text: string, recovery: string | null = null): AutoStatus {
+  return { text, danger: true, attention: true, recovery }
+}
+
+function withDetail(text: string, detail: string | undefined): string {
+  return detail === undefined ? text : `${text}: ${detail}`
+}
+
+function incompatibleText(outcome: UpdateOutcomeDto, version: string, t: Translate): string {
+  if (outcome.localDshVersion === undefined || outcome.requirements === undefined) {
+    return formatPoolLabel(t('hubUpdateIncompatible'), { version })
+  }
+  const requirements = outcome.requirements.map((requirement) => requirement.replace(/^engines\.dsh:\s*/, 'DSH ')).join(', ')
+  return formatPoolLabel(t('hubUpdateAutoIncompatible'), { version, runtime: outcome.localDshVersion, requirements })
+}
+
+function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | null {
+  const manual = auto.trigger === 'manual'
+  if (auto.phase === 'checking') return routine(t(manual ? 'hubUpdateChecking' : 'hubUpdateAutoChecking'))
+  if (auto.phase === 'updating') {
+    return manual ? routine(t('hubUpdateApplying')) : notice(formatPoolLabel(t('hubUpdateAutoUpdating'), { version: auto.target ?? '' }))
+  }
   const outcome = auto.outcome ?? null
-  if (auto.phase === 'checking') return { text: t(auto.trigger === 'manual' ? 'hubUpdateChecking' : 'hubUpdateAutoChecking'), danger: false, recovery: null }
-  if (auto.phase === 'updating') return { text: formatPoolLabel(t(auto.trigger === 'manual' ? 'hubUpdateApplying' : 'hubUpdateAutoUpdating'), { version: auto.target ?? '' }), danger: false, recovery: null }
-  if (outcome === null) {
-    return auto.phase === 'scheduled' ? { text: t('hubUpdateAutoScheduled'), danger: false, recovery: null } : null
-  }
+  if (outcome === null) return null
   const version = outcome.to ?? auto.target ?? ''
-  if (outcome.code === 'updated') {
-    const key = auto.trigger === 'manual' ? 'hubUpdateManualSuccess' : 'hubUpdateAutoUpdated'
-    return { text: formatPoolLabel(t(key), { version }), danger: false, recovery: null }
+  if (auto.phase === 'interrupted' || outcome.code === 'rollback-failed' || outcome.code === 'outcome-unknown') {
+    return warning(
+      withDetail(t('hubUpdateAutoRecovery'), auto.phase === 'interrupted' ? undefined : outcome.message),
+      outcome.from === null ? null : updateAddCommand(`${UPDATE_PACKAGE_NAME}@${outcome.from}`),
+    )
   }
-  if (outcome.code === 'restart-required') {
-    const key = auto.trigger === 'manual' ? 'hubUpdateInstalled' : 'hubUpdateAutoRestart'
-    return { text: formatPoolLabel(t(key), { version }), danger: false, recovery: null }
+  switch (outcome.code) {
+    case 'updated': return routine(formatPoolLabel(t(manual ? 'hubUpdateInstalledLive' : 'hubUpdateAutoUpdated'), { version }))
+    case 'restart-required': return notice(formatPoolLabel(t(manual ? 'hubUpdateInstalled' : 'hubUpdateAutoRestart'), { version }))
+    case 'up-to-date': return routine(formatPoolLabel(t(manual ? 'hubUpdateUpToDate' : 'hubUpdateAutoUpToDate'), { version: auto.current ?? version }))
+    case 'network-error': return { ...warning(t(manual || !auto.settings.enabled ? 'hubUpdateCheckFailed' : 'hubUpdateAutoNetwork')), attention: false }
+    case 'prerelease': return routine(formatPoolLabel(t('hubUpdatePrerelease'), { version }))
+    case 'cancelled': return routine(t('hubUpdateAutoCancelled'))
+    case 'latest-unavailable':
+    case 'not-a-bundle': return routine(t('hubUpdateAutoNoLatest'))
+    case 'incompatible': return warning(incompatibleText(outcome, version, t))
+    case 'exempted': return warning(formatPoolLabel(t('hubUpdateExempted'), { version }))
+    case 'compatibility-unavailable': return warning(t('hubUpdateCompatibilityUnavailable'))
+    case 'deprecated': return warning(formatPoolLabel(t('hubUpdateDeprecated'), { version }))
+    case 'quarantined': return warning(formatPoolLabel(t('hubUpdateAutoQuarantined'), { version }))
+    case 'overridden': return warning(t('hubUpdateAutoOverridden'))
+    case 'automatic-unavailable': return warning(t('hubUpdateAutoUnavailable'))
+    case 'install-failed': return warning(withDetail(
+      outcome.rollback === 'restored'
+        ? formatPoolLabel(t('hubUpdateFailedRestored'), { version: outcome.restoredVersion ?? outcome.from ?? '' })
+        : t('hubUpdateFailed'),
+      outcome.message,
+    ))
   }
-  if (outcome.code === 'up-to-date') {
-    const key = auto.trigger === 'manual' ? 'hubUpdateUpToDate' : 'hubUpdateAutoUpToDate'
-    return { text: formatPoolLabel(t(key), { version: auto.current ?? '' }), danger: false, recovery: null }
-  }
-  if (outcome.code === 'incompatible') {
-    return {
-      text: formatPoolLabel(t('hubUpdateAutoIncompatible'), {
-        version, runtime: outcome.localDshVersion ?? '?', requirements: outcome.requirements?.join(', ') ?? '?',
-      }),
-      danger: true, recovery: null,
-    }
-  }
-  if (outcome.code === 'prerelease') return { text: formatPoolLabel(t('hubUpdatePrerelease'), { version }), danger: false, recovery: null }
-  if (outcome.code === 'exempted') return { text: formatPoolLabel(t('hubUpdateExempted'), { version }), danger: true, recovery: null }
-  if (outcome.code === 'compatibility-unavailable') return { text: outcome.message ?? t('hubUpdateCompatibilityUnavailable'), danger: true, recovery: null }
-  if (outcome.code === 'cancelled') return { text: outcome.message ?? t('hubUpdateAutoNoLatest'), danger: false, recovery: null }
-  if (outcome.code === 'deprecated') return { text: formatPoolLabel(t('hubUpdateDeprecated'), { version }), danger: true, recovery: null }
-  if (outcome.code === 'quarantined') return { text: formatPoolLabel(t('hubUpdateAutoQuarantined'), { version }), danger: true, recovery: null }
-  if (outcome.code === 'network-error') {
-    const key = auto.trigger === 'manual' || !auto.settings.enabled ? 'hubUpdateCheckFailed' : 'hubUpdateAutoNetwork'
-    return { text: t(key), danger: true, recovery: null }
-  }
-  if (outcome.code === 'install-failed' && outcome.rollback === 'restored') {
-    return { text: `${formatPoolLabel(t('hubUpdateFailedRestored'), { version: outcome.restoredVersion ?? '' })} ${outcome.message ?? ''}`, danger: true, recovery: null }
-  }
-  if (outcome.code === 'rollback-failed' || outcome.code === 'outcome-unknown' || auto.phase === 'interrupted') {
-    return {
-      text: `${t('hubUpdateAutoRecovery')} ${outcome.message ?? ''}`.trim(),
-      danger: true,
-      recovery: outcome.from === null ? null : updateAddCommand(`${UPDATE_PACKAGE_NAME}@${outcome.from}`),
-    }
-  }
-  if (outcome.code === 'overridden') return { text: t('hubUpdateAutoOverridden'), danger: true, recovery: null }
-  if (outcome.code === 'automatic-unavailable') return { text: t('hubUpdateAutoUnavailable'), danger: true, recovery: null }
-  return { text: outcome.message ?? t('hubUpdateAutoNoLatest'), danger: outcome.code === 'install-failed', recovery: null }
 }
 
 export function UpdateCheck({ t }: Props): React.JSX.Element {
@@ -158,6 +191,8 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [auto, setAuto] = useState<UpdateAutoStatusDto | null>(null)
   const [autoError, setAutoError] = useState<string | null>(null)
+  const [settingsError, setSettingsError] = useState<string | null>(null)
+  const [panelOpen, setPanelOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [registryDraft, setRegistryDraft] = useState('')
   const registryDirty = useRef(false)
@@ -245,7 +280,7 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
   const saveSettings = useCallback(async (patch: UpdateAutoPatchDto): Promise<void> => {
     autoRequestGeneration.current += 1
     setSaving(true)
-    setAutoError(null)
+    setSettingsError(null)
     try {
       const value = await postAuto(patch)
       checkGeneration.current += 1
@@ -253,15 +288,14 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
       setApplied(null)
       setError(null)
       setPhase('idle')
-      registryDirty.current = false
-      setRegistryDraft(value.settings.registry ?? '')
+      if (patch.registry !== undefined) registryDirty.current = false
       adoptAuto(value)
     } catch (failure) {
-      setAutoError(failure instanceof Error ? failure.message : String(failure))
+      setSettingsError(settingsFailureText(failure, t))
     } finally {
       setSaving(false)
     }
-  }, [adoptAuto])
+  }, [adoptAuto, t])
 
   const label = phase === 'checking' || auto?.phase === 'checking'
     ? t('hubUpdateChecking')
@@ -269,62 +303,108 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
       ? t('hubUpdateApplying')
       : canOfferApply ? formatPoolLabel(t('hubUpdateApply'), { version: check?.latest ?? '' }) : t('hubUpdateCheck')
   const status = check === null ? null : statusOf(check, applied, t)
-  const automatic = auto === null ? null : autoStatusText(auto, t)
+  const automatic = auto === null ? null : autoStatusOf(auto, t)
+  const applyFailed = phase === 'checked' && error !== null
+  const alreadyOnRow = auto?.trigger === 'manual' && (applied !== null || applyFailed)
+  const headerNotice = automatic?.attention === true && !alreadyOnRow ? automatic : null
+  const panelStatus = automatic === null || automatic.attention ? null : automatic
+  const panelError = settingsError ?? autoError
+  const enabled = auto?.settings.enabled ?? false
+  const registryDisabled = auto === null || autoBusy || auto.capability !== 'native'
+  const lastCheck = auto === null ? '' : [
+    auto.checkedAt === null ? null : formatPoolLabel(t('hubUpdateAutoChecked'), { time: formatDate(auto.checkedAt) }),
+    auto.registryUsed !== null
+      ? formatPoolLabel(t('hubUpdateAutoSource'), { registry: auto.registryUsed })
+      : auto.registryIsDefault ? t('hubUpdateAutoDefaultRegistry') : null,
+  ].filter((part) => part !== null).join(' · ')
   const showCommand = check !== null && check.updateAvailable && !check.canApply
     && (check.reason === 'development-install' || check.reason === 'plugin-manager-missing')
 
-  return <div className="dsh-hub-update">
-    <div className="dsh-hub-update-row">
-      {status === null ? null : <span className={`dsh-hub-update-state${status.danger ? ' dsh-hub-note-danger' : ''}`} role="status">{status.text}</span>}
-      {error === null ? null : <span className="dsh-hub-update-state dsh-hub-note-danger" role="alert">{error}</span>}
-      <button
-        type="button"
-        className={`dsh-hub-update-button${busy ? ' dsh-hub-update-busy' : ''}`}
-        aria-label={label}
-        title={label}
-        disabled={busy}
-        onClick={() => { void (canOfferApply ? runApply() : runCheck()) }}
-      >
-        <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: REFRESH_SVG }} />
-        {canOfferApply ? <span className="dsh-hub-update-dot" aria-hidden="true" /> : null}
-      </button>
+  return <>
+    <div className="dsh-hub-update">
+      <div className="dsh-hub-update-row">
+        {status === null ? null : <span className={`dsh-hub-update-state${status.danger ? ' dsh-hub-note-danger' : ''}`} role="status">{status.text}</span>}
+        {error === null ? null : <span className="dsh-hub-update-state dsh-hub-note-danger" role="alert">{error}</span>}
+        <button
+          type="button"
+          className="dsh-hub-tool-btn"
+          aria-expanded={panelOpen}
+          aria-controls="dsh-hub-update-panel"
+          onClick={() => setPanelOpen((open) => !open)}
+        >
+          {t('hubUpdateAutoSettings')}
+        </button>
+        <button
+          type="button"
+          className={`dsh-hub-update-button${busy ? ' dsh-hub-update-busy' : ''}`}
+          aria-label={label}
+          title={label}
+          disabled={busy}
+          onClick={() => { void (canOfferApply ? runApply() : runCheck()) }}
+        >
+          <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: REFRESH_SVG }} />
+          {canOfferApply ? <span className="dsh-hub-update-dot" aria-hidden="true" /> : null}
+        </button>
+      </div>
+      {showCommand ? <code className="dsh-hub-update-command" aria-label={t('hubUpdateCommandLabel')}>{check.command}</code> : null}
     </div>
-    {automatic === null && autoError === null ? null : (
-      <span className={`dsh-hub-update-auto-state${automatic?.danger || autoError !== null ? ' dsh-hub-note-danger' : ''}`} role={automatic?.danger || autoError !== null ? 'alert' : 'status'}>
-        {autoError ?? automatic?.text}
-      </span>
+    {headerNotice === null && !automatic?.recovery ? null : (
+      <div className="dsh-hub-update-notice">
+        {headerNotice === null ? null : (
+          <span className={headerNotice.danger ? 'dsh-hub-note-danger' : undefined} role={headerNotice.danger ? 'alert' : 'status'}>{headerNotice.text}</span>
+        )}
+        {automatic?.recovery ? <code className="dsh-hub-update-recovery" aria-label={t('hubUpdateCommandLabel')}>{automatic.recovery}</code> : null}
+      </div>
     )}
-    {automatic?.recovery ? <code className="dsh-hub-update-command">{automatic.recovery}</code> : null}
-    <details className="dsh-hub-update-settings">
-      <summary>{t('hubUpdateAutoSettings')}</summary>
-      <label className="dsh-hub-update-auto-toggle">
-        <input
-          type="checkbox"
-          checked={auto?.settings?.enabled ?? false}
-          disabled={autoUnavailable || autoBusy}
-          onChange={(event) => { void saveSettings({ enabled: event.currentTarget.checked }) }}
-        />
-        <span>{t('hubUpdateAutoEnable')}</span>
-      </label>
-      <span className="dsh-hub-update-auto-hint">{autoUnavailable ? t('hubUpdateAutoUnavailable') : t('hubUpdateAutoInterval')}</span>
-      <form className="dsh-hub-update-registry" onSubmit={(event) => {
-        event.preventDefault()
-        void saveSettings({ registry: registryDraft.trim() === '' ? null : registryDraft.trim() })
-      }}>
-        <label htmlFor="dsh-hub-update-registry">{t('hubUpdateAutoRegistry')}</label>
-        <input
-          id="dsh-hub-update-registry"
-          value={registryDraft}
-          placeholder={t('hubUpdateAutoRegistryPlaceholder')}
-          disabled={auto === null || autoBusy || auto.capability !== 'native'}
-          onChange={(event) => { registryDirty.current = true; setRegistryDraft(event.currentTarget.value) }}
-        />
-        <button type="submit" disabled={auto === null || autoBusy || auto.capability !== 'native'}>{t('hubUpdateAutoSave')}</button>
-      </form>
-      {auto?.registryUsed ? <span className="dsh-hub-update-auto-hint">{formatPoolLabel(t('hubUpdateAutoSource'), { registry: auto.registryUsed })}</span> : null}
-      {auto?.registryIsDefault ? <span className="dsh-hub-update-auto-hint">{t('hubUpdateAutoDefaultRegistry')}</span> : null}
-      {auto?.checkedAt ? <span className="dsh-hub-update-auto-hint">{formatPoolLabel(t('hubUpdateAutoChecked'), { time: new Date(auto.checkedAt).toLocaleString() })}</span> : null}
-    </details>
-    {showCommand ? <code className="dsh-hub-update-command" aria-label={t('hubUpdateCommandLabel')}>{check.command}</code> : null}
-  </div>
+    {panelOpen ? (
+      <section id="dsh-hub-update-panel" className="dsh-hub-sheet dsh-hub-update-panel" aria-label={t('hubUpdateAutoSettings')}>
+        <div className="dsh-hub-update-setting">
+          <span className="dsh-hub-who">
+            <span className="dsh-hub-card-name">{t('hubUpdateAutoSettings')}</span>
+            <span className="dsh-hub-card-note">{t(auto !== null && autoUnavailable ? 'hubUpdateAutoUnavailable' : 'hubUpdateAutoInterval')}</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={t('hubUpdateAutoSettings')}
+            className="dsh-hub-switch"
+            disabled={autoUnavailable || autoBusy}
+            onClick={() => { void saveSettings({ enabled: !enabled }) }}
+          />
+        </div>
+        <form className="dsh-hub-update-setting" onSubmit={(event) => {
+          event.preventDefault()
+          void saveSettings({ registry: registryDraft.trim() === '' ? null : registryDraft.trim() })
+        }}>
+          <span className="dsh-hub-who">
+            <label className="dsh-hub-card-name" htmlFor="dsh-hub-update-registry">{t('hubUpdateAutoRegistry')}</label>
+            <span className="dsh-hub-card-note">{t('hubUpdateAutoRegistryHint')}</span>
+          </span>
+          <span className="dsh-hub-update-registry">
+            <input
+              id="dsh-hub-update-registry"
+              className="dsh-hub-search"
+              inputMode="url"
+              spellCheck={false}
+              value={registryDraft}
+              placeholder={t('hubUpdateAutoRegistryPlaceholder')}
+              disabled={registryDisabled}
+              onChange={(event) => {
+                registryDirty.current = true
+                setSettingsError(null)
+                setRegistryDraft(event.currentTarget.value)
+              }}
+            />
+            <button type="submit" className="dsh-hub-tool-btn" disabled={registryDisabled}>{t('hubUpdateAutoSave')}</button>
+          </span>
+        </form>
+        {panelError === null ? null : <span className="dsh-hub-card-note dsh-hub-note-danger" role="alert">{panelError}</span>}
+        {panelStatus === null ? null : (
+          <span className={`dsh-hub-card-note${panelStatus.danger ? ' dsh-hub-note-danger' : ''}`} role="status">{panelStatus.text}</span>
+        )}
+        {lastCheck === '' ? null : <span className="dsh-hub-card-note">{lastCheck}</span>}
+      </section>
+    ) : null}
+  </>
 }

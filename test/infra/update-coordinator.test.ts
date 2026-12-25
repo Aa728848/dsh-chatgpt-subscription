@@ -303,6 +303,19 @@ describe('update recovery and quarantine', () => {
   })
 })
 
+  it('reports no rollback outcome when the Host refused the update before changing anything', async () => {
+    const harness = await createHarness()
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: null, versions: [latest('2.0.0')] })
+    harness.setUpdate(async (version) => ({
+      from: '1.0.0', to: version, step: 'check',
+      result: { application: 'failed', changed: false, error: { diagnostic: 'target refused' } },
+    }))
+    await expect(harness.coordinator.apply()).rejects.toMatchObject({ code: 'install-failed', rollback: undefined })
+    const { outcome } = await harness.coordinator.status()
+    expect(outcome).toMatchObject({ code: 'install-failed', message: 'target refused' })
+    expect(outcome).not.toHaveProperty('rollback')
+  })
+
   it('requires manual recovery when a changed removal has no restore', async () => {
     const harness = await createHarness()
     await harness.coordinator.updateSettings({ enabled: true })

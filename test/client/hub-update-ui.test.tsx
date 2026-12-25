@@ -121,6 +121,11 @@ describe('UpdateCheck', () => {
   const row = (): Element => container.querySelector('.dsh-hub-update-row')!
   const status = (): string => container.querySelector('.dsh-hub-update-state')?.textContent ?? ''
   const command = (): string => container.querySelector('.dsh-hub-update-command')?.textContent ?? ''
+  const panelToggle = (): HTMLButtonElement => container.querySelector('[aria-controls="dsh-hub-update-panel"]')!
+  const panel = (): Element | null => container.querySelector('#dsh-hub-update-panel')
+  const autoSwitch = (): HTMLButtonElement => panel()!.querySelector('[role="switch"]')!
+  const registryInput = (): HTMLInputElement => container.querySelector('#dsh-hub-update-registry')!
+  const notice = (): Element | null => container.querySelector('.dsh-hub-update-notice')
   const classesOf = (element: Element): string[] => [...element.children].map((node) => node.className.split(' ')[0] ?? '')
   /** The icon's accessible name, the only place the state is spelled out. */
   const name = (): string | null => button().getAttribute('aria-label')
@@ -128,6 +133,18 @@ describe('UpdateCheck', () => {
   async function clickButton(): Promise<void> {
     await act(async () => button().click())
     await act(async () => { await Promise.resolve() })
+  }
+
+  async function openPanel(): Promise<void> {
+    await act(async () => panelToggle().click())
+  }
+
+  async function submitRegistry(value: string): Promise<void> {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(registryInput(), value)
+      registryInput().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => registryInput().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   }
 
   it('reads only local automatic status before the icon is clicked', async () => {
@@ -178,11 +195,11 @@ describe('UpdateCheck', () => {
   it('renders the icon last in its row, so the text beside it can never move it', async () => {
     mockHost({ check: checkDto() })
     await render()
-    // Before any answer the icon is alone, holding the row's right edge.
-    expect(classesOf(row())).toEqual(['dsh-hub-update-button'])
+    // Before any answer only the settings toggle precedes the icon, which holds the row's right edge.
+    expect(classesOf(row())).toEqual(['dsh-hub-tool-btn', 'dsh-hub-update-button'])
     await clickButton()
     // Text appears on its left while the icon stays the last child, so the row does not shift.
-    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-button'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-tool-btn', 'dsh-hub-update-button'])
   })
 
   it('puts the command on its own line under the row, not beside the icon', async () => {
@@ -190,8 +207,8 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     // The control is a column: status row, then command.
-    expect(classesOf(control())).toEqual(['dsh-hub-update-row', 'dsh-hub-update-settings', 'dsh-hub-update-command'])
-    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-button'])
+    expect(classesOf(control())).toEqual(['dsh-hub-update-row', 'dsh-hub-update-command'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-tool-btn', 'dsh-hub-update-button'])
     const code = container.querySelector('.dsh-hub-update-command')!
     expect(code.tagName).toBe('CODE')
     expect(code.textContent).not.toBe('')
@@ -206,7 +223,7 @@ describe('UpdateCheck', () => {
     await clickButton()
     await clickButton()
     // The error is a sibling before the icon, not a line under it.
-    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-state', 'dsh-hub-update-button'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-state', 'dsh-hub-tool-btn', 'dsh-hub-update-button'])
     expect(row().lastElementChild?.className).toBe('dsh-hub-update-button')
     expect(container.querySelectorAll('.dsh-hub-note-danger')).toHaveLength(1)
   })
@@ -386,25 +403,69 @@ describe('UpdateCheck', () => {
     expect(button().className).not.toContain('dsh-hub-update-busy')
   })
 
+  it('opens the settings in a panel outside the header control', async () => {
+    mockAutomaticHost(autoDto())
+    await render()
+    expect(panel()).toBeNull()
+    expect(panelToggle().getAttribute('aria-expanded')).toBe('false')
+    await openPanel()
+    expect(panelToggle().getAttribute('aria-expanded')).toBe('true')
+    expect(control().contains(panel())).toBe(false)
+    await openPanel()
+    expect(panel()).toBeNull()
+  })
+
+  it('uses the hub controls instead of browser-default ones', async () => {
+    mockAutomaticHost(autoDto())
+    await render()
+    await openPanel()
+    expect(autoSwitch().className).toBe('dsh-hub-switch')
+    expect(registryInput().className).toBe('dsh-hub-search')
+    expect(panel()!.querySelector('button[type="submit"]')?.className).toBe('dsh-hub-tool-btn')
+    expect(container.querySelector('input[type="checkbox"], details')).toBeNull()
+  })
+
   it('enables automatic updates and saves a custom registry through the Host', async () => {
     const host = mockAutomaticHost(autoDto())
     await render()
-    const toggle = container.querySelector<HTMLInputElement>('.dsh-hub-update-auto-toggle input')!
-    expect(toggle.disabled).toBe(false)
-    await act(async () => toggle.click())
+    await openPanel()
+    expect(autoSwitch().disabled).toBe(false)
+    await act(async () => autoSwitch().click())
     expect(host.patches[0]).toEqual({ enabled: true })
-    expect(toggle.checked).toBe(true)
-    const input = container.querySelector<HTMLInputElement>('#dsh-hub-update-registry')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://registry.npmmirror.com/')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => container.querySelector('.dsh-hub-update-registry')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(autoSwitch().getAttribute('aria-checked')).toBe('true')
+    await submitRegistry('https://registry.npmmirror.com/')
     expect(host.patches[1]).toEqual({ registry: 'https://registry.npmmirror.com/' })
-    expect(input.value).toBe('https://registry.npmmirror.com/')
+    expect(registryInput().value).toBe('https://registry.npmmirror.com/')
   })
 
-  it('shows the local DSH incompatibility details returned by the Host', async () => {
+  it('keeps an unsaved registry draft when the switch is flipped', async () => {
+    const host = mockAutomaticHost(autoDto())
+    await render()
+    await openPanel()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(registryInput(), 'https://registry.npmmirror.com/')
+      registryInput().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => autoSwitch().click())
+    expect(host.patches).toEqual([{ enabled: true }])
+    expect(registryInput().value).toBe('https://registry.npmmirror.com/')
+  })
+
+  it('keeps a localized settings error and the draft across status polling', async () => {
+    vi.useFakeTimers()
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'POST'
+      ? Response.json({ ok: false, error: { code: 'invalid-settings', message: 'The npm registry must use http or https.' } }, { status: 400 })
+      : Response.json({ ok: true, value: autoDto() })) as typeof fetch
+    await render()
+    await openPanel()
+    await submitRegistry('ftp://mirror')
+    expect(panel()!.querySelector('[role="alert"]')?.textContent).toBe(zh.hubUpdateAutoRegistryInvalid)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(panel()!.querySelector('[role="alert"]')?.textContent).toBe(zh.hubUpdateAutoRegistryInvalid)
+    expect(registryInput().value).toBe('ftp://mirror')
+  })
+
+  it('shows the local DSH incompatibility details without opening the panel', async () => {
     mockAutomaticHost(autoDto({
       phase: 'skipped',
       target: '0.99.0',
@@ -413,11 +474,34 @@ describe('UpdateCheck', () => {
       },
     }))
     await render()
-    const text = container.querySelector('.dsh-hub-update-auto-state')?.textContent ?? ''
-    expect(text).toContain('0.99.0')
-    expect(text).toContain('0.3.0-rc.5')
-    expect(text).toContain('engines.dsh: >=0.4.0')
-    expect(container.querySelector('.dsh-hub-update-auto-state')?.getAttribute('role')).toBe('alert')
+    const alert = notice()!.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain('0.99.0')
+    expect(alert.textContent).toContain('0.3.0-rc.5')
+    expect(alert.textContent).toContain('DSH >=0.4.0')
+    expect(alert.textContent).not.toContain('engines.dsh')
+    expect(control().contains(alert)).toBe(false)
+  })
+
+  it.each([
+    ['compatibility-unavailable', zh.hubUpdateCompatibilityUnavailable],
+    ['cancelled', zh.hubUpdateAutoCancelled],
+    ['not-a-bundle', zh.hubUpdateAutoNoLatest],
+  ] as const)('localizes the %s outcome instead of showing the Host message', async (code, expected) => {
+    mockAutomaticHost(autoDto({ phase: 'skipped', trigger: 'auto', outcome: { code, from: '0.34.0', to: '0.99.0', message: 'Host prose' } }))
+    await render()
+    await openPanel()
+    expect(container.textContent).toContain(expected)
+    expect(container.textContent).not.toContain('Host prose')
+  })
+
+  it('keeps routine results in the panel', async () => {
+    mockAutomaticHost(autoDto({
+      phase: 'skipped', trigger: 'auto', outcome: { code: 'up-to-date', from: '0.34.0', to: '0.34.0' },
+    }))
+    await render()
+    expect(notice()).toBeNull()
+    await openPanel()
+    expect(panel()!.querySelector('[role="status"]')?.textContent).toBe('自动检查：已是最新版本 0.34.0')
   })
 
   it('shows a manual recovery command after rollback failure', async () => {
@@ -427,16 +511,17 @@ describe('UpdateCheck', () => {
       outcome: { code: 'rollback-failed', from: '0.34.0', to: '0.99.0', rollback: 'failed', message: 'restore failed' },
     }))
     await render()
-    expect(container.querySelector('.dsh-hub-update-auto-state')?.textContent).toContain(zh.hubUpdateAutoRecovery)
-    expect(container.querySelector('.dsh-hub-update-command')?.textContent).toBe('dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@0.34.0')
+    expect(notice()?.textContent).toContain(zh.hubUpdateAutoRecovery)
+    expect(notice()?.querySelector('code')?.textContent).toBe('dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@0.34.0')
   })
 
   it('disables automatic controls on a legacy Host', async () => {
     mockAutomaticHost(autoDto({ capability: 'legacy-manual-only' }))
     await render()
-    expect(container.querySelector<HTMLInputElement>('.dsh-hub-update-auto-toggle input')?.disabled).toBe(true)
-    expect(container.querySelector<HTMLInputElement>('#dsh-hub-update-registry')?.disabled).toBe(true)
-    expect(container.textContent).toContain(zh.hubUpdateAutoUnavailable)
+    await openPanel()
+    expect(autoSwitch().disabled).toBe(true)
+    expect(registryInput().disabled).toBe(true)
+    expect(panel()!.textContent).toContain(zh.hubUpdateAutoUnavailable)
   })
 
   it('invalidates a stale manual offer after the registry changes', async () => {
@@ -444,12 +529,8 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     expect(container.querySelector('.dsh-hub-update-dot')).not.toBeNull()
-    const input = container.querySelector<HTMLInputElement>('#dsh-hub-update-registry')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://registry.npmmirror.com/')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => container.querySelector('.dsh-hub-update-registry')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await openPanel()
+    await submitRegistry('https://registry.npmmirror.com/')
     expect(name()).toBe(zh.hubUpdateCheck)
     expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
   })
@@ -469,9 +550,31 @@ describe('UpdateCheck', () => {
     await clickButton()
     await clickButton()
     expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
-    expect(container.querySelector('.dsh-hub-update-auto-state')?.textContent).toContain('status unavailable')
+    await openPanel()
+    expect(panel()!.querySelector('[role="alert"]')?.textContent).toContain('status unavailable')
   })
 
+  it('says a manual result once when the Host status repeats it', async () => {
+    let installed = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/update/auto')) {
+        return Response.json({ ok: true, value: installed
+          ? autoDto({ trigger: 'manual', phase: 'succeeded', outcome: { code: 'restart-required', from: '0.34.0', to: '0.35.0' } })
+          : autoDto() })
+      }
+      if (url.includes('/update/apply')) {
+        installed = true
+        return Response.json({ ok: true, value: { installed: '0.35.0', restartRequired: true, removedFirst: false } })
+      }
+      return Response.json({ ok: true, value: checkDto() })
+    }) as typeof fetch
+    await render()
+    await clickButton()
+    await clickButton()
+    expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
+    expect(notice()).toBeNull()
+  })
   it('invalidates a manual offer when polling adopts another registry', async () => {
     vi.useFakeTimers()
     let current = autoDto()
@@ -492,14 +595,15 @@ describe('UpdateCheck', () => {
       trigger: 'manual', phase: 'succeeded', outcome: { code: 'updated', from: '0.34.0', to: '0.35.0' },
     }))
     await render()
-    expect(container.querySelector('.dsh-hub-update-auto-state')?.textContent).toBe('已安装 v0.35.0，当前已生效')
+    await openPanel()
+    expect(panel()!.querySelector('[role="status"]')?.textContent).toBe('已安装 v0.35.0，当前已生效，无需重启')
   })
 
   it('does not call a missing latest tag up to date', async () => {
     mockHost({ check: checkDto({ latest: null, updateAvailable: false, canApply: false, reason: 'latest-unavailable' }) })
     await render()
     await clickButton()
-    expect(status()).toBe(zh.hubUpdateCompatibilityUnavailable)
+    expect(status()).toBe(zh.hubUpdateAutoNoLatest)
   })
 })
 

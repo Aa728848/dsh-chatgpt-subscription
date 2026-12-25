@@ -790,7 +790,8 @@ export class PluginUpdateCoordinator {
       })
     }
     const uncertainChange = updated.restore === undefined && updated.result.changed === true
-    const rollback: UpdateRollback = uncertainChange ? 'failed' : updated.restore === undefined ? 'skipped' : restored(updated.restore) ? 'restored' : 'failed'
+    // Without a change or a restore attempt the installed copy is intact, so no rollback outcome applies.
+    const rollback: UpdateRollback | undefined = uncertainChange ? 'failed' : updated.restore === undefined ? undefined : restored(updated.restore) ? 'restored' : 'failed'
     const restoredVersion = rollback === 'restored' ? updated.restore?.version ?? updated.from : undefined
     const failureMessage = uncertainChange
       ? `${resultMessage(updated.result)} The profile may be partially removed or replaced; inspect Plugins and restore the previous version manually.`
@@ -798,7 +799,7 @@ export class PluginUpdateCoordinator {
     throw new UpdateOperationError({
       code: 'install-failed',
       message: failureMessage,
-      rollback,
+      ...(rollback === undefined ? {} : { rollback }),
       ...(restoredVersion === undefined ? {} : { restoredVersion }),
       outcomeCode: rollback === 'failed' ? 'rollback-failed' : 'install-failed',
     })
