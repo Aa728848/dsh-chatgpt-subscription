@@ -16,6 +16,7 @@ import type {
 } from '../../../shared/update-contracts.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { PluginUpdateCoordinator, UpdateOperationError } from './update-coordinator.ts'
+import { readUpdateActiveSessions } from './update-activity.ts'
 import type {
   OwnManifest, UpdateBundleRow, UpdateChangeResult, UpdateOperationContext, UpdatePluginManager, UpdateRuntime,
 } from './update-coordinator.ts'
@@ -513,6 +514,7 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
     resolveInstallKind,
     legacyCheck,
     legacyApply,
+    readActiveSessions: () => readUpdateActiveSessions(ctx),
     fetchFn,
     ...(options.store === undefined ? {} : { store: options.store }),
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),

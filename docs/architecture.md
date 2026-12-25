@@ -233,7 +233,7 @@
 
 ### 插件自身热更新接缝
 
-`src/host/infra/hub/update-coordinator.ts` 通过结构能力探测使用宿主的 `listVersions` / `updateBundle`，不得静态依赖只有新宿主才存在的运行时导出。候选版本必须带 `latest` 标签、稳定、未弃用、声明 bundle，其精确元数据必须匹配包名/版本并显式声明非空 `engines.dsh`，且宿主明确判定其兼容本机 DSH；`updateBundle` 接收精确版本和 `listVersions` 实际应答的 registry 作为首选源，在删除旧版前再次做兼容校验；DSH 可在已知源之间回退，因此不得宣称严格单源。自动能力还要求读取版本豁免记录，豁免目标与无法证明兼容的目标一律跳过。缺少原生能力的旧宿主只允许既有人工路径，不能退回插件自行删除后安装的自动更新。
+`src/host/infra/hub/update-coordinator.ts` 通过结构能力探测使用宿主的 `listVersions` / `updateBundle`，不得静态依赖只有新宿主才存在的运行时导出。候选版本必须带 `latest` 标签、稳定、未弃用、声明 bundle，其精确元数据必须匹配包名/版本并显式声明非空 `engines.dsh`，且宿主明确判定其兼容本机 DSH；`updateBundle` 接收精确版本和 `listVersions` 实际应答的 registry 作为首选源，在删除旧版前再次做兼容校验；DSH 可在已知源之间回退，因此不得宣称严格单源。自动能力还要求读取版本豁免记录，豁免目标与无法证明兼容的目标一律跳过。缺少原生能力的旧宿主只允许既有人工路径，不能退回插件自行删除后安装的自动更新。`update-activity.ts` 另以惰性结构探测读取 `agents.list()`：全部存活 Agent 均为 `idle` 才允许自动安装，`running` 计数并等待，缺失、异常或未知状态一律按不可证明空闲处理。等待期间每 10 分钟只读本地活动状态，全部空闲后才重新校验候选并在安装前二次检查；手动更新不走此门禁。
 
 `update-settings.ts` 将用户设置与有界运行状态分文件原子保存；`update-check.ts` 只负责 HTTP 同源/输入校验和 DTO 映射。所有手动、启动与六小时周期任务共享 `Symbol.for` 进程队列，HMR 只清理本实例计时器而不中止宿主事务。状态包含 boot id、操作 id、实际 registry、兼容要求和 quarantine；回滚失败或结果未知必须关闭自动更新，进程重启发现未完成状态只能标记 interrupted 并提示人工检查，不能盲目再回滚。测试必须注入 manager、时钟与临时存储，覆盖本机兼容拒绝、v1→v2→v3 连续更新、失败隔离和恢复，不得访问真实 npm 或更新真实 profile。
 

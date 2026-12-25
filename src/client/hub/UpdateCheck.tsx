@@ -173,6 +173,14 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
     case 'compatibility-unavailable': return warning(t('hubUpdateCompatibilityUnavailable'))
     case 'deprecated': return warning(formatPoolLabel(t('hubUpdateDeprecated'), { version }))
     case 'quarantined': return warning(formatPoolLabel(t('hubUpdateAutoQuarantined'), { version }))
+    case 'sessions-active': {
+      if (!auto.settings.enabled) return routine(t('hubUpdateAutoCancelled'))
+      const key = typeof outcome.activeSessions === 'number' && outcome.activeSessions > 0 ? 'hubUpdateAutoSessionsActive' : 'hubUpdateAutoSessionsWaiting'
+      return notice(formatPoolLabel(t(key), { version, count: outcome.activeSessions ?? 0 }))
+    }
+    case 'activity-unavailable': return auto.settings.enabled
+      ? notice(formatPoolLabel(t('hubUpdateAutoActivityUnavailable'), { version }))
+      : routine(t('hubUpdateAutoCancelled'))
     case 'overridden': return warning(t('hubUpdateAutoOverridden'))
     case 'automatic-unavailable': return warning(t('hubUpdateAutoUnavailable'))
     case 'install-failed': return warning(withDetail(
@@ -182,6 +190,10 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
       outcome.message,
     ))
   }
+  // Mixed-version reloads can expose a newer outcome code; keep the settings page mounted.
+  const exhaustive: never = outcome.code
+  void exhaustive
+  return warning(withDetail(t('hubUpdateFailed'), outcome.message))
 }
 
 export function UpdateCheck({ t }: Props): React.JSX.Element {
@@ -307,7 +319,7 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
   const applyFailed = phase === 'checked' && error !== null
   const alreadyOnRow = auto?.trigger === 'manual' && (applied !== null || applyFailed)
   const headerNotice = automatic?.attention === true && !alreadyOnRow ? automatic : null
-  const panelStatus = automatic === null || automatic.attention ? null : automatic
+  const panelStatus = automatic === null || automatic === undefined || automatic.attention ? null : automatic
   const panelError = settingsError ?? autoError
   const enabled = auto?.settings.enabled ?? false
   const registryDisabled = auto === null || autoBusy || auto.capability !== 'native'

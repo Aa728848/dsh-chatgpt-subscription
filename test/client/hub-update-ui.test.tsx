@@ -494,6 +494,23 @@ describe('UpdateCheck', () => {
     expect(container.textContent).not.toContain('Host prose')
   })
 
+  it('uses the existing Hub notice for session-gated updates without adding another control', async () => {
+    mockAutomaticHost(autoDto({
+      settings: { enabled: true, registry: null, intervalMs: 21_600_000 },
+      phase: 'skipped', trigger: 'auto', target: '0.99.0',
+      outcome: { code: 'sessions-active', from: '0.34.0', to: '0.99.0', activeSessions: 2, message: 'Host prose' },
+    }))
+    await render()
+    const alert = notice()!
+    expect(alert.textContent).toContain('0.99.0')
+    expect(alert.textContent).toContain('2 个会话')
+    expect(alert.textContent).toContain('10 分钟')
+    expect(alert.textContent).not.toContain('Host prose')
+    expect(control().contains(alert)).toBe(false)
+    await openPanel()
+    expect(panel()!.textContent).toContain(zh.hubUpdateAutoInterval)
+  })
+
   it('keeps routine results in the panel', async () => {
     mockAutomaticHost(autoDto({
       phase: 'skipped', trigger: 'auto', outcome: { code: 'up-to-date', from: '0.34.0', to: '0.34.0' },
@@ -502,6 +519,40 @@ describe('UpdateCheck', () => {
     expect(notice()).toBeNull()
     await openPanel()
     expect(panel()!.querySelector('[role="status"]')?.textContent).toBe('自动检查：已是最新版本 0.34.0')
+  })
+
+  it('does not promise another retry after automatic updates are disabled while waiting', async () => {
+    mockAutomaticHost(autoDto({
+      phase: 'skipped', trigger: 'auto', target: '0.99.0',
+      outcome: { code: 'sessions-active', from: '0.34.0', to: '0.99.0', activeSessions: 2 },
+    }))
+    await render()
+    expect(notice()).toBeNull()
+    await openPanel()
+    expect(panel()!.querySelector('[role="status"]')?.textContent).toBe(zh.hubUpdateAutoCancelled)
+  })
+
+  it('keeps the settings section mounted for an outcome code from a newer plugin', async () => {
+    mockAutomaticHost(autoDto({
+      phase: 'skipped', trigger: 'auto', target: '0.99.0',
+      outcome: { code: 'future-outcome' as never, from: '0.34.0', to: '0.99.0', message: 'newer Host detail' },
+    }))
+    await render()
+    expect(notice()?.textContent).toContain(zh.hubUpdateFailed)
+    expect(notice()?.textContent).toContain('newer Host detail')
+    await openPanel()
+    expect(panel()!.textContent).toContain(zh.hubUpdateAutoSettings)
+  })
+
+  it.each([
+    'up-to-date', 'updated', 'restart-required', 'overridden', 'incompatible', 'prerelease', 'deprecated',
+    'not-a-bundle', 'latest-unavailable', 'network-error', 'automatic-unavailable', 'quarantined',
+    'install-failed', 'rollback-failed', 'outcome-unknown', 'cancelled', 'exempted',
+    'compatibility-unavailable', 'sessions-active', 'activity-unavailable',
+  ] as const)('renders the known %s outcome without a missing-message failure', async (code) => {
+    mockAutomaticHost(autoDto({ phase: 'skipped', trigger: 'auto', outcome: { code, from: '0.34.0', to: '0.99.0' } }))
+    await render()
+    expect(container.textContent).not.toBe('')
   })
 
   it('shows a manual recovery command after rollback failure', async () => {

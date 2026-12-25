@@ -29,6 +29,7 @@ export const UPDATE_APPLY_PATH = `${ROUTE_PREFIX}/update/apply` as const
 export const UPDATE_AUTO_PATH = `${ROUTE_PREFIX}/update/auto` as const
 
 export const UPDATE_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000
+export const UPDATE_SESSION_RETRY_MS = 10 * 60 * 1000
 
 export type UpdateInstallKind = 'registry' | 'link' | 'file' | 'unknown'
 
@@ -115,6 +116,8 @@ export type UpdateOutcomeCode =
   | 'latest-unavailable'
   | 'network-error'
   | 'automatic-unavailable'
+  | 'sessions-active'
+  | 'activity-unavailable'
   | 'quarantined'
   | 'install-failed'
   | 'rollback-failed'
@@ -127,6 +130,7 @@ export interface UpdateOutcomeDto {
   code: UpdateOutcomeCode
   from: string | null
   to: string | null
+  activeSessions?: number
   rollback?: UpdateRollback
   restoredVersion?: string
   localDshVersion?: string

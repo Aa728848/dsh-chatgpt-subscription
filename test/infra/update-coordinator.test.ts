@@ -45,7 +45,7 @@ interface Harness {
   setMetadata(manifest: unknown): void
 }
 
-async function createHarness(options: { scheduler?: boolean; native?: boolean; installKind?: 'registry' | 'link'; bootId?: string } = {}): Promise<Harness> {
+async function createHarness(options: { scheduler?: boolean; native?: boolean; installKind?: 'registry' | 'link'; bootId?: string; readActiveSessions?: UpdateCoordinatorOptions['readActiveSessions'] } = {}): Promise<Harness> {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-update-coordinator-'))
   directories.push(directory)
   const store = new UpdateSettingsStore(join(directory, 'settings.json'), join(directory, 'state.json'))
@@ -81,6 +81,7 @@ async function createHarness(options: { scheduler?: boolean; native?: boolean; i
     resolveInstallKind: async () => options.installKind ?? 'registry',
     legacyCheck: async () => { throw new Error('Legacy check must not run in the native harness.') },
     legacyApply: async () => { throw new Error('Legacy apply must not run in the native harness.') },
+    readActiveSessions: options.readActiveSessions ?? (async () => 0),
     store,
     runtime,
     fetchFn: async (input: RequestInfo | URL) => {
@@ -599,5 +600,139 @@ describe('reload and process lifecycle', () => {
     await harness.coordinator.dispose()
     await vi.advanceTimersByTimeAsync(43_200_000)
     expect(harness.listCalls).toHaveLength(2)
+  })
+})
+
+describe('session activity gate', () => {
+  it('waits for every running session before installing the verified candidate', async () => {
+    let active = 2
+    const harness = await createHarness({ readActiveSessions: async () => active })
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    await harness.coordinator.runAuto()
+    expect(harness.updateCalls).toEqual([])
+    expect(await harness.coordinator.status()).toMatchObject({
+      phase: 'skipped', target: '2.0.0',
+      outcome: { code: 'sessions-active', activeSessions: 2, from: '1.0.0', to: '2.0.0' },
+    })
+    active = 0
+    await harness.coordinator.runAuto()
+    expect(harness.updateCalls.map(call => call.version)).toEqual(['2.0.0'])
+    expect((await harness.coordinator.status()).outcome?.code).toBe('updated')
+    expect((await harness.coordinator.status()).outcome?.activeSessions).toBeUndefined()
+  })
+
+  it('fails closed when session activity cannot be verified', async () => {
+    const harness = await createHarness({ readActiveSessions: async () => undefined })
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    await harness.coordinator.runAuto()
+    expect(harness.updateCalls).toEqual([])
+    expect((await harness.coordinator.status()).outcome).toMatchObject({ code: 'activity-unavailable', to: '2.0.0' })
+  })
+
+  it('does not read session activity when no update is available and leaves manual apply explicit', async () => {
+    const readActiveSessions = vi.fn(async () => 1)
+    const idle = await createHarness({ readActiveSessions })
+    await idle.coordinator.updateSettings({ enabled: true })
+    await idle.coordinator.runAuto()
+    expect(readActiveSessions).not.toHaveBeenCalled()
+
+    const manual = await createHarness({ readActiveSessions: async () => 1 })
+    manual.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    await expect(manual.coordinator.apply()).resolves.toMatchObject({ installed: '2.0.0' })
+  })
+
+  it('polls only local activity every ten minutes, then revalidates and rechecks before installing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] })
+    let active = 1
+    const readActiveSessions = vi.fn(async () => active)
+    const harness = await createHarness({ scheduler: true, readActiveSessions })
+    const runAuto = vi.spyOn(harness.coordinator, 'runAuto')
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    await vi.advanceTimersByTimeAsync(10)
+    await runAuto.mock.results[0]!.value
+    expect(harness.listCalls).toHaveLength(1)
+    expect(harness.updateCalls).toEqual([])
+    const firstCheck = (await harness.coordinator.status()).checkedAt
+
+    await vi.advanceTimersByTimeAsync(600_000)
+    await runAuto.mock.results[1]!.value
+    expect(harness.listCalls).toHaveLength(1)
+    expect(harness.updateCalls).toEqual([])
+    expect(await harness.coordinator.status()).toMatchObject({ checkedAt: firstCheck, target: '2.0.0', outcome: { code: 'sessions-active', activeSessions: 1 } })
+
+    active = 0
+    await vi.advanceTimersByTimeAsync(600_000)
+    await runAuto.mock.results[2]!.value
+    expect(harness.listCalls).toHaveLength(2)
+    expect(harness.updateCalls.map(call => call.version)).toEqual(['2.0.0'])
+    expect(readActiveSessions).toHaveBeenCalledTimes(4)
+    await harness.coordinator.dispose()
+    await vi.advanceTimersByTimeAsync(1_200_000)
+    expect(harness.listCalls).toHaveLength(2)
+    expect(harness.updateCalls.map(call => call.version)).toEqual(['2.0.0'])
+  })
+
+  it('cancels a pending session retry when automatic updates are disabled', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] })
+    const harness = await createHarness({ scheduler: true, readActiveSessions: async () => 1 })
+    const runAuto = vi.spyOn(harness.coordinator, 'runAuto')
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    await vi.advanceTimersByTimeAsync(10)
+    await runAuto.mock.results[0]!.value
+    expect(harness.listCalls).toHaveLength(1)
+    await harness.coordinator.updateSettings({ enabled: false })
+    await vi.advanceTimersByTimeAsync(1_200_000)
+    expect(harness.listCalls).toHaveLength(1)
+    expect(harness.updateCalls).toEqual([])
+  })
+
+  it('rechecks activity after registry revalidation and never installs on a stale idle answer', async () => {
+    let active = 1
+    const answers = [1, 0, 1]
+    const harness = await createHarness({ readActiveSessions: async () => answers.shift() ?? active })
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    await harness.coordinator.runAuto()
+    expect((await harness.coordinator.status()).outcome?.code).toBe('sessions-active')
+    await harness.coordinator.runAuto()
+    expect(harness.updateCalls).toEqual([])
+    expect((await harness.coordinator.status()).outcome).toMatchObject({ code: 'sessions-active', activeSessions: 1 })
+  })
+
+  it('does not let an older waiting run replace a refreshed settings schedule', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] })
+    const startedAt = Date.now()
+    const harness = await createHarness({ scheduler: true, readActiveSessions: async () => 1 })
+    const times: number[] = []
+    const originalRunAuto = harness.coordinator.runAuto.bind(harness.coordinator)
+    const runAuto = vi.spyOn(harness.coordinator, 'runAuto').mockImplementation(async () => {
+      times.push(Date.now())
+      return originalRunAuto()
+    })
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({ status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')] })
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const updateState = harness.store.updateState.bind(harness.store)
+    harness.store.updateState = async (patch) => {
+      if (patch.outcomeCode === 'sessions-active') {
+        started.resolve()
+        await release.promise
+      }
+      return updateState(patch)
+    }
+    const pending = harness.coordinator.runAuto()
+    await started.promise
+    await harness.coordinator.updateSettings({ enabled: true, registry: 'https://registry.npmmirror.com' })
+    release.resolve()
+    await pending
+    await vi.advanceTimersByTimeAsync(10)
+    expect(times.at(-1)).toBe(startedAt + 10)
+    await runAuto.mock.results.at(-1)!.value
+    expect(harness.listCalls).toHaveLength(1)
   })
 })

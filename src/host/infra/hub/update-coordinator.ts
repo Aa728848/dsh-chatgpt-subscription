@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { UPDATE_AUTO_INTERVAL_MS, UPDATE_MANUAL_COMMAND, UPDATE_PACKAGE_NAME } from '../../../shared/update-contracts.ts'
+import { UPDATE_AUTO_INTERVAL_MS, UPDATE_MANUAL_COMMAND, UPDATE_PACKAGE_NAME, UPDATE_SESSION_RETRY_MS } from '../../../shared/update-contracts.ts'
 import type {
   UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateBlockedReason, UpdateCheckDto,
   UpdateFailureCode, UpdateInstallKind, UpdateManagerCapability, UpdateOutcomeCode, UpdateOutcomeDto,
@@ -99,6 +99,7 @@ export interface UpdateRuntime {
 export interface UpdateCoordinatorOptions {
   readManifest: () => Promise<OwnManifest | null>
   manager: () => UpdatePluginManager | null
+  readActiveSessions?: () => Promise<number | undefined>
   resolveInstallKind: (manifest: OwnManifest | null, manager: UpdatePluginManager | null) => Promise<UpdateInstallKind>
   legacyCheck: (context: UpdateOperationContext) => Promise<UpdateCheckDto>
   legacyApply: (context: UpdateOperationContext) => Promise<LegacyApplyOutcome>
@@ -167,6 +168,10 @@ function capabilityOf(manager: UpdatePluginManager | null): UpdateManagerCapabil
     : 'legacy-manual-only'
 }
 
+function isSessionWaitOutcome(code: UpdateOutcomeCode | null): boolean {
+  return code === 'sessions-active' || code === 'activity-unavailable'
+}
+
 function cleanMessage(value: unknown): string {
   const text = String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim()
   return text.slice(0, 1000)
@@ -229,6 +234,7 @@ export class PluginUpdateCoordinator {
         message: 'The Host stopped or reloaded without an observable update result. Automatic updates were disabled; inspect Plugins before retrying.',
       })
     }
+    if (isSessionWaitOutcome(this.store.state().outcomeCode)) await this.store.updateState({ activeSessions: null })
     await this.reconcileRestartRequired()
     if (this.scheduler) await this.refreshSchedule()
   }
@@ -246,10 +252,43 @@ export class PluginUpdateCoordinator {
   }
 
   private clearTimers(): void {
-    if (this.startupTimer !== null) clearTimeout(this.startupTimer)
+    this.clearStartupTimer()
     if (this.intervalTimer !== null) clearInterval(this.intervalTimer)
-    this.startupTimer = null
     this.intervalTimer = null
+  }
+
+  private clearStartupTimer(): void {
+    if (this.startupTimer !== null) clearTimeout(this.startupTimer)
+    this.startupTimer = null
+  }
+
+  private scheduleSessionRetry(generation: number): void {
+    if (generation !== this.scheduleGeneration || !this.scheduler || this.disposed || this.runtime.automaticStop || !this.store.settings().enabled) return
+    this.clearStartupTimer()
+    this.startupTimer = setTimeout(() => {
+      if (this.disposed || generation !== this.scheduleGeneration) return
+      void this.runAuto()
+    }, UPDATE_SESSION_RETRY_MS)
+    unref(this.startupTimer)
+  }
+
+  private async activeSessions(): Promise<number | undefined> {
+    try {
+      const value = await this.options.readActiveSessions?.()
+      return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private sessionWaitOutcome(activeSessions: number | undefined, from: string | null, to: string | null): UpdateOutcomeDto {
+    if (activeSessions === undefined) {
+      return { code: 'activity-unavailable', from, to, message: 'The Host could not verify that every session is idle. Automatic update will retry in 10 minutes.' }
+    }
+    return {
+      code: 'sessions-active', from, to, activeSessions,
+      message: `${activeSessions} session(s) are still running. Automatic update will retry in 10 minutes.`,
+    }
   }
 
   private async inspectContext(): Promise<UpdateOperationContext> {
@@ -365,6 +404,7 @@ export class PluginUpdateCoordinator {
   async apply(): Promise<UpdateApplyDto> {
     await this.ready
     return this.enqueue(async (operationId) => {
+      this.clearStartupTimer()
       if (await this.reconcileRestartRequired()) {
         throw new UpdateOperationError({ code: 'stop-profile', outcomeCode: 'restart-required', message: 'Restart the Host before applying another update.' })
       }
@@ -419,7 +459,12 @@ export class PluginUpdateCoordinator {
     if (this.disposed || this.runtime.automaticStop || !this.store.settings().enabled) return
     await this.enqueue(async (operationId) => {
       if (this.disposed || this.runtime.automaticStop || !this.store.settings().enabled) return
+      this.clearStartupTimer()
       if (await this.reconcileRestartRequired()) return
+      const generation = this.scheduleGeneration
+      const previous = this.store.state()
+      const waitingForSessions = isSessionWaitOutcome(previous.outcomeCode)
+      let retryForSessions = false
       await this.executeTracked('auto', operationId, async () => {
         const context = await this.inspectContext()
         if (context.installKind !== 'registry' || context.capability !== 'native') {
@@ -437,6 +482,17 @@ export class PluginUpdateCoordinator {
         }
         const configuredRegistry = this.store.settings().registry
         this.assertAutomaticCurrent(configuredRegistry)
+        if (waitingForSessions) {
+          const active = await this.activeSessions()
+          this.assertAutomaticCurrent(configuredRegistry)
+          if (active !== 0) {
+            retryForSessions = true
+            return {
+              value: null,
+              outcome: this.sessionWaitOutcome(active, previous.outcomeFrom ?? previous.current, previous.outcomeTo ?? previous.target),
+            }
+          }
+        }
         const checked = await this.checkNative(context, configuredRegistry)
         this.assertAutomaticCurrent(configuredRegistry)
         await this.recordCheck(checked)
@@ -456,8 +512,15 @@ export class PluginUpdateCoordinator {
         }
         if (!checked.dto.canApply || !checked.registryAnswered) return { value: null, outcome: checked.outcome }
         this.assertAutomaticCurrent(configuredRegistry)
+        const active = await this.activeSessions()
+        this.assertAutomaticCurrent(configuredRegistry)
+        if (active !== 0) {
+          retryForSessions = true
+          return { value: null, outcome: this.sessionWaitOutcome(active, checked.dto.current, checked.candidate.version) }
+        }
         return this.applyNative(context, checked, { configuredRegistry })
-      })
+      }, { preserveCandidate: waitingForSessions })
+      if (retryForSessions) this.scheduleSessionRetry(generation)
     }).catch(() => undefined)
   }
 
@@ -476,20 +539,19 @@ export class PluginUpdateCoordinator {
     trigger: 'manual' | 'auto',
     operationId: number,
     task: () => Promise<{ value: T; outcome: UpdateOutcomeDto }>,
+    options: { preserveCandidate?: boolean } = {},
   ): Promise<T> {
     await this.store.updateState({
       operationId,
       bootId: this.runtime.bootId,
       trigger,
       phase: 'checking',
-      target: null,
-      registryUsed: null,
-      registryIsDefault: false,
-      checkedAt: null,
+      ...(options.preserveCandidate ? {} : { target: null, registryUsed: null, registryIsDefault: false, checkedAt: null }),
       finishedAt: null,
       outcomeCode: null,
       outcomeFrom: null,
       outcomeTo: null,
+      activeSessions: null,
       rollback: null,
       restoredVersion: null,
       localDshVersion: null,
@@ -503,7 +565,8 @@ export class PluginUpdateCoordinator {
         || completed.outcome.code === 'latest-unavailable' || completed.outcome.code === 'quarantined'
         || completed.outcome.code === 'automatic-unavailable' || completed.outcome.code === 'up-to-date'
         || completed.outcome.code === 'cancelled' || completed.outcome.code === 'exempted'
-        || completed.outcome.code === 'compatibility-unavailable'
+        || completed.outcome.code === 'compatibility-unavailable' || completed.outcome.code === 'sessions-active'
+        || completed.outcome.code === 'activity-unavailable'
         ? 'skipped'
         : completed.outcome.code === 'network-error' || completed.outcome.code === 'install-failed'
           || completed.outcome.code === 'rollback-failed' || completed.outcome.code === 'outcome-unknown'
@@ -562,6 +625,7 @@ export class PluginUpdateCoordinator {
       outcomeCode: outcome.code,
       outcomeFrom: outcome.from,
       outcomeTo: outcome.to,
+      activeSessions: outcome.activeSessions ?? null,
       rollback: outcome.rollback ?? null,
       restoredVersion: outcome.restoredVersion ?? null,
       localDshVersion: outcome.localDshVersion ?? null,

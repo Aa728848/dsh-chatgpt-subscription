@@ -28,6 +28,7 @@ export interface UpdateStateDocument {
   outcomeCode: UpdateOutcomeCode | null
   outcomeFrom: string | null
   outcomeTo: string | null
+  activeSessions: number | null
   rollback: UpdateRollback | null
   restoredVersion: string | null
   localDshVersion: string | null
@@ -64,12 +65,14 @@ const stateSchema = z.object({
     z.const('up-to-date'), z.const('updated'), z.const('restart-required'), z.const('overridden'),
     z.const('incompatible'), z.const('prerelease'), z.const('deprecated'), z.const('not-a-bundle'),
     z.const('latest-unavailable'), z.const('network-error'), z.const('automatic-unavailable'),
+    z.const('sessions-active'), z.const('activity-unavailable'),
    z.const('quarantined'), z.const('install-failed'), z.const('rollback-failed'), z.const('outcome-unknown'),
     z.const('cancelled'), z.const('exempted'), z.const('compatibility-unavailable'),
     z.const(null),
   ]).default(null),
   outcomeFrom: nullableString(),
   outcomeTo: nullableString(),
+  activeSessions: nullableNumber(),
   rollback: z.union([z.const('restored'), z.const('failed'), z.const('skipped'), z.const(null)]).default(null),
   restoredVersion: nullableString(),
   localDshVersion: nullableString(),
@@ -191,6 +194,7 @@ export function autoStatusOf(
       code: state.outcomeCode,
       from: state.outcomeFrom,
       to: state.outcomeTo,
+      ...(state.activeSessions === null ? {} : { activeSessions: state.activeSessions }),
       ...(state.rollback === null ? {} : { rollback: state.rollback }),
       ...(state.restoredVersion === null ? {} : { restoredVersion: state.restoredVersion }),
       ...(state.localDshVersion === null ? {} : { localDshVersion: state.localDshVersion }),
