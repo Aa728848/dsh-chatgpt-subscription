@@ -378,6 +378,8 @@ export function evaluateCompactionWatermarks(
 
 export interface IdleExpiryCompactionPlanInput extends DshCompactionCeilingInput {
   readonly enabled: boolean
+  /** Server-owned lines compact before cache expiry only when their upstream path is unavailable. */
+  readonly serverCompactionAvailable?: boolean
   readonly pendingWork: boolean
   readonly unfinishedWork?: boolean
   readonly contextTokens?: number | undefined
@@ -404,7 +406,7 @@ export type IdleExpiryCompactionPlan =
 export function planIdleExpiryCompaction(
   input: IdleExpiryCompactionPlanInput,
 ): IdleExpiryCompactionPlan {
-  if (!input.enabled || input.pendingWork || !input.cacheAlive) {
+  if (!input.enabled || input.serverCompactionAvailable === true || input.pendingWork || !input.cacheAlive) {
     return { kind: 'none' }
   }
   const fixedThreshold = input.fixedThreshold ?? 0

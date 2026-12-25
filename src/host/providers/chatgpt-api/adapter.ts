@@ -168,6 +168,22 @@ export class ChatGptApiAdapter extends LlmAdapter {
     }
   }
 
+  /**
+   * Whether an automatic or requested compaction should leave the choice to the
+   * Responses endpoint. A refused endpoint pair is released to DSH's local fallback.
+   */
+  async serverCompactionOwns(model: string): Promise<boolean> {
+    const settings = await this.settingsStore.read()
+    if (!settings.serverCompaction) return false
+    const entry = resolveChatGptApiModel(model, this.catalog.snapshot().entries)
+    if (!entry.supportsServerCompaction) return false
+    const suffix = '\n' + entry.id
+    for (const scope of serverCompactionRejected) {
+      if (scope.endsWith(suffix)) return false
+    }
+    return true
+  }
+
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     const resolved = await this.resolveModel(provider, model, signal)
     const entry = resolveChatGptApiModel(resolved.id, this.catalog.snapshot().entries)

@@ -427,6 +427,11 @@ class FakeEngine {
     return null
   }
 
+  async compactNow(agent: unknown): Promise<null> {
+    void agent
+    return null
+  }
+
   async summarize(input: unknown, _agent?: unknown): Promise<null> {
     this.summarized = input as FakeEngine['summarized']
     return null
@@ -484,17 +489,49 @@ describe('installCompactionPolicyGuard', () => {
   it('lets native Codex skip pressure but keeps overflow recovery', async () => {
     const engine = new FakeEngine()
     const spy = vi.spyOn(engine, 'compactIfNeeded')
+    const manual = vi.spyOn(engine, 'compactNow')
     const guard = installCompactionPolicyGuard(createHost(undefined).ctx)
     guard.patchEngine(engine)
     const agent = { config: { provider: 'codex-chatgpt', model: 'gpt-6.2-astra' } }
     await engine.compactIfNeeded(agent, 'pressure')
     expect(spy).not.toHaveBeenCalled()
+    await engine.compactNow(agent)
+    expect(manual).not.toHaveBeenCalled()
     await engine.compactIfNeeded(agent, 'context-overflow')
     expect(spy).toHaveBeenCalledTimes(1)
     vi.stubEnv('DSH_CODEX_REMOTE_COMPACTION', '0')
     await engine.compactIfNeeded(agent, 'pressure')
     expect(spy).toHaveBeenCalledTimes(2)
+    await engine.compactNow(agent)
+    expect(manual).toHaveBeenCalledTimes(1)
     vi.unstubAllEnvs()
+    guard.dispose()
+  })
+
+  it('keeps ChatGPT API server compaction first until its availability disappears', async () => {
+    const engine = new FakeEngine()
+    const pressure = vi.spyOn(engine, 'compactIfNeeded')
+    const manual = vi.spyOn(engine, 'compactNow')
+    let available = true
+    const guard = installCompactionPolicyGuard(createHost(undefined).ctx, {
+      serverCompactionOwns: async ({ provider }) => provider === 'chatgpt-api' && available,
+    })
+    guard.patchEngine(engine)
+    const agent = { config: { provider: 'chatgpt-api', model: 'gpt-6.2-sol' } }
+
+    await engine.compactIfNeeded(agent, 'pressure')
+    await engine.compactNow(agent)
+    expect(pressure).not.toHaveBeenCalled()
+    expect(manual).not.toHaveBeenCalled()
+
+    await engine.compactIfNeeded(agent, 'context-overflow')
+    expect(pressure).toHaveBeenCalledTimes(1)
+
+    available = false
+    await engine.compactIfNeeded(agent, 'pressure')
+    await engine.compactNow(agent)
+    expect(pressure).toHaveBeenCalledTimes(2)
+    expect(manual).toHaveBeenCalledTimes(1)
     guard.dispose()
   })
 

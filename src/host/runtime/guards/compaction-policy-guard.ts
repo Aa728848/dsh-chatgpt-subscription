@@ -3,11 +3,9 @@ import type { RollingCompaction } from './rolling-compaction.ts'
 import type { StepCompaction } from '../compaction/step-compaction.ts'
 import type { CompactionHandoff } from '../compaction/handoff.ts'
 import { replaceCompactionInstruction, type PromptMessage } from '../../infra/hub/compaction-prompt.ts'
-import { codexRemoteCompactionEnabled } from '../../providers/codex-chatgpt/codex-remote-compaction.ts'
+import { nativeRemoteCompactionOwns, type ServerCompactionOwnership } from '../compaction/ownership.ts'
 import { kimiCodeModelDef } from '../../providers/kimi-code/model-catalog.ts'
 import { MINIMAX_CODE_MODELS } from '../../providers/minimax-code/model-catalog.ts'
-import { relayOneRemoteCompactionOwns } from '../../providers/relayone/remote-compaction.ts'
-import { sub2ApiRemoteCompactionOwns } from '../../providers/sub2api/remote-compaction.ts'
 import {
   GUARDED_AGENT_EVENTS,
   extractWaterfallNext,
@@ -27,10 +25,6 @@ export const COMPACTION_SERVICE_NAME = 'compaction'
 
 export const KIMI_COMPACTION_PROVIDER = 'kimi-code'
 export const MINIMAX_COMPACTION_PROVIDER = 'minimax-code'
-export const CODEX_COMPACTION_PROVIDER = 'codex-chatgpt'
-export const RELAYONE_COMPACTION_PROVIDER = 'relayone'
-export const SUB2API_COMPACTION_PROVIDER = 'sub2api'
-
 export const KIMI_LONG_CONTEXT_WINDOW_THRESHOLD = 524_288
 
 export const KIMI_LONG_CONTEXT_RETAIN_TOKENS = 16384
@@ -70,6 +64,8 @@ export interface CompactionPolicyGuardOptions {
   longContextRetainTokens?: number
   contextWindowFor?: (model: string) => number | undefined
   maxTokens?: number
+  /** Providers whose server-side path must handle local compaction and manual compaction while available. */
+  serverCompactionOwns?: ServerCompactionOwnership
 }
 
 export interface CompactionPolicyGuard {
@@ -324,7 +320,7 @@ export function installCompactionPolicyGuard(
     const regionMethod = resolveMethodTarget(engine, 'compactRange') !== undefined
       ? 'compactRange'
       : 'compactRegion'
-    for (const name of ['compactIfNeeded', 'compactPressure', regionMethod, 'compact', 'summarize'] as const) {
+    for (const name of ['compactIfNeeded', 'compactPressure', 'compactNow', regionMethod, 'compact', 'summarize'] as const) {
       if (name === regionMethod && !options.rolling) continue
       const result = patchUnboundMethod(
         engine,
@@ -336,40 +332,55 @@ export function installCompactionPolicyGuard(
           }
           observeFrom(args[0])
           observeFrom(args[1])
-          // Native Codex/RelayOne/Sub2API compaction owns pressure & model-switch compaction;
-          // context-overflow stays on the local fallback path.
-          if (name === 'compactPressure' || (name === 'compactIfNeeded' && args[1] !== 'context-overflow')) {
+          const proceedLocally = (): unknown => {
+            if (name === 'compactIfNeeded' && args[1] === 'pressure' && options.rolling) {
+              const steps = options.steps
+              return options.rolling.pressure(args[0], () => original.apply(this ?? engine, args),
+                steps ? (info, generation) => steps.observe(args[0], args[2], this ?? engine, info, generation) : undefined)
+            }
+            let nextArgs = args
+            if (name === 'summarize' && isObjectRecord(args[0]) && Array.isArray(args[0]['messages'])) {
+              const messages = args[0]['messages']
+              const agent = args[1]
+              const session = isObjectRecord(agent) ? agent.session : undefined
+              const regionTokens = isObjectRecord(session) ? rolling?.regionTokensFor(session.id) : undefined
+              const replaced = replaceCompactionInstruction(messages as readonly PromptMessage[], undefined, undefined, undefined, regionTokens)
+              if (replaced !== messages) {
+                nextArgs = [{ ...args[0], messages: replaced }, ...args.slice(1)]
+              }
+              if (options.handoff) {
+                return options.handoff.summarize(this, agent, messages, rolling?.generation() ?? 0,
+                  () => original.apply(this ?? engine, nextArgs), regionTokens)
+              }
+            }
+            return original.apply(this ?? engine, nextArgs)
+          }
+          // Available server compaction owns pressure, model switches and the manual loop.
+          // Overflow and an explicitly unavailable/refused server path keep local recovery.
+          const serverFirst = name === 'compactPressure' || name === 'compactNow' || name === 'compact'
+            || (name === 'compactIfNeeded' && args[1] !== 'context-overflow')
+          if (serverFirst) {
             const targetProvider = readFieldFromSource(args[0], 'provider')
-            if (codexRemoteCompactionEnabled() && targetProvider === CODEX_COMPACTION_PROVIDER) return null
-            const nativeTarget = targetProvider === RELAYONE_COMPACTION_PROVIDER || targetProvider === SUB2API_COMPACTION_PROVIDER
-              ? relayOneTargetFrom(args[0])
-              : undefined
-            if (targetProvider === RELAYONE_COMPACTION_PROVIDER && nativeTarget !== undefined
-              && relayOneRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
-            if (targetProvider === SUB2API_COMPACTION_PROVIDER && nativeTarget !== undefined
-              && sub2ApiRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
-          }
-          if (name === 'compactIfNeeded' && args[1] === 'pressure' && options.rolling) {
-            const steps = options.steps
-            return options.rolling.pressure(args[0], () => original.apply(this ?? engine, args),
-              steps ? (info, generation) => steps.observe(args[0], args[2], this ?? engine, info, generation) : undefined)
-          }
-          let nextArgs = args
-          if (name === 'summarize' && isObjectRecord(args[0]) && Array.isArray(args[0]['messages'])) {
-            const messages = args[0]['messages']
-            const agent = args[1]
-            const session = isObjectRecord(agent) ? agent.session : undefined
-            const regionTokens = isObjectRecord(session) ? rolling?.regionTokensFor(session.id) : undefined
-            const replaced = replaceCompactionInstruction(messages as readonly PromptMessage[], undefined, undefined, undefined, regionTokens)
-            if (replaced !== messages) {
-              nextArgs = [{ ...args[0], messages: replaced }, ...args.slice(1)]
-            }
-            if (options.handoff) {
-              return options.handoff.summarize(this, agent, messages, rolling?.generation() ?? 0,
-                () => original.apply(this ?? engine, nextArgs), regionTokens)
+            if (targetProvider !== undefined) {
+              const target = {
+                provider: targetProvider,
+                model: readFieldFromSource(args[0], 'model'),
+                sessionId: readSessionIdFrom(args[0]),
+              }
+              let owned: boolean | Promise<boolean>
+              try {
+                owned = options.serverCompactionOwns?.(target) ?? nativeRemoteCompactionOwns(target)
+              } catch {
+                return proceedLocally()
+              }
+              if (typeof owned === 'boolean') {
+                if (owned) return null
+              } else {
+                return Promise.resolve(owned).then(value => value ? null : proceedLocally(), proceedLocally)
+              }
             }
           }
-          return original.apply(this ?? engine, nextArgs)
+          return proceedLocally()
         },
       )
       if (result.status === 'patched') restoresForEngine.push(result.restore)
@@ -457,13 +468,10 @@ function readFieldFromSource(source: unknown, field: 'provider' | 'model'): stri
   return undefined
 }
 
-function relayOneTargetFrom(source: unknown): { sessionId: string | undefined; model: string } | undefined {
+function readSessionIdFrom(source: unknown): string | undefined {
   if (!isObjectRecord(source)) return undefined
-  const model = readFieldFromSource(source, 'model')
-  if (model === undefined) return undefined
   const session = isObjectRecord(source['session']) ? source['session'] : undefined
-  const sessionId = typeof session?.['id'] === 'string' ? session['id'] : undefined
-  return { sessionId, model }
+  return typeof session?.['id'] === 'string' ? session['id'] : undefined
 }
 
 export default installCompactionPolicyGuard
