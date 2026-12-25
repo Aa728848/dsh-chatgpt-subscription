@@ -7,6 +7,7 @@ import {
   clearCachedCatalog,
   clearCachedQuota,
   fetchAccountQuota,
+  fetchConfigCatalog,
   parseBilling,
   parseConfigModels,
   loadConfigCatalog,
@@ -225,6 +226,39 @@ describe('WorkBuddy config catalog parsing', () => {
     expect(parseConfigModels({ data: {} }, 'cn')).toEqual([])
     expect(parseConfigModels({ data: { models: 'nope' } }, 'cn')).toEqual([])
   })
+
+  it('reads the region catalog as the WorkBuddy desktop client', async () => {
+    let seen: Record<string, string> = {}
+    const row = (id: string, credits: string) => ({
+      id,
+      name: 'Kimi-K3.2-Flash',
+      credits: `x${credits}`,
+      maxAllowedSize: 1_000_000,
+      maxInputTokens: 1_000_000,
+      maxOutputTokens: 128_000,
+      contextWindow: { defaultLength: 300_000, supportedLengths: [300_000, 1_000_000] },
+      supportsImages: true,
+      reasoning: { defaultEffort: 'high', supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], canDisableThinking: false },
+    })
+    const fetchFn = (async (_url: unknown, init: any) => {
+      seen = init.headers as Record<string, string>
+      return new Response(JSON.stringify({ code: 0, data: { models: [row('kimi-k3.2-flash', '0.00'), row('kimi-k3.2-flash-paid', '0.10')] } }), { status: 200 })
+    }) as unknown as typeof fetch
+    const models = await fetchConfigCatalog({
+      accessToken: 't', refreshToken: 'r', expiresAt: Date.now() + 3_600_000,
+      region: 'intl', domain: 'www.workbuddy.ai', backend: 'https://www.workbuddy.ai', uid: 'uid-1',
+      sourceFile: '', sourceMtimeMs: 0, source: 'desktop',
+    }, { fetchFn })
+
+    expect(models.map((model) => [model.id, model.contextWindow, model.maxContextWindow, model.maxTokens, model.credits])).toEqual([
+      ['kimi-k3.2-flash', 300_000, 1_000_000, 128_000, { intl: '0.00' }],
+      ['kimi-k3.2-flash-paid', 300_000, 1_000_000, 128_000, { intl: '0.10' }],
+    ])
+    expect(seen['user-agent']).toBe('WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0')
+    expect(seen['X-Agent-Intent']).toBe('craft')
+    expect(seen['X-IDE-Name']).toBe('WorkBuddy')
+    expect(seen['x-conversation-id']).toBeUndefined()
+  })
 })
 
 /**
@@ -295,11 +329,12 @@ describe('WorkBuddy credit multiplier parsing', () => {
 })
 
 describe('WorkBuddy request headers', () => {
-  it('sends the CLI identity, which is the only one the gateway accepts everywhere', () => {
+  it('sends the CLI identity when no product is requested', () => {
     const headers = workBuddyHeaders({
       accessToken: 't', domain: 'copilot.tencent.com', uid: 'u1', enterpriseId: 'e1', backend: 'https://copilot.tencent.com',
     })
-    // Measured: the IDE identity is rejected by /v3/config with code 12403.
+    // Refresh, billing and check-in still use this shared default; catalog
+    // discovery explicitly opts into the full WorkBuddy desktop identity.
     expect(headers['user-agent']).toBe('CLI/2.176.0 CodeBuddy/2.176.0')
     expect(headers.authorization).toBe('Bearer t')
     expect(headers['x-user-id']).toBe('u1')
@@ -677,15 +712,15 @@ describe('WorkBuddy catalog credit invariants', () => {
   })
 
   it('ships a rate for every model the gateway rated, per the measured table', () => {
-    // The counts below are the transcription's own audit: 51 of the 52 shipped
-    // rows carry a rate (`default-model` publishes an empty string), and exactly
-    // six are rated by BOTH regions (`hy3` lost its cn rate when cn dropped it
-    // on the 2026-11-16 read; the CN-only K3.2 Flash row was appended on 2026-12-23,
-    // and the two CN-only Hy4.1 flash rows on 2026-12-24).
+    // The counts below are the transcription's own audit: every rated row has a
+    // finite multiplier (`default-model` publishes an empty string), and exactly
+    // seven are rated by BOTH regions. K3.2 Flash's base row is now published on
+    // both backends; its paid id is an intl-only billing alias.
     const rated = FALLBACK_MODELS.filter((model) => model.credits !== undefined)
     const bothRegions = rated.filter((model) => Object.keys(model.credits!).length === 2)
-    expect(rated).toHaveLength(52)
-    expect(FALLBACK_MODELS.find((model) => model.id === 'kimi-k3.2-flash')?.credits).toEqual({ cn: '0.10' })
+    expect(rated).toHaveLength(53)
+    expect(FALLBACK_MODELS.find((model) => model.id === 'kimi-k3.2-flash')?.credits).toEqual({ cn: '0.10', intl: '0.00' })
+    expect(FALLBACK_MODELS.find((model) => model.id === 'kimi-k3.2-flash-paid')?.credits).toEqual({ intl: '0.10' })
     expect(bothRegions.map((model) => model.id)).toEqual([
       'deepseek-v4.1-flash',
       'glm-5.3-flash',
@@ -693,6 +728,7 @@ describe('WorkBuddy catalog credit invariants', () => {
       'glm-5.2',
       'minimax-m3.1-flash',
       'kimi-k3.1-pro',
+      'kimi-k3.2-flash',
     ])
     // The one measured disagreement: 0.11 on cn against 0.00 on intl.
     expect(FALLBACK_MODELS.find((m) => m.id === 'deepseek-v4.1-flash')?.credits)

@@ -29,24 +29,43 @@ describe('WorkBuddy model catalog', () => {
     expect(modelsForRegion('intl').some((model) => model.id === 'minimax-m4')).toBe(false)
   })
 
-  it('serves the CN K3.2 Flash row with the live configuration facts', () => {
+  it('serves K3.2 Flash in both regions and the intl paid id with desktop catalog facts', () => {
     const flash = resolveWorkBuddyModel('kimi-k3.2-flash')
     expect(flash).toMatchObject({
       id: 'kimi-k3.2-flash',
       name: 'Kimi-K3.2-Flash',
-      contextWindow: 1_000_000,
+      contextWindow: 300_000,
       maxContextWindow: 1_000_000,
       maxTokens: 128_000,
-      regions: ['cn'],
-      credits: { cn: '0.10' },
+      regions: ['intl', 'cn'],
+      credits: { cn: '0.10', intl: '0.00' },
       supportsImage: true,
       reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       defaultReasoningEffort: 'high',
       canDisableThinking: false,
     })
     expect(FALLBACK_MODELS.filter((model) => model.id === 'kimi-k3.2-flash')).toHaveLength(1)
-    expect(modelsForRegion('cn').some((model) => model.id === 'kimi-k3.2-flash')).toBe(true)
-    expect(modelsForRegion('intl').some((model) => model.id === 'kimi-k3.2-flash')).toBe(false)
+    for (const region of ['cn', 'intl'] as const) {
+      expect(modelsForRegion(region).some((model) => model.id === 'kimi-k3.2-flash')).toBe(true)
+    }
+
+    const paid = resolveWorkBuddyModel('kimi-k3.2-flash-paid')
+    expect(paid).toMatchObject({
+      id: 'kimi-k3.2-flash-paid',
+      name: 'Kimi-K3.2-Flash',
+      contextWindow: 300_000,
+      maxContextWindow: 1_000_000,
+      maxTokens: 128_000,
+      regions: ['intl'],
+      credits: { intl: '0.10' },
+      supportsImage: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultReasoningEffort: 'high',
+      canDisableThinking: false,
+    })
+    expect(FALLBACK_MODELS.filter((model) => model.id === 'kimi-k3.2-flash-paid')).toHaveLength(1)
+    expect(modelsForRegion('intl').some((model) => model.id === 'kimi-k3.2-flash-paid')).toBe(true)
+    expect(modelsForRegion('cn').some((model) => model.id === 'kimi-k3.2-flash-paid')).toBe(false)
   })
 
   it('serves both CN Hy4.1 flash rows with the live configuration facts', () => {

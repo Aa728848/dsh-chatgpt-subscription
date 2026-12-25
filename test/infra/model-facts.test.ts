@@ -244,11 +244,22 @@ describe('model fact records', () => {
 
     const workbuddy = requireRecord('workbuddy-subscription', 'kimi-k3.2-flash')
     expect(workbuddy.identity).toBe('exact')
+    expect(workbuddy.asOf).toBe('2026-12-25')
     expect(confirmedValue(workbuddy.fields.contextWindowTokens)).toBe(1_000_000)
     expect(confirmedValue(workbuddy.fields.maxOutputTokens)).toBe(128_000)
     expect(confirmedValue(workbuddy.fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(confirmedValue(workbuddy.fields.defaultReasoningEffort)).toBe('high')
     expect(confirmedValue(workbuddy.fields.inputModalities)).toEqual(['text', 'image'])
+
+    const workbuddyPaid = requireRecord('workbuddy-subscription', 'kimi-k3.2-flash-paid')
+    expect(workbuddyPaid.identity).toBe('provider-alias')
+    expect(workbuddyPaid.canonicalId).toBe('kimi-k3.2-flash')
+    expect(workbuddyPaid.asOf).toBe('2026-12-25')
+    expect(confirmedValue(workbuddyPaid.fields.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(workbuddyPaid.fields.maxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(workbuddyPaid.fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(workbuddyPaid.fields.defaultReasoningEffort)).toBe('high')
+    expect(confirmedValue(workbuddyPaid.fields.inputModalities)).toEqual(['text', 'image'])
 
     const relay = requireRecord('relayone', 'kimi-k3.2-flash')
     expect(relay.identity).toBe('exact')

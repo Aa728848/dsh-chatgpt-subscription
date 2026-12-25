@@ -335,6 +335,7 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   }),
   'workbuddy-subscription': Object.freeze({
     'kimi-k3.2-flash': 'standard',
+    'kimi-k3.2-flash-paid': 'standard',
     'hy4.1-flash-paid': 'lightweight',
   }),
   'opencode-go': Object.freeze({

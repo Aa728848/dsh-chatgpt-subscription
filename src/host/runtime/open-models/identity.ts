@@ -224,6 +224,7 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
   }),
   'workbuddy-subscription': Object.freeze({
     'kimi-k3.2-flash': 'kimi-k32-flash',
+    'kimi-k3.2-flash-paid': 'kimi-k32-flash',
     // The paid row is the gateway's billing alias for the same Hy4.1 flash model.
     'hy4.1-flash-paid': 'hunyuan-hy41-flash',
   }),

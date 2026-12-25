@@ -150,6 +150,8 @@ describe('Kimi K3.2 Flash runtime profile registration', () => {
     for (const provider of ['workbuddy-subscription', 'qoder', 'opencode-go', 'relayone'] as const) {
       expect(matchOpenModelProfile('kimi-k3.2-flash', provider), provider).toBe(profile)
     }
+    expect(matchOpenModelProfile('kimi-k3.2-flash-paid', 'workbuddy-subscription')).toBe(profile)
+    expect(matchOpenModelProfile('kimi-k3.2-flash-paid', 'qoder')).toBeUndefined()
     expect(matchOpenModelProfile('Kimi-K3.2-Flash', 'qoder')).toBe(profile)
     expect(matchOpenModelProfile('kimi-k3.2-flash (0.12x)', 'relayone')).toBe(profile)
     expect(isKimiOpenModel('Kimi-K3.2-Flash', 'qoder')).toBe(true)

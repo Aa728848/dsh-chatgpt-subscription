@@ -493,8 +493,16 @@ export async function fetchConfigCatalog(
   options: WorkBuddyRequestOptions = {},
 ): Promise<WorkBuddyModelEntry[]> {
   const fetchFn = options.fetchFn ?? fetch
+  // Catalog discovery presents the WorkBuddy desktop client even when the user
+  // pins another identity for chat. The CLI identity answers `/v3/config` with
+  // a reduced, older list that omits models the desktop client can use (for
+  // example K3.2 Flash on the international backend).
+  const catalogIdentity = outboundIdentity('workbuddy', credentials.region, credentials.uid ?? '')
   const response = await fetchFn(`${credentials.backend}${CONFIG_PATH}`, {
-    headers: workBuddyHeaders(credentials),
+    headers: workBuddyHeaders(credentials, {
+      'user-agent': catalogIdentity.userAgent,
+      ...catalogIdentity.headers({}),
+    }),
     signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
   })
   if (!response.ok) {

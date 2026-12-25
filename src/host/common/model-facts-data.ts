@@ -69,6 +69,7 @@ const AS_OF_K3_2_FLASH = '2026-12-22'
 const AS_OF_K3_2_FLASH_GATEWAYS = '2026-12-23'
 const AS_OF_HY4_1_FLASH = '2026-12-24'
 const AS_OF_KIMI_CODE = '2026-12-24'
+const AS_OF_WORKBUDDY_DESKTOP_CATALOG = '2026-12-25'
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -1118,9 +1119,26 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     identity: 'exact',
     canonicalId: 'kimi-k3.2-flash',
     resolvedVersion: 'Kimi-K3.2-Flash',
-    asOf: AS_OF_K3_2_FLASH_GATEWAYS,
+    asOf: AS_OF_WORKBUDDY_DESKTOP_CATALOG,
     fields: {
-      contextWindowTokens: confirmedFact(1_000_000, WORKBUDDY_GATEWAY_CONFIG, 'The CN /v3/config row reports contextWindow=1000000 and maxContextWindow=1000000; intl does not list this id in the observed snapshot.'),
+      contextWindowTokens: confirmedFact(1_000_000, WORKBUDDY_GATEWAY_CONFIG, 'The desktop /v3/config rows in both regions report maxAllowedSize=1000000 and defaultLength=300000.'),
+      maxOutputTokens: confirmedFact(128_000, WORKBUDDY_GATEWAY_CONFIG),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], WORKBUDDY_GATEWAY_CONFIG),
+      defaultReasoningEffort: confirmedFact('high', WORKBUDDY_GATEWAY_CONFIG),
+      inputModalities: confirmedFact(['text', 'image'], WORKBUDDY_GATEWAY_CONFIG, 'supportsImage=true; WorkBuddy maps image attachments on this route.'),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'kimi-k3.2-flash-paid',
+    provider: 'workbuddy-subscription',
+    wireId: 'kimi-k3.2-flash-paid',
+    identity: 'provider-alias',
+    canonicalId: 'kimi-k3.2-flash',
+    resolvedVersion: 'Kimi-K3.2-Flash',
+    asOf: AS_OF_WORKBUDDY_DESKTOP_CATALOG,
+    fields: {
+      contextWindowTokens: confirmedFact(1_000_000, WORKBUDDY_GATEWAY_CONFIG, 'The intl desktop /v3/config row reports maxAllowedSize=1000000 and defaultLength=300000.'),
       maxOutputTokens: confirmedFact(128_000, WORKBUDDY_GATEWAY_CONFIG),
       reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], WORKBUDDY_GATEWAY_CONFIG),
       defaultReasoningEffort: confirmedFact('high', WORKBUDDY_GATEWAY_CONFIG),
