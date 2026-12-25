@@ -273,6 +273,7 @@
   - **全套视频工作流**：M3 / M3.1 Flash 支持原生视频块输入，输入框直接添加的视频会自动转为视频块；注册 `minimax_generate_video`（支持 MiniMax-H3 / H3-Max / Hailuo-2.3 文生视频、首尾帧与多模态参考，自动下载至工作区）与 `minimax_understand_video` 工具，客户端配套提供 `/video` 交互式参数弹窗、对话内播放器与右侧栏文档预览器；
   - **图像与音频媒体工具**：`minimax_generate_image`（H3 Image 生图/参考图编辑）、`minimax_search_images`、`minimax_reverse_image_search`、`minimax_list_voices`、`minimax_generate_speech`、`minimax_generate_music`、`minimax_understand_audio`、`minimax_transcribe_audio`；输入/输出限制在会话工作区，全部受全局 `mediaTools` 与本线路启用开关控制。生图工具另需设置页“启用生图工具”，默认关闭。普通 Web 搜索和模型原生图片理解沿用 DSH 既有能力；
   - 内置工具参数无损强转与失控连击提醒守卫（`runtime-enhancements`），并支持每日签到与重置卡操作。
+- **每日签到**：今日状态以服务端返回的已签标记为准；领取响应未确认成功时会复查签到状态，仍可领取则记为失败并允许重试，不会提前写入完成。手动执行会重新核验当天已完成的账号；自动轮询继续跳过已完成账号，全部跳过时不刷新上次检查时间。「本轮积分」只统计最近一次实际检查中新领取的积分，不读取本地旧值。
 - **额度说明**：`coding_plan/remains` 端点要求第一方客户端标识头；插件默认**不伪造**客户端签名头，如需读取 5 小时 / 每周额度条，需显式设置环境变量 `DSH_MINIMAX_CODE_QUOTA_ATTRIBUTION=1`。
 
 ### 宿主路由（`/minimax-code/api`）

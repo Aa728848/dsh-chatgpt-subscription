@@ -126,7 +126,7 @@ export interface MinimaxCodeCheckinSummary {
   skippedToday: number
   /** 今日重试次数耗尽仍未签成的账号数。 */
   failedToday: number
-  /** 调度器上次运行时刻（Unix 毫秒），自动或手动。 */
+  /** 调度器上次实际检查账号的时刻（Unix 毫秒），自动或手动；全部跳过时不刷新。 */
   lastRunAt: number | null
   /** 已签到账号当前连续签到天数的最大值；今天还没人签时缺省。 */
   streakDays?: number

@@ -1,7 +1,6 @@
 import { isRecord } from '../../common/json-utils.ts'
 import type { MinimaxCodeCheckinSummary, MinimaxCodeRegion } from '../../../shared/minimax-code-contracts.ts'
 import {
-  asFiniteCount,
   CHECKIN_ATTEMPT_CAP,
   CHECKIN_INACTIVE_RECHECK_MS,
   CHECKIN_TICK_MS,
@@ -22,6 +21,7 @@ import {
   fetchAccountIdentity,
   fetchSigninPanel,
   MinimaxCodeCheckinHttpError,
+  SIGNIN_CLAIM_FRESH,
   SIGNIN_DAY_CLAIMABLE,
   SIGNIN_DAY_CLAIMED,
   type SigninPanel,
@@ -32,10 +32,6 @@ export { CHECKIN_ATTEMPT_CAP, CHECKIN_INACTIVE_RECHECK_MS, CHECKIN_TICK_MS, loca
 /** State document the scheduler keeps beside the other plugin stores. */
 export function checkinStatePath(): string {
   return dailyCheckinStatePath('minimax-code-checkin.json')
-}
-
-interface CheckinAccountState extends DailyCheckinAccountState {
-  claimedPoints?: number
 }
 
 interface CheckinIdentityState {
@@ -95,11 +91,13 @@ function assertSameAccount(
 /** One scheduler per plugin load; the host owns and clears its interval. */
 export class MinimaxCodeCheckinService extends DailyCheckinScheduler<
   MinimaxCodeAccountSummaryDto,
-  CheckinAccountState,
+  DailyCheckinAccountState,
   MinimaxCodeCheckinSummary
 > {
   private readonly appVersion: string | undefined
   private readonly identities: Record<string, CheckinIdentityState> = {}
+  /** Points actually claimed in the most recent admitted pass; never restored from disk. */
+  private claimedPointsThisRun: number | undefined
 
   constructor(
     private readonly pool: MinimaxCodeCheckinPool,
@@ -121,11 +119,6 @@ export class MinimaxCodeCheckinService extends DailyCheckinScheduler<
     return account.id
   }
 
-  protected override parseExtraEntry(raw: Record<string, unknown>, entry: CheckinAccountState): void {
-    const claimedPoints = asFiniteCount(raw.claimedPoints)
-    if (claimedPoints !== undefined) entry.claimedPoints = claimedPoints
-  }
-
   protected override loadExtraDocument(parsed: Record<string, unknown>): void {
     if (!isRecord(parsed.identities)) return
     for (const [id, value] of Object.entries(parsed.identities)) {
@@ -144,27 +137,31 @@ export class MinimaxCodeCheckinService extends DailyCheckinScheduler<
     return { identities: this.identities }
   }
 
+  protected override beginPass(_manual: boolean): void {
+    this.claimedPointsThisRun = undefined
+  }
+
+  protected override recheckDoneOnManual(): boolean { return true }
+
   protected override buildSummary(
     base: DailyCheckinBaseSummary,
-    doneEntries: readonly CheckinAccountState[],
+    doneEntries: readonly DailyCheckinAccountState[],
   ): MinimaxCodeCheckinSummary {
     let streakDays: number | undefined
-    let claimedPoints: number | undefined
     for (const entry of doneEntries) {
       if (entry.streakDays !== undefined) streakDays = Math.max(streakDays ?? 0, entry.streakDays)
-      if (entry.claimedPoints !== undefined) claimedPoints = (claimedPoints ?? 0) + entry.claimedPoints
     }
     return {
       ...base,
       ...(streakDays === undefined ? {} : { streakDays }),
-      ...(claimedPoints === undefined ? {} : { claimedPoints }),
+      ...(this.claimedPointsThisRun === undefined ? {} : { claimedPoints: this.claimedPointsThisRun }),
     }
   }
 
   protected async checkinAccount(
     account: MinimaxCodeAccountSummaryDto,
     id: string,
-    entry: CheckinAccountState,
+    entry: DailyCheckinAccountState,
     nowMs: number,
   ): Promise<void> {
     const region: MinimaxCodeRegion = isRegion(account.region) ? account.region : 'cn'
@@ -225,7 +222,7 @@ export class MinimaxCodeCheckinService extends DailyCheckinScheduler<
 
   private async attemptOnce(
     account: MinimaxCodeAccountSummaryDto,
-    entry: CheckinAccountState,
+    entry: DailyCheckinAccountState,
     credentials: MinimaxCodeCredentials,
     region: MinimaxCodeRegion,
     nowMs: number,
@@ -245,13 +242,23 @@ export class MinimaxCodeCheckinService extends DailyCheckinScheduler<
     if (this.recordPanelOutcome(entry, panel, account.id, nowMs)) return
     assertSameAccount(account.id, credentials, pinned)
     const claim = await claimSignin(credentials.accessToken, identity.realUserID, region, this.gatewayOptions())
-    this.markSignedIn(entry, claim.panel)
-    if (claim.claim_result === 1) entry.claimedPoints = claim.points
+    let confirmed = claim.panel
+    if (confirmed.days.find((day) => day.is_today)?.status !== SIGNIN_DAY_CLAIMED) {
+      assertSameAccount(account.id, credentials, pinned)
+      confirmed = await fetchSigninPanel(credentials.accessToken, identity.realUserID, region, this.gatewayOptions())
+    }
+    if (confirmed.days.find((day) => day.is_today)?.status !== SIGNIN_DAY_CLAIMED) {
+      throw new Error('sign-in claim was not confirmed as claimed by the server')
+    }
+    this.markSignedIn(entry, confirmed)
+    if (claim.claim_result === SIGNIN_CLAIM_FRESH) {
+      this.claimedPointsThisRun = (this.claimedPointsThisRun ?? 0) + claim.points
+    }
     this.logger?.info(`[minimax-code-checkin] ${account.id} signed in; +${claim.points} credits${claim.claim_result === 2 ? ' (already claimed upstream)' : ''}`)
   }
 
   /** Fold a panel into the day entry; true means the day is settled and claim can be skipped. */
-  private recordPanelOutcome(entry: CheckinAccountState, panel: SigninPanel, accountId: string, nowMs: number): boolean {
+  private recordPanelOutcome(entry: DailyCheckinAccountState, panel: SigninPanel, accountId: string, nowMs: number): boolean {
     const today = panel.days.find((day) => day.is_today)
     if (today?.status === SIGNIN_DAY_CLAIMED) {
       this.markSignedIn(entry, panel)
@@ -263,11 +270,13 @@ export class MinimaxCodeCheckinService extends DailyCheckinScheduler<
       this.logger?.info(`[minimax-code-checkin] ${accountId} has no claimable day today; will re-check later`)
       return true
     }
+    // A stale local "done" must not survive a server-confirmed claimable day.
+    entry.done = false
     this.clearInactive(entry)
     return false
   }
 
-  private markSignedIn(entry: CheckinAccountState, panel: SigninPanel): void {
+  private markSignedIn(entry: DailyCheckinAccountState, panel: SigninPanel): void {
     this.markDone(entry)
     entry.streakDays = currentSigninStreak(panel.days)
   }

@@ -130,6 +130,8 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     if (totalCredits !== undefined) entry.totalCredits = totalCredits
   }
 
+  protected override recheckDoneOnManual(): boolean { return true }
+
   protected override async beforeNextAccount(): Promise<void> {
     await this.pause(
       CHECKIN_JITTER_MIN_MS

@@ -113,6 +113,7 @@ export interface WorkBuddyAutomationSummary {
   failedToday: number
   /** Accounts skipped today (for example, not signed in). */
   skippedToday: number
+  /** Last pass that actually checked an account; skipped ticks leave it unchanged. */
   lastRunAt: number | null
   /** Latest read-only growth-task snapshots, absent before the first scan. */
   tasks?: WorkBuddyAutomationTaskSnapshot
@@ -301,7 +302,7 @@ export interface WorkBuddyCheckinSummary {
   skippedToday: number
   /** Accounts that exhausted today's retry cap without signing in. */
   failedToday: number
-  /** Unix milliseconds the scheduler last ran, automatic or manual. */
+  /** Unix milliseconds the scheduler last actually checked an account, automatic or manual. */
   lastRunAt: number | null
 }
 

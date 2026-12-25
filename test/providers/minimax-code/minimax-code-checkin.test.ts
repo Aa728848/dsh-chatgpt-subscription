@@ -81,9 +81,9 @@ interface FetchLog {
 function makeFetch(behavior: {
   identity?: unknown
   identityStatus?: number
-  panel?: unknown
+  panel?: unknown | (() => unknown)
   panelStatus?: number
-  claim?: unknown
+  claim?: unknown | (() => unknown)
   claimStatus?: number
 } = {}): FetchLog {
   const urls: string[] = []
@@ -99,12 +99,14 @@ function makeFetch(behavior: {
     if (target.includes(SIGNIN_STATUS_PATH)) {
       calls.status += 1
       if (behavior.panelStatus !== undefined) return new Response('', { status: behavior.panelStatus })
-      return jsonResponse({ base_resp: { status_code: 0, status_msg: 'ok' }, data: behavior.panel ?? makePanel(DAY_CLAIMABLE) })
+      const panel = typeof behavior.panel === 'function' ? behavior.panel() : behavior.panel
+      return jsonResponse({ base_resp: { status_code: 0, status_msg: 'ok' }, data: panel ?? makePanel(DAY_CLAIMABLE) })
     }
     if (target.includes(SIGNIN_CLAIM_PATH)) {
       calls.claim += 1
       if (behavior.claimStatus !== undefined) return new Response('', { status: behavior.claimStatus })
-      return jsonResponse({ base_resp: { status_code: 0, status_msg: 'ok' }, data: behavior.claim ?? makeClaim() })
+      const claim = typeof behavior.claim === 'function' ? behavior.claim() : behavior.claim
+      return jsonResponse({ base_resp: { status_code: 0, status_msg: 'ok' }, data: claim ?? makeClaim() })
     }
     throw new Error(`unexpected fetch: ${target}`)
   }) as unknown as typeof fetch
@@ -227,24 +229,132 @@ afterEach(async () => {
 describe('MiniMax Code check-in service', () => {
   it('signs in when today is claimable, then stays idle for the day', async () => {
     const dir = await makeDir()
-    const fetchLog = makeFetch()
-    const service = makeService(dir, makePool([makeAccount('acc-1')]).pool, fetchLog)
+    let nowMs = new Date(2026, 0, 15, 12, 0, 0).getTime()
+    let signedIn = false
+    const fetchLog = makeFetch({
+      panel: () => makePanel(signedIn ? DAY_CLAIMED : DAY_CLAIMABLE),
+      claim: () => { signedIn = true; return makeClaim() },
+    })
+    const service = makeService(dir, makePool([makeAccount('acc-1')]).pool, fetchLog, { now: () => nowMs })
 
     await service.tick()
     expect(fetchLog.calls.identity).toBe(1)
     expect(fetchLog.calls.status).toBe(1)
     expect(fetchLog.calls.claim).toBe(1)
 
+    const firstSummary = await service.summary()
+    expect(firstSummary.doneToday).toBe(1)
+    expect(firstSummary.claimedPoints).toBe(800)
+    expect(firstSummary.lastRunAt).toBe(nowMs)
+
     const callsAfterFirst = fetchLog.urls.length
+    nowMs += 10 * 60 * 1000
     await service.tick()
     expect(fetchLog.urls.length).toBe(callsAfterFirst)
 
     const summary = await service.summary()
     expect(summary.doneToday).toBe(1)
     expect(summary.failedToday).toBe(0)
-    expect(summary.claimedPoints).toBe(800)
+    // An idle tick claimed nothing, so last run and the per-pass claimed total stay untouched.
+    expect(summary.claimedPoints).toBeUndefined()
     expect(summary.streakDays).toBe(2)
-    expect(summary.lastRunAt).not.toBeNull()
+    expect(summary.lastRunAt).toBe(nowMs - 10 * 60 * 1000)
+
+    nowMs += 1000
+    await service.tick(true)
+    expect(fetchLog.calls.status).toBe(2)
+    expect(fetchLog.calls.claim).toBe(1)
+    const manualSummary = await service.summary()
+    expect(manualSummary.doneToday).toBe(1)
+    expect(manualSummary.claimedPoints).toBeUndefined()
+    expect(manualSummary.lastRunAt).toBe(nowMs)
+  })
+
+  it('does not mark a claim done when the returned and refreshed panels are still claimable', async () => {
+    const dir = await makeDir()
+    let statusCalls = 0
+    let claimCalls = 0
+    const urls: string[] = []
+    const fetchFn = (async (url: any) => {
+      const target = String(url)
+      urls.push(target)
+      if (target.includes(USER_INFO_PATH)) return jsonResponse({ data: { userInfo: { realUserID: 'ru-1' } } })
+      if (target.includes(SIGNIN_STATUS_PATH)) {
+        statusCalls += 1
+        return jsonResponse({ base_resp: { status_code: 0 }, data: makePanel(DAY_CLAIMABLE) })
+      }
+      if (target.includes(SIGNIN_CLAIM_PATH)) {
+        claimCalls += 1
+        return jsonResponse({ base_resp: { status_code: 0 }, data: { ...makeClaim(), panel: makePanel(DAY_CLAIMABLE) } })
+      }
+      throw new Error(`unexpected fetch: ${target}`)
+    }) as unknown as typeof fetch
+    const service = makeService(dir, makePool([makeAccount('acc-1')]).pool, {
+      urls, calls: { status: 0, claim: 0, identity: 0 }, fetchFn,
+    })
+
+    await service.tick()
+    expect(statusCalls).toBe(2)
+    expect(claimCalls).toBe(1)
+    const summary = await service.summary()
+    expect(summary.doneToday).toBe(0)
+    expect(summary.claimedPoints).toBeUndefined()
+    const state = await readStateFile(dir)
+    expect(state.accounts['acc-1']).toMatchObject({ done: false, attempts: 1 })
+    expect(state.accounts['acc-1'].claimedPoints).toBeUndefined()
+    expect(String(state.accounts['acc-1'].lastError)).toContain('not confirmed')
+  })
+
+  it('accepts a fresh claim after a follow-up status confirms the returned stale panel', async () => {
+    const dir = await makeDir()
+    let statusCalls = 0
+    const fetchFn = (async (url: any) => {
+      const target = String(url)
+      if (target.includes(USER_INFO_PATH)) return jsonResponse({ data: { userInfo: { realUserID: 'ru-1' } } })
+      if (target.includes(SIGNIN_STATUS_PATH)) {
+        statusCalls += 1
+        return jsonResponse({ base_resp: { status_code: 0 }, data: makePanel(statusCalls === 1 ? DAY_CLAIMABLE : DAY_CLAIMED) })
+      }
+      if (target.includes(SIGNIN_CLAIM_PATH)) {
+        return jsonResponse({ base_resp: { status_code: 0 }, data: { ...makeClaim(), panel: makePanel(DAY_CLAIMABLE) } })
+      }
+      throw new Error(`unexpected fetch: ${target}`)
+    }) as unknown as typeof fetch
+    const service = makeService(dir, makePool([makeAccount('acc-1')]).pool, {
+      urls: [], calls: { status: 0, claim: 0, identity: 0 }, fetchFn,
+    })
+
+    await service.tick()
+    expect(statusCalls).toBe(2)
+    const summary = await service.summary()
+    expect(summary.doneToday).toBe(1)
+    expect(summary.claimedPoints).toBe(800)
+    expect((await readStateFile(dir)).accounts['acc-1'].done).toBe(true)
+  })
+
+  it('lets a manual pass replace a stale done cache after revalidating the server', async () => {
+    const dir = await makeDir()
+    const today = localDateString(Date.now())
+    await writeStateFile(dir, {
+      version: 1,
+      lastRunAt: 123,
+      accounts: { 'acc-1': { date: today, done: true, attempts: 0, streakDays: 2, claimedPoints: 400 } },
+    })
+    const fetchLog = makeFetch()
+    const service = makeService(dir, makePool([makeAccount('acc-1')]).pool, fetchLog)
+
+    await service.tick()
+    expect(fetchLog.urls).toHaveLength(0)
+    await service.tick(true)
+    expect(fetchLog.calls.status).toBe(1)
+    expect(fetchLog.calls.claim).toBe(1)
+    const summary = await service.summary()
+    expect(summary.doneToday).toBe(1)
+    expect(summary.claimedPoints).toBe(800)
+    expect(summary.lastRunAt).not.toBe(123)
+    const state = await readStateFile(dir)
+    expect(state.accounts['acc-1'].done).toBe(true)
+    expect(state.accounts['acc-1'].claimedPoints).toBeUndefined()
   })
 
   it('records an already-claimed today without posting a claim', async () => {

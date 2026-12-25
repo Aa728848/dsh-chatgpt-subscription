@@ -212,6 +212,10 @@ export abstract class DailyCheckinScheduler<
   protected abstract checkinAccount(account: TAccount, id: string, entry: TEntry, nowMs: number): Promise<void>
 
   protected async beforeNextAccount(): Promise<void> {}
+  /** Reset per-pass, non-persisted summary facts after a pass is admitted to run. */
+  protected beginPass(_manual: boolean): void {}
+  /** Only check-in services re-query a locally completed account on an explicit pass. */
+  protected recheckDoneOnManual(): boolean { return false }
   protected parseExtraEntry(_raw: Record<string, unknown>, _entry: TEntry): void {}
   protected loadExtraDocument(_parsed: Record<string, unknown>): void {}
   protected extraDocumentFields(): Record<string, unknown> {
@@ -253,6 +257,7 @@ export abstract class DailyCheckinScheduler<
     await this.load()
     const nowMs = this.now()
     const today = localDateString(nowMs)
+    this.beginPass(manual)
     let accounts: TAccount[]
     try {
       accounts = await this.listAccounts()
@@ -265,7 +270,9 @@ export abstract class DailyCheckinScheduler<
       const id = this.accountId(account)
       const existing = this.state[id]
       const sameDay = existing?.date === today
-      if (sameDay && existing.done) continue
+      // Automatic ticks trust a confirmed day; opted-in check-ins revalidate it manually.
+      const recheckingDone = sameDay && existing.done
+      if (recheckingDone && (!manual || !this.recheckDoneOnManual())) continue
       if (!manual && sameDay && existing.attempts >= CHECKIN_ATTEMPT_CAP) continue
       if (!manual && sameDay && existing.inactive === true
         && nowMs - (existing.inactiveAt ?? 0) < CHECKIN_INACTIVE_RECHECK_MS) continue
@@ -274,11 +281,13 @@ export abstract class DailyCheckinScheduler<
       const entry: TEntry = current?.date === today
         ? current
         : ({ date: today, done: false, attempts: 0 } as TEntry)
+      if (recheckingDone) entry.done = false
       this.state[id] = entry
       await this.checkinAccount(account, id, entry, nowMs)
       ranOne = true
     }
-    // Persist on every pass, including idle ones, so the settings card keeps a real last-run timestamp across restarts.
+    if (!ranOne) return
+    // Skipped ticks performed no check and must not make the card look freshly verified.
     this.lastRunAt = nowMs
     await this.save()
   }
