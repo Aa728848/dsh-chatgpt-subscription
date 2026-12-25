@@ -13,6 +13,7 @@ import {
 import { ComposioAdapter } from '../../../src/host/providers/composio/adapter.ts'
 import { ComposioConversationStore } from '../../../src/host/providers/composio/conversation-store.ts'
 import { buildComposioRpcSource, runComposioSandbox, testComposioConnection } from '../../../src/host/providers/composio/client.ts'
+import { COMPOSIO_MAX_MESSAGE_BYTES, COMPOSIO_MESSAGE_BUDGET_BYTES, composioArenaMessageBytes } from '../../../src/host/providers/composio/arena-message.ts'
 import { assertComposioInputBudget, buildComposioPrompt, buildComposioPromptPayload, canonicalComposioTools, estimateInputTokens, parseComposioLocalToolCalls, resolveOutputReservation } from '../../../src/host/providers/composio/mapper.ts'
 import { COMPOSIO_MODEL_CATALOG, catalogModelOptions, effectiveContextWindow, resolveComposioModel } from '../../../src/host/providers/composio/model-catalog.ts'
 import { getComposioWebStatus, parseComposioSettingsPatch } from '../../../src/host/providers/composio/routes.ts'
@@ -324,6 +325,138 @@ describe('Composio normalization, budgets, and identity', () => {
     expect(() => parseComposioSettingsPatch({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: 2048 } })).toThrow(/minimum 4416/)
     expect(parseComposioSettingsPatch({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: 4416 } })).toEqual({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: 4416 } })
     expect(parseComposioSettingsPatch({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: null } })).toEqual({ contextWindowOverrides: { [COMPOSIO_MODEL_ID]: null } })
+  })
+  it('budgets serialized UTF-8 bytes for CJK, emoji and JSON-escaped text instead of counting characters', () => {
+    const one = (text: string) => buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'text', text }] }] } as unknown as PromptOptions)
+    const dense = '你'.repeat(90_000)
+    expect(dense.length).toBeLessThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    expect(Buffer.byteLength(dense, 'utf8')).toBeGreaterThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    const cjk = one(dense)
+    expect(cjk).toMatchObject({ truncated: true, omittedImages: 0 })
+    expect(cjk.text).toContain('[user]\n你')
+    expect(cjk.text).toContain('Part of this message was omitted to fit the Composio 256 KB single-message limit')
+    expect(composioArenaMessageBytes(cjk.text, cjk.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+    const emoji = '😀'.repeat(70_000)
+    const astral = one(emoji)
+    expect(astral.truncated).toBe(true)
+    expect(Buffer.from(astral.text, 'utf8').toString('utf8')).toBe(astral.text)
+    expect(astral.text).toContain('😀')
+    expect(composioArenaMessageBytes(astral.text, astral.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+    const escaped = '"\n'.repeat(70_000)
+    expect(Buffer.byteLength(escaped, 'utf8')).toBeLessThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    const json = one(escaped)
+    expect(json.truncated).toBe(true)
+    expect(json.text).toContain('Part of this message was omitted')
+    expect(composioArenaMessageBytes(json.text, json.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('keeps the latest input and complete tool policy while excerpting oversized system context', () => {
+    const system = 'BEGIN_SYSTEM_RULES\n' + 's'.repeat(280_000) + '\nEND_SYSTEM_OUTPUT_CONTRACT'
+    const latest = 'LATEST_QUESTION_MUST_SURVIVE'
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, system, tools: [{ name: 'local_echo', description: 'Echo', parameters: { type: 'object' } }], messages: [{ role: 'user', content: [{ type: 'text', text: latest }] }] } as unknown as PromptOptions)
+    expect(payload.truncated).toBe(true)
+    expect(payload.text).toContain('[system]\nBEGIN_SYSTEM_RULES')
+    expect(payload.text).toContain('END_SYSTEM_OUTPUT_CONTRACT')
+    expect(payload.text).toContain('[System context was omitted')
+    expect(payload.text).toContain('[local_tool_protocol]')
+    expect(payload.text).toContain('"name":"local_echo"')
+    expect(payload.text).toContain('[local_tool_reminder]')
+    expect(payload.text).toContain('[user]\n' + latest)
+    expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('omits oldest history first with a marker and leaves the newest evidence verbatim', () => {
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: 'ORIGINAL_TASK' }] },
+      ...Array.from({ length: 40 }, (_, index) => ({ role: 'user', content: [{ type: 'text', text: `old-${String(index).padStart(2, '0')} ` + 'O'.repeat(8_000) }] })),
+      { role: 'user', content: [{ type: 'text', text: 'LATEST_EVIDENCE' }] },
+    ]
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages } as unknown as PromptOptions)
+    expect(payload.truncated).toBe(true)
+    expect(payload.omittedMessages).toBeGreaterThan(0)
+    expect(payload.text).toContain('[Earlier conversation omitted to fit the Composio 256 KB single-message limit]')
+    expect(payload.text).not.toContain('old-00 ')
+    expect(payload.text).toContain('[user]\nLATEST_EVIDENCE')
+    expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('marks inline images omitted with their oldest history and keeps the newest image', () => {
+    const resolved = new Map([
+      ['img-old', { kind: 'inline' as const, mediaType: 'IMAGE/PNG', data: 'A'.repeat(180_000) }],
+      ['img-new', { kind: 'inline' as const, mediaType: 'image/jpeg', data: 'B'.repeat(180_000) }],
+    ])
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [
+      { role: 'user', content: [{ type: 'text', text: 'first ' }, { type: 'image', attachment: { attachmentId: 'img-old' } }] },
+      { role: 'user', content: [{ type: 'text', text: 'second ' }, { type: 'image', attachment: { attachmentId: 'img-new' } }] },
+    ] } as unknown as PromptOptions, { images: resolved, acceptsImages: true })
+    expect(payload).toMatchObject({ truncated: true, omittedImages: 1 })
+    expect(payload.images.map(image => image.filename)).toEqual(['image-2.jpg'])
+    expect(payload.text).toContain('[image omitted to fit the Composio 256 KB single-message limit]')
+    expect(payload.text).not.toContain('[image 1 attached below]')
+    expect(payload.text).toContain('[image 2 attached below]')
+    expect(payload.text).toContain('second [image 2 attached below]')
+    expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+    const oversizedNewest = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'img-old' } }] }] } as unknown as PromptOptions, { images: new Map([['img-old', { kind: 'inline' as const, mediaType: 'image/png', data: 'C'.repeat(260_000) }]]), acceptsImages: true })
+    expect(oversizedNewest).toMatchObject({ truncated: true, omittedImages: 1 })
+    expect(oversizedNewest.images).toEqual([])
+    expect(oversizedNewest.text).toContain('[image omitted to fit the Composio 256 KB single-message limit]')
+    expect(composioArenaMessageBytes(oversizedNewest.text, oversizedNewest.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('keeps short and ordinary system prompts when only the newest message is oversized', () => {
+    for (const system of ['SHORT_SYSTEM', 'SYSTEM_RULE '.repeat(20).trim()]) {
+      const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, system, messages: [{ role: 'user', content: [{ type: 'text', text: 'BEGIN_LATEST\n' + '😀'.repeat(70_000) + '\nEND_LATEST' }] }] } as unknown as PromptOptions)
+      expect(payload.truncated).toBe(true)
+      expect(payload.omittedMessages).toBe(0)
+      expect(payload.text).toContain('[system]\n' + system)
+      expect(payload.text).toContain('BEGIN_LATEST')
+      expect(payload.text).toContain('END_LATEST')
+      expect(payload.text).toContain('Part of this message was omitted')
+      expect(Buffer.from(payload.text, 'utf8').toString('utf8')).toBe(payload.text)
+      expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+    }
+  })
+  it('drops long older history before touching a small screenshot attached to the newest message', () => {
+    const resolved = new Map([['latest-shot', { kind: 'inline' as const, mediaType: 'IMAGE/PNG', data: 'A'.repeat(150_000) }]])
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: 'OLD_ANCHOR' }] },
+      ...Array.from({ length: 10 }, (_, index) => ({ role: 'user', content: [{ type: 'text', text: `old-block-${index} ` + 'O'.repeat(40_000) }] })),
+      { role: 'user', content: [{ type: 'text', text: 'LOOK_AT_THE_SCREENSHOT ' }, { type: 'image', attachment: { attachmentId: 'latest-shot' } }] },
+    ]
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages } as unknown as PromptOptions, { images: resolved, acceptsImages: true })
+    expect(payload.truncated).toBe(true)
+    expect(payload.omittedMessages).toBeGreaterThan(0)
+    expect(payload.omittedImages).toBe(0)
+    expect(payload.images.map(image => image.filename)).toEqual(['image-1.png'])
+    expect(payload.text).toContain('LOOK_AT_THE_SCREENSHOT [image 1 attached below]')
+    expect(payload.text).toContain('[Earlier conversation omitted to fit the Composio 256 KB single-message limit]')
+    expect(payload.text).not.toContain('OLD_ANCHOR')
+    expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('keeps a fitting latest image and excerpts the oversized text beside it', () => {
+    const resolved = new Map([['latest-shot', { kind: 'inline' as const, mediaType: 'IMAGE/PNG', data: 'B'.repeat(150_000) }]])
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, messages: [{ role: 'user', content: [{ type: 'text', text: 'SCREEN_HEAD\n' + 'T'.repeat(150_000) + '\nSCREEN_TAIL' }, { type: 'image', attachment: { attachmentId: 'latest-shot' } }] }] } as unknown as PromptOptions, { images: resolved, acceptsImages: true })
+    expect(payload.truncated).toBe(true)
+    expect(payload.omittedImages).toBe(0)
+    expect(payload.images).toHaveLength(1)
+    expect(payload.text).toContain('SCREEN_HEAD')
+    expect(payload.text).toContain('SCREEN_TAIL')
+    expect(payload.text).toContain('Part of this message was omitted')
+    expect(payload.text).toContain('[image 1 attached below]')
+    expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('preserves both ends when system context and the newest message are both oversized', () => {
+    const system = 'BEGIN_RULES\n' + 's'.repeat(280_000) + '\nEND_RULES'
+    const latest = 'LATEST_BEGIN\n' + '😀'.repeat(35_000) + '\nLATEST_END'
+    const payload = buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, system, messages: [{ role: 'user', content: [{ type: 'text', text: latest }] }] } as unknown as PromptOptions)
+    expect(payload.truncated).toBe(true)
+    expect(payload.text).toContain('[system]\nBEGIN_RULES')
+    expect(payload.text).toContain('END_RULES')
+    expect(payload.text).toContain('LATEST_BEGIN')
+    expect(payload.text).toContain('LATEST_END')
+    expect(payload.text).toContain('System context was omitted')
+    expect(payload.text).toContain('Part of this message was omitted')
+    expect(Buffer.from(payload.text, 'utf8').toString('utf8')).toBe(payload.text)
+    expect(composioArenaMessageBytes(payload.text, payload.images)).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+  })
+  it('fails locally without retrying when essential tool declarations alone exceed the message limit', () => {
+    expect(() => buildComposioPromptPayload({ provider: 'composio', model: COMPOSIO_MODEL_ID, tools: [{ name: 'oversized_tool', description: 'T'.repeat(COMPOSIO_MAX_MESSAGE_BYTES + 10_000), parameters: { type: 'object' } }], messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] } as unknown as PromptOptions)).toThrow(/single message under 262144 bytes.*tool catalog/)
   })
   it('declares all thirteen Dashboard Arena models with reasoning ladders and image input', () => {
     expect(COMPOSIO_MODEL_CATALOG).toHaveLength(13)

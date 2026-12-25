@@ -30,6 +30,7 @@ import { ComposioAdapter } from '../../src/host/providers/composio/adapter.ts'
 import { ComposioConversationStore } from '../../src/host/providers/composio/conversation-store.ts'
 import type { ComposioCredentialStore, ComposioSettingsStore } from '../../src/host/providers/composio/token-store.ts'
 import { defaultComposioSettings } from '../../src/host/providers/composio/token-store.ts'
+import { COMPOSIO_MESSAGE_BUDGET_BYTES, COMPOSIO_MAX_MESSAGE_BYTES } from '../../src/host/providers/composio/arena-message.ts'
 
 const files: string[] = []
 afterEach(async () => {
@@ -2461,6 +2462,57 @@ describe('requestAdvisor with Composio provider', () => {
     expect(sentText).toContain('file body')
     expect(sentText).not.toContain('HIDDEN_PRIMARY_REASONING')
     expect(sentText).not.toContain('MORE_HIDDEN_REASONING')
+  })
+
+  it('budgets a large projected transcript below the Arena message limit before consulting', async () => {
+    const bodies: Array<{ message?: { parts?: Array<{ text?: string }> }; [key: string]: unknown }> = []
+    const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      const events = [
+        { type: 'text-delta', id: 't1', delta: 'Reviewed within the message limit.' },
+        { type: 'finish', finishReason: 'stop', messageMetadata: { usage: { input_tokens: 40, output_tokens: 8 } } },
+      ]
+      const sse = events.map((event) => 'data: ' + JSON.stringify(event)).join('\n\n') + '\n\ndata: [DONE]\n\n'
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream', 'x-conversation-id': 'arc_advisor_budget' } })
+    }) as typeof fetch
+    const credential = JSON.stringify({ orgSlug: 'demo-workspace', cookie: 'wos-session=test-session-value' })
+    const storePath = path.join(os.tmpdir(), `dsh-composio-advisor-budget-${randomUUID()}.json`)
+    files.push(storePath)
+    const adapter = new ComposioAdapter(
+      { read: async () => ({ apiKey: credential, authenticatedAt: 1 }) } as unknown as ComposioCredentialStore,
+      { read: async () => defaultComposioSettings() } as unknown as ComposioSettingsStore,
+      { fetchFn, conversationStore: new ComposioConversationStore(storePath) },
+    )
+    const history = [
+      user('Fix the large request bug'),
+      ...Array.from({ length: 16 }, (_, index) => user(`EVIDENCE-${index}: ` + 'E'.repeat(20_000))),
+      user('LATEST_FINDING_MUST_SURVIVE')
+    ]
+    const transcript = projectAdvisorTranscript(history, { contextTokenBudget: 100_000, maxTokens: 4096, includeImages: true })
+    expect(estimateAdvisorTranscript(transcript.messages)).toBeLessThanOrEqual(100_000)
+    expect(Buffer.byteLength(JSON.stringify(transcript.messages), 'utf8')).toBeGreaterThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    const result = await requestAdvisor({
+      llm: { stream: (opts) => adapter.stream(opts) },
+      route: { provider: 'composio', model: 'google/gemini-4-neon', reasoningEffort: 'medium' },
+      transcript,
+      maxTokens: 4096,
+      timeoutMs: 5_000,
+      maxRetries: 0,
+      sessionId: 'session-composio-advisor-budget' as never,
+      question: 'Is the fix ready?',
+      signal: new AbortController().signal,
+    })
+    expect(result).toMatchObject({ status: 'ok', advice: 'Reviewed within the message limit.' })
+    expect(bodies).toHaveLength(1)
+    const body = bodies[0]!
+    expect(Buffer.byteLength(JSON.stringify(body.message), 'utf8')).toBeLessThanOrEqual(COMPOSIO_MESSAGE_BUDGET_BYTES)
+    expect(Buffer.byteLength(JSON.stringify(body), 'utf8')).toBeLessThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    const sentText = (body.message?.parts ?? []).map((part) => part.text ?? '').join('\n')
+    expect(sentText).toContain('The main agent requests this review focus:')
+    expect(sentText).toContain('Is the fix ready?')
+    expect(sentText).toContain('LATEST_FINDING_MUST_SURVIVE')
+    expect(sentText).toContain('[Earlier conversation omitted to fit the Composio 256 KB single-message limit]')
+    expect(sentText).not.toContain('EVIDENCE-0:')
   })
 })
 

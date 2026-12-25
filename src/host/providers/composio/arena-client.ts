@@ -2,16 +2,16 @@ import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import { isRecord } from '../../common/json-utils.ts'
 import { LlmError } from '../../common/llm-compat.ts'
 import { t } from '../../common/i18n/index.ts'
-import { SUPPORTED_IMAGE_MEDIA_TYPES } from '../../common/request-images.ts'
 import { COMPOSIO_ARENA_DEFAULT_MODEL, type ComposioReasoningEffort } from '../../../shared/composio-contracts.ts'
 import { PROVIDER_NAME } from './types.ts'
+import { buildComposioArenaMessage, COMPOSIO_MESSAGE_BUDGET_BYTES, composioArenaMessageSizeError, type ComposioArenaImage } from './arena-message.ts'
+export type { ComposioArenaImage } from './arena-message.ts'
 import {
   COMPOSIO_ARENA_ORIGIN, parseComposioArenaCredentials,
   type ComposioArenaCredentials,
 } from './credentials.ts'
 
 export { parseComposioArenaCredentials, type ComposioArenaCredentials } from './credentials.ts'
-export interface ComposioArenaImage { readonly mediaType: string; readonly data: string; readonly filename?: string }
 export type ComposioFinish = 'stop' | 'max-tokens'
 export interface ComposioRunResult { readonly text: string; readonly usage?: TokenUsage; readonly finishReason: ComposioFinish; readonly conversationId?: string }
 
@@ -64,16 +64,6 @@ function parseArenaError(value: unknown): string {
   return typeof value.errorText === 'string' ? value.errorText : typeof value.message === 'string' ? value.message : ''
 }
 
-const IMAGE_FILENAMES: Readonly<Record<string, string>> = { 'image/png': 'image.png', 'image/jpeg': 'image.jpg', 'image/gif': 'image.gif', 'image/webp': 'image.webp' }
-
-function arenaImagePart(image: ComposioArenaImage): Record<string, unknown> {
-  const mediaType = image.mediaType.toLowerCase()
-  if (!SUPPORTED_IMAGE_MEDIA_TYPES.has(mediaType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
-    throw new LlmError(PROVIDER_NAME + ' image attachment must contain valid PNG, JPEG, GIF, or WebP data.', 'INVALID_REQUEST')
-  }
-  return { type: 'file', mediaType, filename: image.filename ?? IMAGE_FILENAMES[mediaType], url: 'data:' + mediaType + ';base64,' + image.data }
-}
-
 /** Run one Arena turn, optionally continuing an existing Dashboard conversation; inputs may include validated image files, while only assistant text and final usage are exposed. */
 export async function runComposioArena(
   fetchFn: typeof fetch,
@@ -89,12 +79,16 @@ export async function runComposioArena(
   const credentials = parseComposioArenaCredentials(rawCredential)
   const aborted = (): boolean => signal?.aborted === true
   if (aborted()) throw new LlmError(PROVIDER_NAME + ' request aborted.', 'ABORTED')
+  const message = buildComposioArenaMessage(prompt, images)
+  const messageBytes = Buffer.byteLength(JSON.stringify(message), 'utf8')
+  // Adapters budget before calling here; this guards direct callers from emitting a doomed request.
+  if (messageBytes > COMPOSIO_MESSAGE_BUDGET_BYTES) throw composioArenaMessageSizeError(messageBytes)
   const payload: Record<string, unknown> = {
     orgSlug: credentials.orgSlug,
     conversationId: existingConversationId ?? null,
     model,
     toolChoice: 'none',
-    message: { id: 'dsh-' + crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: prompt }, ...images.map(arenaImagePart)] },
+    message,
   }
   if (reasoningEffort !== undefined) payload.reasoningEffort = reasoningEffort
   let response: Response

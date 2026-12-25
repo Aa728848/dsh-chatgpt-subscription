@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { parseComposioArenaCredentials, runComposioArena, testComposioArenaConnection } from '../../../src/host/providers/composio/arena-client.ts'
+import { COMPOSIO_MESSAGE_BUDGET_BYTES, COMPOSIO_MAX_MESSAGE_BYTES, composioArenaMessageBytes } from '../../../src/host/providers/composio/arena-message.ts'
 
 const raw = JSON.stringify({ orgSlug: 'demo-workspace', cookie: 'wos-session=very-secret-session-token' })
 const sse = (events: unknown[]) => events.map(event => 'data: ' + JSON.stringify(event)).join('\n\n') + '\n\ndata: [DONE]\n\n'
@@ -79,6 +80,23 @@ describe('Composio Arena transport', () => {
       { type: 'finish', finishReason: 'tool-calls' },
     ])
     await expect(runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', 'hi')).rejects.toThrow(/server-side tool/)
+  })
+  it('guards the exact serialized single-message boundary before any network call', async () => {
+    const boundaryLength = COMPOSIO_MESSAGE_BUDGET_BYTES - composioArenaMessageBytes('', [])
+    const boundary = 'x'.repeat(boundaryLength)
+    expect(composioArenaMessageBytes(boundary, [])).toBe(COMPOSIO_MESSAGE_BUDGET_BYTES)
+    expect(COMPOSIO_MESSAGE_BUDGET_BYTES + 8 * 1024).toBe(COMPOSIO_MAX_MESSAGE_BYTES)
+    const fetchFn = reply([{ type: 'text-delta', delta: 'OK' }, { type: 'finish', finishReason: 'stop' }])
+    await expect(runComposioArena(fetchFn as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', boundary)).resolves.toMatchObject({ text: 'OK' })
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    const blocked = vi.fn(async () => new Response('must not be called', { status: 413 }))
+    await expect(runComposioArena(blocked as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', boundary + 'x')).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('single message under 262144 bytes') })
+    expect(blocked).not.toHaveBeenCalled()
+    const escaped = '"\n'.repeat(70_000)
+    expect(Buffer.byteLength(escaped, 'utf8')).toBeLessThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    expect(composioArenaMessageBytes(escaped, [])).toBeGreaterThan(COMPOSIO_MAX_MESSAGE_BYTES)
+    await expect(runComposioArena(blocked as unknown as typeof fetch, raw, 'openai/gpt-6.1-sol', escaped)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(blocked).not.toHaveBeenCalled()
   })
   it('reports connection success and keeps the credential out of status errors', async () => {
     const store = { read: async () => ({ apiKey: raw }) }
