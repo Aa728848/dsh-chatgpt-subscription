@@ -467,6 +467,7 @@ describe('UpdateCheck', () => {
 
   it('shows the local DSH incompatibility details without opening the panel', async () => {
     mockAutomaticHost(autoDto({
+      settings: { enabled: true, registry: null, intervalMs: 21_600_000 },
       phase: 'skipped',
       target: '0.99.0',
       outcome: {
@@ -483,11 +484,41 @@ describe('UpdateCheck', () => {
   })
 
   it.each([
+    'network-error', 'incompatible', 'exempted', 'compatibility-unavailable', 'deprecated',
+    'quarantined', 'install-failed', 'automatic-unavailable', 'overridden',
+  ] as const)('does not leave the past automatic %s failure active after automatic updates are disabled', async (code) => {
+    mockAutomaticHost(autoDto({
+      phase: 'failed', trigger: 'auto', target: '0.99.0',
+      outcome: { code, from: '0.34.0', to: '0.99.0', message: 'previous automatic failure' },
+    }))
+    await render()
+    expect(notice()).toBeNull()
+    await openPanel()
+    expect(panel()!.querySelector('.dsh-hub-note-danger')).toBeNull()
+    expect(panel()!.querySelector('[role="alert"]')).toBeNull()
+    expect(panel()!.textContent).not.toContain(zh.hubUpdateFailed)
+  })
+
+  it('keeps a manual failure visible even when automatic updates are disabled', async () => {
+    mockAutomaticHost(autoDto({
+      phase: 'failed', trigger: 'manual', target: '0.99.0',
+      outcome: { code: 'install-failed', from: '0.34.0', to: '0.99.0', message: 'manual install refused' },
+    }))
+    await render()
+    const alert = notice()!.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain(zh.hubUpdateFailed)
+    expect(alert.textContent).toContain('manual install refused')
+  })
+
+  it.each([
     ['compatibility-unavailable', zh.hubUpdateCompatibilityUnavailable],
     ['cancelled', zh.hubUpdateAutoCancelled],
     ['not-a-bundle', zh.hubUpdateAutoNoLatest],
   ] as const)('localizes the %s outcome instead of showing the Host message', async (code, expected) => {
-    mockAutomaticHost(autoDto({ phase: 'skipped', trigger: 'auto', outcome: { code, from: '0.34.0', to: '0.99.0', message: 'Host prose' } }))
+    mockAutomaticHost(autoDto({
+      settings: { enabled: true, registry: null, intervalMs: 21_600_000 },
+      phase: 'skipped', trigger: 'auto', outcome: { code, from: '0.34.0', to: '0.99.0', message: 'Host prose' },
+    }))
     await render()
     await openPanel()
     expect(container.textContent).toContain(expected)

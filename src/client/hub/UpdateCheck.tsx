@@ -132,6 +132,11 @@ function warning(text: string, recovery: string | null = null): AutoStatus {
   return { text, danger: true, attention: true, recovery }
 }
 
+function automaticWarning(auto: UpdateAutoStatusDto, text: string, recovery: string | null = null): AutoStatus | null {
+  if (auto.trigger !== 'manual' && !auto.settings.enabled) return null
+  return warning(text, recovery)
+}
+
 function withDetail(text: string, detail: string | undefined): string {
   return detail === undefined ? text : `${text}: ${detail}`
 }
@@ -163,16 +168,19 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
     case 'updated': return routine(formatPoolLabel(t(manual ? 'hubUpdateInstalledLive' : 'hubUpdateAutoUpdated'), { version }))
     case 'restart-required': return notice(formatPoolLabel(t(manual ? 'hubUpdateInstalled' : 'hubUpdateAutoRestart'), { version }))
     case 'up-to-date': return routine(formatPoolLabel(t(manual ? 'hubUpdateUpToDate' : 'hubUpdateAutoUpToDate'), { version: auto.current ?? version }))
-    case 'network-error': return { ...warning(t(manual || !auto.settings.enabled ? 'hubUpdateCheckFailed' : 'hubUpdateAutoNetwork')), attention: false }
+    case 'network-error': {
+      const status = automaticWarning(auto, t(manual || !auto.settings.enabled ? 'hubUpdateCheckFailed' : 'hubUpdateAutoNetwork'))
+      return status === null ? null : { ...status, attention: false }
+    }
     case 'prerelease': return routine(formatPoolLabel(t('hubUpdatePrerelease'), { version }))
     case 'cancelled': return routine(t('hubUpdateAutoCancelled'))
     case 'latest-unavailable':
     case 'not-a-bundle': return routine(t('hubUpdateAutoNoLatest'))
-    case 'incompatible': return warning(incompatibleText(outcome, version, t))
-    case 'exempted': return warning(formatPoolLabel(t('hubUpdateExempted'), { version }))
-    case 'compatibility-unavailable': return warning(t('hubUpdateCompatibilityUnavailable'))
-    case 'deprecated': return warning(formatPoolLabel(t('hubUpdateDeprecated'), { version }))
-    case 'quarantined': return warning(formatPoolLabel(t('hubUpdateAutoQuarantined'), { version }))
+    case 'incompatible': return automaticWarning(auto, incompatibleText(outcome, version, t))
+    case 'exempted': return automaticWarning(auto, formatPoolLabel(t('hubUpdateExempted'), { version }))
+    case 'compatibility-unavailable': return automaticWarning(auto, t('hubUpdateCompatibilityUnavailable'))
+    case 'deprecated': return automaticWarning(auto, formatPoolLabel(t('hubUpdateDeprecated'), { version }))
+    case 'quarantined': return automaticWarning(auto, formatPoolLabel(t('hubUpdateAutoQuarantined'), { version }))
     case 'sessions-active': {
       if (!auto.settings.enabled) return routine(t('hubUpdateAutoCancelled'))
       const key = typeof outcome.activeSessions === 'number' && outcome.activeSessions > 0 ? 'hubUpdateAutoSessionsActive' : 'hubUpdateAutoSessionsWaiting'
@@ -181,9 +189,9 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
     case 'activity-unavailable': return auto.settings.enabled
       ? notice(formatPoolLabel(t('hubUpdateAutoActivityUnavailable'), { version }))
       : routine(t('hubUpdateAutoCancelled'))
-    case 'overridden': return warning(t('hubUpdateAutoOverridden'))
-    case 'automatic-unavailable': return warning(t('hubUpdateAutoUnavailable'))
-    case 'install-failed': return warning(withDetail(
+    case 'overridden': return automaticWarning(auto, t('hubUpdateAutoOverridden'))
+    case 'automatic-unavailable': return automaticWarning(auto, t('hubUpdateAutoUnavailable'))
+    case 'install-failed': return automaticWarning(auto, withDetail(
       outcome.rollback === 'restored'
         ? formatPoolLabel(t('hubUpdateFailedRestored'), { version: outcome.restoredVersion ?? outcome.from ?? '' })
         : t('hubUpdateFailed'),
