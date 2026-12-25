@@ -12,6 +12,8 @@ export const CACHE_WARMUP_DEFAULTS = {
   cacheTtlMs: 25 * 60 * 1000,
   maxResultBytes: 8 * 1024 * 1024,
   maxSessionBytes: 64 * 1024 * 1024,
+  maxTotalBytes: 512 * 1024 * 1024,
+  idleRetentionMs: 30 * 24 * 60 * 60 * 1000,
   pageLimitDefault: 64,
   pageLimitMax: 512,
   pageMaxBytesDefault: 16 * 1024,
@@ -169,6 +171,8 @@ export interface ResultReferenceStore {
   put(input: ResultPutInput): Promise<StoredResultReference>
   page(input: ResultPageQuery): Promise<ResultPage>
   release(input: { sessionId: string; refId: string }): Promise<boolean>
+  /** Optional background housekeeping for implementations that persist originals. */
+  maintain?(): Promise<void>
 }
 
 export type CacheWarmupErrorCode =

@@ -1,6 +1,6 @@
 // 文件名是原文字节的 sha256；原文原样保存，淘汰只删具体文件，历史 preview 与存储生命周期无关。
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
@@ -25,6 +25,8 @@ const RESULT_SUFFIX = '.txt'
 
 const TMP_MARKER = '.tmp.'
 
+const STALE_RESULT_TEMP_MS = 10 * 60 * 1000
+
 export function formatResultRefId(sessionId: string, digest: string): string {
   return `${RESULT_REFERENCE_PREFIX}${sessionId}/${digest}`
 }
@@ -40,6 +42,8 @@ export interface FileResultReferenceStoreOptions {
   rootDir?: string
   maxResultBytes?: number
   maxSessionBytes?: number
+  maxTotalBytes?: number
+  idleRetentionMs?: number
   ttlMs?: number
   now?: () => number
 }
@@ -358,6 +362,16 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : CACHE_WARMUP_DEFAULTS.maxSessionBytes
   }
 
+  private maxTotalBytes(): number {
+    const value = this.options.maxTotalBytes
+    return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : CACHE_WARMUP_DEFAULTS.maxTotalBytes
+  }
+
+  private idleRetentionMs(): number {
+    const value = this.options.idleRetentionMs
+    return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : CACHE_WARMUP_DEFAULTS.idleRetentionMs
+  }
+
   private now(): number {
     return this.options.now === undefined ? Date.now() : this.options.now()
   }
@@ -368,6 +382,11 @@ export class FileResultReferenceStore implements ResultReferenceStore {
 
   private fileFor(sessionId: string, digest: string): string {
     return path.join(this.sessionDir(sessionId), digest + RESULT_SUFFIX)
+  }
+
+  private async touch(file: string): Promise<void> {
+    const at = new Date(this.now())
+    await fs.utimes(file, at, at).catch(() => undefined)
   }
 
   async put(input: ResultPutInput): Promise<StoredResultReference> {
@@ -383,6 +402,13 @@ export class FileResultReferenceStore implements ResultReferenceStore {
         'RESULT_TOO_LARGE',
       )
     }
+    const maxTotalBytes = this.maxTotalBytes()
+    if (bytes.length > maxTotalBytes) {
+      throw new CacheWarmupStoreError(
+        `result is ${bytes.length} bytes, above the ${maxTotalBytes}-byte total store limit`,
+        'STORE_FULL',
+      )
+    }
     const digest = createHash('sha256').update(bytes).digest('hex')
     const refId = formatResultRefId(sessionId, digest)
     const at = input.at ?? this.now()
@@ -390,6 +416,8 @@ export class FileResultReferenceStore implements ResultReferenceStore {
 
     const existing = await fs.stat(target).catch(() => undefined)
     if (existing !== undefined && existing.isFile()) {
+      await this.touch(target)
+      await this.maintain(target).catch(() => undefined)
       return { refId, sessionId, digest, bytes: existing.size, chars: input.content.length, at, created: false }
     }
 
@@ -397,13 +425,97 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     await this.enforceSessionBudget(this.sessionDir(sessionId), bytes.length, target)
     const tmp = path.join(
       this.sessionDir(sessionId),
-      `${digest}.${process.pid}.${Date.now()}${TMP_MARKER}`,
+      `${digest}.${process.pid}.${randomUUID()}${TMP_MARKER}`,
     )
-    await fs.writeFile(tmp, bytes, { mode: 0o600 })
-    await fs.chmod(tmp, 0o600).catch(() => undefined)
-    await fs.rename(tmp, target)
+    try {
+      await fs.writeFile(tmp, bytes, { mode: 0o600, flag: 'wx' })
+      await fs.chmod(tmp, 0o600).catch(() => undefined)
+      await fs.rename(tmp, target)
+    } finally {
+      await fs.unlink(tmp).catch(() => undefined)
+    }
     await fs.chmod(target, 0o600).catch(() => undefined)
+    await this.touch(target)
+    await this.maintain(target).catch(() => undefined)
     return { refId, sessionId, digest, bytes: bytes.length, chars: input.content.length, at, created: true }
+  }
+
+  /**
+   * Bound the whole store, not just one session: expire sessions whose newest
+   * reference is idle, then evict the least recently used surviving files until
+   * the global byte budget fits. mtime is the durable LRU stamp because page and
+   * duplicate writes refresh it. Only known result/temp names are ever deleted;
+   * directories are removed with non-recursive rmdir after they are empty.
+   */
+  async maintain(protectedPath?: string): Promise<void> {
+    const root = this.rootDir()
+    let sessionEntries
+    try {
+      sessionEntries = await fs.readdir(root, { withFileTypes: true })
+    } catch {
+      return
+    }
+    const now = this.now()
+    const idleRetentionMs = this.idleRetentionMs()
+    const files: Array<{ file: string; sessionDir: string; size: number; mtime: number }> = []
+    const newestBySession = new Map<string, number>()
+    const trimmedSessions = new Set<string>()
+    for (const session of sessionEntries) {
+      if (!session.isDirectory()) continue
+      const sessionDir = path.join(root, session.name)
+      let entries
+      try {
+        entries = await fs.readdir(sessionDir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        if (!entry.isFile()) continue
+        const file = path.join(sessionDir, entry.name)
+        const stats = await fs.stat(file).catch(() => undefined)
+        if (stats === undefined) continue
+        if (entry.name.endsWith(TMP_MARKER)) {
+          if (now - stats.mtimeMs > STALE_RESULT_TEMP_MS) {
+            await fs.unlink(file).catch(() => undefined)
+            trimmedSessions.add(sessionDir)
+          }
+          continue
+        }
+        if (!entry.name.endsWith(RESULT_SUFFIX)) continue
+        files.push({ file, sessionDir, size: stats.size, mtime: stats.mtimeMs })
+        newestBySession.set(sessionDir, Math.max(newestBySession.get(sessionDir) ?? 0, stats.mtimeMs))
+      }
+    }
+    let total = files.reduce((sum, file) => sum + file.size, 0)
+    const expired = (file: { sessionDir: string }): boolean =>
+      now - (newestBySession.get(file.sessionDir) ?? 0) > idleRetentionMs
+    for (const file of files) {
+      if (!expired(file) || file.file === protectedPath) continue
+      try {
+        await fs.unlink(file.file)
+        total -= file.size
+        trimmedSessions.add(file.sessionDir)
+      } catch {
+        // A concurrent release or eviction already removed it.
+      }
+    }
+    if (total > this.maxTotalBytes()) {
+      const candidates = files.filter((file) => !expired(file)).sort((left, right) => left.mtime - right.mtime)
+      for (const file of candidates) {
+        if (total <= this.maxTotalBytes()) break
+        if (file.file === protectedPath) continue
+        try {
+          await fs.unlink(file.file)
+          total -= file.size
+          trimmedSessions.add(file.sessionDir)
+        } catch {
+          // A concurrent release or eviction already removed it.
+        }
+      }
+    }
+    // Only directories this pass actually trimmed are candidates, so an empty
+    // directory just created by a concurrent put is never removed under it.
+    for (const directory of trimmedSessions) await fs.rmdir(directory).catch(() => undefined)
   }
 
   private async enforceSessionBudget(dir: string, incoming: number, keep: string): Promise<void> {
@@ -465,6 +577,7 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     const limit = clampLimit(input.limit)
     const maxBytes = clampMaxBytes(input.maxBytes)
     const offset = input.offset ?? 0
+    let page: ResultPage
     if (input.fields !== undefined || input.equals !== undefined) {
       if (input.query !== undefined) {
         throw new CacheWarmupStoreError(
@@ -472,7 +585,7 @@ export class FileResultReferenceStore implements ResultReferenceStore {
           'QUERY_INVALID',
         )
       }
-      return pageStructured({
+      page = pageStructured({
         sessionId,
         refId: input.refId,
         text,
@@ -483,8 +596,11 @@ export class FileResultReferenceStore implements ResultReferenceStore {
         fields: input.fields,
         equals: input.equals,
       })
+    } else {
+      page = pageText({ sessionId, refId: input.refId, text, buffer, offset, limit, maxBytes, query: input.query })
     }
-    return pageText({ sessionId, refId: input.refId, text, buffer, offset, limit, maxBytes, query: input.query })
+    await this.touch(file)
+    return page
   }
 
   async release(input: { sessionId: string; refId: string }): Promise<boolean> {

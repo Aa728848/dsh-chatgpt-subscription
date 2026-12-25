@@ -1678,6 +1678,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     try {
       const construct = FileResultReferenceStore as unknown as new () => ResultReferenceStore
       sharedRefStore = new construct()
+      void sharedRefStore.maintain?.().catch(() => undefined)
     } catch {
       return undefined
     }

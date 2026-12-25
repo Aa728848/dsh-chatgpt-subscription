@@ -9,7 +9,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-const { catalogSnapshotName, catalogSnapshotPath, catalogTotal, readCatalogSnapshot, writeCatalogSnapshot, rehydrateCatalogCache, flushCatalogSnapshots } = await import(
+const { catalogSnapshotName, catalogSnapshotPath, catalogTotal, readCatalogSnapshot, writeCatalogSnapshot, pruneCatalogSnapshotTemps, rehydrateCatalogCache, flushCatalogSnapshots } = await import(
   '../../src/host/common/catalog-snapshot.ts'
 )
 const commandCode = await import('../../src/host/providers/command-code/client.ts')
@@ -76,6 +76,66 @@ describe('catalog snapshot storage', () => {
     expect(await readCatalogSnapshot('test-b', () => [])).toBeUndefined()
     await writeRaw('test-b', { fetchedAt: 1, models: [] })
     expect(await readCatalogSnapshot('test-b', () => [])).toBeUndefined()
+  })
+})
+
+describe('catalog snapshot temporary writes', () => {
+  it('leaves no temporary file when replacing the snapshot fails', async () => {
+    const name = 'test-failed-replace'
+    await fs.mkdir(catalogSnapshotPath(name), { recursive: true })
+
+    await writeCatalogSnapshot(name, [{ id: 'm1' }], 1_000)
+
+    const leftovers = (await fs.readdir(storages())).filter((entry) => entry.startsWith(`${name}-catalog.json.tmp.`))
+    expect(leftovers).toEqual([])
+  })
+
+  it('keeps concurrent writes isolated even when their clocks match', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_795_413_651_821)
+    const writes = Array.from({ length: 12 }, (_, index) =>
+      writeCatalogSnapshot('test-concurrent-write', [{ id: `m${index}` }], 1_000 + index),
+    )
+
+    await Promise.all(writes)
+
+    const leftovers = (await fs.readdir(storages())).filter((entry) => entry.startsWith('test-concurrent-write-catalog.json.tmp.'))
+    expect(leftovers).toEqual([])
+    const snapshot = await readCatalogSnapshot('test-concurrent-write', countModels)
+    expect(snapshot?.models).toHaveLength(1)
+    expect(snapshot?.fetchedAt).toBeGreaterThanOrEqual(1_000)
+    expect(snapshot?.fetchedAt).toBeLessThan(1_012)
+  })
+
+  it('sweeps only stale snapshot temps belonging to the target file', async () => {
+    const filePath = catalogSnapshotPath('test-sweep')
+    const legacy = `${filePath}.tmp.1795413651821`
+    const crashed = `${filePath}.tmp.123e4567-e89b-12d3-a456-426614174000`
+    const otherSnapshot = `${catalogSnapshotPath('test-sweep-other')}.tmp.1795413651821`
+    await fs.writeFile(legacy, '{}', 'utf8')
+    await fs.writeFile(crashed, '{}', 'utf8')
+    await fs.writeFile(otherSnapshot, '{}', 'utf8')
+    const old = new Date(Date.now() - 11 * 60 * 1000)
+    await fs.utimes(legacy, old, old)
+    await fs.utimes(otherSnapshot, old, old)
+
+    await expect(pruneCatalogSnapshotTemps(filePath)).resolves.toBe(1)
+
+    await expect(fs.stat(legacy)).rejects.toThrow()
+    await expect(fs.stat(crashed)).resolves.toBeDefined()
+    await expect(fs.stat(otherSnapshot)).resolves.toBeDefined()
+  })
+
+  it('removes an old target-specific orphan on the next snapshot write', async () => {
+    const name = 'test-sweep-on-write'
+    const orphan = `${catalogSnapshotPath(name)}.tmp.1795413651821`
+    await fs.writeFile(orphan, '{}', 'utf8')
+    const old = new Date(Date.now() - 11 * 60 * 1000)
+    await fs.utimes(orphan, old, old)
+
+    await writeCatalogSnapshot(name, [{ id: 'm1' }], 2_000)
+
+    await expect(fs.stat(orphan)).rejects.toThrow()
+    await expect(readCatalogSnapshot(name, countModels)).resolves.toEqual({ fetchedAt: 2_000, models: [{ id: 'm1' }] })
   })
 })
 

@@ -250,6 +250,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       // 构造参数由核心的 CACHE_WARMUP_DEFAULTS 补齐；这里不替它编造路径或上限。
       const construct = FileResultReferenceStore as unknown as new () => ResultReferenceStore
       ownedStore = new construct()
+      void ownedStore.maintain?.().catch(() => undefined)
     } catch (error) {
       loggerOf()?.warn?.('[dsh-chatgpt-subscription] cache warmup store unavailable: ' + cacheWarmupErrorLabel(error))
       return undefined

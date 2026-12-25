@@ -136,7 +136,7 @@
 - **跨平台凭据与原子存储（`src/host/infra/storage/platform-token-store.ts`）**：提供 `createPlatformCredentialStore`、`VerifiedCredentialStore`、`VerifiedJsonSettingsStore`、`serializePathOperation`（按解析后路径串行化读写）与 `writeAtomicPrivateFile`（临时文件原子替换 + 写后回读校验）。Windows DPAPI 清除直接走 `fs.unlink`，不再拉起 shell 子进程；Linux 凭据、本地状态与签到文件统一保持 `0600` 属主权限。
 - **HTTP 路由、流式 SSE 与 JSON 辅助**：`route-http.ts`（含 `parseCommonSettingsPatch` 与超限请求体中止后的晚到事件忽略守卫）、`sse-reader.ts`（`readStreamLines` 增量流式读行，避免每 chunk `buffer.split('\n')`）、`json-utils.ts`、`cache-stats-tracker.ts`、`scoped-catalog-manager.ts`、`settings-compat.ts`（`createRegisteredPreferenceStore`）与 `same-origin.ts`（`isSameOriginMutation` 精确 `Origin`/`Host` 匹配、`bearerTokenMatches` 拒空令牌 + `timingSafeEqual`、`isLoopbackAuthority` / `isLoopbackOrigin`）。
 - **路由归属声明（`provider-route.ts`）**：通过 `claimProviderRoute` 安全调用 `ctx.llm.registerAdapter`，遇到 `DUPLICATE_ADAPTER`（如与其他插件撞 Provider ID）时平滑降级为卡片冲突提示，并在占用解除后自动接管，绝不导致整个插件挂载崩溃。
-- **目录快照持久化（`catalog-snapshot.ts`）**：将实时拉取的上游模型清单快照落盘到 `<DSH_HOME>/storages/`，重启后零网络等待即可渲染模型选择器。
+- **目录快照持久化（`catalog-snapshot.ts`）**：将实时拉取的上游模型清单快照落盘到 `<DSH_HOME>/storages/`，重启后零网络等待即可渲染模型选择器。写入使用独占的随机临时文件且替换失败即回收自己的临时文件；对同一快照名下超过十分钟的遗留孤儿也会限频清扫，不触碰其他存储的临时文件。
 - **模型事实证据表（`model-facts.ts` + `model-facts-data.ts`）**：按 `(provider, wireId)` 精确记录上下文、输出、模态、推理、缓存等字段；每个字段独立携带 `confirmed` / `conflicting` / `not-disclosed` / `not-applicable` 与来源。动态路由不绑定固定后端，未披露不等于不支持。
 - **分代运行时身份（`src/host/runtime/open-models/identity.ts`）**：只用显式型号和 provider 作用域别名选择运行时画像，不以宽泛前缀继承新点版本能力；DeepSeek V4.1 Flash 仍由专属模块隔离处理。
   - `deepseek-v41-flash/match.ts` 在家族准入后再区分快照，优先使用显式日期、官方模型名、线路事实或 OpenCode Zen 当前目录的精确标识。会话内同一路由的提示段不随目录刷新而改变。
@@ -148,7 +148,7 @@
 - **上下文溢出与输出预留（`context-overflow.ts` + `output-reservation.ts`）**：统一识别各网关的 token 超限报错并转为 `CONTEXT_WINDOW_EXCEEDED` 交由宿主压缩恢复；对「输入能放下但输入 + 输出预留超限」的 HTTP 400/422 自动下调单次输出上限重试一次。
 - **实际载荷图片预算（`request-images.ts`）**：遵循 `normalize → resolveRequestImages → offloadOldestRequestImages` 顺序，按实际上线 base64 体积计量（大体积 data URL 采用零拷贝索引扫描）并按最旧优先替换为明确文字占位，每条线路保留各自经实测验证的字节上限；嵌套 `tool-result` 遍历受显式深度上限保护。
 - **缓存策略与请求协调（`prompt-cache-policy.ts` + `prefix-request-coordinator.ts`）**：线路显式声明 TTL、账号作用域与可用机制；冷启动协调支持 in-flight-only，未知 TTL 不得宣称 warm。亲和、续热与提示都受策略门控；单例协调器惰性读取时钟（`options.now ?? (() => Date.now())`）以便测试使用假时钟。
-- **共享运行时护栏（`tool-runaway.ts` + `src/host/runtime/cache-warmup/`）**：规范工具调用键、分级提醒与 `ref://` 结果预览不再绑死 Kimi；Kimi 强停、MiniMax 官方失控信号与各线路协议文案仍由自己的 profile 保留。对已成功恢复全文的 `[OBS]` + `util.inspect` 复合程序结果，只列成员名、类型、字符数与短头，正文通过 ref 精确补读；未恢复的 spill、单成员、明确编辑/审查/审计/核对/验证的结果保持原文。程序传输（`code_run`/`run_code`）的失败结果使用 `program-error` 预览保留异常正文与 `Hint:` 行（`Hint:` 为非可选段落且不套用头尾 160 字截断），非失败的程序文本不再仅凭 `error`/`toolError` 字样归入 shell `errors:` 计数预览（带显式退出码标记的输出除外）。
+- **共享运行时护栏（`tool-runaway.ts` + `src/host/runtime/cache-warmup/`）**：规范工具调用键、分级提醒与 `ref://` 结果预览不再绑死 Kimi；Kimi 强停、MiniMax 官方失控信号与各线路协议文案仍由自己的 profile 保留。对已成功恢复全文的 `[OBS]` + `util.inspect` 复合程序结果，只列成员名、类型、字符数与短头，正文通过 ref 精确补读；未恢复的 spill、单成员、明确编辑/审查/审计/核对/验证的结果保持原文。程序传输（`code_run`/`run_code`）的失败结果使用 `program-error` 预览保留异常正文与 `Hint:` 行（`Hint:` 为非可选段落且不套用头尾 160 字截断），非失败的程序文本不再仅凭 `error`/`toolError` 字样归入 shell `errors:` 计数预览（带显式退出码标记的输出除外）。原文落盘默认单条 8 MiB、单会话 64 MiB、全仓库 512 MiB；成功补读和重复引用刷新最近使用时间，闲置 30 天的会话整组过期，超总预算按最近使用时间跨会话淘汰具体文件。失败写入立即删除自己的临时文件，维护时另清扫超过十分钟的遗留写入临时文件。历史 `ref://` 预览保持不变，原文释放、过期或淘汰后按页补读会明确返回不存在。
 - **媒体与诊断复用（`hosted-media.ts` + `session-cache-state.ts`）**：上传缓存/调用方感知单飞、粘性图片身份与活动记录使用共享内核；Kimi/MiniMax 的上传协议、TTL 和持久化格式不互相覆盖。
 
 ### Provider 与 Runtime 共享层

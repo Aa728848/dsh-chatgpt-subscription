@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { dshHomeDir } from './home.ts'
 
@@ -56,16 +57,77 @@ export async function readCatalogSnapshot<T>(
  */
 const pendingSnapshotWrites = new Set<Promise<void>>()
 
+const STALE_SNAPSHOT_TEMP_MS = 10 * 60 * 1000
+const SNAPSHOT_SWEEP_INTERVAL_MS = 10 * 60 * 1000
+const LEGACY_OR_NEW_TEMP_SUFFIX = /\.tmp\.(?:\d{13}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+const lastSnapshotSweepAt = new Map<string, number>()
+
+/**
+ * Only remove orphan files created by this writer's older and newer temp-name
+ * formats. Other stores share `storages/`, and a concurrent writer's file may
+ * be young enough that its mtime still looks active, so exact ownership and
+ * age both gate deletion. Old failures had no cleanup path; newer ones only
+ * reach here after a crash or process exit.
+ */
+export async function pruneCatalogSnapshotTemps(filePath: string, now = Date.now()): Promise<number> {
+  const directory = path.dirname(filePath)
+  const prefix = path.basename(filePath) + '.tmp.'
+  let entries
+  try {
+    entries = await fs.readdir(directory, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let removed = 0
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue
+    if (!LEGACY_OR_NEW_TEMP_SUFFIX.test(entry.name.slice(prefix.length - 5))) continue
+    const target = path.join(directory, entry.name)
+    try {
+      const stats = await fs.stat(target)
+      if (!stats.isFile() || now - stats.mtimeMs < STALE_SNAPSHOT_TEMP_MS) continue
+      await fs.unlink(target)
+      removed += 1
+    } catch {
+      // A concurrent sweeper or rename can remove it first; cleanup stays best-effort.
+    }
+  }
+  return removed
+}
+
+async function sweepStaleSnapshotTemps(filePath: string): Promise<void> {
+  const now = Date.now()
+  const previous = lastSnapshotSweepAt.get(filePath)
+  if (previous !== undefined && now >= previous && now - previous < SNAPSHOT_SWEEP_INTERVAL_MS) return
+  lastSnapshotSweepAt.set(filePath, now)
+  await pruneCatalogSnapshotTemps(filePath, now)
+}
+
 export function writeCatalogSnapshot<T>(name: string, models: T[], fetchedAt: number): Promise<void> {
   const write = (async (): Promise<void> => {
+    const filePath = catalogSnapshotPath(name)
+    const tmp = `${filePath}.tmp.${randomUUID()}`
+    let handle: Awaited<ReturnType<typeof fs.open>> | undefined
+    let ownsTemp = false
     try {
-      const filePath = catalogSnapshotPath(name)
       await fs.mkdir(path.dirname(filePath), { recursive: true })
-      const tmp = `${filePath}.tmp.${Date.now()}`
-      await fs.writeFile(tmp, JSON.stringify({ fetchedAt, models }, null, 2), 'utf8')
+      handle = await fs.open(tmp, 'wx')
+      ownsTemp = true
+      await handle.writeFile(JSON.stringify({ fetchedAt, models }, null, 2), 'utf8')
+      await handle.close()
+      handle = undefined
       await fs.rename(tmp, filePath)
+      ownsTemp = false
     } catch {
       // Best-effort: an unwritable home must not fail the caller.
+    } finally {
+      if (handle !== undefined) await handle.close().catch(() => undefined)
+      if (ownsTemp) await fs.unlink(tmp).catch(() => undefined)
+      try {
+        await sweepStaleSnapshotTemps(filePath)
+      } catch {
+        // Sweeping must never turn an optional cache write into a failure.
+      }
     }
   })()
   pendingSnapshotWrites.add(write)

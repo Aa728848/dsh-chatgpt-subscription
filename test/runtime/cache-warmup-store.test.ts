@@ -81,20 +81,23 @@ describe('FileResultReferenceStore 内容寻址与幂等', () => {
     expect(await fs.readFile(file, 'utf8')).toBe(content)
   })
 
-  it('put 幂等：同内容返回同一引用，不重写文件、不留第二份', async () => {
+  it('put 幂等：同内容不重写正文、不新增副本，并刷新最近使用时间', async () => {
     const root = await makeRoot()
-    const store = new FileResultReferenceStore({ rootDir: root })
+    let clock = Date.now()
+    const store = new FileResultReferenceStore({ rootDir: root, now: () => clock })
     const content = 'x'.repeat(200)
 
     const first = await store.put({ sessionId: 'session-a', content })
     const file = path.join(root, 'session-a', `${first.digest}.txt`)
     const before = await fs.stat(file)
+    clock += 5_000
     const second = await store.put({ sessionId: 'session-a', content })
     const after = await fs.stat(file)
 
     expect(second.refId).toBe(first.refId)
     expect(second.created).toBe(false)
-    expect(after.mtimeMs).toBe(before.mtimeMs)
+    expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs)
+    expect(await fs.readFile(file, 'utf8')).toBe(content)
     expect(await fs.readdir(path.join(root, 'session-a'))).toEqual([`${first.digest}.txt`])
   })
 
@@ -150,6 +153,79 @@ describe('FileResultReferenceStore 上限与淘汰', () => {
     }
     const remaining = await fs.readdir(path.join(store.rootDir(), 'session-a'))
     expect(remaining).toHaveLength(3)
+  })
+})
+
+describe('FileResultReferenceStore 全局留存', () => {
+  it('总预算跨会话淘汰最久未使用的具体文件', async () => {
+    let clock = Date.now()
+    const root = await makeRoot()
+    const store = new FileResultReferenceStore({ rootDir: root, maxTotalBytes: 100, now: () => clock })
+    const oldest = await store.put({ sessionId: 'session-a', content: 'a'.repeat(40) })
+    clock += 1_000
+    const kept = await store.put({ sessionId: 'session-b', content: 'b'.repeat(40) })
+    clock += 1_000
+    const newest = await store.put({ sessionId: 'session-c', content: 'c'.repeat(40) })
+
+    expect((await storeError(store.page({ sessionId: 'session-a', refId: oldest.refId }))).code).toBe('RESULT_NOT_FOUND')
+    expect((await store.page({ sessionId: 'session-b', refId: kept.refId })).complete).toBe(true)
+    expect((await store.page({ sessionId: 'session-c', refId: newest.refId })).complete).toBe(true)
+    expect((await fs.readdir(root)).sort()).toEqual(['session-b', 'session-c'])
+  })
+
+  it('过期整个闲置会话，保留最近写入和补读过的结果', async () => {
+    let clock = Date.now()
+    const root = await makeRoot()
+    const store = new FileResultReferenceStore({ rootDir: root, idleRetentionMs: 60_000, now: () => clock })
+    const idle = await store.put({ sessionId: 'session-idle', content: 'idle result' })
+    clock += 90_000
+    const active = await store.put({ sessionId: 'session-active', content: 'active result' })
+    expect((await store.page({ sessionId: 'session-active', refId: active.refId })).complete).toBe(true)
+    clock += 30_000
+
+    await store.maintain()
+
+    expect((await storeError(store.page({ sessionId: 'session-idle', refId: idle.refId }))).code).toBe('RESULT_NOT_FOUND')
+    expect((await store.page({ sessionId: 'session-active', refId: active.refId })).complete).toBe(true)
+    expect(await fs.readdir(root)).toEqual(['session-active'])
+  })
+
+  it('只靠补读也能续期，不会把仍在使用的旧结果当闲置回收', async () => {
+    let clock = Date.now()
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot(), idleRetentionMs: 60_000, now: () => clock })
+    const reference = await store.put({ sessionId: 'session-a', content: 'still useful' })
+    clock += 90_000
+
+    await store.page({ sessionId: 'session-a', refId: reference.refId })
+    clock += 30_000
+    await store.maintain()
+
+    expect((await store.page({ sessionId: 'session-a', refId: reference.refId })).complete).toBe(true)
+  })
+
+  it('拒绝超过整个仓库预算的单条结果，且不创建会话目录', async () => {
+    const root = await makeRoot()
+    const store = new FileResultReferenceStore({ rootDir: root, maxTotalBytes: 16 })
+    expect((await storeError(store.put({ sessionId: 'session-a', content: 'x'.repeat(32) }))).code).toBe('STORE_FULL')
+    await expect(fs.readdir(path.join(root, 'session-a'))).rejects.toThrow()
+  })
+
+  it('清扫超龄的自身写入临时文件，保留仍在宽限期内的文件', async () => {
+    const root = await makeRoot()
+    const directory = path.join(root, 'session-a')
+    await fs.mkdir(directory, { recursive: true })
+    const old = path.join(directory, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.1.1.tmp.')
+    const young = path.join(directory, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1.2.tmp.')
+    await fs.writeFile(old, 'partial old write', 'utf8')
+    await fs.writeFile(young, 'active write', 'utf8')
+    const previous = new Date(Date.now() - 11 * 60 * 1000)
+    await fs.utimes(old, previous, previous)
+    const store = new FileResultReferenceStore({ rootDir: root })
+
+    await store.maintain()
+
+    await expect(fs.stat(old)).rejects.toThrow()
+    await expect(fs.stat(young)).resolves.toBeDefined()
   })
 })
 
