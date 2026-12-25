@@ -1,5 +1,7 @@
 import http from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rmdir, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { OAuthService } from '../../src/host/providers/codex-chatgpt/oauth-service.ts'
 import { MemoryTokenStore } from '../../src/host/infra/storage/token-store.ts'
@@ -8,20 +10,41 @@ import { registerRoutes } from '../../src/host/providers/codex-chatgpt/routes.ts
 import type { SubscriptionPreferenceStore } from '../../src/host/providers/codex-chatgpt/preferences.ts'
 import { compareVersions, installKindFromPath, readOwnManifest, registerUpdateRoutes } from '../../src/host/infra/hub/update-check.ts'
 import type { OwnManifest, UpdateChangeResult, UpdatePluginManager, UpdateRouteOptions } from '../../src/host/infra/hub/update-check.ts'
-import { UPDATE_APPLY_PATH, UPDATE_CHECK_PATH, UPDATE_PACKAGE_NAME } from '../../src/shared/update-contracts.ts'
-import type { UpdateApplyDto, UpdateCheckDto, UpdateFailureDto } from '../../src/shared/update-contracts.ts'
+import { UPDATE_APPLY_PATH, UPDATE_AUTO_PATH, UPDATE_CHECK_PATH, UPDATE_PACKAGE_NAME } from '../../src/shared/update-contracts.ts'
+import type { UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateCheckDto, UpdateFailureDto } from '../../src/shared/update-contracts.ts'
+import type { PluginUpdateCoordinator, UpdateRuntime } from '../../src/host/infra/hub/update-coordinator.ts'
+import { UpdateSettingsError, UpdateSettingsStore } from '../../src/host/infra/hub/update-settings.ts'
 
 /**
  * The update routes run against a real HTTP server with registry and plugin
  * manager stubbed; fetch is injected so no test reaches the network.
  */
 const servers: http.Server[] = []
+const directories: string[] = []
+const disposers: Array<() => void> = []
+const runtimes: UpdateRuntime[] = []
+let mountSequence = 0
 
 afterEach(async () => {
+  for (const dispose of disposers.splice(0)) dispose()
+  await Promise.all(runtimes.splice(0).map((runtime) => runtime.tail))
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => {
     server.closeAllConnections?.()
     server.close(() => resolve())
   })))
+  for (const directory of directories.splice(0)) {
+    let removed = false
+    for (let attempt = 0; attempt < 5 && !removed; attempt += 1) {
+      try {
+        for (const file of await readdir(directory)) await unlink(join(directory, file))
+        await rmdir(directory)
+        removed = true
+      } catch {
+        await new Promise<void>((resolve) => { setImmediate(resolve) })
+      }
+    }
+    if (!removed) throw new Error(`Could not remove update test directory: ${directory}`)
+  }
 })
 
 interface Route { kind: string; path: string; handler: http.RequestListener }
@@ -116,16 +139,30 @@ function registryFetch(version: string | null): typeof fetch {
 
 async function mount(options: UpdateRouteOptions & { routes: Route[]; withProviderRoutes?: boolean }): Promise<string> {
   const settle = options.readManifest ?? (async () => REGISTRY_INSTALL)
-  registerUpdateRoutes(
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-update-routes-'))
+  directories.push(directory)
+  const updateStore = new UpdateSettingsStore(join(directory, 'settings.json'), join(directory, 'state.json'))
+  mountSequence += 1
+  const runtime: UpdateRuntime = { tail: Promise.resolve(), bootId: `mount-${mountSequence}`, nextOperationId: 0, activeOperationId: null, automaticStop: false }
+  const disposeUpdates = registerUpdateRoutes(
     { webServer: { register(route: Route) { options.routes.push(route); return () => undefined } } } as never,
     {
       fetchFn: options.fetchFn ?? registryFetch('0.99.0'),
       readManifest: settle,
       ...(options.manager === undefined ? {} : { manager: options.manager }),
+      ...(options.coordinator === undefined ? {} : { coordinator: options.coordinator }),
+      store: options.store ?? updateStore,
+      runtime: options.runtime ?? runtime,
+      ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
+      ...(options.startupDelayMs === undefined ? {} : { startupDelayMs: options.startupDelayMs }),
     },
   )
   // Exact routes are registered before the provider prefix handler, matching the
   // host's resolution order.
+
+  disposers.push(disposeUpdates)
+  runtimes.push(options.runtime ?? runtime)
 
   const dispatch = (request: http.IncomingMessage, response: http.ServerResponse): void => {
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
@@ -210,13 +247,64 @@ describe('update check on a local development link', () => {
     expect(manager.installs).toEqual([])
   })
 
-  it('recognises the link from the path alone when no manager can say', async () => {
+  it('does not treat a node_modules path as registry proof without listBundles', async () => {
     const routes: Route[] = []
     const origin = await mount({ routes, readManifest: async () => LINKED_INSTALL, manager: () => ({ installBundle: async () => ({}) }) })
     const value = await check(origin)
-    expect(value.installKind).toBe('link')
-    expect(value.reason).toBe('development-install')
+    expect(value.installKind).toBe('unknown')
+    expect(value.reason).toBe('unsupported-install')
+    expect((await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })).status).toBe(409)
   })
+})
+
+it.each([
+  'git+ssh://git@github.com/Aa728848/dsh-chatgpt-subscription.git',
+  'git@github.com:Aa728848/dsh-chatgpt-subscription.git',
+  'https://example.com/plugin.tgz',
+  'Aa728848/dsh-chatgpt-subscription#main',
+  `${UPDATE_PACKAGE_NAME}@npm:other@1`,
+  'alias@npm:other@1',
+])('treats non-registry source %s as ineligible for npm replacement', async (source) => {
+  const routes: Route[] = []
+  const manager = managerOf(source, null)
+  const origin = await mount({ routes, manager: () => manager })
+  const value = await check(origin)
+  expect(value.installKind).toBe('unknown')
+  expect(value.canApply).toBe(false)
+  const applied = await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })
+  expect(applied.status).toBe(409)
+  expect((await applied.json() as { error: { code: string } }).error.code).toBe('unsupported-install')
+  expect(manager.installs).toEqual([])
+})
+
+it('rejects an aliased file installation as a development source', async () => {
+  const routes: Route[] = []
+  const manager = managerOf(`${UPDATE_PACKAGE_NAME}@file:/home/u/plugin`, null)
+  const origin = await mount({ routes, manager: () => manager })
+  expect((await check(origin)).installKind).toBe('file')
+  const applied = await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })
+  expect(applied.status).toBe(409)
+  expect((await applied.json() as { error: { code: string } }).error.code).toBe('development-install')
+})
+
+it('requires an explicit manager source instead of inferring npm from node_modules', async () => {
+  const routes: Route[] = []
+  const manager = managerOf(undefined, null)
+  const origin = await mount({ routes, manager: () => manager })
+  expect((await check(origin)).installKind).toBe('unknown')
+  const applied = await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })
+  expect(applied.status).toBe(409)
+  expect(manager.installs).toEqual([])
+})
+
+it('uses the Host update kind before parsing the dependency source', async () => {
+  const routes: Route[] = []
+  const manager = managerOf(`${UPDATE_PACKAGE_NAME}@^0.34.0`, null)
+  manager.listBundles = async () => [{ name: UPDATE_PACKAGE_NAME, update: 'git', source: `${UPDATE_PACKAGE_NAME}@^0.34.0` }]
+  const origin = await mount({ routes, manager: () => manager })
+  expect((await check(origin)).installKind).toBe('unknown')
+  const applied = await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })
+  expect(applied.status).toBe(409)
 })
 
 describe('update check against an unreachable registry', () => {
@@ -427,6 +515,29 @@ describe('the one-tap update on a Host that refuses to install over an installed
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`])
   })
 
+  it('reports recovery-required when a legacy removal changed state but failed', async () => {
+    const routes: Route[] = []
+    const manager = scriptedManager({
+      install: [ALREADY_INSTALLED],
+      remove: { application: 'failed', changed: true, error: { diagnostic: 'publish failed' } },
+    })
+    const origin = await mount({ routes, manager: () => manager })
+    const answered = await postApply(origin)
+    expect(answered.error?.rollback).toBe('failed')
+    expect(answered.error?.message).toContain('@eddyskywalker/dsh-chatgpt-subscription@0.34.0')
+  })
+
+  it('does not accept an overridden legacy restore as recovered', async () => {
+    const routes: Route[] = []
+    const manager = scriptedManager({
+      install: [ALREADY_INSTALLED, INSTALL_BROKEN, { application: 'overridden', version: '0.34.0' }],
+      remove: REMOVED,
+    })
+    const origin = await mount({ routes, manager: () => manager })
+    const answered = await postApply(origin)
+    expect(answered.error?.rollback).toBe('failed')
+  })
+
   it('does not enter the removal path for an unrelated install failure', async () => {
     const routes: Route[] = []
     const manager = scriptedManager({ install: [INSTALL_BROKEN], remove: REMOVED })
@@ -472,6 +583,85 @@ describe('update routes and same-origin mutations', () => {
     const origin = await mount({ routes })
     expect((await fetch(`${origin}${UPDATE_CHECK_PATH}`, { method: 'POST' })).status).toBe(405)
     expect((await fetch(`${origin}${UPDATE_APPLY_PATH}`)).status).toBe(405)
+  })
+})
+
+describe('automatic update settings routes', () => {
+  function automaticStatus(): UpdateAutoStatusDto {
+    return {
+      settings: { enabled: false, registry: null, intervalMs: 21_600_000 },
+      installKind: 'registry', capability: 'native', phase: 'idle', trigger: null, current: '0.34.0', latest: null,
+      target: null, registryUsed: null, registryIsDefault: false, checkedAt: null, finishedAt: null, outcome: null,
+    }
+  }
+
+  function coordinatorStub() {
+    let status = automaticStatus()
+    const patches: UpdateAutoPatchDto[] = []
+    const coordinator = {
+      check: async () => { throw new Error('unexpected npm check') },
+      apply: async () => { throw new Error('unexpected apply') },
+      status: async () => status,
+      updateSettings: async (patch: UpdateAutoPatchDto) => {
+        patches.push(patch)
+        status = {
+          ...status,
+          settings: {
+            ...status.settings,
+            ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+            ...(patch.registry === undefined ? {} : { registry: patch.registry }),
+          },
+        }
+        return status
+      },
+      dispose: async () => undefined,
+    } as unknown as PluginUpdateCoordinator
+    return { coordinator, patches }
+  }
+
+  it('reads local status without npm and accepts a same-origin controlled JSON patch', async () => {
+    const routes: Route[] = []
+    const stub = coordinatorStub()
+    const origin = await mount({
+      routes, coordinator: stub.coordinator, fetchFn: async () => { throw new Error('npm must not be requested') },
+    })
+    const initial = await fetch(`${origin}${UPDATE_AUTO_PATH}`)
+    expect(initial.status).toBe(200)
+    expect((await initial.json() as { value: UpdateAutoStatusDto }).value.capability).toBe('native')
+    const changed = await fetch(`${origin}${UPDATE_AUTO_PATH}`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true, registry: 'https://registry.npmmirror.com/' }),
+    })
+    expect(changed.status).toBe(200)
+    expect(stub.patches).toEqual([{ enabled: true, registry: 'https://registry.npmmirror.com/' }])
+  })
+
+  it('rejects cross-origin writes and unknown fields before the coordinator', async () => {
+    const routes: Route[] = []
+    const stub = coordinatorStub()
+    const origin = await mount({ routes, coordinator: stub.coordinator })
+    const crossOrigin = await fetch(`${origin}${UPDATE_AUTO_PATH}`, {
+      method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}',
+    })
+    expect(crossOrigin.status).toBe(403)
+    const unknown = await fetch(`${origin}${UPDATE_AUTO_PATH}`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ package: 'other-package' }),
+    })
+    expect(unknown.status).toBe(400)
+    expect(stub.patches).toEqual([])
+    expect((await fetch(`${origin}${UPDATE_AUTO_PATH}`, { method: 'PUT' })).status).toBe(405)
+  })
+
+  it('maps an unsafe automatic-update refusal to 409', async () => {
+    const routes: Route[] = []
+    const stub = coordinatorStub()
+    stub.coordinator.updateSettings = async () => { throw new UpdateSettingsError('auto-unavailable', 'unsafe') }
+    const origin = await mount({ routes, coordinator: stub.coordinator })
+    const response = await fetch(`${origin}${UPDATE_AUTO_PATH}`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }),
+    })
+    expect(response.status).toBe(409)
+    expect((await response.json() as { error: { code: string } }).error.code).toBe('auto-unavailable')
   })
 })
 

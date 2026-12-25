@@ -26,6 +26,9 @@ export const UPDATE_MANUAL_COMMAND = updateAddCommand()
 
 export const UPDATE_CHECK_PATH = `${ROUTE_PREFIX}/update/check` as const
 export const UPDATE_APPLY_PATH = `${ROUTE_PREFIX}/update/apply` as const
+export const UPDATE_AUTO_PATH = `${ROUTE_PREFIX}/update/auto` as const
+
+export const UPDATE_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 export type UpdateInstallKind = 'registry' | 'link' | 'file' | 'unknown'
 
@@ -34,7 +37,18 @@ export type UpdateInstallKind = 'registry' | 'link' | 'file' | 'unknown'
  * tree; `plugin-manager-missing`: no pluginManager service; `registry-unreachable`:
  * the check failed, so there is nothing to install.
  */
-export type UpdateBlockedReason = 'development-install' | 'plugin-manager-missing' | 'registry-unreachable'
+export type UpdateBlockedReason =
+  | 'development-install'
+  | 'plugin-manager-missing'
+  | 'registry-unreachable'
+  | 'latest-unavailable'
+  | 'incompatible-target'
+  | 'prerelease-target'
+  | 'deprecated-target'
+  | 'not-a-bundle'
+  | 'exempted-target'
+  | 'compatibility-unavailable'
+  | 'unsupported-install'
 
 /**
  * Card outcomes derive from `latest`, `updateAvailable`, `canApply` and
@@ -72,9 +86,81 @@ export interface UpdateApplyDto {
   removedFirst: boolean
 }
 
+export type UpdateManagerCapability = 'native' | 'legacy-manual-only' | 'manager-missing'
+export type UpdateAutoPhase =
+  | 'idle'
+  | 'scheduled'
+  | 'checking'
+  | 'updating'
+  | 'succeeded'
+  | 'skipped'
+  | 'failed'
+  | 'interrupted'
+
+export interface UpdateAutoSettingsDto {
+  enabled: boolean
+  registry: string | null
+  intervalMs: typeof UPDATE_AUTO_INTERVAL_MS
+}
+
+export type UpdateOutcomeCode =
+  | 'up-to-date'
+  | 'updated'
+  | 'restart-required'
+  | 'overridden'
+  | 'incompatible'
+  | 'prerelease'
+  | 'deprecated'
+  | 'not-a-bundle'
+  | 'latest-unavailable'
+  | 'network-error'
+  | 'automatic-unavailable'
+  | 'quarantined'
+  | 'install-failed'
+  | 'rollback-failed'
+  | 'outcome-unknown'
+  | 'cancelled'
+  | 'exempted'
+  | 'compatibility-unavailable'
+
+export interface UpdateOutcomeDto {
+  code: UpdateOutcomeCode
+  from: string | null
+  to: string | null
+  rollback?: UpdateRollback
+  restoredVersion?: string
+  localDshVersion?: string
+  requirements?: string[]
+  message?: string
+}
+
+export interface UpdateAutoStatusDto {
+  settings: UpdateAutoSettingsDto
+  installKind: UpdateInstallKind
+  capability: UpdateManagerCapability
+  phase: UpdateAutoPhase
+  trigger: 'manual' | 'auto' | null
+  current: string | null
+  latest: string | null
+  target: string | null
+  registryUsed: string | null
+  registryIsDefault: boolean
+  checkedAt: number | null
+  finishedAt: number | null
+  outcome: UpdateOutcomeDto | null
+}
+
+export interface UpdateAutoPatchDto {
+  enabled?: boolean
+  registry?: string | null
+}
+
 export type UpdateFailureCode =
   | 'development-install'
   | 'plugin-manager-missing'
+  | 'auto-unavailable'
+  | 'invalid-settings'
+  | 'unsupported-install'
   /** A running profile must be stopped before its plugin can be removed. */
   | 'stop-profile'
   | 'install-failed'

@@ -479,6 +479,16 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 
 ---
 
+## 插件自身更新
+
+Hub 总览右上角的更新控件保留手动 npm 检查与更新，并在「自动热更新」中提供自动开关和自定义 registry。自动更新**默认关闭**，仅 npm registry 安装且当前 DSH 同时提供原生 `listVersions` / `updateBundle` 事务时可启用；本地链接、`file:`、源码工作树和旧版 DSH 不允许开启。开启后启动延迟检查一次，之后每 6 小时检查，页面读取的仅为本地状态，不会因此额外请求 npm。
+
+自动更新只接受带 `latest` 标签的稳定、未弃用、声明 DSH bundle 且明确兼容**本机正在运行的 DSH 版本**的目标。宿主先返回目标的兼容性，再在删除旧版前复核同一个精确版本；预发布、弃用、非 bundle、元数据缺失或不兼容目标只提示，不安装，也不回选其他版本。目标精确版本的 package.json 还必须能读取并匹配包名/版本，且显式声明非空 `engines.dsh`；仅有 bundle 声明而没有 DSH 兼容要求时同样拒绝。自定义 registry 仅接受无 userinfo、query 和 fragment 的 http(s) URL，例如 `https://registry.npmmirror.com/`；候选查询实际应答的 registry 会作为安装的首选源，但 DSH 可能按 profile 配置在已知 registry 不可用或陈旧时回退到其他已知源，插件无法提供严格单源保证；非配置内的自定义 URL 通常按单源计划执行。任何实际目标仍须通过宿主的精确版本兼容校验。带版本豁免的目标也跳过，因为豁免只是用户放行，不是目标与本机 DSH 真实兼容的证明；豁免记录无法读取时按兼容性无法证明处理。
+
+手动与自动操作共享进程内串行队列。HMR 卸载只停止旧实例的后续定时任务，不取消宿主已经拥有的更新事务；新实例重新读取当前版本，因此同一启动可以连续完成多代更新。设置与最近结果分别原子写入 `$DSH_HOME/storages/dsh-chatgpt-subscription-update-settings.json` 和 `dsh-chatgpt-subscription-update-state.json`，页面在重载后仍能显示成功、跳过、恢复或中断结果。
+
+目标安装失败且宿主恢复旧版成功后，该 registry+版本会被隔离，latest 不变时不重复自动尝试；新 latest 出现后自动解除。回滚失败、事务结果未知或检测到上一进程在更新中消失时，自动更新会关闭并给出手动恢复命令。网络查询失败保留下轮重试。宿主更新不是跨进程原子事务：Host 在移除与安装之间崩溃、旧版本已不可用或恢复安装失败时，插件无法保证旧版一定恢复，也不会在新版本后续异步运行故障时宣称能够自动回滚。
+
 ## 6. 安全与隐私不变量
 
 1. **凭据只留宿主（Host-Only）**：所有线路的 `access_token`、`refresh_token`、API Key、PKCE `code_verifier`、设备密钥及业务 JWT 只存在于宿主内存与本地凭据存储中，**绝不下发给 Web 浏览器、绝不写入 `settings.yaml`、绝不打印到日志**。诊断消息提及令牌时只输出不可逆指纹（`sha256:.../len:...`）。

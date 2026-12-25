@@ -3575,7 +3575,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
     // Update check/apply belongs to the page, not a line. Host proxy fetch is required
     // here; one-tap install uses pluginManager and degrades to command-only when absent.
-    const disposeUpdateRoutes = registerUpdateRoutes(ctx, { fetchFn: proxyFetch })
+    const disposeUpdateRoutes = registerUpdateRoutes(ctx, { fetchFn: proxyFetch, scheduler: true })
     const disposeAdapter = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
     // Read the volatile switch once at registration: the tool table feeds Kimi's prefix
     // cache, so changes require a reload. Default-on keeps existing declarations stable.

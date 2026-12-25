@@ -6,7 +6,7 @@ import { UpdateCheck } from '../../src/client/hub/UpdateCheck.tsx'
 import { HubOverview } from '../../src/client/hub/HubOverview.tsx'
 import { ProviderHubSection } from '../../src/client/hub/ProviderHubSection.tsx'
 import { zh } from '../../src/client/providers/codex-chatgpt/locales.ts'
-import type { UpdateApplyDto, UpdateCheckDto, UpdateFailureDto } from '../../src/shared/update-contracts.ts'
+import type { UpdateApplyDto, UpdateAutoStatusDto, UpdateCheckDto, UpdateFailureDto } from '../../src/shared/update-contracts.ts'
 
 const t = ((key: keyof typeof zh) => zh[key]) as never
 
@@ -20,6 +20,25 @@ function checkDto(overrides: Partial<UpdateCheckDto> = {}): UpdateCheckDto {
     canApply: true,
     command: 'dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@latest',
     checkedAt: 1_700_000_000_000,
+    ...overrides,
+  }
+}
+
+function autoDto(overrides: Partial<UpdateAutoStatusDto> = {}): UpdateAutoStatusDto {
+  return {
+    settings: { enabled: false, registry: null, intervalMs: 21_600_000 },
+    installKind: 'registry',
+    capability: 'native',
+    phase: 'idle',
+    trigger: null,
+    registryIsDefault: false,
+    current: '0.34.0',
+    latest: null,
+    target: null,
+    registryUsed: null,
+    checkedAt: null,
+    finishedAt: null,
+    outcome: null,
     ...overrides,
   }
 }
@@ -40,17 +59,22 @@ describe('UpdateCheck', () => {
     await act(async () => root.unmount())
     container.remove()
     globalThis.fetch = originalFetch
+    vi.useRealTimers()
   })
 
   /** A Host answering the check with `check` and the apply with `apply`. */
   function mockHost(options: {
     check?: UpdateCheckDto | 'network-failure'
     apply?: { ok: true; value: UpdateApplyDto } | UpdateFailureDto
+    auto?: UpdateAutoStatusDto
   }) {
     const calls: Array<{ url: string; method: string }> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push({ url, method: init?.method ?? 'GET' })
+      if (url.includes('/update/auto')) {
+        return Response.json({ ok: true, value: options.auto ?? autoDto() })
+      }
       if (url.includes('/update/apply')) {
         return Response.json(options.apply ?? { ok: true, value: { installed: '0.35.0', restartRequired: true, removedFirst: false } })
       }
@@ -60,6 +84,32 @@ describe('UpdateCheck', () => {
       return Response.json({ ok: true, value: options.check })
     }) as typeof fetch
     return calls
+  }
+
+  function mockAutomaticHost(initial: UpdateAutoStatusDto) {
+    let current = initial
+    const bodies: UpdateAutoStatusDto['settings'][] = []
+    const patches: Array<{ enabled?: boolean; registry?: string | null }> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/update/auto') && init?.method === 'POST') {
+        const patch = JSON.parse(String(init.body)) as { enabled?: boolean; registry?: string | null }
+        patches.push(patch)
+        current = {
+          ...current,
+          phase: patch.enabled ?? current.settings.enabled ? 'scheduled' : 'idle',
+          settings: {
+            ...current.settings,
+            ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+            ...(patch.registry === undefined ? {} : { registry: patch.registry }),
+          },
+        }
+        return Response.json({ ok: true, value: current })
+      }
+      if (url.includes('/update/auto')) return Response.json({ ok: true, value: current })
+      return Response.json({ ok: true, value: checkDto() })
+    }) as typeof fetch
+    return { patches, bodies }
   }
 
   async function render() {
@@ -80,10 +130,10 @@ describe('UpdateCheck', () => {
     await act(async () => { await Promise.resolve() })
   }
 
-  it('asks nothing until the icon is clicked', async () => {
+  it('reads only local automatic status before the icon is clicked', async () => {
     const calls = mockHost({ check: checkDto() })
     await render()
-    expect(calls).toEqual([])
+    expect(calls).toEqual([{ url: '/api/dsh-chatgpt-subscription/update/auto', method: 'GET' }])
     // The icon carries its meaning in the accessible name, not visible text.
     expect(button().textContent).toBe('')
     expect(name()).toBe(zh.hubUpdateCheck)
@@ -140,7 +190,7 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     // The control is a column: status row, then command.
-    expect(classesOf(control())).toEqual(['dsh-hub-update-row', 'dsh-hub-update-command'])
+    expect(classesOf(control())).toEqual(['dsh-hub-update-row', 'dsh-hub-update-settings', 'dsh-hub-update-command'])
     expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-button'])
     const code = container.querySelector('.dsh-hub-update-command')!
     expect(code.tagName).toBe('CODE')
@@ -165,7 +215,10 @@ describe('UpdateCheck', () => {
     const calls = mockHost({ check: checkDto() })
     await render()
     await clickButton()
-    expect(calls).toEqual([{ url: '/api/dsh-chatgpt-subscription/update/check', method: 'GET' }])
+    expect(calls).toEqual([
+      { url: '/api/dsh-chatgpt-subscription/update/auto', method: 'GET' },
+      { url: '/api/dsh-chatgpt-subscription/update/check', method: 'GET' },
+    ])
     // The button names the specific version rather than a generic "update".
     expect(name()).toBe('更新到 v0.99.0')
     expect(status()).toContain('0.99.0')
@@ -332,6 +385,122 @@ describe('UpdateCheck', () => {
     expect(button().disabled).toBe(false)
     expect(button().className).not.toContain('dsh-hub-update-busy')
   })
+
+  it('enables automatic updates and saves a custom registry through the Host', async () => {
+    const host = mockAutomaticHost(autoDto())
+    await render()
+    const toggle = container.querySelector<HTMLInputElement>('.dsh-hub-update-auto-toggle input')!
+    expect(toggle.disabled).toBe(false)
+    await act(async () => toggle.click())
+    expect(host.patches[0]).toEqual({ enabled: true })
+    expect(toggle.checked).toBe(true)
+    const input = container.querySelector<HTMLInputElement>('#dsh-hub-update-registry')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://registry.npmmirror.com/')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => container.querySelector('.dsh-hub-update-registry')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(host.patches[1]).toEqual({ registry: 'https://registry.npmmirror.com/' })
+    expect(input.value).toBe('https://registry.npmmirror.com/')
+  })
+
+  it('shows the local DSH incompatibility details returned by the Host', async () => {
+    mockAutomaticHost(autoDto({
+      phase: 'skipped',
+      target: '0.99.0',
+      outcome: {
+        code: 'incompatible', from: '0.34.0', to: '0.99.0', localDshVersion: '0.3.0-rc.5', requirements: ['engines.dsh: >=0.4.0'],
+      },
+    }))
+    await render()
+    const text = container.querySelector('.dsh-hub-update-auto-state')?.textContent ?? ''
+    expect(text).toContain('0.99.0')
+    expect(text).toContain('0.3.0-rc.5')
+    expect(text).toContain('engines.dsh: >=0.4.0')
+    expect(container.querySelector('.dsh-hub-update-auto-state')?.getAttribute('role')).toBe('alert')
+  })
+
+  it('shows a manual recovery command after rollback failure', async () => {
+    mockAutomaticHost(autoDto({
+      phase: 'failed',
+      target: '0.99.0',
+      outcome: { code: 'rollback-failed', from: '0.34.0', to: '0.99.0', rollback: 'failed', message: 'restore failed' },
+    }))
+    await render()
+    expect(container.querySelector('.dsh-hub-update-auto-state')?.textContent).toContain(zh.hubUpdateAutoRecovery)
+    expect(container.querySelector('.dsh-hub-update-command')?.textContent).toBe('dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@0.34.0')
+  })
+
+  it('disables automatic controls on a legacy Host', async () => {
+    mockAutomaticHost(autoDto({ capability: 'legacy-manual-only' }))
+    await render()
+    expect(container.querySelector<HTMLInputElement>('.dsh-hub-update-auto-toggle input')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('#dsh-hub-update-registry')?.disabled).toBe(true)
+    expect(container.textContent).toContain(zh.hubUpdateAutoUnavailable)
+  })
+
+  it('invalidates a stale manual offer after the registry changes', async () => {
+    mockAutomaticHost(autoDto())
+    await render()
+    await clickButton()
+    expect(container.querySelector('.dsh-hub-update-dot')).not.toBeNull()
+    const input = container.querySelector<HTMLInputElement>('#dsh-hub-update-registry')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://registry.npmmirror.com/')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => container.querySelector('.dsh-hub-update-registry')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(name()).toBe(zh.hubUpdateCheck)
+    expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
+  })
+
+  it('keeps a successful install visible when the later status refresh fails', async () => {
+    let autoReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/update/auto')) {
+        autoReads += 1
+        return autoReads === 1 ? Response.json({ ok: true, value: autoDto() }) : Response.json({ ok: false, error: { message: 'status unavailable' } }, { status: 500 })
+      }
+      if (url.includes('/update/apply')) return Response.json({ ok: true, value: { installed: '0.35.0', restartRequired: true, removedFirst: false } })
+      return Response.json({ ok: true, value: checkDto() })
+    }) as typeof fetch
+    await render()
+    await clickButton()
+    await clickButton()
+    expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
+    expect(container.querySelector('.dsh-hub-update-auto-state')?.textContent).toContain('status unavailable')
+  })
+
+  it('invalidates a manual offer when polling adopts another registry', async () => {
+    vi.useFakeTimers()
+    let current = autoDto()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/update/auto')
+      ? Response.json({ ok: true, value: current })
+      : Response.json({ ok: true, value: checkDto() })) as typeof fetch
+    await render()
+    await clickButton()
+    expect(container.querySelector('.dsh-hub-update-dot')).not.toBeNull()
+    current = { ...current, settings: { ...current.settings, registry: 'https://registry.npmmirror.com/' } }
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(name()).toBe(zh.hubUpdateCheck)
+    expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
+  })
+
+  it('labels a persisted manual success as manual rather than automatic', async () => {
+    mockAutomaticHost(autoDto({
+      trigger: 'manual', phase: 'succeeded', outcome: { code: 'updated', from: '0.34.0', to: '0.35.0' },
+    }))
+    await render()
+    expect(container.querySelector('.dsh-hub-update-auto-state')?.textContent).toBe('已安装 v0.35.0，当前已生效')
+  })
+
+  it('does not call a missing latest tag up to date', async () => {
+    mockHost({ check: checkDto({ latest: null, updateAvailable: false, canApply: false, reason: 'latest-unavailable' }) })
+    await render()
+    await clickButton()
+    expect(status()).toBe(zh.hubUpdateCompatibilityUnavailable)
+  })
 })
 
 describe('where the control lives', () => {
@@ -350,10 +519,13 @@ describe('where the control lives', () => {
     await act(async () => root.unmount())
     container.remove()
     globalThis.fetch = originalFetch
+    vi.useRealTimers()
   })
 
   it('keeps the update control out of the overview body', async () => {
-    globalThis.fetch = vi.fn(async () => Response.json({ ok: true, value: { providers: [] } })) as typeof fetch
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/update/auto')
+      ? Response.json({ ok: true, value: autoDto() })
+      : Response.json({ ok: true, value: { providers: [] } })) as typeof fetch
     await act(async () => root.render(createElement(HubOverview, { t, onOpen: () => undefined } as never)))
     expect(container.querySelector('.dsh-hub-overview')).not.toBeNull()
     // The control belongs to the section header, not the overview body.
@@ -362,7 +534,9 @@ describe('where the control lives', () => {
   })
 
   it('puts the section title and the control in one header row', async () => {
-    globalThis.fetch = vi.fn(async () => Response.json({ ok: true, value: { providers: [] } })) as typeof fetch
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).includes('/update/auto')
+      ? Response.json({ ok: true, value: autoDto() })
+      : Response.json({ ok: true, value: { providers: [] } })) as typeof fetch
     sessionStorage.removeItem('dsh-chatgpt-subscription:hub-view')
     await act(async () => root.render(createElement(ProviderHubSection, { t, close: () => undefined } as never)))
     const header = container.querySelector('.dsh-codex-page > header')!

@@ -7,15 +7,23 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ApiEnvelope } from '../../../shared/contracts.ts'
 import {
-  UPDATE_CHECK_PATH, UPDATE_APPLY_PATH, UPDATE_INSTALL_SPEC, UPDATE_MANUAL_COMMAND,
+  UPDATE_CHECK_PATH, UPDATE_APPLY_PATH, UPDATE_AUTO_PATH, UPDATE_INSTALL_SPEC, UPDATE_MANUAL_COMMAND,
   UPDATE_PACKAGE_NAME, UPDATE_REGISTRY_URL, updateAddCommand,
 } from '../../../shared/update-contracts.ts'
 import type {
-  UpdateApplyDto, UpdateBlockedReason, UpdateCheckDto, UpdateFailureDto, UpdateInstallKind, UpdateRollback,
+  UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateBlockedReason, UpdateCheckDto, UpdateFailureDto,
+  UpdateInstallKind, UpdateRollback,
 } from '../../../shared/update-contracts.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
+import { PluginUpdateCoordinator, UpdateOperationError } from './update-coordinator.ts'
+import type {
+  OwnManifest, UpdateBundleRow, UpdateChangeResult, UpdateOperationContext, UpdatePluginManager, UpdateRuntime,
+} from './update-coordinator.ts'
+import type { UpdateSettingsStore } from './update-settings.ts'
+import { UpdateSettingsError } from './update-settings.ts'
 
-export { UPDATE_CHECK_PATH, UPDATE_APPLY_PATH }
+export { UPDATE_CHECK_PATH, UPDATE_APPLY_PATH, UPDATE_AUTO_PATH }
+export type { OwnManifest, UpdateBundleRow, UpdateChangeResult, UpdatePluginManager, UpdateRuntime }
 
 /**
  * A bundled copy sits at `lib/index.js` and a source copy under `src/host`; two
@@ -26,47 +34,17 @@ const MANIFEST_WALK_DEPTH = 6
 /** Registry response deadline before the check reports failure. */
 const REGISTRY_TIMEOUT_MS = 8_000
 
-export interface OwnManifest {
-  version: string | null
-  root: string
-}
-
-/**
- * Structural, not imported: this plugin supports Host versions that predate the
- * service, so a build must compile and run without it.
- */
-export interface UpdatePluginManager {
-  listBundles?(): Promise<readonly UpdateBundleRow[]>
-  installBundle(spec: string, options?: {
-    enabled?: boolean
-    requestId?: string
-  }): Promise<UpdateChangeResult>
-  /**
-   * Optional because older Hosts do not expose removal; the update then has only the
-   * direct-install path.
-   */
-  removeBundle?(name: string): Promise<UpdateChangeResult>
-}
-
-export interface UpdateBundleRow {
-  name: string
-  source?: string
-  version?: string
-}
-
-export interface UpdateChangeResult {
-  application?: 'applied' | 'restart-required' | 'overridden' | 'failed' | 'cancelled'
-  version?: string
-  changed?: boolean
-  error?: { code?: string; diagnostic?: string }
-  packageResult?: { output?: string }
-}
-
 export interface UpdateRouteOptions {
   /** Proxy-aware fetch: a bare fetch would fail on deployments whose network goes through a local proxy. */
   fetchFn?: typeof fetch
   readManifest?: () => Promise<OwnManifest | null>
   manager?: () => UpdatePluginManager | null
+  coordinator?: PluginUpdateCoordinator
+  store?: UpdateSettingsStore
+  runtime?: UpdateRuntime
+  now?: () => number
+  scheduler?: boolean
+  startupDelayMs?: number
 }
 
 /**
@@ -118,14 +96,31 @@ async function installKindFromManager(manager: UpdatePluginManager | null): Prom
   try {
     rows = await manager.listBundles()
   } catch {
-    return null
+    return 'unknown'
   }
   const row = rows.find((entry) => entry.name === UPDATE_PACKAGE_NAME)
-  const source = row?.source
-  if (source === undefined || source === '') return null
-  // An aliased dependency reads `<other-name>@link:/abs`.
-  const protocol = /^(?:[^:@/]*@)?(link|file):/.exec(source)?.[1]
+  if (row === undefined) return 'unknown'
+  if (row.update !== undefined) return row.update === 'registry' ? 'registry' : 'unknown'
+  const source = row.source
+  if (source === undefined || source === '') return 'unknown'
+  const ownPrefix = `${UPDATE_PACKAGE_NAME}@`
+  if (source.startsWith(ownPrefix)) {
+    const range = source.slice(ownPrefix.length)
+    if (range.startsWith('link:') || range.startsWith('file:')) return range.startsWith('link:') ? 'link' : 'file'
+    if (range.startsWith('npm:')) {
+      const target = range.slice(4)
+      return target === UPDATE_PACKAGE_NAME || target.startsWith(ownPrefix) ? 'registry' : 'unknown'
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(range)) return 'unknown'
+  }
+  const protocol = /^(?:[^:@/]*@)?([a-z][a-z0-9+.-]*):/i.exec(source)?.[1]?.toLowerCase()
   if (protocol === 'link' || protocol === 'file') return protocol
+  if (protocol !== undefined && protocol !== 'npm') return 'unknown'
+  if (protocol === 'npm') {
+    const target = source.slice(source.indexOf('npm:') + 4)
+    return target === UPDATE_PACKAGE_NAME || target.startsWith(ownPrefix) ? 'registry' : 'unknown'
+  }
+  if (/^git@/i.test(source) || /^[^@\s/]+\/[^@\s]+$/.test(source)) return 'unknown'
   return 'registry'
 }
 
@@ -133,6 +128,7 @@ async function installKindFromManager(manager: UpdatePluginManager | null): Prom
 async function resolveInstallKind(manifest: OwnManifest | null, manager: UpdatePluginManager | null): Promise<UpdateInstallKind> {
   const reported = await installKindFromManager(manager)
   if (reported !== null) return reported
+  if (manager !== null) return 'unknown'
   if (manifest === null) return 'unknown'
   // Resolve symlinks first: a `link:` directory can itself be a symlink.");
   const resolved = await realpath(manifest.root).catch(() => manifest.root)
@@ -255,8 +251,8 @@ function blockedReasonFor(
   // A failed check comes first: with no published version there is nothing to install.
   if (latest === null) return 'registry-unreachable'
   if (installKind === 'link' || installKind === 'file') return 'development-install'
+  if (installKind === 'unknown') return 'unsupported-install'
   if (!hasManager) return 'plugin-manager-missing'
-  // An unknown install kind adds no reason: `canApply` already requires a registry.");
   return undefined
 }
 
@@ -308,7 +304,7 @@ async function removeInstalledCopy(manager: UpdatePluginManager): Promise<Update
 }
 
 function settled(result: UpdateChangeResult): boolean {
-  return result.application !== 'failed' && result.application !== 'cancelled'
+  return result.application === 'applied' || result.application === 'restart-required'
 }
 
 function appliedOutcome(result: UpdateChangeResult, removedFirst: boolean): ApplyOutcome {
@@ -336,12 +332,20 @@ type ApplyOutcome =
  * Nothing is installed after this: with the old copy gone or unreadable, the only
  * honest outcome is a refusal naming the way out.
  */
-function removalFailureMessage(result: UpdateChangeResult): Pick<Extract<ApplyOutcome, { ok: false }>, 'code' | 'message'> {
+function removalFailureMessage(result: UpdateChangeResult, currentVersion: string | null): Omit<Extract<ApplyOutcome, { ok: false }>, 'ok'> {
   const code = result.error?.code
   if (code === 'stop-profile') {
     return {
       code: 'stop-profile',
       message: `This Host will not remove a plugin its running profile has loaded, so the profile has to be stopped before it can be updated: stop the Host, run ${UPDATE_MANUAL_COMMAND}, then start it again. Settings › Plugins performs the same removal.`,
+    }
+  }
+  if (result.changed === true) {
+    const recovery = currentVersion === null ? UPDATE_MANUAL_COMMAND : updateAddCommand(`${UPDATE_PACKAGE_NAME}@${currentVersion}`)
+    return {
+      code: 'install-failed',
+      rollback: 'failed',
+      message: `Removing the installed copy changed the profile but did not complete cleanly. Inspect Plugins and restore the previous version manually with ${recovery}.`,
     }
   }
   if (code === 'remove-unavailable') {
@@ -417,7 +421,7 @@ async function applyPublishedUpdate(manager: UpdatePluginManager, currentVersion
   }
   const removed = await removeInstalledCopy(manager)
   if (!settled(removed) || removed.changed === false) {
-    return { ok: false, ...removalFailureMessage(removed) }
+    return { ok: false, ...removalFailureMessage(removed, currentVersion) }
   }
   const replaced = await installSpec(manager, UPDATE_INSTALL_SPEC)
   if (settled(replaced)) return appliedOutcome(replaced, true)
@@ -436,41 +440,98 @@ function installFailureMessage(result: UpdateChangeResult): string {
   return parts.length === 0 ? 'The installation did not complete.' : parts.join(' ')
 }
 
-/** Register the GET check and POST apply; returns a disposer for both. */
+async function readAutoPatch(request: IncomingMessage): Promise<UpdateAutoPatchDto> {
+  const contentType = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
+  if (contentType !== 'application/json') {
+    throw new UpdateSettingsError('invalid-settings', 'Automatic update settings require an application/json body.')
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string)
+    size += buffer.length
+    if (size > 4096) throw new UpdateSettingsError('invalid-settings', 'Automatic update settings exceed the 4 KiB limit.')
+    chunks.push(buffer)
+  }
+  let body: unknown
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new UpdateSettingsError('invalid-settings', 'Automatic update settings contain malformed JSON.')
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new UpdateSettingsError('invalid-settings', 'Automatic update settings must be a JSON object.')
+  }
+  const keys = Object.keys(body)
+  if (keys.some((key) => key !== 'enabled' && key !== 'registry')) {
+    throw new UpdateSettingsError('invalid-settings', 'Only enabled and registry can be changed.')
+  }
+  const input = body as { enabled?: unknown; registry?: unknown }
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
+    throw new UpdateSettingsError('invalid-settings', 'enabled must be a boolean.')
+  }
+  if (input.registry !== undefined && input.registry !== null && typeof input.registry !== 'string') {
+    throw new UpdateSettingsError('invalid-settings', 'registry must be a string or null.')
+  }
+  return input as UpdateAutoPatchDto
+}
+
+/** Register manual and automatic update routes over one process-wide transaction queue. */
 export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions = {}): () => void {
   const fetchFn = options.fetchFn ?? fetch
   const readManifest = options.readManifest ?? (() => readOwnManifest())
 
-  const checkHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    // The check is a read; reject other methods so a stray POST never reaches the registry.
-    if (request.method !== 'GET') {
-      sendMethodNotAllowed(response, 'GET')
-      return
-    }
-    const checkedAt = Date.now()
-    const manifest = await readManifest()
-    const manager = resolveManager(ctx, options)
-    const current = manifest?.version ?? null
-    const [latest, installKind] = await Promise.all([
-      readLatestPublishedVersion(fetchFn),
-      resolveInstallKind(manifest, manager),
-    ])
+  const legacyCheck = async (context: UpdateOperationContext): Promise<UpdateCheckDto> => {
+    const checkedAt = options.now?.() ?? Date.now()
+    const current = context.manifest?.version ?? null
+    const latest = await readLatestPublishedVersion(fetchFn)
     const comparison = current === null || latest === null ? null : compareVersions(latest, current)
     const updateAvailable = comparison !== null && comparison > 0
-    const reason = blockedReasonFor(latest, installKind, manager !== null)
-    const value: UpdateCheckDto = {
+    const reason = blockedReasonFor(latest, context.installKind, context.manager !== null)
+    return {
       current,
       latest,
       updateAvailable,
-      installKind,
-      // Offer install only when something is installable and every guard agrees; an
-      // unreadable kind cannot support a one-tap replacement.
-      canApply: updateAvailable && reason === undefined && installKind === 'registry',
+      installKind: context.installKind,
+      canApply: updateAvailable && reason === undefined && context.installKind === 'registry',
       ...(reason === undefined ? {} : { reason }),
       command: UPDATE_MANUAL_COMMAND,
       checkedAt,
     }
-    sendJson(response, 200, { ok: true, value } satisfies ApiEnvelope<UpdateCheckDto>)
+  }
+
+  const legacyApply = async (context: UpdateOperationContext) => {
+    if (context.manager === null) {
+      return { ok: false as const, code: 'plugin-manager-missing' as const, message: `This Host exposes no plugin manager. Run ${UPDATE_MANUAL_COMMAND} instead.` }
+    }
+    return applyPublishedUpdate(context.manager, context.manifest?.version ?? null)
+  }
+
+  const coordinator = options.coordinator ?? new PluginUpdateCoordinator({
+    readManifest,
+    manager: () => resolveManager(ctx, options),
+    resolveInstallKind,
+    legacyCheck,
+    legacyApply,
+    fetchFn,
+    ...(options.store === undefined ? {} : { store: options.store }),
+    ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+    ...(options.now === undefined ? {} : { now: options.now }),
+    scheduler: options.scheduler ?? false,
+    ...(options.startupDelayMs === undefined ? {} : { startupDelayMs: options.startupDelayMs }),
+  })
+
+  const checkHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    if (request.method !== 'GET') {
+      sendMethodNotAllowed(response, 'GET')
+      return
+    }
+    try {
+      const value = await coordinator.check()
+      sendJson(response, 200, { ok: true, value } satisfies ApiEnvelope<UpdateCheckDto>)
+    } catch (error) {
+      sendFailure(response, 502, 'install-failed', error instanceof Error ? error.message : String(error))
+    }
   }
 
   const applyHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -484,39 +545,59 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
       sendFailure(response, 403, 'csrf-rejected', 'Cross-origin request rejected.')
       return
     }
-    const manifest = await readManifest()
-    const manager = resolveManager(ctx, options)
-    const installKind = await resolveInstallKind(manifest, manager)
-    // Match the card's guard order so check and apply cannot disagree.
-    if (installKind === 'link' || installKind === 'file') {
-      sendFailure(response, 409, 'development-install', developmentInstallMessage())
+    try {
+      const value = await coordinator.apply()
+      sendJson(response, 200, { ok: true, value } satisfies ApiEnvelope<UpdateApplyDto>)
+    } catch (error) {
+      if (error instanceof UpdateOperationError) {
+        sendFailure(response, error.code === 'stop-profile' || error.code === 'development-install' || error.code === 'plugin-manager-missing' || error.code === 'unsupported-install' ? 409 : 502, error.code, error.message, {
+          ...(error.rollback === undefined ? {} : { rollback: error.rollback }),
+          ...(error.restoredVersion === undefined ? {} : { restoredVersion: error.restoredVersion }),
+        })
+        return
+      }
+      sendFailure(response, 502, 'install-failed', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const autoHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    if (request.method === 'GET') {
+      try {
+        const value = await coordinator.status()
+        sendJson(response, 200, { ok: true, value } satisfies ApiEnvelope<UpdateAutoStatusDto>)
+      } catch (error) {
+        sendFailure(response, 500, 'install-failed', error instanceof Error ? error.message : String(error))
+      }
       return
     }
-    if (manager === null) {
-      sendFailure(response, 409, 'plugin-manager-missing', `This Host exposes no plugin manager, so the update cannot run here. Run ${UPDATE_MANUAL_COMMAND} instead.`)
+    if (request.method !== 'POST') {
+      sendMethodNotAllowed(response, 'GET, POST')
       return
     }
-    const outcome = await applyPublishedUpdate(manager, manifest?.version ?? null)
-    if (!outcome.ok) {
-      sendFailure(response, outcome.code === 'stop-profile' ? 409 : 502, outcome.code, outcome.message, {
-        ...(outcome.rollback === undefined ? {} : { rollback: outcome.rollback }),
-        ...(outcome.restoredVersion === undefined ? {} : { restoredVersion: outcome.restoredVersion }),
-      })
+    if (!isSameOriginMutation(request)) {
+      sendFailure(response, 403, 'csrf-rejected', 'Cross-origin request rejected.')
       return
     }
-    const value: UpdateApplyDto = {
-      installed: outcome.installed,
-      restartRequired: outcome.restartRequired,
-      removedFirst: outcome.removedFirst,
+    try {
+      const patch = await readAutoPatch(request)
+      const value = await coordinator.updateSettings(patch)
+      sendJson(response, 200, { ok: true, value } satisfies ApiEnvelope<UpdateAutoStatusDto>)
+    } catch (error) {
+      if (error instanceof UpdateSettingsError) {
+        sendFailure(response, error.code === 'invalid-settings' ? 400 : 409, error.code, error.message)
+        return
+      }
+      sendFailure(response, 500, 'install-failed', error instanceof Error ? error.message : String(error))
     }
-    sendJson(response, 200, { ok: true, value } satisfies ApiEnvelope<UpdateApplyDto>)
   }
 
   const disposers = [
     ctx.webServer.register({ kind: 'exact', path: UPDATE_CHECK_PATH, handler: checkHandler }),
     ctx.webServer.register({ kind: 'exact', path: UPDATE_APPLY_PATH, handler: applyHandler }),
+    ctx.webServer.register({ kind: 'exact', path: UPDATE_AUTO_PATH, handler: autoHandler }),
   ]
   return () => {
     for (const dispose of disposers) dispose()
+    void coordinator.dispose()
   }
 }
