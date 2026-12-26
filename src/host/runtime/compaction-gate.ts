@@ -505,6 +505,8 @@ export interface IdleExpiryCompactionPlanInput extends DshCompactionCeilingInput
   readonly contextTokens?: number | undefined
   readonly capabilityTier?: ModelCapabilityTier | undefined
   readonly softRatio?: number | undefined
+  readonly minSafeOutputTokens?: number | undefined
+  readonly maxSoftTokens?: number | undefined
   readonly fixedThreshold?: number | undefined
   readonly cacheTtlMs?: number | undefined
   readonly cacheRemainingMs?: number | undefined

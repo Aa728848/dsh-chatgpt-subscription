@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import { attachProgressSettings } from './entries/progress-updates.ts'
 import { attachPlanModePipelineSettings, resolvePlanModePipelineEnabled } from './entries/plan-mode-pipeline.ts'
@@ -46,6 +47,8 @@ import {
   COMPACT_SOFT_RATIO_DEFAULT,
   COMPACT_SOFT_RATIO_MAX,
   belowThreshold,
+  defaultMaxSoftTokens,
+  defaultMinSafeOutputTokens,
   evaluateCompactionWatermarks,
   resolveCompactDecisionMode,
   planIdleExpiryCompaction,
@@ -63,6 +66,7 @@ import type { DetectedRoute } from './host/runtime/deepseek-v41-flash/match.ts'
 import { resolveModelCapabilityTier } from './host/common/model-capability-tier.ts'
 import {
   PRUNER_SERVICE_NAME,
+  readSessionProvider,
   type SessionLike as PrunerSessionLike,
   type ToolResultPruner,
 } from './entries/tool-result-pruner.ts'
@@ -331,6 +335,12 @@ import {
   resolveTeamPolicyCacheGuardEnabled,
 } from './host/runtime/guards/team-policy-cache-guard.ts'
 import { StepCompaction } from './host/runtime/compaction/step-compaction.ts'
+import {
+  isResponsesRemoteCompactionModel,
+  isResponsesRemoteCompactionSession,
+} from './host/runtime/compaction/remote-owners.ts'
+import { scanServiceStore, serviceOf } from './host/runtime/guards/cache-guard-shared.ts'
+import { asRuntimeEventHost, subscribeRuntimeEvent } from './host/runtime/event-host.ts'
 import { installCompactionPolicyGuard } from './host/runtime/guards/compaction-policy-guard.ts'
 import { RollingCompaction, rollingCacheBudget } from './host/runtime/guards/rolling-compaction.ts'
 import { CompactionHandoff } from './host/runtime/compaction/handoff.ts'
@@ -398,6 +408,7 @@ import {
   isDeepSeekV41Flash,
   isDeepSeekV41FlashScope,
   readScopeRoute,
+  readSessionRoute,
   resolveDeepSeekFlashGeneration,
   type FlashGenerationResolver,
   resolveDeepSeekV41FlashOptimizationEnabled,
@@ -423,12 +434,14 @@ import {
   type OpenModelsStateAnchorSetting,
 } from './host/runtime/open-models/index.ts'
 import { installGoalSummary } from './host/runtime/goal-summary/index.ts'
-import { compactionTargetFor } from './shared/compaction-route.ts'
+import { compactionTargetFor, type CompactionRouteTarget } from './shared/compaction-route.ts'
 import {
   installCompactionRoute,
   type CompactionChunk,
   type CompactionModelInfo,
   type CompactionRouteContext,
+  type CompactionRouteHandle,
+  type CompactionStreamListener,
   type CompactionStreamOptions,
 } from './host/runtime/compaction-route/index.ts'
 import {
@@ -452,6 +465,7 @@ import {
 import { tryRunFiberTask } from './host/common/fiber-lifecycle.ts'
 import {
   installDeferredBatchPruner,
+  isThinkingSignatureProtectedProvider,
   type DeferredBatchPrunerContext,
 } from './host/runtime/cache-warmup/deferred-batch-pruner.ts'
 import { cacheActivityAt, kimiWarmupHint, sessionCacheState } from './host/providers/kimi-code/session-cache-state.ts'
@@ -1147,18 +1161,124 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 压缩默认用会话自身模型；预设不属于本插件，改在 llm/stream 处重路由即可覆盖所有预设，
   // 未配置目标时保持惰性。原会话缓存仍热时可跳过异构冷写，节省重算成本。
   const readCompactionTarget = (source: string) => compactionTargetFor(preferences.status(), source)
+  const compactionRouteStreamScope = new AsyncLocalStorage<boolean>()
+  const DIRECT_COLD_ROUTE_TTL_MS = 60_000
+  const MAX_PENDING_DIRECT_COLD_ROUTES = 64
+  const pendingDirectColdRoutes = new Map<string, { target: CompactionRouteTarget; expiresAt: number }>()
+  let compactionRouteHandle: CompactionRouteHandle | undefined
+
+  const prunePendingDirectColdRoutes = (now: number): void => {
+    for (const [key, entry] of pendingDirectColdRoutes) {
+      if (entry.expiresAt <= now) pendingDirectColdRoutes.delete(key)
+    }
+    while (pendingDirectColdRoutes.size >= MAX_PENDING_DIRECT_COLD_ROUTES) {
+      const oldest = pendingDirectColdRoutes.keys().next().value
+      if (typeof oldest !== 'string') break
+      pendingDirectColdRoutes.delete(oldest)
+    }
+  }
+
+  const rememberPendingDirectColdRoute = (sessionId: string | undefined, target: CompactionRouteTarget): void => {
+    const now = Date.now()
+    prunePendingDirectColdRoutes(now)
+    const key = typeof sessionId === 'string' && sessionId !== ''
+      ? `s:${sessionId}`
+      : `r:${target.provider}\0${target.model}`
+    pendingDirectColdRoutes.delete(key)
+    pendingDirectColdRoutes.set(key, { target, expiresAt: now + DIRECT_COLD_ROUTE_TTL_MS })
+  }
+
+  const takePendingDirectColdRoute = (options: CompactionStreamOptions): CompactionRouteTarget | undefined => {
+    const now = Date.now()
+    const hasSession = typeof options.sessionId === 'string' && options.sessionId !== ''
+    const key = hasSession
+      ? `s:${options.sessionId}`
+      : `r:${options.provider ?? ''}\0${options.model ?? ''}`
+    const entry = pendingDirectColdRoutes.get(key)
+    if (entry === undefined) return undefined
+    if (entry.expiresAt <= now) {
+      pendingDirectColdRoutes.delete(key)
+      return undefined
+    }
+    if (entry.target.provider !== options.provider || entry.target.model !== options.model) {
+      return undefined
+    }
+    pendingDirectColdRoutes.delete(key)
+    return entry.target
+  }
+
+  const wrapCompactionStreamInScope = (iterable: AsyncIterable<CompactionChunk>): AsyncIterable<CompactionChunk> => ({
+    [Symbol.asyncIterator]() {
+      const iterator = iterable[Symbol.asyncIterator]()
+      return {
+        next: () => compactionRouteStreamScope.run(true, () => iterator.next()),
+        ...(iterator.return === undefined
+          ? {}
+          : { return: (value?: unknown) => compactionRouteStreamScope.run(true, () => iterator.return!(value)) }),
+        ...(iterator.throw === undefined
+          ? {}
+          : { throw: (err?: unknown) => compactionRouteStreamScope.run(true, () => iterator.throw!(err)) }),
+      }
+    },
+  })
+
+  const resolveColdSummarizationTarget = (
+    sessionId: string | undefined,
+    provider: string,
+    model: string,
+  ): CompactionRouteTarget | null => {
+    const target = readCompactionTarget(provider)
+    if (target === null) return null
+    if (target.provider === provider && target.model === model) return null
+    // 若目标线路本身配置了不同的本地压缩目标，暂不直派，避免 A -> B -> C 二次改派。
+    const chained = readCompactionTarget(target.provider)
+    if (chained !== null && (chained.provider !== target.provider || chained.model !== target.model)) {
+      return null
+    }
+    const skipWarmCache = resolveCompactionRouteSkipWarmCache(pluginConfig)
+    if (skipWarmCache) {
+      if (typeof sessionId !== 'string' || sessionId === '') return null
+      const state = sessionLiveness(sessionId, provider, model).state
+      if (state === 'warm' || state === 'expiring') return null
+    }
+    rememberPendingDirectColdRoute(sessionId, target)
+    return target
+  }
+
   ctx.effect(() => {
     const llm = ctx.llm as unknown as {
       stream(options: CompactionStreamOptions): AsyncIterable<CompactionChunk>
       listModels(provider: string): Promise<readonly CompactionModelInfo[]>
     }
+    const routeCtx: CompactionRouteContext = {
+      on: (event, listener, options) => (ctx as unknown as CompactionRouteContext).on?.(event, listener, options),
+      logger: ctx.logger,
+    }
+    const observeDirectColdRoute: CompactionStreamListener = (options, next) => {
+      if (compactionRouteStreamScope.getStore() === true || options?.purpose !== 'compaction') {
+        return next()
+      }
+      const target = takePendingDirectColdRoute(options)
+      if (target === undefined) return next()
+      return (async function* observeDirectCold() {
+        let sawCleanFinish = false
+        for await (const chunk of next()) {
+          if (chunk?.type === 'finish') {
+            const kind = chunk.reason?.kind
+            sawCleanFinish = kind !== 'error' && kind !== 'aborted'
+          }
+          yield chunk
+        }
+        if (sawCleanFinish) {
+          compactionRouteHandle?.noteDirectRoute(target)
+        }
+      })()
+    }
+    const offDirectCold = routeCtx.on?.('llm/stream', observeDirectColdRoute, { global: true })
     const handle = installCompactionRoute(
+      routeCtx,
       {
-        on: (event, listener, options) => (ctx as unknown as CompactionRouteContext).on?.(event, listener, options),
-        logger: ctx.logger,
-      },
-      {
-        stream: (options) => llm.stream(options),
+        stream: (options) => wrapCompactionStreamInScope(compactionRouteStreamScope.run(true, () => llm.stream(options))),
         listModels: (provider) => llm.listModels(provider),
         readTarget: readCompactionTarget,
         skipWhenOriginCacheWarm: () => resolveCompactionRouteSkipWarmCache(pluginConfig),
@@ -1170,10 +1290,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
     )
     if (handle === undefined) {
+      if (typeof offDirectCold === 'function') offDirectCold()
+      pendingDirectColdRoutes.clear()
       ctx.logger.warn('[dsh-chatgpt-subscription] compaction route skipped: this harness exposes no event bus')
       return () => undefined
     }
-    return () => handle.dispose()
+    compactionRouteHandle = handle
+    return () => {
+      if (compactionRouteHandle === handle) compactionRouteHandle = undefined
+      if (typeof offDirectCold === 'function') offDirectCold()
+      pendingDirectColdRoutes.clear()
+      compactionRouteStreamScope.disable()
+      handle.dispose()
+    }
   }, 'dsh-chatgpt-subscription: compaction route')
 
   const handoff = new CompactionHandoff(() => resolveCacheWarmupSettings(pluginConfig).retrievalEnabled === true)
@@ -1193,6 +1322,47 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const flashGeneration: FlashGenerationResolver = route => resolveDeepSeekFlashGeneration(route,
     id => zenCatalog.entriesNow().find(entry => entry.id === id)?.canonicalId)
 
+  // Non-blocking 60s cache of resolved model contextWindow & defaultMaxTokens so
+  // dual-watermark math matches DSH compaction-basic's real output-reservation ceiling.
+  const MODEL_LIMITS_TTL_MS = 60_000
+  const MODEL_LIMITS_MAX_ENTRIES = 128
+  const modelLimitsCache = new Map<string, { at: number; contextWindow?: number; reservedOutputTokens?: number }>()
+  const modelLimitsInflight = new Set<string>()
+  let limitsGeneration = 0
+  ctx.effect(() => ctx.on('llm/adapters-updated', () => {
+    limitsGeneration++
+    modelLimitsCache.clear()
+    modelLimitsInflight.clear()
+  }), 'dsh-chatgpt-subscription: invalidate model budgets')
+  const readCachedModelLimits = (
+    provider: string | undefined,
+    model: string | undefined,
+  ): { contextWindow?: number; reservedOutputTokens?: number } | undefined => {
+    if (provider === undefined || provider === '' || model === undefined || model === '') return undefined
+    const key = `${provider}\0${model}`
+    const now = Date.now()
+    const cached = modelLimitsCache.get(key)
+    if (cached !== undefined && now - cached.at < MODEL_LIMITS_TTL_MS) {
+      return cached
+    }
+    if (!modelLimitsInflight.has(key) && typeof ctx.llm?.resolveModelInfo === 'function') {
+      modelLimitsInflight.add(key)
+      const generation = limitsGeneration
+      void Promise.resolve().then(() => ctx.llm.resolveModelInfo(provider, model))
+        .then((info) => {
+          if (generation !== limitsGeneration) return
+          modelLimitsCache.set(key, { at: Date.now(), ...modelLimitsOf(info) })
+          if (modelLimitsCache.size > MODEL_LIMITS_MAX_ENTRIES) {
+            const oldest = modelLimitsCache.keys().next().value
+            if (typeof oldest === 'string') modelLimitsCache.delete(oldest)
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => { if (generation === limitsGeneration) modelLimitsInflight.delete(key) })
+    }
+    return cached
+  }
+
   // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
   let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
@@ -1200,6 +1370,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     mode: () => resolveCompactDecisionMode(pluginConfig),
     softRatio: () => resolveCompactSoftRatio(pluginConfig),
     blocked: id => (cacheWaitPendingWork?.(id) ?? false) || (compactAfterTurnController?.state(id).phase ?? 'off') !== 'off',
+    skipRemoteManaged: (sessionId, provider, model) =>
+      isResponsesRemoteCompactionSession(sessionId, provider, model),
+    minSafeOutputTokens: (route) => {
+      const limits = readCachedModelLimits(route.provider, route.model)
+      return defaultMinSafeOutputTokens(limits?.reservedOutputTokens, limits?.contextWindow)
+    },
     allowNotice: (agent, route) => {
       const decision = resolveScaffoldingDecision({
         mode: resolveScaffoldingMode(pluginConfig), meterMode: resolveRuntimeMeterMode(pluginConfig),
@@ -1208,6 +1384,33 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       return decision.allowRuntimeMeter && decision.allowModelCognitiveCrutches
     },
   })
+  ctx.effect(() => {
+    const off = subscribeRuntimeEvent(
+      asRuntimeEventHost(ctx),
+      'session/event',
+      (session: unknown, event: unknown) => {
+        if (event === null || typeof event !== 'object') return
+        const evt = event as { type?: unknown; data?: unknown }
+        if (evt.type !== 'compaction/end') return
+        const sessionObj = session !== null && typeof session === 'object'
+          ? session as { id?: unknown; header?: { id?: unknown } }
+          : undefined
+        const sessionId = typeof sessionObj?.id === 'string' && sessionObj.id.length > 0
+          ? sessionObj.id
+          : typeof sessionObj?.header?.id === 'string' && sessionObj.header.id.length > 0
+            ? sessionObj.header.id
+            : undefined
+        if (sessionId === undefined) return
+        const route = readSessionRoute(session)
+        const routeKey = route.provider && route.model ? `${route.provider}/${route.model}` : undefined
+        const data = evt.data !== null && typeof evt.data === 'object'
+          ? evt.data as { error?: unknown }
+          : undefined
+        stepCompaction.noteCompactionEnd(sessionId, routeKey, data?.error !== undefined)
+      },
+    )
+    return () => { off?.() }
+  }, 'dsh-chatgpt-subscription: step compaction failure sync')
   ctx.effect(() => {
     const handle = installCompactionPrompt({
       on: (event, listener, options) => (ctx as unknown as CompactionPromptContext).on?.(event, listener, options),
@@ -1283,47 +1486,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }),
     'dsh-chatgpt-subscription: polling loop guard',
   )
-
-  // Non-blocking 60s cache of resolved model contextWindow & defaultMaxTokens so
-  // dual-watermark math matches DSH compaction-basic's real output-reservation ceiling.
-  const MODEL_LIMITS_TTL_MS = 60_000
-  const MODEL_LIMITS_MAX_ENTRIES = 128
-  const modelLimitsCache = new Map<string, { at: number; contextWindow?: number; reservedOutputTokens?: number }>()
-  const modelLimitsInflight = new Set<string>()
-  let limitsGeneration = 0
-  ctx.effect(() => ctx.on('llm/adapters-updated', () => {
-    limitsGeneration++
-    modelLimitsCache.clear()
-    modelLimitsInflight.clear()
-  }), 'dsh-chatgpt-subscription: invalidate model budgets')
-  const readCachedModelLimits = (
-    provider: string | undefined,
-    model: string | undefined,
-  ): { contextWindow?: number; reservedOutputTokens?: number } | undefined => {
-    if (provider === undefined || provider === '' || model === undefined || model === '') return undefined
-    const key = `${provider}\0${model}`
-    const now = Date.now()
-    const cached = modelLimitsCache.get(key)
-    if (cached !== undefined && now - cached.at < MODEL_LIMITS_TTL_MS) {
-      return cached
-    }
-    if (!modelLimitsInflight.has(key) && typeof ctx.llm?.resolveModelInfo === 'function') {
-      modelLimitsInflight.add(key)
-      const generation = limitsGeneration
-      void Promise.resolve().then(() => ctx.llm.resolveModelInfo(provider, model))
-        .then((info) => {
-          if (generation !== limitsGeneration) return
-          modelLimitsCache.set(key, { at: Date.now(), ...modelLimitsOf(info) })
-          if (modelLimitsCache.size > MODEL_LIMITS_MAX_ENTRIES) {
-            const oldest = modelLimitsCache.keys().next().value
-            if (typeof oldest === 'string') modelLimitsCache.delete(oldest)
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => { if (generation === limitsGeneration) modelLimitsInflight.delete(key) })
-    }
-    return cached
-  }
 
   let runtimeMeterCollector: RuntimeMeterCollector | undefined
   const anchorLimits = {
@@ -1528,6 +1690,64 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const kimiCodeModelSettings = new KimiCodeModelSettingsStore()
   const kimiCodePreferences = registerKimiCodePreferenceStore(ctx.settings, kimiCodeModelSettings)
 
+  let claudeApiPreferences: ClaudeApiSettingsStore | undefined
+  // policies.find() 为同步调用；保留惰性同步状态（默认与 ClaudeApiSettings.serverCompaction 一致为 true）。
+  const CLAUDE_API_SERVER_COMPACTION_REFRESH_MS = 2_000
+  let claudeApiServerCompactionEnabled = true
+  let claudeApiServerCompactionReadAt = 0
+  let claudeApiServerCompactionRefreshing = false
+  const refreshClaudeApiServerCompaction = (store: ClaudeApiSettingsStore | undefined = claudeApiPreferences): void => {
+    if (store === undefined || claudeApiServerCompactionRefreshing) return
+    claudeApiServerCompactionRefreshing = true
+    claudeApiServerCompactionReadAt = Date.now()
+    void store.read()
+      .then((settings) => {
+        if (claudeApiPreferences === store) {
+          claudeApiServerCompactionEnabled = settings.serverCompaction !== false
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        claudeApiServerCompactionRefreshing = false
+      })
+  }
+  const readClaudeApiServerCompactionEnabled = (): boolean => {
+    if (
+      claudeApiPreferences !== undefined
+      && Date.now() - claudeApiServerCompactionReadAt >= CLAUDE_API_SERVER_COMPACTION_REFRESH_MS
+    ) {
+      refreshClaudeApiServerCompaction(claudeApiPreferences)
+    }
+    return claudeApiServerCompactionEnabled
+  }
+
+  const isLosslessPruner = (candidate: unknown): candidate is Pick<ToolResultPruner, 'pruneSessionLossless'> =>
+    candidate !== null && typeof candidate === 'object'
+    && typeof (candidate as Partial<ToolResultPruner>).pruneSessionLossless === 'function'
+
+  const resolvePrunerForSession = (session: unknown): Pick<ToolResultPruner, 'pruneSessionLossless'> | undefined => {
+    const sessionCtx = session !== null && typeof session === 'object'
+      ? (session as { ctx?: unknown }).ctx
+      : undefined
+    const scoped = serviceOf(sessionCtx, PRUNER_SERVICE_NAME)
+    if (isLosslessPruner(scoped)) return scoped
+    try {
+      const root = ctx.get(PRUNER_SERVICE_NAME)
+      if (isLosslessPruner(root)) return root
+    } catch {
+      // Ignore unavailable root service lookup during teardown.
+    }
+    let found: Pick<ToolResultPruner, 'pruneSessionLossless'> | undefined
+    scanServiceStore(ctx, PRUNER_SERVICE_NAME, (candidate) => {
+      if (!found && isLosslessPruner(candidate)) {
+        found = candidate
+        return true
+      }
+      return false
+    })
+    return found
+  }
+
   ctx.effect(() => {
     const guard = installCompactionPolicyGuard(ctx, {
       steps: stepCompaction,
@@ -1535,6 +1755,22 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       handoff,
       contextWindowFor: (model) =>
         resolvedKimiContextWindow(model, kimiCodePreferences.status().contextWindowOverrides),
+      isClaudeApiServerCompactionEnabled: readClaudeApiServerCompactionEnabled,
+      isRemoteCompactionRoute: (provider, model) =>
+        isResponsesRemoteCompactionModel(provider, model),
+      resolveColdSummarizationTarget,
+      overflowLosslessPrune: async (session) => {
+        const provider = readSessionProvider(session) ?? readSessionRoute(session).provider
+        if (isThinkingSignatureProtectedProvider(provider)) return
+        const pruner = resolvePrunerForSession(session)
+        if (pruner === undefined) return
+        const refStore = getSharedRefStore()
+        if (refStore === undefined) return
+        await pruner.pruneSessionLossless(session as PrunerSessionLike, {
+          bypassProviderSkip: true,
+          refStore,
+        })
+      },
     })
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: compaction policy guard')
@@ -1777,7 +2013,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // Parent waiting is separate from provider cache lifetime: watch turn/delegation
   // events, never deadline a child, and warm every 20 minutes while children run.
   let claudeAdapter: ClaudeAdapter | undefined
-  let claudeApiPreferences: ClaudeApiSettingsStore | undefined
   // 续热控制器回答“还有委托在跑吗”，压缩控制器接住“批次刚清空”；两个安装块互相引用，
   // 先声明后接线。
   let requestTaskComplete: ((sessionId: string) => void) | undefined
@@ -1957,6 +2192,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           pendingWork: cacheWaitPendingWork?.(sessionId) ?? false,
           unfinishedWork: handoff.evidence.inProgress(agent.session),
           ...budget,
+          minSafeOutputTokens: defaultMinSafeOutputTokens(budget.reservedOutputTokens, budget.contextWindow),
+          maxSoftTokens: defaultMaxSoftTokens(budget.contextWindow, budget.capabilityTier),
           contextTokens: activity.totalTokens ?? budget.contextTokens,
           softRatio: resolveCompactSoftRatio(pluginConfig),
           fixedThreshold: resolveCompactThreshold(pluginConfig),
@@ -1991,6 +2228,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         if (eligible && threshold === 0 && softRatio > 0 && budget.contextWindow !== undefined && contextTokens !== undefined) {
           const watermark = evaluateCompactionWatermarks({
             ...budget,
+            minSafeOutputTokens: defaultMinSafeOutputTokens(budget.reservedOutputTokens, budget.contextWindow),
+            maxSoftTokens: defaultMaxSoftTokens(budget.contextWindow, budget.capabilityTier),
             contextTokens,
             softRatio,
             compactBeforeCacheExpiry: resolveCompactBeforeCacheExpiry(pluginConfig),
@@ -2742,7 +2981,17 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // Claude API: pooled encrypted keys, each with its own compatible endpoint.
     const claudeApiStore = new ClaudeApiCredentialStore()
     const claudeApiSettings = new ClaudeApiSettingsStore()
+    const originalClaudeApiUpdate = claudeApiSettings.update.bind(claudeApiSettings)
+    claudeApiSettings.update = async (patch) => {
+      const next = await originalClaudeApiUpdate(patch)
+      if (claudeApiPreferences === claudeApiSettings) {
+        claudeApiServerCompactionEnabled = next.serverCompaction !== false
+        claudeApiServerCompactionReadAt = Date.now()
+      }
+      return next
+    }
     claudeApiPreferences = claudeApiSettings
+    refreshClaudeApiServerCompaction(claudeApiSettings)
     const claudeApiPool = new ClaudeApiAccountPool({ store: claudeApiStore, settingsStore: claudeApiSettings })
     const claudeApiVersion = claudeCodeVersion
     const stopClaudeApiVersion = claudeApiVersion.start()
@@ -3833,6 +4082,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       relayOneClaim.dispose()
 
       disposeClaudeApiRoutes()
+      if (claudeApiPreferences === claudeApiSettings) {
+        claudeApiPreferences = undefined
+        claudeApiServerCompactionEnabled = true
+        claudeApiServerCompactionReadAt = 0
+      }
       claudeApiClaim.dispose()
       stopClaudeApiVersion()
       disposeChatGptApiRoutes()

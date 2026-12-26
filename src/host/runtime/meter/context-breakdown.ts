@@ -21,7 +21,11 @@ import { isRecord } from '../../common/json-utils.ts'
 import { resolveEffectiveCacheTtl } from '../../common/cache-liveness.ts'
 import { resolveModelCapabilityTier } from '../../common/model-capability-tier.ts'
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
-import { evaluateCompactionWatermarks } from '../compaction-gate.ts'
+import {
+  defaultMaxSoftTokens,
+  defaultMinSafeOutputTokens,
+  evaluateCompactionWatermarks,
+} from '../compaction-gate.ts'
 import { matchingRouteSample } from '../compaction/pressure.ts'
 import { summarizeToolTarget } from '../deepseek-v41-flash/observation-tagger.ts'
 import { DEEPSEEK_OFFICIAL_PROVIDERS, readSessionRoute, resolveDeepSeekFlashGeneration } from '../deepseek-v41-flash/match.ts'
@@ -557,6 +561,8 @@ export function analyzeSessionContextBreakdown(
     reservedOutputTokens,
     ...meterSnap?.pressurePolicy,
     capabilityTier,
+    minSafeOutputTokens: defaultMinSafeOutputTokens(reservedOutputTokens, contextWindow),
+    maxSoftTokens: defaultMaxSoftTokens(contextWindow, capabilityTier),
     softRatio: deps.softRatio?.(),
     cacheRemainingMs,
     cacheTtlMs: ttlMs,
