@@ -628,4 +628,106 @@ describe('rolling region boundaries', () => {
       })
     },
   )
+
+  it('drops rolling retention on v2 engines when summary room or quote-adjusted limit is insufficient', async () => {
+    const lowRoom = fixture('v2-low-room')
+    Object.assign(lowRoom.engine.config, {
+      minSummaryTokens: 16_384, retainTail: false, thresholdRatio: 0.9, headroomTokens: 20_000, maxTokens: 32_768,
+    })
+    const lowNodes = lowRoom.nodes.map(node => ({ ...node, tokens: 10_000 }))
+    // 120K total inside 130K window leaves room=10K -> fitted cap=7.5K < 16,384 minSummaryTokens.
+    lowRoom.engine.ctx.get = () => ({ measure: () => ({ nodes: lowNodes, totalTokens: 120_000 }) })
+    const rolling = new RollingCompaction(() => 180_000)
+    await rolling.pressure(lowRoom.agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 130_000 } })
+      await rolling.region(lowRoom.engine, lowRoom.args, next => expect(next).toBe(lowRoom.args))
+    })
+
+    // Quote deduction alone shrinks the prefix limit below MIN_SAVING.
+    const tightQuote = fixture('v2-tight-quote')
+    Object.assign(tightQuote.engine.config, {
+      minSummaryTokens: 4_096, retainTail: false, quoteTokens: 32_768, thresholdRatio: 0.9, headroomTokens: 32_768, maxTokens: 175_000,
+    })
+    const quoteNodes = tightQuote.nodes.map(node => ({ ...node, tokens: 18_500 }))
+    // 12 * 18,500 = 222,000 >= threshold 217,232; without quoteTokens limit=34,040, with quoteTokens=32,768 limit=1,272 < 8,192.
+    tightQuote.engine.ctx.get = () => ({ measure: () => ({ nodes: quoteNodes, totalTokens: 222_000 }) })
+    await rolling.pressure(tightQuote.agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 250_000 } })
+      await rolling.region(tightQuote.engine, tightQuote.args, next => expect(next).toBe(tightQuote.args))
+    })
+
+    // Same configuration with quoteTokens=0 keeps rolling retention active.
+    const noQuote = fixture('v2-no-quote')
+    Object.assign(noQuote.engine.config, {
+      minSummaryTokens: 4_096, retainTail: false, quoteTokens: 0, thresholdRatio: 0.9, headroomTokens: 32_768, maxTokens: 175_000,
+    })
+    noQuote.engine.ctx.get = () => ({ measure: () => ({ nodes: quoteNodes, totalTokens: 222_000 }) })
+    await rolling.pressure(noQuote.agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 250_000 } })
+      await rolling.region(noQuote.engine, noQuote.args, next => {
+        expect(next[0]).toBe(3)
+        expect(rolling.prefixFor(noQuote.request)).toHaveLength(1)
+      })
+    })
+
+    // Sufficient summary room and quote-adjusted budget keep rolling retention active.
+    const ok = fixture('v2-ok')
+    Object.assign(ok.engine.config, {
+      minSummaryTokens: 4_096, retainTail: false, quoteTokens: 10_000, thresholdRatio: 0.9, headroomTokens: 20_000, maxTokens: 16_384,
+    })
+    const okNodes = ok.nodes.map(node => ({ ...node, tokens: 10_000 }))
+    ok.engine.ctx.get = () => ({ measure: () => ({ nodes: okNodes, totalTokens: 200_000 }) })
+    await rolling.pressure(ok.agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 220_000 } })
+      await rolling.region(ok.engine, ok.args, next => {
+        expect(next[0]).toBe(4)
+        expect(rolling.prefixFor(ok.request)).toHaveLength(2)
+      })
+    })
+  })
+
+  it('refuses to cut across empty truncated assistant replies', async () => {
+    const { engine, agent, session, args } = fixture('empty-reply')
+    const baseEventAt = session.eventAt
+    const baseDerive = session.deriveEventMessage
+    session.eventAt = seq => seq === 3
+      ? { seq, type: 'assistant/message', data: { message: { content: [] } } }
+      : baseEventAt(seq)
+    session.deriveEventMessage = (event => (event as { seq?: number }).seq === 3
+      ? null
+      : baseDerive(event as { seq: number })) as typeof baseDerive
+    const rolling = new RollingCompaction(() => 180_000)
+    await rolling.pressure(agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
+      await rolling.region(engine, args, next => expect(next).toBe(args))
+    })
+  })
+
+  it('suppresses prefix replay on shrink retries and omission or prune markers', async () => {
+    const rolling = new RollingCompaction(() => 180_000)
+
+    const retry = fixture('retry-attempt')
+    await rolling.pressure(retry.agent, async () => {
+      await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
+      await rolling.region(retry.engine, retry.args, () => {
+        expect(rolling.prefixFor(retry.request)).toHaveLength(3)
+        expect(rolling.prefixFor(retry.request)).toBeUndefined()
+      })
+    })
+
+    for (const marker of ['[... earlier messages omitted ...]', '[... tool result middle pruned ...]']) {
+      const marked = fixture(`marker-${marker.length}`)
+      await rolling.pressure(marked.agent, async () => {
+        await rolling.observeModelInfo(route.provider, route.model, { context: { contextWindow: 140_000 } })
+        await rolling.region(marked.engine, marked.args, () => {
+          expect(rolling.prefixFor({
+            ...marked.request,
+            messages: [{ role: 'user', content: [{ type: 'text', text: `before ${marker} after` }] }],
+          })).toBeUndefined()
+          // Remains suppressed for subsequent calls in the same region.
+          expect(rolling.prefixFor(marked.request)).toBeUndefined()
+        })
+      })
+    }
+  })
 })

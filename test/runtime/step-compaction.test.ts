@@ -147,12 +147,142 @@ describe('exact step pressure', () => {
     await h.run()
     expect(h.log).toEqual([''])
   })
+
+  it('skips notices and early compaction for remote-managed compaction routes', async () => {
+    const settings = { compactDecisionMode: 'cooperative' as CompactDecisionMode, compactSoftRatio: 0.6, blocked: false, alert: true }
+    let skip = true
+    const controller = new StepCompaction({
+      mode: () => resolveCompactDecisionMode(settings),
+      softRatio: () => resolveCompactSoftRatio(settings),
+      blocked: () => settings.blocked,
+      allowNotice: () => settings.alert,
+      skipRemoteManaged: () => skip,
+    })
+    const h = scenario('remote', controller)
+    h.setTokens(140_000)
+    expect((await h.run()).messages).toHaveLength(0)
+    expect(h.controller.checkpoint(h.input).armed).toBe(false)
+    h.setTokens(158_000)
+    await h.run()
+    expect(h.log).toEqual([])
+    skip = false
+    await h.run()
+    expect(h.log).toEqual([''])
+  })
+
+  it('triggers local hard protection from minSafeOutputTokens only when output is not deducted', async () => {
+    const makeV2 = (safeOutput: number | undefined, deductsOutput: boolean) => {
+      const settings = { compactDecisionMode: 'cooperative' as CompactDecisionMode, compactSoftRatio: 0.6, blocked: false, alert: true }
+      const controller = new StepCompaction({
+        mode: () => resolveCompactDecisionMode(settings),
+        softRatio: () => resolveCompactSoftRatio(settings),
+        blocked: () => true,
+        allowNotice: () => true,
+        minSafeOutputTokens: () => safeOutput,
+      })
+      const h = scenario(`safe-${deductsOutput}-${safeOutput}`, controller)
+      if (!deductsOutput) {
+        Object.assign(h.engine.config, { minSummaryTokens: 16_384, retainTail: false, thresholdRatio: 0.9, headroomTokens: 20_000 })
+        h.session.eventAt = (seq: number) => seq === 101
+          ? { type: 'system/message' }
+          : seq % 2 === 0
+            ? { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'ok' }] } } }
+            : { type: 'user/message' }
+      }
+      return h
+    }
+
+    // ceiling = min(180_000, 180_000) = 180_000; default hard = 171_000; safe cap = 200_000 - 40_000 = 160_000.
+    const v2 = makeV2(40_000, false)
+    v2.setTokens(162_000)
+    await v2.run()
+    expect(v2.log).toEqual([''])
+
+    const invalidSafe = makeV2(NaN, false)
+    invalidSafe.setTokens(162_000)
+    await invalidSafe.run()
+    expect(invalidSafe.log).toEqual([])
+
+    const legacy = makeV2(40_000, true)
+    legacy.setTokens(140_000)
+    await legacy.run()
+    expect(legacy.log).toEqual([])
+  })
+
+  it('pauses step compaction after consecutive route failures and resets on success or route switch', async () => {
+    const h = scenario('failures')
+    const key = `${route.provider}/${route.model}`
+    h.setTokens(158_000)
+    h.controller.noteCompactionEnd('failures', key, true)
+    h.controller.noteCompactionEnd('failures', key, true)
+    h.controller.noteCompactionEnd('failures', key, true)
+    await h.run()
+    expect(h.log).toEqual([])
+    expect(h.controller.checkpoint(h.input).reason).toBe('COOLDOWN')
+
+    // Success clears the pause immediately.
+    h.controller.noteCompactionEnd('failures', key, false)
+    await h.run()
+    expect(h.log).toHaveLength(1)
+
+    // Switching routes also clears the old route's failure counter.
+    h.controller.noteCompactionEnd('failures', 'other/model', true)
+    h.controller.noteCompactionEnd('failures', 'other/model', true)
+    h.controller.noteCompactionEnd('failures', 'other/model', true)
+    h.setTokens(170_000)
+    await h.run()
+    expect(h.log).toHaveLength(2)
+
+    // Bounded storage evicts the oldest tracked session after 256 entries.
+    h.controller.noteCompactionEnd('oldest', key, true)
+    h.controller.noteCompactionEnd('oldest', key, true)
+    h.controller.noteCompactionEnd('oldest', key, true)
+    for (let i = 0; i < 260; i++) {
+      h.controller.noteCompactionEnd(`s-${i}`, key, true)
+    }
+    const oldest = scenario('oldest', h.controller)
+    oldest.setTokens(158_000)
+    await oldest.run()
+    expect(oldest.log).toEqual([''])
+  })
+
+  it('passes keepUnread and quoteTokens to selectStepRange when retainTail is false', async () => {
+    const h = scenario('quote-step')
+    Object.assign(h.engine.config, {
+      minSummaryTokens: 16_384, retainTail: false, thresholdRatio: 0.9, headroomTokens: 20_000, quoteTokens: 20_000,
+    })
+    const events: Record<number, { type: string; data?: unknown }> = {
+      101: { type: 'system/message' },
+      1: { type: 'user/message' },
+      2: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'a1' }] } } },
+      3: { type: 'user/message' },
+      4: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'a2' }] } } },
+      5: { type: 'user/message' },
+      6: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'a3' }] } } },
+      7: { type: 'user/message' },
+      8: { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', id: 'c1' }] } } },
+      9: { type: 'tool/result', data: { message: { toolCallId: 'c1' } } },
+    }
+    h.session.surface.nodes = [101, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    h.session.eventAt = (seq: number) => events[seq]!
+    const ranges: Array<[number, number]> = []
+    ;(h.engine as { compactRegion: (...args: unknown[]) => Promise<void> }).compactRegion = async (start, end) => {
+      ranges.push([start as number, end as number])
+      h.session.surface.replaceGeneration++
+      h.setTokens(25_000)
+    }
+    h.setTokens(180_000)
+    await h.run()
+    expect(ranges).toEqual([[1, 7]])
+  })
 })
 
 describe('step boundaries', () => {
   const calls = { type: 'assistant/message', data: { message: { content: ['a', 'b'].map(id => ({ type: 'tool-call', id })) } } }
   const answer = (toolCallId: string) => ({ type: 'tool/result', data: { message: { toolCallId } } })
   const user = { type: 'user/message' }
+  const reply = { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'ok' }] } } }
+  const checkpoint = { type: 'user/message', data: { source: { kind: 'compact-checkpoint' } } }
   function select(last: string, retain: number, totalTokens = 90_000) {
     const events = [user, user, user, calls, answer('b'), answer(last), user]
     const seqs = [99, 7, 4, 5, 6, 8, 9]
@@ -166,5 +296,42 @@ describe('step boundaries', () => {
     expect(select('b', 10_000)).toBeUndefined()
     expect(select('x', 20_000)).toBeUndefined()
     expect(select('a', 10_000, 400_000)).toBeUndefined()
+  })
+
+  it('keeps unread tool results behind the range and accounts for quote allowance', () => {
+    const seqs = [1, 2, 3, 4, 5, 6, 7]
+    const events = [user, reply, checkpoint, user, calls, answer('a'), answer('b')]
+    const session = { ...scenario().session, surface: { nodes: seqs, replaceGeneration: 1 },
+      eventAt: (seq: number) => events[seqs.indexOf(seq)] }
+    const measurement = { nodes: seqs.map(seq => ({ seq, tokens: 10_000 })), totalTokens: 70_000 }
+    expect(selectStepRange(session, measurement, 0, 0, { keepUnread: true, quoteTokens: 0 })).toEqual({ start: 1, end: 4 })
+
+    // When the node directly before the unread step is a checkpoint, fall back to the previous answered node.
+    const cpBeforeUnread = [user, reply, user, checkpoint, calls, answer('a'), answer('b')]
+    const cpSession = { ...session, eventAt: (seq: number) => cpBeforeUnread[seqs.indexOf(seq)] }
+    expect(selectStepRange(cpSession, measurement, 0, 0, { keepUnread: true, quoteTokens: 0 })).toEqual({ start: 1, end: 2 })
+
+    // Large quote budget reduces net savings below 20% and aborts early selection.
+    expect(selectStepRange(session, { nodes: seqs.map(seq => ({ seq, tokens: 10_000 })), totalTokens: 130_000 }, 0, 0, {
+      keepUnread: true, quoteTokens: 32_768,
+    })).toBeUndefined()
+
+    // Empty truncated assistant replies are omitted rather than treated as answered endpoints.
+    const truncSeqs = [1, 2, 3, 4]
+    const emptyReply = { type: 'assistant/message', data: { message: { content: [] } } }
+    const truncEvents = [user, reply, user, emptyReply]
+    const truncSession = {
+      ...session,
+      surface: { nodes: truncSeqs, replaceGeneration: 1 },
+      eventAt: (seq: number) => truncEvents[truncSeqs.indexOf(seq)],
+      deriveEventMessage: (event: unknown) => event === emptyReply ? null : { role: 'user', content: [{ type: 'text', text: 'x' }] },
+    }
+    const truncMeasurement = { nodes: truncSeqs.map(seq => ({ seq, tokens: 10_000 })), totalTokens: 40_000 }
+    expect(selectStepRange(truncSession, truncMeasurement, 0, 0, { keepUnread: true })).toEqual({ start: 1, end: 2 })
+
+    // Rejects invalid notesChars and negative retain values.
+    expect(selectStepRange(session, measurement, 0, -1, { keepUnread: true })).toBeUndefined()
+    expect(selectStepRange(session, measurement, 0, NaN, { keepUnread: true })).toBeUndefined()
+    expect(selectStepRange(session, measurement, -1, 0)).toBeUndefined()
   })
 })

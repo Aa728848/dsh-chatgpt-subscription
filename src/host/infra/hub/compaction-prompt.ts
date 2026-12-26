@@ -228,6 +228,9 @@ export function installCompactionPrompt(
     if (streamOptions.purpose !== 'compaction' || spliced.has(streamOptions)) return yield* next()
     const messages = streamOptions.messages
     if (messages === undefined || messages.length === 0) return yield* next()
+    // Check before reading prefix so non-directive compaction calls or frozen re-dispatches cannot consume retry state.
+    const target = messages.at(-1)
+    if (!target || !carriesShippedInstruction(target)) return yield* next()
     let handoffNotes: string | undefined
     try {
       handoffNotes = options.readHandoffNotes?.(streamOptions.sessionId)

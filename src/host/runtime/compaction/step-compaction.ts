@@ -9,12 +9,18 @@ import { isObjectRecord as record, serviceOf } from '../guards/cache-guard-share
 import type { PressureModel } from '../guards/rolling-compaction.ts'
 import { pressurePolicyOf } from './pressure.ts'
 import { selectStepRange, type StepMeasurement, type StepSurface } from './step-range.ts'
+import { resolveEngineQuoteTokens } from './tool-pairing.ts'
+
+const MAX_FAILURE_SESSIONS = 256
+const DEFAULT_MAX_PRESSURE_FAILURES = 3
 
 interface Options {
   mode(): CompactDecisionMode
   softRatio(): number
   blocked(sessionId: string): boolean
   allowNotice(agent: unknown, route: PressureModel): boolean
+  skipRemoteManaged?: ((sessionId: string, provider: string, model: string) => boolean) | undefined
+  minSafeOutputTokens?: ((route: PressureModel) => number | undefined) | undefined
 }
 
 interface Snapshot {
@@ -71,11 +77,25 @@ function cooled(state: SessionState, mode: CompactDecisionMode, tokens: number, 
   return state.steps - last.step >= (mode === 'aggressive' ? 12 : 16) && tokens - last.tokens >= growth
 }
 
+interface RouteFailureState {
+  readonly routeKey: string
+  readonly count: number
+}
+
+function resolveMaxPressureFailures(config: Record<string, unknown>, route: PressureModel): number {
+  const local: unknown = Array.isArray(config.modelPolicies)
+    ? config.modelPolicies.find(row => record(row) && row.provider === route.provider && row.model === route.model)
+    : undefined
+  const raw = (record(local) ? local.maxPressureFailures : undefined) ?? config.maxPressureFailures
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_MAX_PRESSURE_FAILURES
+}
+
 /** Only a matching, completed DSH pressure pass can open an early compaction opportunity. */
 export class StepCompaction {
   private readonly options: Options
   private readonly sessions = new WeakMap<StepSurface, SessionState>()
   private readonly active = new WeakMap<StepSurface, ActiveStep>()
+  private readonly routeFailures = new Map<string, RouteFailureState>()
   private readonly notes = new AsyncLocalStorage<{ id: string; text: string }>()
   private disposed = false
 
@@ -83,7 +103,26 @@ export class StepCompaction {
 
   dispose(): void {
     this.disposed = true
+    this.routeFailures.clear()
     this.notes.disable()
+  }
+
+  /** Sync consecutive per-route compaction failures with host `compaction/end` events. */
+  noteCompactionEnd(sessionId: string, routeKey: string | undefined, failed: boolean): void {
+    if (this.disposed || !sessionId) return
+    if (!failed) {
+      this.routeFailures.delete(sessionId)
+      return
+    }
+    if (typeof routeKey !== 'string' || routeKey.length === 0) return
+    const previous = this.routeFailures.get(sessionId)
+    const count = previous && previous.routeKey === routeKey ? previous.count + 1 : 1
+    this.routeFailures.delete(sessionId)
+    this.routeFailures.set(sessionId, { routeKey, count })
+    if (this.routeFailures.size > MAX_FAILURE_SESSIONS) {
+      const oldest = this.routeFailures.keys().next().value
+      if (oldest !== undefined) this.routeFailures.delete(oldest)
+    }
   }
 
   handoffNotes(id: string): string | undefined {
@@ -162,6 +201,15 @@ export class StepCompaction {
       try {
         const header = session.requestHeader()
         if (!sameRoute(info, header?.config)) return decision
+        if (this.options.skipRemoteManaged?.(session.id, info.provider, info.model) === true) return decision
+        const currentRouteKey = `${info.provider}/${info.model}`
+        const recordedFailure = this.routeFailures.get(session.id)
+        if (recordedFailure && recordedFailure.routeKey !== currentRouteKey) {
+          this.routeFailures.delete(session.id)
+        }
+        const routePaused = recordedFailure !== undefined
+          && recordedFailure.routeKey === currentRouteKey
+          && recordedFailure.count >= resolveMaxPressureFailures(engine.config, info)
         const policy = pressurePolicyOf(engine.config, info)
         const budget = pressureBudgetForStep(info.contextWindow, header.config.maxTokens ?? info.defaultMaxTokens, policy)
         const meter = serviceOf<StepMeter>(engine.ctx, 'tokenMeter')
@@ -180,10 +228,18 @@ export class StepCompaction {
           capabilityTier: resolveModelCapabilityTier(info.model, info.provider),
         }, budget.ceiling)
         const soft = watermark.effectiveSoftRatio
-        const hard = watermark.shouldCompactImmediately
+        let hard = watermark.shouldCompactImmediately
+        if (!hard && policy.deductsOutputReservation === false) {
+          const safeOutput = this.options.minSafeOutputTokens?.(info)
+          if (typeof safeOutput === 'number' && Number.isSafeInteger(safeOutput) && safeOutput > 0
+            && info.contextWindow > safeOutput) {
+            const hardCap = Math.min(budget.ceiling * watermark.effectiveHardRatio, info.contextWindow - safeOutput)
+            if (tokens >= hardCap) hard = true
+          }
+        }
         const priority = Math.min(0.9, Math.round((soft + 0.2) * 100) / 100)
         const crossed = soft > 0 && ratio >= soft
-        const allowed = cooled(state, mode, tokens, budget.ceiling, hard)
+        const allowed = !routePaused && cooled(state, mode, tokens, budget.ceiling, hard)
         const continuous = priorStep && sameRoute(info, prior.route) && !decision.messages.some(isRealUserMessage)
         if (!continuous || ratio < priority) state.warned = false
         const requested = continuous && crossed ? prior.requested : undefined
@@ -204,13 +260,19 @@ export class StepCompaction {
           return { ...decision, messages: [...decision.messages, notice] }
         }
         const text = requested?.notes ?? ''
-        const range = selectStepRange(session, measured, budget.retain, text.length)
+        const range = policy.retainTail === false
+          ? selectStepRange(session, measured, 0, text.length, {
+              keepUnread: true,
+              quoteTokens: resolveEngineQuoteTokens(engine.config, info, info.contextWindow),
+            })
+          : selectStepRange(session, measured, budget.retain, text.length)
         if (!range || signal.aborted || generation !== session.surface.replaceGeneration) return decision
         state.offer = undefined
         state.lastAttempt = { step: state.steps, tokens, hard }
         const compact = engine.compactRegion
         await this.withNotes(session.id, text, () => compact.call(engine, range.start, range.end, agent, signal))
         if (generation !== session.surface.replaceGeneration) {
+          this.routeFailures.delete(session.id)
           state.warned = false
           state.lastAttempt.tokens = meter.measure(session, header).totalTokens
           state.lastAttempt.hard = false

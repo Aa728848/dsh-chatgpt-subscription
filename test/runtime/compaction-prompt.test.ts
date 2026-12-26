@@ -218,4 +218,31 @@ describe('the llm/stream listener', () => {
     for await (const _chunk of registered(options, once)) {  }
     expect((options.messages![3]!.content![0] as { text: string }).text).toBe(afterFirst)
   })
+
+  it('omits prefix and partial-region phrasing when prefix is undefined on shrink retries', () => {
+    const omitted = userMessage('[... earlier messages omitted ...]')
+    const pruned = { role: 'tool', content: [{ type: 'text', text: 'head\n\n[... tool result middle pruned ...]\n\ntail' }] }
+    const input = [omitted, pruned, userMessage(SHIPPED)]
+    const replaced = replaceCompactionInstruction(input, undefined, undefined, 8192, 10_000)
+    expect(replaced).toHaveLength(input.length)
+    expect(replaced[0]).toBe(omitted)
+    expect(replaced[1]).toBe(pruned)
+    const directive = replaced[2]!.content![0]!.text!
+    expect(directive).not.toContain('Only the last')
+    expect(directive).not.toContain('Earlier messages remain verbatim')
+  })
+
+  it('does not query readPrefix when the compaction request carries no shipped directive', async () => {
+    let listener!: PromptStreamListener
+    let prefixReads = 0
+    installCompactionPrompt({ on: (_, fn) => { listener = fn } }, {
+      readPrefix: () => {
+        prefixReads += 1
+        return [userMessage('retained')]
+      },
+    })
+    const opts: PromptStreamOptions = { purpose: 'compaction', messages: [userMessage('already replaced')] }
+    for await (const _chunk of listener(opts, once)) {  }
+    expect(prefixReads).toBe(0)
+  })
 })

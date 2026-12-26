@@ -6,12 +6,44 @@ import type { CacheWarmupUsage } from '../cache-warmup/contracts.ts'
 import { cacheWarmupHitRatio } from '../cache-warmup/usage.ts'
 import { dshPressureThreshold } from '../compaction-gate.ts'
 import { checkpointData, startsNewTask } from '../compaction/task-evidence.ts'
+import {
+  fittedSummaryOutputCap,
+  isAssistantReply,
+  resolveEngineQuoteTokens,
+  toolPairingBalancedAfter,
+  toolPairingBalancedBefore,
+} from '../compaction/tool-pairing.ts'
 import { isObjectRecord, serviceOf } from './cache-guard-shared.ts'
 
 // Keep early history a minority of the effective pressure budget, not of the advertised window.
 const PREFIX_SHARES = [0.15, 0.10, 0.05] as const
 const MAX_PREFIX_TOKENS = 32_768
 const MIN_SAVING = 8192
+const SHRINK_RETRY_MARKERS = [
+  '[... earlier messages omitted ...]',
+  '[... tool result middle pruned ...]',
+] as const
+
+function textHasShrinkMarker(text: string): boolean {
+  return SHRINK_RETRY_MARKERS.some(marker => text.includes(marker))
+}
+
+function hasShrinkRetryMarker(messages: readonly PromptMessage[] | undefined): boolean {
+  if (!Array.isArray(messages)) return false
+  for (const message of messages) {
+    if (!isObjectRecord(message)) continue
+    const content = message.content
+    if (typeof content === 'string') {
+      if (textHasShrinkMarker(content)) return true
+      continue
+    }
+    if (!Array.isArray(content)) continue
+    for (const block of content) {
+      if (isObjectRecord(block) && typeof block.text === 'string' && textHasShrinkMarker(block.text)) return true
+    }
+  }
+  return false
+}
 
 export function rollingCacheBudget(
   provider: string,
@@ -109,14 +141,20 @@ function planRegion(
   const policy = modelPolicies.find(matches)
   const output = policy?.maxTokens ?? maxTokens
   if (!Number.isSafeInteger(output) || output <= 0) return
+  const isV2Engine = typeof engine.config.minSummaryTokens === 'number'
   const threshold = dshPressureThreshold(
     info.contextWindow, requestMax ?? info.defaultMaxTokens,
     policy?.headroomTokens ?? engine.config.headroomTokens,
     policy?.thresholdRatio ?? engine.config.thresholdRatio,
-    typeof engine.config.minSummaryTokens !== 'number',
+    !isV2Engine,
   )
   if (threshold === undefined) return
   if (span.totalTokens < threshold) return
+  if (isV2Engine) {
+    const rawMinSummary = policy?.minSummaryTokens ?? engine.config.minSummaryTokens
+    if (typeof rawMinSummary !== 'number' || !Number.isSafeInteger(rawMinSummary) || rawMinSummary <= 0) return
+    if (fittedSummaryOutputCap(output, info.contextWindow, span.totalTokens) < rawMinSummary) return
+  }
   const { nodes, first: head, last, selectedTokens: total } = span
   const surface = session.surface.nodes
   if (head !== (session.eventAt(surface[0]!).type === 'system/message' ? 1 : 0)) return
@@ -137,18 +175,20 @@ function planRegion(
   }
   const share = PREFIX_SHARES[generation]
   if (share === undefined) return
-  // The unmodified system, tools and recent tail still count after compaction. Reserve the summary separately.
+  // The unmodified system, tools, quote block and recent tail still count after compaction. Reserve the summary separately.
+  const quoteTokens = isV2Engine
+    ? resolveEngineQuoteTokens(engine.config, { provider, model }, info.contextWindow)
+    : 0
   const outside = span.totalTokens - total
   const limit = Math.min(
     MAX_PREFIX_TOKENS, Math.floor(threshold * share), cached - (head ? nodes[0]!.tokens : 0),
-    Math.floor(total / 2), threshold - outside - output - MIN_SAVING,
+    Math.floor(total / 2), threshold - outside - output - quoteTokens - MIN_SAVING,
   )
   if (limit < MIN_SAVING) return
 
-  // Keep DSH's end (and thus the entire recent tail). Never split parallel calls and their results.
+  // Keep DSH's end (and thus the entire recent tail). Never split parallel calls or cut at empty truncated replies.
   const prefix: PromptMessage[] = []
   let tokens = 0
-  let pending = 0
   let keep = 0
   let retainedTokens = 0
   let next = head
@@ -157,16 +197,15 @@ function planRegion(
     tokens += node.tokens
     if (tokens > limit) break
     const event = session.eventAt(node.seq)
+    if (!event) return
+    if (event.type === 'assistant/message' && !isAssistantReply(session, event)) return
     const message = session.deriveEventMessage(event)
     if (message === null) return
-    if (event.type === 'assistant/message') {
-      for (const block of message.content ?? []) if (block.type === 'tool-call') pending++
-    } else if (event.type === 'tool/result') {
-      pending--
-      if (pending < 0) return
-    }
     prefix.push(message)
-    if (pending === 0 && tokens >= MIN_SAVING) {
+    const nextSeq = nodes[i + 1]?.seq
+    if (tokens >= MIN_SAVING
+      && toolPairingBalancedAfter(session, node.seq)
+      && (nextSeq === undefined || toolPairingBalancedBefore(session, nextSeq))) {
       keep = prefix.length
       retainedTokens = tokens
       next = i + 1
@@ -184,6 +223,8 @@ interface Pressure {
   tokens?: number
   info?: PressureModel
   plan?: Plan
+  summaryAttempts?: number
+  retrySuppressed?: boolean
 }
 
 type RecordCompaction = (sessionId: string, id: string, input: number, summary: number, retained: number) => void
@@ -301,11 +342,18 @@ export class RollingCompaction {
   }
 
   prefixFor(request: PromptStreamOptions): readonly PromptMessage[] | undefined {
-    const plan = this.scope.getStore()?.plan
-    if (plan && request.purpose === 'compaction' && request.sessionId === plan.sessionId
-      && request.provider === plan.provider && request.model === plan.model) {
-      return plan.prefix
+    const region = this.scope.getStore()
+    const plan = region?.plan
+    if (!region || !plan || request.purpose !== 'compaction' || request.sessionId !== plan.sessionId
+      || request.provider !== plan.provider || request.model !== plan.model) {
+      return undefined
     }
-    return undefined
+    if (region.retrySuppressed || (region.summaryAttempts ?? 0) >= 1) return undefined
+    if (hasShrinkRetryMarker(request.messages)) {
+      region.retrySuppressed = true
+      return undefined
+    }
+    region.summaryAttempts = (region.summaryAttempts ?? 0) + 1
+    return plan.prefix
   }
 }
