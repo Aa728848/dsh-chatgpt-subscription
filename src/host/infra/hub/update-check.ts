@@ -16,6 +16,7 @@ import type {
 } from '../../../shared/update-contracts.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { PluginUpdateCoordinator, UpdateOperationError } from './update-coordinator.ts'
+import { fiberSignalOf, tryRunFiberTask } from '../../common/fiber-lifecycle.ts'
 import { readUpdateActiveSessions } from './update-activity.ts'
 import type {
   OwnManifest, UpdateBundleRow, UpdateChangeResult, UpdateOperationContext, UpdatePluginManager, UpdateRuntime,
@@ -520,6 +521,8 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
     ...(options.now === undefined ? {} : { now: options.now }),
     scheduler: options.scheduler ?? false,
+    signal: fiberSignalOf(ctx),
+    runTask: work => tryRunFiberTask(ctx, work),
     ...(options.startupDelayMs === undefined ? {} : { startupDelayMs: options.startupDelayMs }),
   })
 

@@ -267,6 +267,7 @@ export interface StateAnchorSessionStore {
   readonly modelWindowInFlight: Set<string>
   readonly observedStreams: WeakSet<object>
   readonly compactionEvents: WeakSet<object>
+  deleteSession(sessionId: string): void
   clear(): void
 }
 
@@ -283,6 +284,11 @@ export function createStateAnchorSessionStore(): StateAnchorSessionStore {
     modelWindowInFlight,
     observedStreams: new WeakSet<object>(),
     compactionEvents: new WeakSet<object>(),
+    deleteSession(sessionId: string): void {
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      statesBySessionId.delete(sessionId)
+      pendingCompactions.delete(sessionId)
+    },
     clear(): void {
       statesBySessionId.clear()
       pendingCompactions.clear()

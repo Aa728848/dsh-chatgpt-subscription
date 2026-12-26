@@ -446,8 +446,10 @@ import {
 } from './host/runtime/cache-warmup/install.ts'
 import {
   FileResultReferenceStore,
+  clearCacheWarmupUsage,
   type ResultReferenceStore,
 } from './host/runtime/cache-warmup/index.ts'
+import { tryRunFiberTask } from './host/common/fiber-lifecycle.ts'
 import {
   installDeferredBatchPruner,
   type DeferredBatchPrunerContext,
@@ -1684,6 +1686,34 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
     return sharedRefStore
   }
+
+  ctx.effect(() => {
+    const offDeleted = typeof (ctx as { on?: unknown }).on === 'function'
+      ? (ctx as unknown as { on(event: string, listener: (payload: unknown) => void): unknown }).on('workspace/session-deleted', (payload: unknown) => {
+          if (payload === null || typeof payload !== 'object') return
+          const sessionIds = (payload as { sessionIds?: unknown }).sessionIds
+          if (!Array.isArray(sessionIds)) return
+          const validIds = sessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
+          if (validIds.length === 0) return
+          for (const id of validIds) {
+            stateAnchorStore.deleteSession(id)
+            goalSummary.deleteSession(id)
+            clearCacheWarmupUsage(id)
+          }
+          const store = sharedRefStore
+          if (typeof store?.purgeSession === 'function') {
+            void tryRunFiberTask(ctx, async () => {
+              for (const id of validIds) {
+                await store.purgeSession!(id).catch(() => undefined)
+              }
+            })
+          }
+        })
+      : undefined
+    return () => {
+      if (typeof offDeleted === 'function') offDeleted()
+    }
+  }, 'dsh-chatgpt-subscription: session deleted cleanup')
 
   // 受控线路共用同一套按意图和结果形状判定的无损预览。
   // 没有安装期开关：volatile 值在 apply 时不是最终值，每次投影由 projectDecision

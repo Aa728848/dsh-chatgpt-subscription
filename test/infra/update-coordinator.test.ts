@@ -45,7 +45,15 @@ interface Harness {
   setMetadata(manifest: unknown): void
 }
 
-async function createHarness(options: { scheduler?: boolean; native?: boolean; installKind?: 'registry' | 'link'; bootId?: string; readActiveSessions?: UpdateCoordinatorOptions['readActiveSessions'] } = {}): Promise<Harness> {
+async function createHarness(options: {
+  scheduler?: boolean
+  native?: boolean
+  installKind?: 'registry' | 'link'
+  bootId?: string
+  readActiveSessions?: UpdateCoordinatorOptions['readActiveSessions']
+  signal?: AbortSignal
+  runTask?: UpdateCoordinatorOptions['runTask']
+} = {}): Promise<Harness> {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-update-coordinator-'))
   directories.push(directory)
   const store = new UpdateSettingsStore(join(directory, 'settings.json'), join(directory, 'state.json'))
@@ -91,6 +99,8 @@ async function createHarness(options: { scheduler?: boolean; native?: boolean; i
     },
     scheduler: options.scheduler ?? false,
     startupDelayMs: 10,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.runTask === undefined ? {} : { runTask: options.runTask }),
   }
   const coordinator = new PluginUpdateCoordinator(coordinatorOptions)
   coordinators.push(coordinator)
@@ -734,5 +744,23 @@ describe('session activity gate', () => {
     expect(times.at(-1)).toBe(startedAt + 10)
     await runAuto.mock.results.at(-1)!.value
     expect(harness.listCalls).toHaveLength(1)
+  })
+
+  it('tracks initialize and runAuto through runTask and stops when fiber signal aborts', async () => {
+    const controller = new AbortController()
+    let tracked = 0
+    const harness = await createHarness({
+      scheduler: true,
+      signal: controller.signal,
+      runTask: work => {
+        tracked += 1
+        return work()
+      },
+    })
+    await harness.coordinator.updateSettings({ enabled: true })
+    controller.abort()
+    await harness.coordinator.runAuto()
+    expect(tracked).toBe(1)
+    expect(harness.listCalls).toHaveLength(0)
   })
 })

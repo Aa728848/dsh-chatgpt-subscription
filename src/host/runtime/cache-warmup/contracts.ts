@@ -171,6 +171,8 @@ export interface ResultReferenceStore {
   put(input: ResultPutInput): Promise<StoredResultReference>
   page(input: ResultPageQuery): Promise<ResultPage>
   release(input: { sessionId: string; refId: string }): Promise<boolean>
+  /** Delete all stored references owned by a removed session. */
+  purgeSession?(sessionId: string): Promise<boolean>
   /** Optional background housekeeping for implementations that persist originals. */
   maintain?(): Promise<void>
 }

@@ -109,6 +109,8 @@ export interface UpdateCoordinatorOptions {
   now?: () => number
   scheduler?: boolean
   startupDelayMs?: number
+  signal?: AbortSignal
+  runTask?: <T>(work: () => Promise<T>) => Promise<T | undefined>
 }
 
 interface NativeCheck {
@@ -197,6 +199,9 @@ export class PluginUpdateCoordinator {
   private readonly fetchFn: typeof fetch
   private readonly scheduler: boolean
   private readonly startupDelayMs: number
+  private readonly signal: AbortSignal | undefined
+  private readonly runTask: <T>(work: () => Promise<T>) => Promise<T | undefined>
+  private readonly detachSignal: () => void
   private readonly ready: Promise<void>
   private startupTimer: ReturnType<typeof setTimeout> | null = null
   private intervalTimer: ReturnType<typeof setInterval> | null = null
@@ -212,8 +217,32 @@ export class PluginUpdateCoordinator {
     this.fetchFn = options.fetchFn ?? fetch
     this.scheduler = options.scheduler ?? true
     this.startupDelayMs = options.startupDelayMs ?? DEFAULT_STARTUP_DELAY_MS
-    this.ready = this.initialize()
+    this.signal = options.signal
+    this.runTask = options.runTask ?? (work => work())
+    if (this.signal !== undefined) {
+      if (this.signal.aborted) {
+        this.disposed = true
+        this.detachSignal = () => undefined
+      } else {
+        const onAbort = (): void => {
+          this.disposed = true
+          this.scheduleGeneration += 1
+          this.clearTimers()
+        }
+        this.signal.addEventListener('abort', onAbort, { once: true })
+        this.detachSignal = () => {
+          this.signal?.removeEventListener('abort', onAbort)
+        }
+      }
+    } else {
+      this.detachSignal = () => undefined
+    }
+    this.ready = this.runTask(() => this.initialize()).then(() => undefined)
     void this.ready.catch(() => undefined)
+  }
+
+  private isStopped(): boolean {
+    return this.disposed || this.signal?.aborted === true
   }
 
   private async initialize(): Promise<void> {
@@ -242,6 +271,7 @@ export class PluginUpdateCoordinator {
   async dispose(): Promise<void> {
     this.disposed = true
     this.scheduleGeneration += 1
+    this.detachSignal()
     this.clearTimers()
     await this.ready.catch(() => undefined)
   }
@@ -263,10 +293,10 @@ export class PluginUpdateCoordinator {
   }
 
   private scheduleSessionRetry(generation: number): void {
-    if (generation !== this.scheduleGeneration || !this.scheduler || this.disposed || this.runtime.automaticStop || !this.store.settings().enabled) return
+    if (generation !== this.scheduleGeneration || !this.scheduler || this.isStopped() || this.runtime.automaticStop || !this.store.settings().enabled) return
     this.clearStartupTimer()
     this.startupTimer = setTimeout(() => {
-      if (this.disposed || generation !== this.scheduleGeneration) return
+      if (this.isStopped() || generation !== this.scheduleGeneration) return
       void this.runAuto()
     }, UPDATE_SESSION_RETRY_MS)
     unref(this.startupTimer)
@@ -346,7 +376,7 @@ export class PluginUpdateCoordinator {
     const generation = ++this.scheduleGeneration
     this.clearTimers()
     if (this.runtime.automaticStop) return
-    if (!this.scheduler || this.disposed) return
+    if (!this.scheduler || this.isStopped()) return
     const settings = this.store.settings()
     if (!settings.enabled) {
       if (this.store.state().phase === 'scheduled') await this.store.updateState({ phase: 'idle' })
@@ -364,11 +394,11 @@ export class PluginUpdateCoordinator {
       }, 'skipped')
       return
     }
-    if (this.disposed || generation !== this.scheduleGeneration) return
+    if (this.isStopped() || generation !== this.scheduleGeneration) return
     if (this.store.state().phase !== 'checking' && this.store.state().phase !== 'updating') {
       await this.store.updateState({ phase: 'scheduled' })
     }
-    if (this.disposed || generation !== this.scheduleGeneration) return
+    if (this.isStopped() || generation !== this.scheduleGeneration) return
     this.startupTimer = setTimeout(() => { void this.runAuto() }, this.startupDelayMs)
     this.intervalTimer = setInterval(() => { void this.runAuto() }, UPDATE_AUTO_INTERVAL_MS)
     unref(this.startupTimer)
@@ -456,9 +486,9 @@ export class PluginUpdateCoordinator {
 
   async runAuto(): Promise<void> {
     await this.ready
-    if (this.disposed || this.runtime.automaticStop || !this.store.settings().enabled) return
-    await this.enqueue(async (operationId) => {
-      if (this.disposed || this.runtime.automaticStop || !this.store.settings().enabled) return
+    if (this.isStopped() || this.runtime.automaticStop || !this.store.settings().enabled) return
+    await this.runTask(() => this.enqueue(async (operationId) => {
+      if (this.isStopped() || this.runtime.automaticStop || !this.store.settings().enabled) return
       this.clearStartupTimer()
       if (await this.reconcileRestartRequired()) return
       const generation = this.scheduleGeneration
@@ -521,12 +551,12 @@ export class PluginUpdateCoordinator {
         return this.applyNative(context, checked, { configuredRegistry })
       }, { preserveCandidate: waitingForSessions })
       if (retryForSessions) this.scheduleSessionRetry(generation)
-    }).catch(() => undefined)
+    })).catch(() => undefined)
   }
 
   private assertAutomaticCurrent(configuredRegistry: string | null): void {
     const settings = this.store.settings()
-    if (this.disposed || this.runtime.automaticStop || !settings.enabled || settings.registry !== configuredRegistry) {
+    if (this.isStopped() || this.runtime.automaticStop || !settings.enabled || settings.registry !== configuredRegistry) {
       throw new UpdateOperationError({
         code: 'install-failed',
         outcomeCode: 'cancelled',

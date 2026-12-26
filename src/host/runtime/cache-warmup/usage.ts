@@ -207,6 +207,21 @@ export function cacheWarmupUsageVersion(sessionId: string, provider?: string): n
   }
 }
 
+export function clearCacheWarmupUsage(sessionId: string): void {
+  try {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const suffix = ':' + sessionId
+    for (const key of [...registry.keys()]) {
+      if (key.endsWith(suffix)) {
+        registry.delete(key)
+        versions.delete(key)
+      }
+    }
+  } catch {
+    // 清理失败不阻断会话删除广播。
+  }
+}
+
 export function resetCacheWarmupForTests(): void {
   try {
     registry.clear()

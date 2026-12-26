@@ -66,6 +66,7 @@ export interface GoalSummaryLookup {
 
 export interface GoalSummaryHandle extends GoalSummaryLookup {
   usage(source: string, route: GoalSummaryRoute): TokenUsage | undefined
+  deleteSession(sessionId: string): void
   whenIdle(): Promise<void>
   dispose(): void
 }
@@ -328,6 +329,11 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
     usage(source, route) {
       if (source.trim() === '' || exactRoute(route) === undefined) return undefined
       return entries.get(summaryKey(source, route))?.usage
+    },
+    deleteSession(sessionId) {
+      const id = stringOf(sessionId)
+      if (id === undefined) return
+      pending.delete(id)
     },
     async whenIdle() {
       while (inFlight.size > 0) await Promise.all([...inFlight.values()])

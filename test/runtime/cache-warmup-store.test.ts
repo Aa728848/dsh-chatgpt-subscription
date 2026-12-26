@@ -600,4 +600,16 @@ describe('FileResultReferenceStore 零参构造', () => {
     expect(home).toBeTruthy()
     expect(store.rootDir()).toBe(path.join(home!, 'storages', 'cache-warmup'))
   })
+
+  it('purgeSession 仅删除目标会话目录，不存在返回 false，非法 ID 抛 SESSION_INVALID', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const kept = await store.put({ sessionId: 'session-keep', content: 'keep me' })
+    const gone = await store.put({ sessionId: 'session-gone', content: 'delete me' })
+
+    expect(await store.purgeSession('session-gone')).toBe(true)
+    expect(await store.purgeSession('session-gone')).toBe(false)
+    expect((await storeError(store.page({ sessionId: 'session-gone', refId: gone.refId }))).code).toBe('RESULT_NOT_FOUND')
+    expect((await store.page({ sessionId: 'session-keep', refId: kept.refId })).content).toBe('keep me')
+    expect((await storeError(store.purgeSession('../escape'))).code).toBe('SESSION_INVALID')
+  })
 })

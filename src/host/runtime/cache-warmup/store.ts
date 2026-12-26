@@ -622,4 +622,13 @@ export class FileResultReferenceStore implements ResultReferenceStore {
       return false
     }
   }
+
+  async purgeSession(sessionId: string): Promise<boolean> {
+    const safeSessionId = assertSessionId(sessionId)
+    const sessionDir = path.join(this.rootDir(), safeSessionId)
+    const exists = await fs.stat(sessionDir).catch(() => undefined)
+    if (exists === undefined || !exists.isDirectory()) return false
+    await fs.rm(sessionDir, { recursive: true, force: true })
+    return true
+  }
 }
