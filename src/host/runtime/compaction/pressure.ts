@@ -36,11 +36,19 @@ export function pressurePolicyOf(config: Record<string, unknown>, route: Route):
     : typeof config.retainTail === 'boolean'
       ? config.retainTail
       : undefined
+  const quoteRatio = readPositiveRatio(local?.quoteRatio ?? config.quoteRatio)
+  const quoteTokens = readNonNegativeSafeInteger(local?.quoteTokens ?? config.quoteTokens)
+  const minSummaryTokens = readPositiveNumber(local?.minSummaryTokens ?? config.minSummaryTokens)
+  const maxSummaryOmissions = readNonNegativeSafeInteger(local?.maxSummaryOmissions ?? config.maxSummaryOmissions)
   return {
     ...(typeof thresholdRatio === 'number' ? { thresholdRatio } : {}),
     ...(typeof headroomTokens === 'number' ? { headroomTokens } : {}),
     ...(typeof retention.retainTokens === 'number' ? { retainTokens: retention.retainTokens } : {}),
     ...(typeof retention.retainRatio === 'number' ? { retainRatio: retention.retainRatio } : {}),
+    ...(quoteRatio !== undefined ? { quoteRatio } : {}),
+    ...(quoteTokens !== undefined ? { quoteTokens } : {}),
+    ...(minSummaryTokens !== undefined ? { minSummaryTokens } : {}),
+    ...(maxSummaryOmissions !== undefined ? { maxSummaryOmissions } : {}),
     ...(!deductsOutputReservation ? { deductsOutputReservation: false } : {}),
     ...(retainTail !== undefined ? { retainTail } : {}),
   }
@@ -55,6 +63,14 @@ export function matchingRouteSample<T extends Route>(sample: T | undefined, rout
 
 function readPositiveNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+function readNonNegativeSafeInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function readPositiveRatio(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1 ? value : undefined
 }
 
 export function defaultResolveContextWindow(agent: unknown): number | undefined {

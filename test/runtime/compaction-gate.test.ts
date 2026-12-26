@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT,
   belowThreshold,
+  defaultMaxSoftTokens,
+  defaultMinSafeOutputTokens,
+  evaluateCompactionWatermarks,
   resolveCompactThreshold,
   resolveRollingCompaction,
   taskCompleteSkipReason,
   armedTaskDecision,
 } from '../../src/host/runtime/compaction-gate.ts'
+import { pressurePolicyOf } from '../../src/host/runtime/compaction/pressure.ts'
 
 const MINUTE = 60_000
 
@@ -89,5 +93,189 @@ describe('armedTaskDecision', () => {
     expect(armedTaskDecision({ enabled: true, pendingWork: true, eligible: false })).toBe('hold')
     expect(armedTaskDecision({ enabled: true, pendingWork: false, eligible: true })).toBe('compact')
     expect(armedTaskDecision({ enabled: true, pendingWork: false, eligible: false })).toBe('skip')
+  })
+})
+
+describe('watermark anti-cap clamping, maxSoftTokens, and outputCapRisk', () => {
+  it('computes defaultMaxSoftTokens only for >= 512K windows by capability tier', () => {
+    expect(defaultMaxSoftTokens(undefined, 'frontier')).toBeUndefined()
+    expect(defaultMaxSoftTokens(272_000, 'frontier')).toBeUndefined()
+    expect(defaultMaxSoftTokens(511_999, 'standard')).toBeUndefined()
+    expect(defaultMaxSoftTokens(512_000.5, 'standard')).toBeUndefined()
+    expect(defaultMaxSoftTokens(512_000, 'frontier')).toBe(320_000)
+    expect(defaultMaxSoftTokens(1_000_000, 'standard')).toBe(240_000)
+    expect(defaultMaxSoftTokens(1_000_000)).toBe(240_000)
+    expect(defaultMaxSoftTokens(1_000_000, 'lightweight')).toBe(160_000)
+  })
+
+  it('computes defaultMinSafeOutputTokens capped at 24,576 for >= 64K windows', () => {
+    expect(defaultMinSafeOutputTokens(undefined, 200_000)).toBeUndefined()
+    expect(defaultMinSafeOutputTokens(0, 200_000)).toBeUndefined()
+    expect(defaultMinSafeOutputTokens(-100, 200_000)).toBeUndefined()
+    expect(defaultMinSafeOutputTokens(16_384, 65_535)).toBeUndefined()
+    expect(defaultMinSafeOutputTokens(16_384, 65_536)).toBe(16_384)
+    expect(defaultMinSafeOutputTokens(128_000, 200_000)).toBe(24_576)
+  })
+
+  it('clamps hardThresholdTokens with minSafeOutputTokens only when strictly between soft and raw hard', () => {
+    // 200K window, deductsOutputReservation: false -> ceiling=167,232, soft=100,339, rawHard=158,870
+    const clamped = evaluateCompactionWatermarks({
+      contextTokens: 140_000,
+      contextWindow: 200_000,
+      reservedOutputTokens: 64_000,
+      deductsOutputReservation: false,
+      minSafeOutputTokens: 60_000,
+    })
+    expect(clamped.hardThresholdTokens).toBe(140_000)
+    expect(clamped.status).toBe('hard-limit')
+    expect(clamped.shouldCompactImmediately).toBe(true)
+    expect(clamped.outputCapRisk).toBe(true)
+
+    const justBelow = evaluateCompactionWatermarks({
+      contextTokens: 139_999,
+      contextWindow: 200_000,
+      reservedOutputTokens: 64_000,
+      deductsOutputReservation: false,
+      minSafeOutputTokens: 60_000,
+    })
+    expect(justBelow.status).toBe('soft-milestone')
+    expect(justBelow.outputCapRisk).toBe(true)
+
+    // When window - minSafeOutputTokens <= softThresholdTokens, keep raw hard threshold.
+    const tooTight = evaluateCompactionWatermarks({
+      contextTokens: 140_000,
+      contextWindow: 200_000,
+      reservedOutputTokens: 64_000,
+      deductsOutputReservation: false,
+      minSafeOutputTokens: 110_000,
+    })
+    expect(tooTight.hardThresholdTokens).toBe(158_870)
+    expect(tooTight.status).toBe('soft-milestone')
+
+    // Invalid minSafeOutputTokens values are ignored.
+    const invalid = evaluateCompactionWatermarks({
+      contextTokens: 140_000,
+      contextWindow: 200_000,
+      reservedOutputTokens: 64_000,
+      deductsOutputReservation: false,
+      minSafeOutputTokens: -1,
+    })
+    expect(invalid.hardThresholdTokens).toBe(158_870)
+  })
+
+  it('clamps softThresholdTokens with maxSoftTokens while preserving monotonicity and hard > soft', () => {
+    const base = {
+      contextWindow: 1_000_000,
+      reservedOutputTokens: 128_000,
+      deductsOutputReservation: false,
+      capabilityTier: 'frontier' as const,
+      maxSoftTokens: defaultMaxSoftTokens(1_000_000, 'frontier'),
+    }
+    const below = evaluateCompactionWatermarks({ ...base, contextTokens: 319_999 })
+    expect(below.softThresholdTokens).toBe(320_000)
+    expect(below.hardThresholdTokens).toBe(855_000)
+    expect(below.status).toBe('normal')
+
+    const atSoft = evaluateCompactionWatermarks({ ...base, contextTokens: 320_000 })
+    expect(atSoft.status).toBe('soft-milestone')
+    expect(atSoft.shouldCompactAtMilestone).toBe(true)
+
+    // maxSoftTokens >= rawHardThresholdTokens does not clamp.
+    const overHard = evaluateCompactionWatermarks({ ...base, maxSoftTokens: 900_000, contextTokens: 400_000 })
+    expect(overHard.softThresholdTokens).toBe(585_000)
+    expect(overHard.status).toBe('normal')
+
+    // softRatio = 0 stays disabled even when maxSoftTokens is set.
+    const disabled = evaluateCompactionWatermarks({ ...base, softRatio: 0, contextTokens: 400_000 })
+    expect(disabled.softThresholdTokens).toBeUndefined()
+    expect(disabled.status).toBe('normal')
+
+    // Combined maxSoftTokens + minSafeOutputTokens keeps status monotonic and hard > soft.
+    const rank = (s: string) => s === 'normal' ? 0 : s === 'soft-milestone' ? 1 : s === 'soft-cache-expiring' ? 2 : 3
+    let prevRank = 0
+    for (let tokens = 0; tokens <= 1_000_000; tokens += 50_000) {
+      const ev = evaluateCompactionWatermarks({
+        ...base,
+        minSafeOutputTokens: 600_000,
+        contextTokens: tokens,
+      })
+      expect(ev.softThresholdTokens).toBe(320_000)
+      expect(ev.hardThresholdTokens).toBe(400_000)
+      expect(ev.hardThresholdTokens!).toBeGreaterThan(ev.softThresholdTokens!)
+      const currentRank = rank(ev.status)
+      expect(currentRank).toBeGreaterThanOrEqual(prevRank)
+      prevRank = currentRank
+    }
+  })
+
+  it('reports outputCapRisk strictly against contextWindow - reservedOutputTokens', () => {
+    expect(evaluateCompactionWatermarks({
+      contextTokens: 136_000,
+      contextWindow: 200_000,
+      reservedOutputTokens: 64_000,
+      deductsOutputReservation: false,
+    }).outputCapRisk).toBe(false)
+    expect(evaluateCompactionWatermarks({
+      contextTokens: 136_001,
+      contextWindow: 200_000,
+      reservedOutputTokens: 64_000,
+      deductsOutputReservation: false,
+    }).outputCapRisk).toBe(true)
+    expect(evaluateCompactionWatermarks({
+      contextTokens: 180_000,
+      contextWindow: 200_000,
+      reservedOutputTokens: 0,
+      deductsOutputReservation: false,
+    }).outputCapRisk).toBe(false)
+    expect(evaluateCompactionWatermarks({ contextWindow: 200_000 }).outputCapRisk).toBe(false)
+  })
+})
+
+describe('pressurePolicyOf extra v2 fields', () => {
+  it('passes valid quoteRatio, quoteTokens, minSummaryTokens, and maxSummaryOmissions with local override priority', () => {
+    const config = {
+      thresholdRatio: 0.9,
+      headroomTokens: 32_768,
+      quoteRatio: 0.16,
+      quoteTokens: 32_768,
+      minSummaryTokens: 16_384,
+      maxSummaryOmissions: 3,
+      modelPolicies: [
+        {
+          provider: 'kimi-code',
+          model: 'k3',
+          quoteRatio: 0.12,
+          quoteTokens: 0,
+          minSummaryTokens: 8192,
+          maxSummaryOmissions: 0,
+        },
+        {
+          provider: 'bad-line',
+          model: 'bad-model',
+          quoteRatio: 1.5,
+          quoteTokens: -1,
+          minSummaryTokens: 0,
+          maxSummaryOmissions: 1.2,
+        },
+      ],
+    }
+    expect(pressurePolicyOf(config, { provider: 'other', model: 'm' })).toMatchObject({
+      quoteRatio: 0.16,
+      quoteTokens: 32_768,
+      minSummaryTokens: 16_384,
+      maxSummaryOmissions: 3,
+      deductsOutputReservation: false,
+    })
+    expect(pressurePolicyOf(config, { provider: 'kimi-code', model: 'k3' })).toMatchObject({
+      quoteRatio: 0.12,
+      quoteTokens: 0,
+      minSummaryTokens: 8192,
+      maxSummaryOmissions: 0,
+    })
+    const invalid = pressurePolicyOf(config, { provider: 'bad-line', model: 'bad-model' })
+    expect(invalid.quoteRatio).toBeUndefined()
+    expect(invalid.quoteTokens).toBeUndefined()
+    expect(invalid.minSummaryTokens).toBeUndefined()
+    expect(invalid.maxSummaryOmissions).toBeUndefined()
   })
 })

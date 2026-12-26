@@ -260,4 +260,57 @@ describe('compaction routing listener', () => {
     ))
     expect(handle?.status()).toMatchObject({ kind: 'routed', imagesProjected: true })
   })
+
+  it('records direct routes via noteDirectRoute and skips duplicate rerouting when already targeting that route', async () => {
+    const target = { provider: 'minimax-code', model: 'MiniMax-M4' }
+    const probe = harness()
+    const issued: CompactionStreamOptions[] = []
+    let now = 12_345
+    const handle = installCompactionRoute(probe.ctx, {
+      now: () => now,
+      readTarget: source => source === target.provider ? target : null,
+      stream: (request) => {
+        issued.push(request)
+        return chunks(TEXT_CHUNK, OK_FINISH)
+      },
+    })!
+
+    handle.noteDirectRoute(target, true)
+    expect(handle.status()).toEqual({
+      kind: 'routed',
+      provider: target.provider,
+      model: target.model,
+      at: 12_345,
+      imagesProjected: true,
+    })
+
+    // Already redirected by CompactionPolicyGuard -> summarizeWithLlm: must not reroute again.
+    now = 23_456
+    const seen = await collect(probe.listener()!(
+      compactionOptions({ provider: target.provider, model: target.model }),
+      () => chunks(OK_FINISH),
+    ))
+    expect(seen).toEqual([OK_FINISH])
+    expect(issued).toHaveLength(0)
+    expect(handle.status()).toEqual({
+      kind: 'routed',
+      provider: target.provider,
+      model: target.model,
+      at: 12_345,
+      imagesProjected: true,
+    })
+
+    // Defaults imagesProjected to false and ignores invalid targets.
+    handle.noteDirectRoute({ provider: ' ', model: 'x' }, true)
+    expect(handle.status()?.at).toBe(12_345)
+    handle.noteDirectRoute(target)
+    expect(handle.status()).toEqual({
+      kind: 'routed',
+      provider: target.provider,
+      model: target.model,
+      at: 23_456,
+      imagesProjected: false,
+    })
+    handle.dispose()
+  })
 })

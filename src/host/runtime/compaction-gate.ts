@@ -141,6 +141,10 @@ export interface DshPressurePolicy {
   readonly headroomTokens?: number | undefined
   readonly retainRatio?: number | undefined
   readonly retainTokens?: number | undefined
+  readonly quoteRatio?: number | undefined
+  readonly quoteTokens?: number | undefined
+  readonly minSummaryTokens?: number | undefined
+  readonly maxSummaryOmissions?: number | undefined
   readonly deductsOutputReservation?: boolean | undefined
   readonly retainTail?: boolean | undefined
 }
@@ -263,6 +267,10 @@ export interface CompactionWatermarkInput extends DshCompactionCeilingInput {
   readonly capabilityTier?: ModelCapabilityTier | undefined
   readonly softRatio?: number | undefined
   readonly hardRatio?: number | undefined
+  /** 防降帽安全最小输出预留（tokens）；低于原硬水位且高于软水位时钳位硬水位。 */
+  readonly minSafeOutputTokens?: number | undefined
+  /** 超大窗口绝对软上限（tokens）；仅当小于硬水位时钳位软水位。 */
+  readonly maxSoftTokens?: number | undefined
   /** Remaining milliseconds until the current provider prefix cache expires. */
   readonly cacheRemainingMs?: number | undefined
   readonly cacheTtlMs?: number | undefined
@@ -284,6 +292,39 @@ export interface CompactionWatermarkEvaluation {
   readonly shouldCompactAtMilestone: boolean
   readonly shouldCompactBeforeExpiry: boolean
   readonly shouldCompactImmediately: boolean
+  /** 当前 contextTokens 是否挤占了 reservedOutputTokens 预留区。 */
+  readonly outputCapRisk: boolean
+}
+
+const MAX_SOFT_WINDOW_THRESHOLD = 512_000
+const MIN_SAFE_OUTPUT_WINDOW_THRESHOLD = 65_536
+const MAX_SAFE_OUTPUT_FLOOR_TOKENS = 24_576
+
+/** 超大窗口（>= 512K）按能力档位给出的绝对软水位建议上限。 */
+export function defaultMaxSoftTokens(
+  contextWindow: number | undefined,
+  capabilityTier?: ModelCapabilityTier,
+): number | undefined {
+  if (typeof contextWindow !== 'number' || !Number.isSafeInteger(contextWindow) || contextWindow < MAX_SOFT_WINDOW_THRESHOLD) {
+    return undefined
+  }
+  if (capabilityTier === 'frontier') return 320_000
+  if (capabilityTier === 'lightweight') return 160_000
+  return 240_000
+}
+
+/** 窗口 >= 64K 且输出预留有效时，返回防降帽最小安全输出预留（上限 24,576）。 */
+export function defaultMinSafeOutputTokens(
+  reservedOutputTokens: number | undefined,
+  contextWindow: number | undefined,
+): number | undefined {
+  if (
+    typeof reservedOutputTokens !== 'number' || !Number.isSafeInteger(reservedOutputTokens) || reservedOutputTokens <= 0
+    || typeof contextWindow !== 'number' || !Number.isSafeInteger(contextWindow) || contextWindow < MIN_SAFE_OUTPUT_WINDOW_THRESHOLD
+  ) {
+    return undefined
+  }
+  return Math.min(reservedOutputTokens, MAX_SAFE_OUTPUT_FLOOR_TOKENS)
 }
 
 /** Adjust the soft watermark slightly by exact capability tier without crossing hard bounds. */
@@ -360,24 +401,59 @@ export function evaluateCompactionWatermarks(
       shouldCompactAtMilestone: false,
       shouldCompactBeforeExpiry: false,
       shouldCompactImmediately: false,
+      outputCapRisk: false,
     }
   }
 
+  const rawReserved = input.reservedOutputTokens
+  const reservedOutputTokens = typeof rawReserved === 'number' && Number.isFinite(rawReserved) && rawReserved > 0
+    ? Math.floor(rawReserved)
+    : 0
+  const outputCapRisk = reservedOutputTokens > 0 && tokens > window - reservedOutputTokens
+
   const ratio = tokens / effectiveCeilingTokens
   const windowRatio = tokens / window
-  const softThresholdTokens = effectiveSoftRatio > 0
+  const rawSoftThresholdTokens = effectiveSoftRatio > 0
     ? Math.floor(effectiveCeilingTokens * effectiveSoftRatio)
     : undefined
-  const hardThresholdTokens = Math.floor(effectiveCeilingTokens * effectiveHardRatio)
+  const rawHardThresholdTokens = Math.floor(effectiveCeilingTokens * effectiveHardRatio)
+
+  // 先钳位超大窗口绝对软上限，再基于防降帽安全输出预留钳位硬水位，确保硬水位始终高于软水位。
+  const maxSoftTokens = input.maxSoftTokens
+  const softClamped = rawSoftThresholdTokens !== undefined
+    && typeof maxSoftTokens === 'number'
+    && Number.isSafeInteger(maxSoftTokens)
+    && maxSoftTokens > 0
+    && maxSoftTokens < rawHardThresholdTokens
+    && maxSoftTokens < rawSoftThresholdTokens
+  const softThresholdTokens = softClamped
+    ? Math.min(rawSoftThresholdTokens, maxSoftTokens)
+    : rawSoftThresholdTokens
+
+  const minSafeOutputTokens = input.minSafeOutputTokens
+  const safeHardCandidate = typeof minSafeOutputTokens === 'number'
+    && Number.isSafeInteger(minSafeOutputTokens)
+    && minSafeOutputTokens > 0
+    ? window - minSafeOutputTokens
+    : undefined
+  const hardClamped = safeHardCandidate !== undefined
+    && safeHardCandidate < rawHardThresholdTokens
+    && safeHardCandidate > (softThresholdTokens ?? 0)
+  const hardThresholdTokens = hardClamped
+    ? Math.min(rawHardThresholdTokens, safeHardCandidate)
+    : rawHardThresholdTokens
+
   const ceilingFields = {
     ratio,
     windowRatio,
     effectiveCeilingTokens,
     ...(softThresholdTokens === undefined ? {} : { softThresholdTokens }),
     hardThresholdTokens,
+    outputCapRisk,
   }
 
-  if (ratio >= effectiveHardRatio) {
+  const hitHard = hardClamped ? tokens >= hardThresholdTokens : ratio >= effectiveHardRatio
+  if (hitHard) {
     return {
       status: 'hard-limit',
       ...ceilingFields,
@@ -389,7 +465,9 @@ export function evaluateCompactionWatermarks(
     }
   }
 
-  if (effectiveSoftRatio > 0 && ratio >= effectiveSoftRatio) {
+  const hitSoft = softThresholdTokens !== undefined
+    && (softClamped ? tokens >= softThresholdTokens : (effectiveSoftRatio > 0 && ratio >= effectiveSoftRatio))
+  if (hitSoft) {
     const expiryEnabled = input.compactBeforeCacheExpiry !== false
     const leadMs = typeof input.cacheTtlMs === 'number' ? cacheExpiryLeadWindowMs(input.cacheTtlMs) : 0
     const expiringSoon = expiryEnabled

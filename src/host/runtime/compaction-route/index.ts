@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   compactionRoutesImages,
   compactionSkipReason,
+  isCompactionRouteTarget,
   isLocalCompactionProvider,
   type LocalCompactionProvider,
   type CompactionPayloadNeeds,
@@ -95,6 +96,7 @@ export interface CompactionRouteContext {
 
 export interface CompactionRouteHandle {
   status(): CompactionRouteOutcome | null
+  noteDirectRoute(target: CompactionRouteTarget, imagesProjected?: boolean): void
   dispose(): void
 }
 
@@ -188,6 +190,16 @@ export function installCompactionRoute(
   const dispose = on('llm/stream', listener, { global: true })
   return {
     status: () => outcome,
+    noteDirectRoute: (target, imagesProjected = false) => {
+      if (!isCompactionRouteTarget(target)) return
+      outcome = {
+        kind: 'routed',
+        provider: target.provider,
+        model: target.model,
+        at: clock(),
+        imagesProjected,
+      }
+    },
     dispose: () => {
       rerouted.disable()
       if (typeof dispose === 'function') dispose()
