@@ -804,6 +804,85 @@ describe('client registration', () => {
     expect(docEntry?.inject).toBeUndefined()
   })
 
+  it('reads video bytes with WorkspaceLocation and hostId on DSH 0.4.0-alpha.2 without retrying too-large errors', async () => {
+    const { Context, Service } = await import('@deepseek-ai/cordis')
+    const rootCtx = new Context()
+    const errors: unknown[] = []
+    ;(rootCtx as any).on('internal/error', (err: unknown) => { errors.push(err) })
+
+    const slotRegistrations: Array<Record<string, unknown>> = []
+    rootCtx.provide('slots', {
+      inject: (_name: string, cb: () => () => void) => cb(),
+      register: (options: Record<string, unknown>) => {
+        slotRegistrations.push(options)
+        return () => undefined
+      },
+    })
+    rootCtx.provide('locale', {
+      register: () => () => undefined,
+      bind: () => (key: string) => key,
+    })
+    rootCtx.provide('modelDirectories', {
+      directoryFor: () => ({ store: {}, load: async () => {} }),
+    })
+    rootCtx.provide('conversation', {
+      resolveImage: async () => '',
+    })
+    rootCtx.provide('sessions', {
+      binding: () => ({
+        session: {
+          executionWorkingDirectory: () => '/remote/ws',
+          projections: {
+            faceOf: (name: string) => name === 'workingDirectoryHost'
+              ? { getSnapshot: () => ({ id: 'ssh-box', cwd: '/remote/ws' }) }
+              : undefined,
+          },
+        },
+      }),
+    } as any)
+
+    const seen: unknown[] = []
+    class MockRemoteService extends Service {
+      constructor(ctx: any) { super(ctx, 'remote') }
+    }
+    class MockRemoteSessionService extends Service {
+      constructor(ctx: any) { super(ctx, 'remote.session') }
+    }
+    class MockLocationWorkspaceFilesService extends Service {
+      constructor(ctx: any) { super(ctx, 'remote.workspaceFiles') }
+      async readBytes(_sessionId: string, location: unknown) {
+        seen.push(location)
+        if (typeof location !== 'object' || location === null) {
+          return { ok: false as const, error: { code: 'gateway/bad-request', message: 'expected location' } }
+        }
+        const { path } = location as { path?: string }
+        if (path?.endsWith('huge.mp4')) {
+          return { ok: false as const, error: { code: 'workspace-file/too-large', message: 'too large', details: { limit: 100 } } }
+        }
+        return { ok: true as const, value: { data: new Uint8Array([7, 8, 9]) } }
+      }
+    }
+
+    await rootCtx.plugin(MockRemoteService)
+    await rootCtx.plugin(MockRemoteSessionService)
+    await rootCtx.plugin(MockLocationWorkspaceFilesService)
+
+    const fiber = rootCtx.plugin({ inject, apply })
+    await fiber
+    expect(errors).toEqual([])
+    expect(fiber.state).toBe(2)
+
+    const toolEntry = slotRegistrations.find(
+      (entry) => entry.name === 'tool.call.toolview' && entry.key === 'minimax_generate_video',
+    ) as { inject?: (sessionId: string) => { readVideo: (sessionId: string, path: string, signal?: AbortSignal) => Promise<Uint8Array> } } | undefined
+    const { readVideo } = toolEntry!.inject!('s-remote')
+    await expect(readVideo('s-remote', 'clips/out.mp4')).resolves.toEqual(new Uint8Array([7, 8, 9]))
+    expect(seen).toEqual([{ path: '/remote/ws/clips/out.mp4', hostId: 'ssh-box' }])
+
+    await expect(readVideo('s-remote', 'clips/huge.mp4')).rejects.toMatchObject({ code: 'workspace-file/too-large' })
+    expect(seen).toHaveLength(2)
+  })
+
   it('allows accessing remote.session through client context inject', async () => {
     const { Context } = await import('@deepseek-ai/cordis')
     const rootCtx = new Context()

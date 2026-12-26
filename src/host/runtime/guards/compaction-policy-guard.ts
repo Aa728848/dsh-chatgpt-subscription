@@ -42,6 +42,16 @@ export const MINIMAX_COMPACTION_POLICY_DEFAULTS = Object.freeze({
   headroomTokens: 0,
 })
 
+/** Default headroom floor for MiniMax on DSH 0.4.0-alpha.2+ engines that enforce `minSummaryTokens`. */
+export const MINIMAX_COMPACTION_V2_HEADROOM_TOKENS = 32_768
+
+/** Mirror DSH `compaction-basic` `output-cap.ts` `inputBudget` margin rule for minimum summary room. */
+function minSummaryRoomTokens(minSummaryTokens: number): number {
+  return minSummaryTokens <= 98_304
+    ? Math.ceil((minSummaryTokens * 4) / 3)
+    : minSummaryTokens + 32_768
+}
+
 export const KIMI_CODE_MODELS: readonly string[] = Object.freeze([
   'kimi-for-coding',
   'kimi-for-coding-highspeed',
@@ -78,6 +88,7 @@ interface PolicyLike {
   retainTail?: boolean
   retainTokens?: number
   maxTokens?: number
+  minSummaryTokens?: number
   compactionRetries?: number
   maxOverflowRetries?: number
 }
@@ -126,14 +137,36 @@ export function installCompactionPolicyGuard(
   const disposers: Array<() => void> = []
   let disposed = false
 
-  const policyFor = (model: string, targetProvider: string, retainTail = false): PolicyLike => {
+  const policyFor = (
+    model: string,
+    targetProvider: string,
+    retainTail = false,
+    engineMinSummaryTokens?: number,
+  ): PolicyLike => {
     if (targetProvider === MINIMAX_COMPACTION_PROVIDER && provider !== MINIMAX_COMPACTION_PROVIDER) {
+      if (engineMinSummaryTokens !== undefined) {
+        return Object.freeze({
+          provider: targetProvider,
+          model,
+          thresholdRatio: MINIMAX_COMPACTION_POLICY_DEFAULTS.thresholdRatio,
+          headroomTokens: Math.max(MINIMAX_COMPACTION_V2_HEADROOM_TOKENS, minSummaryRoomTokens(engineMinSummaryTokens)),
+        })
+      }
       return Object.freeze({ provider: targetProvider, model, ...MINIMAX_COMPACTION_POLICY_DEFAULTS })
     }
+    const effectiveMaxTokens = defaults.maxTokens ?? KIMI_COMPACTION_POLICY_DEFAULTS.maxTokens
+    const effectiveHeadroom = defaults.headroomTokens ?? KIMI_COMPACTION_POLICY_DEFAULTS.headroomTokens
+    const fittedAtHeadroom = Math.min(effectiveMaxTokens, Math.floor(effectiveHeadroom - Math.min(32_768, effectiveHeadroom / 4)))
+    const clampMinSummary = engineMinSummaryTokens !== undefined
+      && engineMinSummaryTokens > fittedAtHeadroom
+      && fittedAtHeadroom > 0
+      ? Math.max(1, Math.min(16_384, effectiveMaxTokens, fittedAtHeadroom))
+      : undefined
     return Object.freeze({
       ...defaults,
       retainTokens: retainTokensFor(model),
       ...(retainTail ? { retainTail: true } : {}),
+      ...(clampMinSummary !== undefined ? { minSummaryTokens: clampMinSummary } : {}),
       provider: targetProvider,
       model,
     })
@@ -155,7 +188,7 @@ export function installCompactionPolicyGuard(
     if (isObjectRecord(record)) observe(readString(record['provider']), readString(record['model']))
   }
 
-  const candidates = (retainTail = false): PolicyLike[] => {
+  const candidates = (retainTail = false, engineMinSummaryTokens?: number): PolicyLike[] => {
     const list: PolicyLike[] = []
     for (const targetProvider of [provider, MINIMAX_COMPACTION_PROVIDER]) {
       const models = observed.get(targetProvider)
@@ -167,13 +200,13 @@ export function installCompactionPolicyGuard(
           : []
       for (const model of seeded) {
         seen.add(model)
-        list.push(policyFor(model, targetProvider, retainTail))
+        list.push(policyFor(model, targetProvider, retainTail, engineMinSummaryTokens))
       }
       if (models !== undefined) {
         for (const model of models) {
           if (seen.has(model)) continue
           seen.add(model)
-          list.push(policyFor(model, targetProvider, retainTail))
+          list.push(policyFor(model, targetProvider, retainTail, engineMinSummaryTokens))
         }
       }
     }
@@ -219,8 +252,13 @@ export function installCompactionPolicyGuard(
     }
   }
 
-  const probeFor = (model: string, targetProvider: string, retainTail = false): PolicyLike => {
-    const base = policyFor(model, targetProvider, retainTail)
+  const probeFor = (
+    model: string,
+    targetProvider: string,
+    retainTail = false,
+    engineMinSummaryTokens?: number,
+  ): PolicyLike => {
+    const base = policyFor(model, targetProvider, retainTail, engineMinSummaryTokens)
     return new Proxy(base, {
       get(target, property, receiver): unknown {
         return Reflect.get(target, property, receiver)
@@ -237,6 +275,12 @@ export function installCompactionPolicyGuard(
     if (!Array.isArray(originalPolicies)) return false
     // Engines with a boolean retainTail default to quote retention unless a policy opts into tail retention.
     const retainTail = typeof config['retainTail'] === 'boolean'
+    const rawMinSummary = config['minSummaryTokens']
+    const engineMinSummaryTokens = typeof rawMinSummary === 'number'
+      && Number.isSafeInteger(rawMinSummary)
+      && rawMinSummary > 0
+      ? rawMinSummary
+      : undefined
 
     const policies = [...originalPolicies] as PolicyLike[]
     const find = function (this: unknown, predicate: unknown, thisArg: unknown): PolicyLike | undefined {
@@ -248,7 +292,7 @@ export function installCompactionPolicyGuard(
       const explicit = Array.prototype.find.call(originalPolicies, predicate as never, thisArg) as PolicyLike | undefined
       if (explicit !== undefined) return explicit
       // 2. 预置 + 动态观测到的策略。
-      for (const candidate of candidates(retainTail)) {
+      for (const candidate of candidates(retainTail, engineMinSummaryTokens)) {
         if (match.call(thisArg, candidate, 0, policies)) return candidate
       }
       // 3. 探针：按最后观测模型合成冻结策略。
@@ -256,8 +300,10 @@ export function installCompactionPolicyGuard(
         const observedModels = observed.get(targetProvider)
         const lastModel = observedModels === undefined ? undefined : [...observedModels].at(-1)
         if (lastModel !== undefined) {
-          const probe = probeFor(lastModel, targetProvider, retainTail)
-          if (match.call(thisArg, probe, 0, policies)) return policyFor(lastModel, targetProvider, retainTail)
+          const probe = probeFor(lastModel, targetProvider, retainTail, engineMinSummaryTokens)
+          if (match.call(thisArg, probe, 0, policies)) {
+            return policyFor(lastModel, targetProvider, retainTail, engineMinSummaryTokens)
+          }
         }
       }
       return undefined

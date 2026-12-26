@@ -18,6 +18,8 @@ export const COMPACT_HARD_RATIO_DEFAULT = 0.95
 /** 对齐 `@deepseek-ai/dsh-compaction-basic` 的默认窗口压缩上限参数。 */
 export const DSH_COMPACTION_THRESHOLD_RATIO = 0.8
 export const DSH_COMPACTION_HEADROOM_TOKENS = 65_536
+export const DSH_COMPACTION_V2_THRESHOLD_RATIO = 0.9
+export const DSH_COMPACTION_V2_HEADROOM_TOKENS = 32_768
 export const DSH_COMPACTION_RETAIN_RATIO = 0.16
 
 export const COMPACT_SOFT_RATIO_MIN = 0.3
@@ -139,6 +141,8 @@ export interface DshPressurePolicy {
   readonly headroomTokens?: number | undefined
   readonly retainRatio?: number | undefined
   readonly retainTokens?: number | undefined
+  readonly deductsOutputReservation?: boolean | undefined
+  readonly retainTail?: boolean | undefined
 }
 
 export interface DshCompactionCeilingInput extends DshPressurePolicy {
@@ -147,14 +151,22 @@ export interface DshCompactionCeilingInput extends DshPressurePolicy {
   readonly reservedOutputTokens?: number | undefined
 }
 
-/** Exact pressure limit after DSH resolves the route policy. Never discard a real output reservation. */
+/** Exact pressure limit after DSH resolves the route policy. Never discard a real output reservation on legacy engines. */
 export function dshPressureThreshold(
-  contextWindow: number, reservedOutputTokens: number, headroomTokens: number, thresholdRatio: number,
+  contextWindow: number,
+  reservedOutputTokens: number,
+  headroomTokens: number,
+  thresholdRatio: number,
+  deductsOutputReservation = true,
 ): number | undefined {
   if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0
-    || !Number.isSafeInteger(reservedOutputTokens) || reservedOutputTokens < 0
     || !Number.isSafeInteger(headroomTokens) || headroomTokens < 0
     || !Number.isFinite(thresholdRatio) || thresholdRatio <= 0 || thresholdRatio > 1) return undefined
+  if (!deductsOutputReservation) {
+    const threshold = Math.floor(Math.min(contextWindow * thresholdRatio, contextWindow - headroomTokens))
+    return threshold > 0 ? threshold : undefined
+  }
+  if (!Number.isSafeInteger(reservedOutputTokens) || reservedOutputTokens < 0) return undefined
   const threshold = Math.floor(Math.min(contextWindow * thresholdRatio, contextWindow - reservedOutputTokens - headroomTokens))
   return threshold > 0 ? threshold : undefined
 }
@@ -163,12 +175,29 @@ export function dshPressureThreshold(
 export function pressureBudgetForStep(
   contextWindow: number, reserved: number, policy: DshPressurePolicy,
 ): { ceiling: number; retain: number } | undefined {
-  const ceiling = dshPressureThreshold(contextWindow, reserved,
-    policy.headroomTokens ?? DSH_COMPACTION_HEADROOM_TOKENS, policy.thresholdRatio ?? DSH_COMPACTION_THRESHOLD_RATIO)
+  const deductsOutput = policy.deductsOutputReservation !== false
+  const defaultHeadroom = deductsOutput ? DSH_COMPACTION_HEADROOM_TOKENS : DSH_COMPACTION_V2_HEADROOM_TOKENS
+  const defaultRatio = deductsOutput ? DSH_COMPACTION_THRESHOLD_RATIO : DSH_COMPACTION_V2_THRESHOLD_RATIO
+  const ceiling = dshPressureThreshold(
+    contextWindow,
+    reserved,
+    policy.headroomTokens ?? defaultHeadroom,
+    policy.thresholdRatio ?? defaultRatio,
+    deductsOutput,
+  )
   if (ceiling === undefined) return undefined
-  const fraction = policy.retainRatio ?? DSH_COMPACTION_RETAIN_RATIO
-  if (policy.retainTokens === undefined && (!Number.isFinite(fraction) || fraction < 0 || fraction >= 1)) return undefined
-  const retain = policy.retainTokens ?? Math.floor((contextWindow - reserved) * fraction)
+  let retain: number
+  if (policy.retainTail === false) {
+    retain = 0
+  } else if (policy.retainTokens !== undefined) {
+    retain = policy.retainTokens
+  } else {
+    const fraction = policy.retainRatio ?? DSH_COMPACTION_RETAIN_RATIO
+    if (!Number.isSafeInteger(reserved) || reserved < 0
+      || contextWindow - reserved <= 0
+      || !Number.isFinite(fraction) || fraction < 0 || fraction >= 1) return undefined
+    retain = Math.floor((contextWindow - reserved) * fraction)
+  }
   if (!Number.isSafeInteger(retain) || retain < 0 || retain >= ceiling) return undefined
   return { ceiling, retain }
 }
@@ -179,17 +208,20 @@ export function resolveDshCompactionCeiling(
 ): number | undefined {
   const window = input.contextWindow
   if (typeof window !== 'number' || !Number.isFinite(window) || window <= 0) return undefined
+  const deductsOutput = input.deductsOutputReservation !== false
+  const defaultRatio = deductsOutput ? DSH_COMPACTION_THRESHOLD_RATIO : DSH_COMPACTION_V2_THRESHOLD_RATIO
+  const defaultHeadroom = deductsOutput ? DSH_COMPACTION_HEADROOM_TOKENS : DSH_COMPACTION_V2_HEADROOM_TOKENS
   const thresholdRatio = typeof input.thresholdRatio === 'number'
     && Number.isFinite(input.thresholdRatio)
     && input.thresholdRatio > 0
     && input.thresholdRatio <= 1
     ? input.thresholdRatio
-    : DSH_COMPACTION_THRESHOLD_RATIO
+    : defaultRatio
   const headroom = typeof input.headroomTokens === 'number'
     && Number.isFinite(input.headroomTokens)
     && input.headroomTokens >= 0
     ? Math.floor(input.headroomTokens)
-    : DSH_COMPACTION_HEADROOM_TOKENS
+    : defaultHeadroom
   const reserved = typeof input.reservedOutputTokens === 'number'
     && Number.isFinite(input.reservedOutputTokens)
     && input.reservedOutputTokens > 0
@@ -201,6 +233,18 @@ export function resolveDshCompactionCeiling(
     ? input.retainRatio : DSH_COMPACTION_RETAIN_RATIO
   const retainTokens = typeof fixedRetain === 'number' && Number.isSafeInteger(fixedRetain) && fixedRetain >= 0
     ? fixedRetain : undefined
+
+  if (!deductsOutput) {
+    const threshold = dshPressureThreshold(window, 0, headroom, thresholdRatio, false)
+    const retainOk = threshold !== undefined && (
+      input.retainTail === false
+      || (retainTokens !== undefined
+        ? retainTokens < threshold
+        : Math.floor(Math.max(0, window - reserved) * retainRatio) < threshold)
+    )
+    if (threshold !== undefined && retainOk) return threshold
+    return Math.max(1, Math.floor(window * thresholdRatio))
+  }
 
   // Try the real request first. Only retry without its reservation for inconsistent small-window defaults.
   const threshold = dshPressureThreshold(window, reserved, headroom, thresholdRatio)

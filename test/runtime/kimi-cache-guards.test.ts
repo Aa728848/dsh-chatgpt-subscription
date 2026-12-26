@@ -15,6 +15,8 @@ import {
   KIMI_COMPACTION_PROVIDER,
   KIMI_LONG_CONTEXT_RETAIN_TOKENS,
   KIMI_LONG_CONTEXT_WINDOW_THRESHOLD,
+  MINIMAX_COMPACTION_POLICY_DEFAULTS,
+  MINIMAX_COMPACTION_V2_HEADROOM_TOKENS,
   installCompactionPolicyGuard,
 } from '../../src/host/runtime/guards/compaction-policy-guard.ts'
 import { RollingCompaction } from '../../src/host/runtime/guards/rolling-compaction.ts'
@@ -815,6 +817,79 @@ describe('installCompactionPolicyGuard', () => {
     })
     expect(override).toBe(userPolicy)
     expect(override?.retainTail).toBe(false)
+    explicitGuard.dispose()
+  })
+
+  it('adds safe headroomTokens for MiniMax and clamps Kimi minSummaryTokens only on minSummaryTokens engines', () => {
+    const legacyEngine = new FakeEngine()
+    const legacyGuard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    legacyGuard.patchEngine(legacyEngine)
+    const legacyMiniMax = resolveTargetPolicy(legacyEngine.config, {
+      provider: 'minimax-code',
+      model: 'MiniMax-M2.7',
+    }).override
+    expect(legacyMiniMax?.headroomTokens).toBe(MINIMAX_COMPACTION_POLICY_DEFAULTS.headroomTokens)
+    expect(legacyMiniMax?.thresholdRatio).toBe(MINIMAX_COMPACTION_POLICY_DEFAULTS.thresholdRatio)
+    legacyGuard.dispose()
+
+    const defaultV2Engine = new FakeEngine()
+    defaultV2Engine.config = Object.assign(defaultV2Engine.config, {
+      retainTail: false,
+      minSummaryTokens: 16_384,
+    }) as typeof defaultV2Engine.config
+    const defaultV2Guard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    defaultV2Guard.patchEngine(defaultV2Engine)
+    const v2MiniMax = resolveTargetPolicy(defaultV2Engine.config, {
+      provider: 'minimax-code',
+      model: 'MiniMax-M2.7',
+    }).override
+    expect(v2MiniMax?.thresholdRatio).toBe(MINIMAX_COMPACTION_POLICY_DEFAULTS.thresholdRatio)
+    expect(v2MiniMax?.headroomTokens).toBe(MINIMAX_COMPACTION_V2_HEADROOM_TOKENS)
+    const v2Kimi = resolveTargetPolicy(defaultV2Engine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'kimi-for-coding',
+    }).override as Record<string, unknown> | undefined
+    expect(v2Kimi?.['retainTail']).toBe(true)
+    expect('minSummaryTokens' in (v2Kimi ?? {})).toBe(false)
+    defaultV2Guard.dispose()
+
+    const highMinEngine = new FakeEngine()
+    highMinEngine.config = Object.assign(highMinEngine.config, {
+      retainTail: false,
+      minSummaryTokens: 28_000,
+    }) as typeof highMinEngine.config
+    const highMinGuard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    highMinGuard.patchEngine(highMinEngine)
+    const highMiniMax = resolveTargetPolicy(highMinEngine.config, {
+      provider: 'minimax-code',
+      model: 'MiniMax-M2.7',
+    }).override
+    expect(highMiniMax?.headroomTokens).toBe(Math.ceil((28_000 * 4) / 3))
+    const highKimi = resolveTargetPolicy(highMinEngine.config, {
+      provider: KIMI_COMPACTION_PROVIDER,
+      model: 'kimi-for-coding',
+    }).override as Record<string, unknown> | undefined
+    expect(highKimi?.['minSummaryTokens']).toBe(16_384)
+    highMinGuard.dispose()
+
+    const explicitMiniMax: Policy = {
+      provider: 'minimax-code',
+      model: 'MiniMax-M2.7',
+      thresholdRatio: 0.9,
+      headroomTokens: 1_000,
+    }
+    const explicitEngine = new FakeEngine([explicitMiniMax])
+    explicitEngine.config = Object.assign(explicitEngine.config, {
+      retainTail: false,
+      minSummaryTokens: 16_384,
+    }) as typeof explicitEngine.config
+    const explicitGuard = installCompactionPolicyGuard(createHost(undefined).ctx)
+    explicitGuard.patchEngine(explicitEngine)
+    const resolvedExplicit = resolveTargetPolicy(explicitEngine.config, {
+      provider: 'minimax-code',
+      model: 'MiniMax-M2.7',
+    }).override
+    expect(resolvedExplicit).toBe(explicitMiniMax)
     explicitGuard.dispose()
   })
 

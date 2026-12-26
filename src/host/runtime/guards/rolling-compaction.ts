@@ -113,6 +113,7 @@ function planRegion(
     info.contextWindow, requestMax ?? info.defaultMaxTokens,
     policy?.headroomTokens ?? engine.config.headroomTokens,
     policy?.thresholdRatio ?? engine.config.thresholdRatio,
+    typeof engine.config.minSummaryTokens !== 'number',
   )
   if (threshold === undefined) return
   if (span.totalTokens < threshold) return

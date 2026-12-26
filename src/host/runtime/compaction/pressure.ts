@@ -17,6 +17,11 @@ export function readPressurePolicy(agent: unknown, route: Route): DshPressurePol
   }
 }
 
+/** Resolved `compaction-basic` configs from DSH 0.4.0-alpha.2+ always carry numeric `minSummaryTokens`. */
+export function compactionEngineDeductsOutputReservation(config: Record<string, unknown>): boolean {
+  return typeof config['minSummaryTokens'] !== 'number'
+}
+
 export function pressurePolicyOf(config: Record<string, unknown>, route: Route): DshPressurePolicy {
   const policy: unknown = route.provider && route.model && Array.isArray(config.modelPolicies)
     ? config.modelPolicies.find(row => isRecord(row) && row.provider === route.provider && row.model === route.model)
@@ -25,11 +30,19 @@ export function pressurePolicyOf(config: Record<string, unknown>, route: Route):
   const thresholdRatio = local?.thresholdRatio ?? config.thresholdRatio
   const headroomTokens = local?.headroomTokens ?? config.headroomTokens
   const retention = local?.retainRatio !== undefined || local?.retainTokens !== undefined ? local : config
+  const deductsOutputReservation = compactionEngineDeductsOutputReservation(config)
+  const retainTail = typeof local?.retainTail === 'boolean'
+    ? local.retainTail
+    : typeof config.retainTail === 'boolean'
+      ? config.retainTail
+      : undefined
   return {
     ...(typeof thresholdRatio === 'number' ? { thresholdRatio } : {}),
     ...(typeof headroomTokens === 'number' ? { headroomTokens } : {}),
     ...(typeof retention.retainTokens === 'number' ? { retainTokens: retention.retainTokens } : {}),
     ...(typeof retention.retainRatio === 'number' ? { retainRatio: retention.retainRatio } : {}),
+    ...(!deductsOutputReservation ? { deductsOutputReservation: false } : {}),
+    ...(retainTail !== undefined ? { retainTail } : {}),
   }
 }
 

@@ -783,6 +783,12 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 128_000 })).toBe(800_000)
     expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 393_216 })).toBe(541_248)
 
+    // DSH 0.4.0-alpha.2+ 压力上限不再扣除输出预留（默认 0.9 / 32768）
+    expect(resolveDshCompactionCeiling({ contextWindow: 272_000, reservedOutputTokens: 128_000, deductsOutputReservation: false })).toBe(239_232)
+    expect(resolveDshCompactionCeiling({ contextWindow: 200_000, reservedOutputTokens: 64_000, deductsOutputReservation: false })).toBe(167_232)
+    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 128_000, deductsOutputReservation: false })).toBe(900_000)
+    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 393_216, deductsOutputReservation: false, retainTail: false })).toBe(900_000)
+
     // GPT-6 Codex 272K/128K 输出：DSH 真实上限 78,464，frontier 软水位 51,001，硬水位 74,540
     const gpt6Soft = evaluateCompactionWatermarks({
       contextTokens: 52_000,

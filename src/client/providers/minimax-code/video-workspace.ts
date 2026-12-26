@@ -4,6 +4,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteResult } from './video-slots.ts'
+import { listWorkspaceDirectory, type WorkspaceLocation } from './workspace-files-compat.ts'
 
 /** 目录里的一项（`WorkspaceDirectoryEntry` 的窄化副本）。 */
 export interface WorkspaceEntry {
@@ -18,11 +19,11 @@ export interface WorkspaceEntry {
 /** 列一个目录的直接子项；路径相对工作区根，空串是工作区根。 */
 export type WorkspaceLister = (path: string) => Promise<readonly WorkspaceEntry[]>
 
-/** `remote.workspaceFiles.list` 的最小形状（两代宿主同名同参）。 */
+/** `remote.workspaceFiles.list` 的最小形状（兼容 ≤0.4.0-alpha.1 字符串路径与 ≥0.4.0-alpha.2 `WorkspaceLocation`）。 */
 interface WorkspaceFilesListFace {
   readonly list?: (
     sessionId: string,
-    path: string,
+    pathOrLocation: string | WorkspaceLocation,
     signal?: AbortSignal,
   ) => Promise<RemoteResult<{ readonly path: string, readonly entries: readonly { name: string, type: string }[] }>>
 }
@@ -57,11 +58,10 @@ function resolveWorkspaceFiles(ctx: ClientContext): WorkspaceFilesListFace | und
  */
 export function workspaceListerFor(ctx: ClientContext, sessionId: string): WorkspaceLister | undefined {
   const workspaceFiles = resolveWorkspaceFiles(ctx)
-  const list = workspaceFiles?.list?.bind(workspaceFiles)
-  if (list === undefined) return undefined
+  if (typeof workspaceFiles?.list !== 'function') return undefined
   return async (path: string): Promise<readonly WorkspaceEntry[]> => {
     try {
-      const result = await list(sessionId, path)
+      const result = await listWorkspaceDirectory(ctx, workspaceFiles, sessionId, path)
       if (result.ok !== true) return []
       const base = result.value.path
       return result.value.entries.map(entry => ({

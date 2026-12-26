@@ -57,6 +57,16 @@ describe('exact step pressure', () => {
     expect(pressureBudgetForStep(200_000, 30_000, { retainTokens: 136_000 })).toBeUndefined()
     expect(pressureBudgetForStep(200_000, Infinity, {})).toBeUndefined()
   })
+  it('supports DSH 0.4.0-alpha.2 pressure ceilings without deducting reserved output', () => {
+    expect(pressureBudgetForStep(1_048_576, 256_000, { deductsOutputReservation: false, retainTail: false }))
+      .toEqual({ ceiling: 943_718, retain: 0 })
+    expect(pressureBudgetForStep(272_000, 128_000, { deductsOutputReservation: false, retainTail: false }))
+      .toEqual({ ceiling: 239_232, retain: 0 })
+    expect(pressureBudgetForStep(1_048_576, 256_000, { deductsOutputReservation: false, retainTail: true }))
+      .toEqual({ ceiling: 943_718, retain: 126_812 })
+    expect(pressureBudgetForStep(128_000, 128_000, { deductsOutputReservation: false, retainTail: true }))
+      .toBeUndefined()
+  })
   it('accepts eligible requests without a fixed cache TTL and isolates simultaneous summaries', async () => {
     const a = scenario('a')
     const b = scenario('b', a.controller)

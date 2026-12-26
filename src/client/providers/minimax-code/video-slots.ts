@@ -57,17 +57,21 @@ export type RemoteResult<T> =
  */
 export type RemoteBytes = Uint8Array | string
 
+import type { WorkspaceLocation } from './workspace-files-compat.ts'
+
+export type { WorkspaceLocation }
+
 /** 本插件用到的 `remote.workspaceFiles` 面。 与宿主 `ui-sidebar-documentpreview/src/client/rpc.ts` 的
  * `WorkspaceFilesReadRemote` 同形：不传 `range` 就是整文件读取（上限由宿主 `maxFileBytes` 决定），`baseFile`
  * 用于把相对路径解析到基准文件目录。
  */
 export interface WorkspaceFilesRemote {
   readonly workspaceFiles: {
-    /** 读整段文件字节（≥0.1.7 那一代的形态）。
+    /** 读整段文件字节（≥0.1.7 那一代的形态，≥0.4.0-alpha.2 接收 `WorkspaceLocation`）。
      */
     readBytes(
       sessionId: string,
-      path: string,
+      pathOrLocation: string | WorkspaceLocation,
       options: { readonly baseFile?: string, readonly range?: { readonly offset?: number, readonly length?: number } },
       signal?: AbortSignal,
     ): Promise<RemoteResult<{ readonly data: RemoteBytes }>>

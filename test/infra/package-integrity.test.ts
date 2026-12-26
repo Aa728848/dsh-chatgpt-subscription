@@ -88,7 +88,7 @@ describe('Package Integrity & BOM Checks', () => {
     }
   })
 
-  it('keeps 0.3.x and adds 0.4.0-alpha.1 peers while leaving vendor dev pins and retired peers unchanged', () => {
+  it('keeps 0.3.x and adds 0.4.0-alpha.1 and 0.4.0-alpha.2 peers while leaving vendor dev pins and retired peers unchanged', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
     const peerDeps = pkg.peerDependencies || {}
     const devDeps = pkg.devDependencies || {}
@@ -98,6 +98,7 @@ describe('Package Integrity & BOM Checks', () => {
       if (!key.startsWith('@deepseek-ai/dsh-')) continue
       if (!rangesOf(String(value)).includes('^0.3.0-rc.4')) continue
       expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-alpha.1`).toContain('^0.4.0-alpha.1')
+      expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-alpha.2`).toContain('^0.4.0-alpha.2')
       if (devDeps[key] !== undefined) {
         expect(rangesOf(String(value))).toContain('^0.3.0-rc.5')
       }
@@ -108,14 +109,16 @@ describe('Package Integrity & BOM Checks', () => {
     )
     expect(devDeps['@deepseek-ai/dsh-tool-executor-native']).toBeUndefined()
 
-    for (const [key, exact, caret, stable] of [
-      ['@deepseek-ai/cordis', '4.2.2-alpha.1', '^4.2.2-alpha.1', '4.2.1'],
-      ['@deepseek-ai/cordis-plugin-loader', '1.2.2-alpha.1', '^1.2.2-alpha.1', '1.2.1'],
-      ['@deepseek-ai/schemastery', '3.20.2-alpha.1', '^3.20.2-alpha.1', '3.20.1'],
+    for (const [key, alpha1, alpha1Caret, alpha2, alpha2Caret, stable] of [
+      ['@deepseek-ai/cordis', '4.2.2-alpha.1', '^4.2.2-alpha.1', '4.2.2-alpha.4', '^4.2.2-alpha.4', '4.2.1'],
+      ['@deepseek-ai/cordis-plugin-loader', '1.2.2-alpha.1', '^1.2.2-alpha.1', '1.2.2-alpha.4', '^1.2.2-alpha.4', '1.2.1'],
+      ['@deepseek-ai/schemastery', '3.20.2-alpha.1', '^3.20.2-alpha.1', '3.20.2-alpha.4', '^3.20.2-alpha.4', '3.20.1'],
     ] as const) {
       const peerRanges = rangesOf(peerDeps[key])
-      expect(peerRanges).toContain(exact)
-      expect(peerRanges).toContain(caret)
+      expect(peerRanges).toContain(alpha1)
+      expect(peerRanges).toContain(alpha1Caret)
+      expect(peerRanges).toContain(alpha2)
+      expect(peerRanges).toContain(alpha2Caret)
       expect(devDeps[key]).toBe(stable)
     }
   })

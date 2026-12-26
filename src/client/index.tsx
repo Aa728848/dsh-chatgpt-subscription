@@ -39,6 +39,7 @@ import { dictionaries as minimaxCodeDicts, NS_MINIMAX_CODE, type MinimaxCodeLoca
 import { installMinimaxCodeStyles } from './providers/minimax-code/styles.ts'
 import { MINIMAX_VIDEO_TOOL_NAME, type ReadVideoBytes, unwrapVideoBytes } from './providers/minimax-code/video-contract.ts'
 import type { DocumentPreviewRegistryService, WorkspaceFilesRemote } from './providers/minimax-code/video-slots.ts'
+import { readWorkspaceFileBytes } from './providers/minimax-code/workspace-files-compat.ts'
 import { GlmCodingPlanComposerQuota } from './providers/glm-coding-plan/GlmCodingPlanComposerQuota.tsx'
 import { dictionaries as glmCodingPlanDicts, NS_GLM_CODING_PLAN, type GlmCodingPlanLocaleKey } from './providers/glm-coding-plan/locales.ts'
 import { installGlmCodingPlanStyles } from './providers/glm-coding-plan/styles.ts'
@@ -669,16 +670,7 @@ function videoBytesLoader(ctx: ClientContext): ReadVideoBytes {
     if (workspaceFiles === undefined) {
       throw new Error('no remote workspaceFiles reader is mounted')
     }
-    // Harness ≤0.1.6 exposes whole-file reads as `readAll`; ≥0.1.7 folds them into `readBytes` options. The older `readBytes` takes a byte window and would truncate.
-    if (typeof workspaceFiles.readAll === 'function') {
-      const readAll = workspaceFiles.readAll.bind(workspaceFiles)
-      return unwrapVideoBytes(await readAll(sessionId, path, signal))
-    }
-    if (typeof workspaceFiles.readBytes !== 'function') {
-      throw new Error('no remote workspaceFiles reader is mounted')
-    }
-    const readBytes = workspaceFiles.readBytes.bind(workspaceFiles)
-    return unwrapVideoBytes(await readBytes(sessionId, path, {}, signal))
+    return unwrapVideoBytes(await readWorkspaceFileBytes(ctx, workspaceFiles, sessionId, path, signal))
   }
 }
 

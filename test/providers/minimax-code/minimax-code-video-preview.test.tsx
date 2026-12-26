@@ -60,6 +60,13 @@ describe('sessionFileOf', () => {
       .toEqual({ sessionId: 's 1', path: 'C:/clip one.mp4' })
   })
 
+  it('strips host query suffixes from local and POSIX absolute session URIs', () => {
+    expect(sessionFileOf('dsh-resource://file/session/s1/clips/out.mp4?host=ssh-1'))
+      .toEqual({ sessionId: 's1', path: 'clips/out.mp4' })
+    expect(sessionFileOf('dsh-resource://file/session/s1/%2Fremote%2Fws%2Fout.mp4?host=ssh-1#t=2'))
+      .toEqual({ sessionId: 's1', path: '/remote/ws/out.mp4' })
+  })
+
   it('refuses an address that carries no session', () => {
     expect(sessionFileOf('dsh-resource://file/absolute/C:/clip.mp4')).toBeUndefined()
     expect(sessionFileOf(undefined)).toBeUndefined()

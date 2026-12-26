@@ -128,6 +128,7 @@ async function compact(
   })
   const engine = new BasicCompactionEngine(ctx, { auto: !!busy })
   const retainTailEngine = 'retainTail' in (engine.config as unknown as Record<string, unknown>)
+  const noOutputDeductionEngine = typeof (engine.config as unknown as Record<string, unknown>)['minSummaryTokens'] === 'number'
   // Newer engines also resolve model info inside summarize() to fit the summary output
   // cap; keep `lookups` measuring pressure-phase lookups and track summary lookups apart.
   let inSummarize = false
@@ -221,7 +222,7 @@ async function compact(
     return {
       before, after: messages(), requests, result, lookups, session, prefixes, stats, accepted, steps, measures,
       regionCalls: regionSpy?.mock.calls.length, recordCommittedCalls: recordCommittedSpy?.mock.calls.length,
-      compactedRetained, retainTailEngine,
+      compactedRetained, retainTailEngine, noOutputDeductionEngine,
     }
   } finally {
     guard.dispose()
@@ -327,17 +328,17 @@ describe('DSH pressure compaction', () => {
   it.each([
     // Without a request cap the adapter reservation wins. An explicit cap replaces it.
     { window: 262_144, stepTokens: 11_000, reserved: 0, kept: 2, alphaShadowed: 16 },
-    { window: 262_144, stepTokens: 11_000, reserved: 90_000, kept: 1, alphaShadowed: 17 },
+    { window: 262_144, stepTokens: 11_000, reserved: 90_000, kept: 1, alphaShadowed: 17, v2Shadowed: 16 },
     { window: 262_144, stepTokens: 11_000, reserved: 90_000, requestMax: 10_000, kept: 2, alphaShadowed: 16 },
     { window: 1_048_576, stepTokens: 43_000, reserved: 0, kept: 0, alphaShadowed: 18 },
-  ])('sizes retention against the live Kimi pressure spec %j', async ({ kept, alphaShadowed, ...limits }) => {
-    const { before, after, lookups, requests, result, retainTailEngine } = await compact('pressure', 910_000, route, limits)
+  ])('sizes retention against the live Kimi pressure spec %j', async ({ kept, alphaShadowed, v2Shadowed, ...limits }) => {
+    const { before, after, lookups, requests, result, retainTailEngine, noOutputDeductionEngine } = await compact('pressure', 910_000, route, limits)
     expect(lookups).toBe(1)
     expect(requests).toHaveLength(1)
     if (retainTailEngine) {
       const cpIdx = after.findIndex(item => checkpointData(item) !== undefined)
       expect(cpIdx).toBeGreaterThan(0)
-      expect(result?.shadowedSeqs).toHaveLength(alphaShadowed)
+      expect(result?.shadowedSeqs).toHaveLength(noOutputDeductionEngine ? (v2Shadowed ?? alphaShadowed) : alphaShadowed)
       expect(after.slice(0, cpIdx)).toEqual(before.slice(0, cpIdx))
       expect(after.slice(cpIdx + 1)).toEqual(before.slice(-2))
       return
@@ -398,16 +399,20 @@ describe('DSH pressure compaction', () => {
     expect(denied).toMatchObject({ ok: false, error: { code: 'HISTORY_UNAVAILABLE' } })
   })
   it('keeps the MiniMax retention policy while reusing the same rolling path', async () => {
-    const { before, after, requests, result, retainTailEngine } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
+    const { before, after, requests, result, retainTailEngine, noOutputDeductionEngine } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
     expect(requests).toHaveLength(1)
     if (retainTailEngine) {
       // MiniMax inherits the engine's default retainTail:false (quote recent dialogue inside
-      // the checkpoint instead of keeping raw tail messages after it).
+      // the checkpoint instead of keeping raw tail messages after it). On 0.4.0-alpha.2+ the
+      // 32,768-token headroom floor lowers the 220K threshold from 209,000 to 187,232, so the
+      // rolling prefix cap drops from 31,350 (3 nodes) to 28,084 (2 nodes).
+      const keepLeading = noOutputDeductionEngine ? 3 : 4
+      const expectedShadowed = noOutputDeductionEngine ? 18 : 17
       expect(requests[0]!.messages!.slice(0, -1)).toEqual(before)
-      expect(result?.shadowedSeqs).toHaveLength(17)
-      expect(after.slice(0, 4)).toEqual(before.slice(0, 4))
-      expect(after).toHaveLength(5)
-      const checkpointText = JSON.stringify(after[4]?.content ?? [])
+      expect(result?.shadowedSeqs).toHaveLength(expectedShadowed)
+      expect(after.slice(0, keepLeading)).toEqual(before.slice(0, keepLeading))
+      expect(after).toHaveLength(keepLeading + 1)
+      const checkpointText = JSON.stringify(after[keepLeading]?.content ?? [])
       expect(checkpointText).toContain('recent-messages')
       expect(checkpointText).toContain('question 10')
       return
@@ -416,6 +421,18 @@ describe('DSH pressure compaction', () => {
     expect(result?.shadowedSeqs).toHaveLength(13)
     expect(after.slice(0, 4)).toEqual(before.slice(0, 4))
     expect(after.slice(5)).toEqual(before.slice(-4))
+  })
+  it('compacts MiniMax 200K windows without triggering TargetPressureConfigError', async () => {
+    const { requests, result, after, stats } = await compact(
+      'pressure',
+      180_000,
+      { provider: 'minimax-code', model: 'MiniMax-M2.7' },
+      { window: 200_000, reserved: 128_000, stepTokens: 10_000 },
+    )
+    expect(requests).toHaveLength(1)
+    expect(result).not.toBeNull()
+    expect(stats?.count).toBe(1)
+    expect(after.some(item => checkpointData(item) !== undefined)).toBe(true)
   })
   it.each([['pressure', undefined], ['context-overflow', 180_000]] as const)('keeps full reduction on %s with %s cached', async (trigger, cached) => {
     const { before, after, result, retainTailEngine } = await compact(trigger, cached)
