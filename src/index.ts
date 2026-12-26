@@ -1760,8 +1760,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         isResponsesRemoteCompactionModel(provider, model),
       resolveColdSummarizationTarget,
       overflowLosslessPrune: async (session) => {
-        const provider = readSessionProvider(session) ?? readSessionRoute(session).provider
-        if (isThinkingSignatureProtectedProvider(provider)) return
+        const headerProvider = readSessionProvider(session)?.trim()
+        const provider = headerProvider ? headerProvider : (readSessionRoute(session).provider?.trim() ?? '')
+        if (provider === '' || isThinkingSignatureProtectedProvider(provider)) return
         const pruner = resolvePrunerForSession(session)
         if (pruner === undefined) return
         const refStore = getSharedRefStore()

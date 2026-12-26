@@ -634,6 +634,10 @@ describe('compaction v2 plugin entry integrations', () => {
       const session = makeSession({ id: `s-${protectedProvider}`, provider: protectedProvider, model: 'claude-sonnet-4-6' })
       await harness.engine.compactIfNeeded({ id: session.id, session }, 'context-overflow', new AbortController().signal)
     }
+    for (const missingProvider of ['', '   ']) {
+      const session = makeSession({ id: `s-missing-${missingProvider.length}`, provider: missingProvider, model: 'unknown' })
+      await harness.engine.compactIfNeeded({ id: session.id, session }, 'context-overflow', new AbortController().signal)
+    }
     expect(rootPrune).not.toHaveBeenCalled()
     expect(scopedPrune).not.toHaveBeenCalled()
 
