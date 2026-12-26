@@ -171,7 +171,8 @@ export class StepCompaction {
           || price.measured.nodes.length !== session.surface.nodes.length)) return decision
         const measured = price?.measured ?? meter.measure(session, header)
         const tokens = measured.totalTokens
-        if (!Number.isSafeInteger(tokens) || tokens <= 0 || tokens >= budget.ceiling) return decision
+        // Crossing the native threshold must not turn a hard warning into a silent fallback-only state.
+        if (!Number.isSafeInteger(tokens) || tokens <= 0) return decision
         state.steps++
         const ratio = tokens / budget.ceiling
         const watermark = evaluateCompactionWatermarks({
@@ -189,7 +190,8 @@ export class StepCompaction {
         state.offer = { turn, step, route: info, generation,
           ...(!crossed ? { refusal: 'BELOW_SOFT_WATERMARK' } : !allowed ? { refusal: 'COOLDOWN' } : {}),
         }
-        if (!allowed || this.options.blocked(session.id)) return decision
+        // Waiting for background work or an end-of-turn request is not safe once the hard watermark is crossed.
+        if (!allowed || (!hard && this.options.blocked(session.id))) return decision
         if (!hard && !requested) {
           if (!crossed || ratio < priority || state.warned || !this.options.allowNotice(agent, info)) return decision
           if (!decision.messages.length && (step === 1 || (Array.isArray(payload.messages) && payload.messages.length))) return decision

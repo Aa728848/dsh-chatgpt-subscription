@@ -6,7 +6,7 @@ import { pressureBudgetForStep, resolveCompactDecisionMode, resolveCompactSoftRa
 const route = { provider: 'deepseek-official', model: 'deepseek-flash' }
 const info = { ...route, contextWindow: 200_000, defaultMaxTokens: 30_000 }
 
-function scenario(id = 'step', shared?: StepCompaction) {
+function scenario(id = 'step', shared?: StepCompaction, limits = info) {
   const settings = { compactDecisionMode: 'cooperative' as CompactDecisionMode, compactSoftRatio: 0.6, blocked: false, alert: true }
   const controller = shared ?? new StepCompaction({
     mode: () => resolveCompactDecisionMode(settings), softRatio: () => resolveCompactSoftRatio(settings),
@@ -39,7 +39,7 @@ function scenario(id = 'step', shared?: StepCompaction) {
     const abort = new AbortController()
     const signal = abort.signal
     const result = await controller.preStep({ agent, signal, modelSelection, turn, step: ++step, messages }, async () => {
-      if (admit) controller.observe(agent, signal, engine, info, session.surface.replaceGeneration)
+      if (admit) controller.observe(agent, signal, engine, limits, session.surface.replaceGeneration)
       if (cancel) abort.abort()
       return { kind: reject ? 'reject' : 'enter', messages }
     })
@@ -117,6 +117,25 @@ describe('exact step pressure', () => {
     h.settings.alert = true
     expect((await h.run()).messages).toHaveLength(1)
     expect((await h.run()).messages).toHaveLength(0)
+  })
+  it('keeps hard pressure eligible at or above the ceiling and without a default output cap', async () => {
+    for (const tokens of [152_000, 160_000, 180_000]) {
+      const h = scenario(`hard-${tokens}`)
+      h.setTokens(tokens)
+      await h.run()
+      expect(h.log).toEqual([''])
+    }
+    const omitted = scenario('omitted-default', undefined, { ...info, defaultMaxTokens: 0 })
+    omitted.setTokens(152_000)
+    await omitted.run()
+    expect(omitted.log).toEqual([''])
+  })
+  it('lets hard pressure bypass pending-work and end-of-turn gates', async () => {
+    const h = scenario()
+    h.settings.blocked = true
+    h.setTokens(152_000)
+    await h.run()
+    expect(h.log).toEqual([''])
   })
 })
 
