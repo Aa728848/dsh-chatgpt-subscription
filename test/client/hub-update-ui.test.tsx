@@ -196,10 +196,10 @@ describe('UpdateCheck', () => {
     mockHost({ check: checkDto() })
     await render()
     // Before any answer only the settings toggle precedes the icon, which holds the row's right edge.
-    expect(classesOf(row())).toEqual(['dsh-hub-tool-btn', 'dsh-hub-update-button'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-settings-button', 'dsh-hub-update-button'])
     await clickButton()
     // Text appears on its left while the icon stays the last child, so the row does not shift.
-    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-tool-btn', 'dsh-hub-update-button'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-settings-button', 'dsh-hub-update-button'])
   })
 
   it('puts the command on its own line under the row, not beside the icon', async () => {
@@ -208,7 +208,7 @@ describe('UpdateCheck', () => {
     await clickButton()
     // The control is a column: status row, then command.
     expect(classesOf(control())).toEqual(['dsh-hub-update-row', 'dsh-hub-update-command'])
-    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-tool-btn', 'dsh-hub-update-button'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-settings-button', 'dsh-hub-update-button'])
     const code = container.querySelector('.dsh-hub-update-command')!
     expect(code.tagName).toBe('CODE')
     expect(code.textContent).not.toBe('')
@@ -223,7 +223,7 @@ describe('UpdateCheck', () => {
     await clickButton()
     await clickButton()
     // The error is a sibling before the icon, not a line under it.
-    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-state', 'dsh-hub-tool-btn', 'dsh-hub-update-button'])
+    expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-state', 'dsh-hub-update-settings-button', 'dsh-hub-update-button'])
     expect(row().lastElementChild?.className).toBe('dsh-hub-update-button')
     expect(container.querySelectorAll('.dsh-hub-note-danger')).toHaveLength(1)
   })
@@ -403,14 +403,18 @@ describe('UpdateCheck', () => {
     expect(button().className).not.toContain('dsh-hub-update-busy')
   })
 
-  it('opens the settings in a panel outside the header control', async () => {
+  it('anchors the settings panel beneath the header controls without widening them', async () => {
     mockAutomaticHost(autoDto())
     await render()
     expect(panel()).toBeNull()
     expect(panelToggle().getAttribute('aria-expanded')).toBe('false')
+    expect(panelToggle().textContent).toBe('')
+    expect(panelToggle().getAttribute('aria-label')).toBe(zh.hubUpdateAutoSettings)
+    expect(panelToggle().getAttribute('title')).toBe(zh.hubUpdateAutoSettings)
+    expect(panelToggle().querySelector('svg')).not.toBeNull()
     await openPanel()
     expect(panelToggle().getAttribute('aria-expanded')).toBe('true')
-    expect(control().contains(panel())).toBe(false)
+    expect(panel()!.parentElement).toBe(control())
     await openPanel()
     expect(panel()).toBeNull()
   })
@@ -480,7 +484,7 @@ describe('UpdateCheck', () => {
     expect(alert.textContent).toContain('0.3.0-rc.5')
     expect(alert.textContent).toContain('DSH >=0.4.0')
     expect(alert.textContent).not.toContain('engines.dsh')
-    expect(control().contains(alert)).toBe(false)
+    expect(row().contains(alert)).toBe(false)
   })
 
   it.each([
@@ -537,7 +541,7 @@ describe('UpdateCheck', () => {
     expect(alert.textContent).toContain('2 个会话')
     expect(alert.textContent).toContain('10 分钟')
     expect(alert.textContent).not.toContain('Host prose')
-    expect(control().contains(alert)).toBe(false)
+    expect(row().contains(alert)).toBe(false)
     await openPanel()
     expect(panel()!.textContent).toContain(zh.hubUpdateAutoInterval)
   })
@@ -575,6 +579,19 @@ describe('UpdateCheck', () => {
     expect(panel()!.textContent).toContain(zh.hubUpdateAutoSettings)
   })
 
+  it('ignores an incomplete legacy outcome instead of reporting a phantom failure', async () => {
+    mockAutomaticHost({
+      settings: { enabled: false, registry: null, intervalMs: 21_600_000 },
+      installKind: 'link', capability: 'native', phase: 'idle', outcome: {},
+    } as unknown as UpdateAutoStatusDto)
+    await render()
+    expect(notice()).toBeNull()
+    await openPanel()
+    expect(panel()!.textContent).not.toContain(zh.hubUpdateFailed)
+    expect(panel()!.textContent).not.toContain('undefined')
+    expect(panel()!.textContent).not.toContain(zh.hubUpdateAutoChecked)
+  })
+
   it.each([
     'up-to-date', 'updated', 'restart-required', 'overridden', 'incompatible', 'prerelease', 'deprecated',
     'not-a-bundle', 'latest-unavailable', 'network-error', 'automatic-unavailable', 'quarantined',
@@ -583,7 +600,7 @@ describe('UpdateCheck', () => {
   ] as const)('renders the known %s outcome without a missing-message failure', async (code) => {
     mockAutomaticHost(autoDto({ phase: 'skipped', trigger: 'auto', outcome: { code, from: '0.34.0', to: '0.99.0' } }))
     await render()
-    expect(container.textContent).not.toBe('')
+    expect(container.querySelectorAll('button')).toHaveLength(2)
   })
 
   it('shows a manual recovery command after rollback failure', async () => {

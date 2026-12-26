@@ -82,6 +82,15 @@ const stateSchema = z.object({
   quarantineTarget: nullableString(),
 }) as unknown as z<UpdateStateDocument>
 
+const DEFAULT_SETTINGS: UpdateSettingsDocument = { enabled: false, registry: null }
+
+const DEFAULT_STATE: UpdateStateDocument = {
+  operationId: 0, bootId: '', trigger: null, phase: 'idle', current: null, latest: null, target: null,
+  registryUsed: null, registryIsDefault: false, checkedAt: null, finishedAt: null, outcomeCode: null,
+  outcomeFrom: null, outcomeTo: null, activeSessions: null, rollback: null, restoredVersion: null,
+  localDshVersion: null, requirements: [], message: null, quarantineRegistry: null, quarantineTarget: null,
+}
+
 export function updateSettingsPath(): string {
   return join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-update-settings.json')
 }
@@ -137,15 +146,26 @@ export class UpdateSettingsStore {
     return this.hydrated
   }
 
+  // Nullable union defaults are absent when schemastery normalizes an empty document.
+  // Overlay a complete baseline so absent and older files still satisfy the wire contract.
+  private settingsDocument(): UpdateSettingsDocument {
+    return { ...DEFAULT_SETTINGS, ...this.settingsStore.get() }
+  }
+
+  private stateDocument(): UpdateStateDocument {
+    return { ...DEFAULT_STATE, ...this.stateStore.get() }
+  }
+
   private async load(): Promise<void> {
     await Promise.all([this.settingsStore.hydrate(), this.stateStore.hydrate()])
-    const current = this.settingsStore.get()
+    const current = this.settingsDocument()
     try {
       const registry = normalizeRegistry(current.registry)
       if (registry !== current.registry) await this.settingsStore.update({ registry })
     } catch {
       await this.settingsStore.update({ enabled: false, registry: null })
       await this.stateStore.update({
+        ...this.stateDocument(),
         phase: 'failed', outcomeCode: 'automatic-unavailable',
         message: 'The stored npm registry was invalid and has been cleared. Automatic updates were disabled.',
       })
@@ -153,21 +173,22 @@ export class UpdateSettingsStore {
   }
 
   settings(): UpdateAutoSettingsDto {
-    return { ...this.settingsStore.get(), intervalMs: UPDATE_AUTO_INTERVAL_MS }
+    return { ...this.settingsDocument(), intervalMs: UPDATE_AUTO_INTERVAL_MS }
   }
 
   state(): UpdateStateDocument {
-    return this.stateStore.get()
+    return this.stateDocument()
   }
 
   updateSettings(patch: UpdateAutoPatchDto): Promise<UpdateAutoSettingsDto> {
     const normalized: UpdateAutoPatchDto = { ...patch }
     if (patch.registry !== undefined) normalized.registry = normalizeRegistry(patch.registry)
-    return this.settingsStore.update(normalized).then((value) => ({ ...value, intervalMs: UPDATE_AUTO_INTERVAL_MS }))
+    return this.settingsStore.update({ ...this.settingsDocument(), ...normalized })
+      .then((value) => ({ ...value, intervalMs: UPDATE_AUTO_INTERVAL_MS }))
   }
 
   updateState(patch: Partial<UpdateStateDocument>): Promise<UpdateStateDocument> {
-    return this.stateStore.update(patch)
+    return this.stateStore.update({ ...this.stateDocument(), ...patch })
   }
 }
 

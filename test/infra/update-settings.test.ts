@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -41,6 +41,21 @@ describe('automatic update registry validation', () => {
 })
 
 describe('automatic update persistence', () => {
+  it('materializes complete idle defaults before any state file exists', async () => {
+    const pair = await storePair()
+    await pair.store.hydrate()
+    expect(pair.store.settings()).toEqual({ enabled: false, registry: null, intervalMs: 21_600_000 })
+    const idle = {
+      operationId: 0, bootId: '', trigger: null, phase: 'idle', current: null, latest: null, target: null,
+      registryUsed: null, registryIsDefault: false, checkedAt: null, finishedAt: null, outcomeCode: null,
+      outcomeFrom: null, outcomeTo: null, activeSessions: null, rollback: null, restoredVersion: null,
+      localDshVersion: null, requirements: [], message: null, quarantineRegistry: null, quarantineTarget: null,
+    }
+    expect(pair.store.state()).toEqual(idle)
+    await pair.store.updateState({ phase: 'scheduled' })
+    expect(JSON.parse(await readFile(pair.state, 'utf8'))).toEqual({ ...idle, phase: 'scheduled' })
+  })
+
   it('restores settings and the latest result independently', async () => {
     const pair = await storePair()
     await pair.store.updateSettings({ enabled: true, registry: 'https://registry.npmmirror.com' })

@@ -17,6 +17,7 @@ interface Props {
 type Phase = 'idle' | 'checking' | 'checked' | 'applying' | 'applied'
 
 const REFRESH_SVG = '<svg class="dsh-hub-update-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8a6 6 0 1 1-6-6c1.68 0 3.29.67 4.49 1.83L14 5.33"/><path d="M14 2v3.33h-3.33"/></svg>'
+const AUTO_UPDATE_SVG = '<svg class="dsh-hub-update-settings-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h5M11.5 4h2M2.5 8h1.5M7.5 8h6M2.5 12h4M10 12h3.5"/><circle cx="9.5" cy="4" r="1.5"/><circle cx="5.5" cy="8" r="1.5"/><circle cx="8.25" cy="12" r="1.5"/></svg>'
 
 class UpdateRequestError extends Error {
   constructor(
@@ -40,13 +41,30 @@ async function fetchCheck(): Promise<UpdateCheckDto> {
   return readEnvelope<UpdateCheckDto>(await fetch(UPDATE_CHECK_PATH, { credentials: 'same-origin' }))
 }
 
+function normalizeAutoStatus(value: UpdateAutoStatusDto): UpdateAutoStatusDto {
+  const outcome = value.outcome as Partial<UpdateOutcomeDto> | null | undefined
+  return {
+    ...value,
+    trigger: value.trigger ?? null,
+    current: value.current ?? null,
+    latest: value.latest ?? null,
+    target: value.target ?? null,
+    registryUsed: value.registryUsed ?? null,
+    registryIsDefault: value.registryIsDefault ?? false,
+    checkedAt: value.checkedAt ?? null,
+    finishedAt: value.finishedAt ?? null,
+    outcome: outcome !== null && outcome !== undefined && typeof outcome.code === 'string'
+      ? outcome as UpdateOutcomeDto : null,
+  }
+}
+
 async function fetchAuto(): Promise<UpdateAutoStatusDto> {
   const value = await readEnvelope<UpdateAutoStatusDto>(await fetch(UPDATE_AUTO_PATH, { credentials: 'same-origin' }))
   if (typeof value !== 'object' || value === null || typeof value.settings !== 'object' || value.settings === null
     || typeof value.settings.enabled !== 'boolean' || typeof value.phase !== 'string') {
     throw new Error('The Host returned an invalid automatic update status.')
   }
-  return value
+  return normalizeAutoStatus(value)
 }
 
 async function postAuto(patch: UpdateAutoPatchDto): Promise<UpdateAutoStatusDto> {
@@ -56,7 +74,7 @@ async function postAuto(patch: UpdateAutoPatchDto): Promise<UpdateAutoStatusDto>
   const body = await response.json() as { ok: true; value: UpdateAutoStatusDto } | UpdateFailureDto
   if (!body.ok) throw new UpdateRequestError(body.error.code, body.error.message)
   if (!response.ok) throw new UpdateRequestError(null, `Request failed (${response.status})`)
-  return body.value
+  return normalizeAutoStatus(body.value)
 }
 
 async function postApply(): Promise<UpdateApplyDto> {
@@ -157,6 +175,8 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
   }
   const outcome = auto.outcome ?? null
   if (outcome === null) return null
+  // Older Hosts could omit the entire outcome when no update had run; that is not a failure.
+  if (typeof outcome.code !== 'string') return null
   const version = outcome.to ?? auto.target ?? ''
   if (auto.phase === 'interrupted' || outcome.code === 'rollback-failed' || outcome.code === 'outcome-unknown') {
     return warning(
@@ -340,19 +360,20 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
   const showCommand = check !== null && check.updateAvailable && !check.canApply
     && (check.reason === 'development-install' || check.reason === 'plugin-manager-missing')
 
-  return <>
-    <div className="dsh-hub-update">
+  return <div className="dsh-hub-update">
       <div className="dsh-hub-update-row">
         {status === null ? null : <span className={`dsh-hub-update-state${status.danger ? ' dsh-hub-note-danger' : ''}`} role="status">{status.text}</span>}
         {error === null ? null : <span className="dsh-hub-update-state dsh-hub-note-danger" role="alert">{error}</span>}
         <button
           type="button"
-          className="dsh-hub-tool-btn"
+          className="dsh-hub-update-settings-button"
           aria-expanded={panelOpen}
           aria-controls="dsh-hub-update-panel"
+          aria-label={t('hubUpdateAutoSettings')}
+          title={t('hubUpdateAutoSettings')}
           onClick={() => setPanelOpen((open) => !open)}
         >
-          {t('hubUpdateAutoSettings')}
+          <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: AUTO_UPDATE_SVG }} />
         </button>
         <button
           type="button"
@@ -367,7 +388,6 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
         </button>
       </div>
       {showCommand ? <code className="dsh-hub-update-command" aria-label={t('hubUpdateCommandLabel')}>{check.command}</code> : null}
-    </div>
     {headerNotice === null && !automatic?.recovery ? null : (
       <div className="dsh-hub-update-notice">
         {headerNotice === null ? null : (
@@ -393,7 +413,7 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
             onClick={() => { void saveSettings({ enabled: !enabled }) }}
           />
         </div>
-        <form className="dsh-hub-update-setting" onSubmit={(event) => {
+        <form className="dsh-hub-update-setting dsh-hub-update-registry-setting" onSubmit={(event) => {
           event.preventDefault()
           void saveSettings({ registry: registryDraft.trim() === '' ? null : registryDraft.trim() })
         }}>
@@ -426,5 +446,5 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
         {lastCheck === '' ? null : <span className="dsh-hub-card-note">{lastCheck}</span>}
       </section>
     ) : null}
-  </>
+  </div>
 }
