@@ -431,6 +431,35 @@ describe('RelayOne Chat streaming tools', () => {
     feedRelayOneChatPayload(state, { choices: [{ delta: { tool_calls: [{ index: 0, id: 'bad', function: { name: 'bad', arguments: '{broken' } }] }, finish_reason: 'tool_calls' }] })
     expect(() => closeRelayOneChatStream(state)).toThrowError(/invalid JSON arguments/)
   })
+
+  it('keeps text in one block when a delta carries an empty tool-call array', () => {
+    const state = createRelayOneChatStreamState()
+    const first = feedRelayOneChatPayload(state, { choices: [{ delta: { content: 'Man, what can', tool_calls: [] }, finish_reason: null }] })
+    const second = feedRelayOneChatPayload(state, { choices: [{ delta: { content: ' I say?', tool_calls: [] }, finish_reason: null }] })
+    const closing = processRelayOneChatLine('data: [DONE]', state)
+
+    expect(first.filter(chunk => chunk.type === 'block-start')).toHaveLength(1)
+    expect(second.filter(chunk => chunk.type === 'block-end')).toHaveLength(0)
+    expect(closing).toContainEqual({ type: 'block-end', index: 0, block: { type: 'text', text: 'Man, what can I say?' } })
+  })
+
+  it('retains an established tool name and id across empty later updates', () => {
+    const state = createRelayOneChatStreamState()
+    const first = feedRelayOneChatPayload(state, { choices: [{ delta: { tool_calls: [
+      { index: 0, id: 'write_0', function: { name: 'write', arguments: '{"file_path":"/tmp/hello.txt"' } },
+    ] }, finish_reason: null }] })
+    const opening = first.find(chunk => chunk.type === 'tool-call-delta')
+    if (opening?.type !== 'tool-call-delta') throw new Error('missing opening tool delta')
+
+    feedRelayOneChatPayload(state, { choices: [{ delta: { tool_calls: [
+      { index: 0, id: '', function: { name: '', arguments: ',"content":"hi"}' } },
+    ] }, finish_reason: 'tool_calls' }] })
+    const closing = closeRelayOneChatStream(state)
+
+    expect(closing).toContainEqual({ type: 'block-end', index: 0, block: {
+      type: 'tool-call', id: opening.id, name: 'write', arguments: '{"file_path":"/tmp/hello.txt","content":"hi"}',
+    } })
+  })
 })
 
 describe('RelayOne Anthropic tools and replay', () => {

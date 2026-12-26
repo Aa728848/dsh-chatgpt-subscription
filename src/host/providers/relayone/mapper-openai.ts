@@ -376,7 +376,7 @@ export function feedRelayOneChatPayload(state: RelayOneChatStreamState, payload:
   if (content !== undefined) out.push(...appendChatText(state, 'text', content))
   const reasoning = relayOneString(delta.reasoning_content) ?? relayOneString(delta.reasoning)
   if (reasoning !== undefined) out.push(...appendChatText(state, 'reasoning', reasoning))
-  if (Array.isArray(delta.tool_calls)) {
+  if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
     out.push(...closeChatText(state))
     delta.tool_calls.forEach((raw, position) => {
       if (!isRelayOneRecord(raw)) return
@@ -393,8 +393,8 @@ export function feedRelayOneChatPayload(state: RelayOneChatStreamState, payload:
         state.tools.set(key, tool)
         state.blocks.push({ type: 'tool-call', id: toToolCallId(tool.id), name: tool.name, arguments: '' })
       }
-      tool.id = relayOneString(raw.id) ?? tool.id
-      tool.name = relayOneString(fn.name) ?? tool.name
+      tool.id = relayOneString(raw.id) || tool.id
+      tool.name = relayOneString(fn.name) || tool.name
       const args = relayOneString(fn.arguments) ?? ''
       if (!tool.started) {
         tool.started = true
