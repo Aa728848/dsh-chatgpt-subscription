@@ -37,7 +37,7 @@
 │   │   ├── infra/                   # 共享基础设施
 │   │   │   ├── storage/             # 跨平台凭据与原子 JSON 存储（DPAPI / Keychain / Secret Service）
 │   │   │   ├── network/             # 代理管理、SSRF 地址策略、web_fetch 接管、搜索切换、中继探针
-│   │   │   └── hub/                 # 订阅中心摘要、npm 原生热更新事务与调度、压缩提示词
+│   │   │   └── hub/                 # 订阅中心摘要、更新下载校验与重启暂存、压缩提示词
 │   │   ├── providers/               # 31 条供应线路与共享抽象层
 │   │   │   ├── _claude-shared/      # 两条 Claude 线路共享的第一方签名与版本控制
 │   │   │   ├── _openai-chat/        # 单 Key OpenAI 兼容线路共享层（adapter/catalog/client/mapper/routes/token-store）
@@ -234,17 +234,21 @@
     - **新压力触发公式与 `minSummaryTokens` 校验**：`0.4.0-alpha.2` `compaction-basic` 将默认压力阈值改为 `floor(min(W * 0.9, W - 32768))`（不再扣除输出预留），并在未配置独立摘要模型时强制要求 `fittedOutputCap(maxTokens, W, thresholdTokens) >= minSummaryTokens`。`src/host/runtime/compaction/pressure.ts` 通过 `typeof config['minSummaryTokens'] !== 'number'` 探测新旧引擎并向 `compaction-gate.ts` 透传 `deductsOutputReservation` 与布尔 `retainTail`（旧代逻辑不变；`retainTail: false` 时 `retain = 0`，`retainTail: true` 且按比例保留时仍按 `W - reserved` 计算）；`rolling-compaction.ts` 同步传入该标志。`compaction-policy-guard.ts` 在新引擎下将 MiniMax 默认 `headroomTokens` 抬高到 `max(32768, minSummaryRoomTokens(engineMinSummaryTokens))` 防止 200K 窗口报 `TargetPressureConfigError`，仅在全局 `minSummaryTokens` 超过 Kimi 余量可达输出上限时为 Kimi 候选策略钳位附加 `minSummaryTokens`。
     - **主入口压缩协同接线**：`src/index.ts` 将 `isResponsesRemoteCompactionSession`/`isResponsesRemoteCompactionModel` 接入步内提前压缩让路与 `compaction-policy-guard` 高阈值策略；订阅 `session/event` 中的 `compaction/end` 同步每路由连续失败冷却；以惰性同步状态将 `claude-api` 的 `serverCompaction` 偏好接入新版 `retainTail: true` 签名块保护；接入 `resolveColdSummarizationTarget`（仅在缓存非热或关闭跳过热缓存保护、且目标自身未配置不同本地压缩目标时直派，防二次改派），并在 `llm/stream` 干净结束后经 `CompactionRouteHandle.noteDirectRoute` 同步设置卡状态；接入 `overflowLosslessPrune` 在溢出恢复前执行无损 `ref://` 裁剪并跳过思考签名保护线路；将 `defaultMinSafeOutputTokens`（防降帽截断）与 `defaultMaxSoftTokens`（超大窗口软上限）同步接入 `StepCompaction`、闲置临期计划、任务水位判定与 `context-breakdown.ts`。
     - **显式 `WorkspaceLocation` 与绝对路径**：`0.4.0-alpha.2` 的 `remote.workspaceFiles.readBytes` 与 `list` 要求传入 `{ path, hostId? }` 且 `path` 必须为绝对路径。`src/client/providers/minimax-code/workspace-files-compat.ts` 通过 `ctx.get('sessions')` 解析 `executionWorkingDirectory` / `workingDirectoryHost` / `workingDirectory` / `sessions.list`，按服务实例用 `WeakMap` 缓存 `'location'` / `'path'` 模式，仅在抛错或 `gateway/bad-request` 时回退重试一次（不对 `workspace-file/too-large` 等业务错误重试），兼容旧代字符串路径及 `≤0.1.6` 的 `readAll`。
-    - **生命周期、删除清理与命令契约**：`src/host/common/fiber-lifecycle.ts` 在宿主提供 Cordis `ctx.fiber.signal` 与 `ctx.fiber.task()` 时接入自动更新协调器（`update-coordinator.ts` / `update-check.ts`），卸载中止即停表并等待在途更新收尾，旧宿主直接回退；`src/index.ts` 监听 `workspace/session-deleted` 按会话清理 `stateAnchorStore`、`goalSummary`、`cache-warmup` 用量计数及落盘 `ref://` 目录（经安全单段 ID 校验）；`package.json` 声明可选 peer `@deepseek-ai/dsh-client-commands`，`commands-contract.ts` 继续保持零值导入。
+    - **生命周期、删除清理与命令契约**：`src/host/common/fiber-lifecycle.ts` 在宿主提供 Cordis `ctx.fiber.signal` 与 `ctx.fiber.task()` 时接入自动更新协调器（`update-coordinator.ts` / `update-check.ts`），卸载中止即停止后续定时任务，旧宿主直接回退；`src/index.ts` 监听 `workspace/session-deleted` 按会话清理 `stateAnchorStore`、`goalSummary`、`cache-warmup` 用量计数及落盘 `ref://` 目录（经安全单段 ID 校验）；`package.json` 声明可选 peer `@deepseek-ai/dsh-client-commands`，`commands-contract.ts` 继续保持零值导入。
 12. **LLM 类型映射合并与摘要推理档位透传（0.4.0-alpha.3 / 0.4.0-rc.1 分界）**：
     - **模块声明统一至 `@deepseek-ai/dsh-llm/types`**：`0.4.0-alpha.3` 起，`MessageSourceMap`、`ContentBlockMap` 与 `ModelModalityMap` 扩展声明统一归口到 `@deepseek-ai/dsh-llm/types`，避免将宿主端 `ctx.llm` / `ctx.attachments` 声明带入浏览器端编译上下文，也避免混合模块名导致 TypeScript 丢弃其中一组扩展声明。本包全部 16 处扩展声明已统一迁移至 `@deepseek-ai/dsh-llm/types` 并补齐 `import type {} from '@deepseek-ai/dsh-llm/types'`（向后兼容 `0.3.0-rc.5` 基线）。
     - **同路由沿用 `reasoningEffort` 与跨路由剥离**：`0.4.0-rc.1` `compaction-basic` 在摘要目标与最新请求同 `(provider, model)` 且档位受支持时携带 `reasoningEffort` 以匹配热前缀缓存键。`compaction-route` 在热缓存跳过或失败回退原模型时原样保留该字段；在 `withoutOutputCap` 跨 `(provider, model)` 改派时同时剥离 `reasoningEffort`，防止将源模型专属档位透传给异构目标模型。
     - **构建基线与跨端类型隔离**：`devDependencies` 已推进至 `0.4.0-rc.1`（`cordis 4.3.0`、`cordis-plugin-loader 1.3.0`、`schemastery 3.21.0`），并补齐 `@deepseek-ai/dsh-client-commands`；浏览器端 `ImageAttachmentRef` 纯类型引用已迁移至 `@deepseek-ai/dsh-attachment/types`。`claude` 与 `claude-api` 适配器复用共享的 `NullableSessionEffortMemory`，保留显式 `null` 哨兵并消除重复 LRU 记忆实现。
 
-### 插件自身热更新接缝
+### 插件自身暂存更新接缝
 
-`src/host/infra/hub/update-coordinator.ts` 通过结构能力探测使用宿主的 `listVersions` / `updateBundle`，不得静态依赖只有新宿主才存在的运行时导出。候选版本必须带 `latest` 标签、稳定、未弃用、声明 bundle，其精确元数据必须匹配包名/版本并显式声明非空 `engines.dsh`，且宿主明确判定其兼容本机 DSH；`updateBundle` 接收精确版本和 `listVersions` 实际应答的 registry 作为首选源，在删除旧版前再次做兼容校验；DSH 可在已知源之间回退，因此不得宣称严格单源。自动能力还要求读取版本豁免记录，豁免目标与无法证明兼容的目标一律跳过。缺少原生能力的旧宿主只允许既有人工路径，不能退回插件自行删除后安装的自动更新。`update-activity.ts` 另以惰性结构探测读取 `agents.list()`：全部存活 Agent 均为 `idle` 才允许自动安装，`running` 计数并等待，缺失、异常或未知状态一律按不可证明空闲处理。等待期间每 10 分钟只读本地活动状态，全部空闲后才重新校验候选并在安装前二次检查；手动更新不走此门禁。
+`src/host/infra/hub/update-coordinator.ts` 只通过宿主 `listVersions` / `listVersionExemptions` 做候选发现与兼容性校验，不再调用任何安装、卸载或管理 bundle 启停的宿主方法。候选必须带 `latest` 标签、稳定、未弃用、声明 bundle，精确元数据匹配包名/版本并显式声明非空 `engines.dsh`；版本豁免与无法证明兼容的目标一律跳过。列表中的版本字段可能仍描述磁盘上的旧安装副本，因此比较目标时以当前实际加载的包版本为准。下载和解包不修改运行态，可以在会话活动时进行。
 
-`update-settings.ts` 将用户设置与有界运行状态分文件原子保存；`update-check.ts` 只负责 HTTP 同源/输入校验和 DTO 映射。所有手动、启动与六小时周期任务共享 `Symbol.for` 进程队列，HMR 只清理本实例计时器而不中止宿主事务。状态包含 boot id、操作 id、实际 registry、兼容要求和 quarantine；回滚失败或结果未知必须关闭自动更新，进程重启发现未完成状态只能标记 interrupted 并提示人工检查，不能盲目再回滚。测试必须注入 manager、时钟与临时存储，覆盖本机兼容拒绝、v1→v2→v3 连续更新、失败隔离和恢复，不得访问真实 npm 或更新真实 profile。
+`update-staging.ts` 从配置解析出的 registry 下载精确版本元数据与 tarball，以元数据的 SHA 完整性值（优先 SRI，仅缺少它时用 sha1）校验字节；压缩与解压大小设有上限，tar 只接受普通文件，拒绝链接、重复路径、绝对路径、盘符和 `..`。解包后必须匹配固定包名、版本、`lib/launcher.js` 主入口、`lib/index.js` 和声明的 DSH bundle patch。先在 `$DSH_HOME/storages/dsh-chatgpt-subscription-update` 写完整版本目录与归档，最后原子发布 `pending.json`；旧 `pending.json` 不存在或格式错误时启动包装器只加载已安装版本。
+
+`package.json` 的 DSH 主入口是 `./plugin` 的稳定 `lib/launcher.js`，进度更新行使用 `./plugin-progress-updates` 包装器；旧 API 导出仍由 `lib/index.js` 提供。DSH 重启导入主包装器时，它读取已验证暂存并尝试加载暂存入口；导入失败则回退已安装版本并写 `last-boot.json`。导入成功后将版本文件逐项临时文件替换到已安装目录，最后写 `package.json`、`lib/launcher.js` 并清除指针；复制失败会保留指针供下次启动重试，当前运行仍使用已加载的暂存版本。协调器下次启动若读到 `restart-required` 且实际版本已等于目标，就把结果改为 `updated`；若读到启动回退报告，则记录失败并隔离该目标。
+
+`update-settings.ts` 将用户设置与有界运行状态分文件原子保存；`update-check.ts` 只负责 HTTP 同源/输入校验、DTO 映射和路由注册。手动、启动与六小时周期任务共享 `Symbol.for` 进程队列。状态包含 boot id、操作 id、实际 registry、兼容要求与 quarantine；下载或校验失败不关闭自动更新，也不影响正在运行的版本，同一 registry+版本会被隔离到出现更新的 latest 为止；真实事务中断或结果未知仍按保守路径关闭自动重试。测试必须注入下载器、时钟与临时存储，覆盖完整性拒绝、路径安全、失败隔离、重启接管、回退和 UI 一致状态，不得访问真实 npm 或更新真实 profile。
 
 > 涉及跨代际兼容接缝的修改前，请先阅读仓库内 `.dsh/skills/dsh-harness-upgrade/SKILL.md`；新增供应线路前，请遵循 `.dsh/skills/add-subscription-line/SKILL.md` 的冻结契约与检查清单。
 

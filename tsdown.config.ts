@@ -16,6 +16,8 @@ const host: UserConfig = {
   name: packageId,
   entry: {
     index: 'src/index.ts',
+    launcher: 'src/launcher.ts',
+    'launcher-progress-updates': 'src/launcher-progress-updates.ts',
     'progress-updates': 'src/entries/progress-updates.ts',
     'plan-mode-pipeline': 'src/entries/plan-mode-pipeline.ts',
     'plan-mode': 'src/entries/plan-mode.ts',

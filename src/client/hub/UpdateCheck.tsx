@@ -1,4 +1,4 @@
-/** Manual and automatic npm updates. Only the local status route is read on mount; npm checks remain explicit or scheduled by the Host. */
+/** Manual and automatic npm downloads. Every successful update is staged for the next DSH restart; nothing is applied live. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiEnvelope } from '../../shared/contracts.ts'
@@ -86,19 +86,11 @@ async function postApply(): Promise<UpdateApplyDto> {
 }
 
 function appliedText(applied: UpdateApplyDto, t: Translate): string {
-  const key = applied.restartRequired
-    ? applied.removedFirst ? 'hubUpdateInstalledReplaced' : 'hubUpdateInstalled'
-    : applied.removedFirst ? 'hubUpdateInstalledReplacedLive' : 'hubUpdateInstalledLive'
-  return formatPoolLabel(t(key), { version: applied.installed })
+  return formatPoolLabel(t('hubUpdateInstalled'), { version: applied.installed })
 }
 
 function failureText(failure: unknown, t: Translate): string {
   if (!(failure instanceof UpdateRequestError)) return failure instanceof Error ? failure.message : String(failure)
-  if (failure.rollback === 'restored') {
-    return `${formatPoolLabel(t('hubUpdateFailedRestored'), { version: failure.restoredVersion ?? '' })} ${failure.message}`
-  }
-  if (failure.rollback === 'failed') return `${t('hubUpdateFailedRollbackFailed')}: ${failure.message}`
-  if (failure.rollback === 'skipped') return `${t('hubUpdateFailedRollbackSkipped')}: ${failure.message}`
   if (failure.code === 'unsupported-install') return t('hubUpdateUnsupportedInstall')
   return failure.message
 }
@@ -185,8 +177,8 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
     )
   }
   switch (outcome.code) {
-    case 'updated': return routine(formatPoolLabel(t(manual ? 'hubUpdateInstalledLive' : 'hubUpdateAutoUpdated'), { version }))
-    case 'restart-required': return notice(formatPoolLabel(t(manual ? 'hubUpdateInstalled' : 'hubUpdateAutoRestart'), { version }))
+    case 'updated': return routine(formatPoolLabel(t('hubUpdateRunning'), { version }))
+    case 'restart-required': return notice(formatPoolLabel(t('hubUpdateStaged'), { version }))
     case 'up-to-date': return routine(formatPoolLabel(t(manual ? 'hubUpdateUpToDate' : 'hubUpdateAutoUpToDate'), { version: auto.current ?? version }))
     case 'network-error': {
       const status = automaticWarning(auto, t(manual || !auto.settings.enabled ? 'hubUpdateCheckFailed' : 'hubUpdateAutoNetwork'))
@@ -211,12 +203,7 @@ function autoStatusOf(auto: UpdateAutoStatusDto, t: Translate): AutoStatus | nul
       : routine(t('hubUpdateAutoCancelled'))
     case 'overridden': return automaticWarning(auto, t('hubUpdateAutoOverridden'))
     case 'automatic-unavailable': return automaticWarning(auto, t('hubUpdateAutoUnavailable'))
-    case 'install-failed': return automaticWarning(auto, withDetail(
-      outcome.rollback === 'restored'
-        ? formatPoolLabel(t('hubUpdateFailedRestored'), { version: outcome.restoredVersion ?? outcome.from ?? '' })
-        : t('hubUpdateFailed'),
-      outcome.message,
-    ))
+    case 'install-failed': return automaticWarning(auto, withDetail(t('hubUpdateDownloadFailed'), outcome.message))
   }
   // Mixed-version reloads can expose a newer outcome code; keep the settings page mounted.
   const exhaustive: never = outcome.code
@@ -274,7 +261,9 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
 
   const autoBusy = saving || auto?.phase === 'checking' || auto?.phase === 'updating'
   const busy = phase === 'checking' || phase === 'applying' || autoBusy
-  const canOfferApply = applied === null && check !== null && check.updateAvailable && check.canApply
+  const stagedVersion = auto?.outcome?.code === 'restart-required' ? auto.outcome.to ?? auto.target : null
+  const alreadyStaged = stagedVersion !== null && stagedVersion === check?.latest
+  const canOfferApply = applied === null && check !== null && check.updateAvailable && check.canApply && !alreadyStaged
   const autoUnavailable = auto === null || auto.installKind !== 'registry' || auto.capability !== 'native'
 
   const runCheck = useCallback(async (): Promise<void> => {
@@ -342,7 +331,9 @@ export function UpdateCheck({ t }: Props): React.JSX.Element {
     : phase === 'applying' || auto?.phase === 'updating'
       ? t('hubUpdateApplying')
       : canOfferApply ? formatPoolLabel(t('hubUpdateApply'), { version: check?.latest ?? '' }) : t('hubUpdateCheck')
-  const status = check === null ? null : statusOf(check, applied, t)
+  const status = check === null ? null
+    : applied === null && alreadyStaged ? { text: formatPoolLabel(t('hubUpdateStaged'), { version: stagedVersion }), danger: false }
+      : statusOf(check, applied, t)
   const automatic = auto === null ? null : autoStatusOf(auto, t)
   const applyFailed = phase === 'checked' && error !== null
   const alreadyOnRow = auto?.trigger === 'manual' && (applied !== null || applyFailed)

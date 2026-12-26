@@ -1,5 +1,4 @@
 /** Update routes: is a newer plugin published, and may this Host install it? */
-import { randomUUID } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
@@ -7,25 +6,24 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ApiEnvelope } from '../../../shared/contracts.ts'
 import {
-  UPDATE_CHECK_PATH, UPDATE_APPLY_PATH, UPDATE_AUTO_PATH, UPDATE_INSTALL_SPEC, UPDATE_MANUAL_COMMAND,
-  UPDATE_PACKAGE_NAME, UPDATE_REGISTRY_URL, updateAddCommand,
+  UPDATE_CHECK_PATH, UPDATE_APPLY_PATH, UPDATE_AUTO_PATH, UPDATE_MANUAL_COMMAND,
+  UPDATE_PACKAGE_NAME, UPDATE_REGISTRY_URL,
 } from '../../../shared/update-contracts.ts'
 import type {
   UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateBlockedReason, UpdateCheckDto, UpdateFailureDto,
-  UpdateInstallKind, UpdateRollback,
+  UpdateInstallKind,
 } from '../../../shared/update-contracts.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { PluginUpdateCoordinator, UpdateOperationError } from './update-coordinator.ts'
 import { fiberSignalOf, tryRunFiberTask } from '../../common/fiber-lifecycle.ts'
-import { readUpdateActiveSessions } from './update-activity.ts'
 import type {
-  OwnManifest, UpdateBundleRow, UpdateChangeResult, UpdateOperationContext, UpdatePluginManager, UpdateRuntime,
+  OwnManifest, UpdateBundleRow, UpdateOperationContext, UpdatePluginManager, UpdateRuntime,
 } from './update-coordinator.ts'
 import type { UpdateSettingsStore } from './update-settings.ts'
 import { UpdateSettingsError } from './update-settings.ts'
 
 export { UPDATE_CHECK_PATH, UPDATE_APPLY_PATH, UPDATE_AUTO_PATH }
-export type { OwnManifest, UpdateBundleRow, UpdateChangeResult, UpdatePluginManager, UpdateRuntime }
+export type { OwnManifest, UpdateBundleRow, UpdatePluginManager, UpdateRuntime }
 
 /**
  * A bundled copy sits at `lib/index.js` and a source copy under `src/host`; two
@@ -264,184 +262,6 @@ const INSTALL_FAILURE_HINTS: Readonly<Record<string, string>> = {
   'incompatible-version': 'The published package rejects the running DSH version.',
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/**
- * Manager refusals normally arrive as results but may throw with the code as a
- * property; reading it keeps `already-installed` recognizable either way.
- */
-function thrownCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined
-  const code = (error as { code?: unknown }).code
-  return typeof code === 'string' ? code : undefined
-}
-
-/**
- * Do not consult `waitForInstall`: this runs in-process and settles with the result;
- * the manager has already dropped its entry, so a wait would answer null.
- */
-async function installSpec(manager: UpdatePluginManager, spec: string): Promise<UpdateChangeResult> {
-  try {
-    // The request id groups this click's install progress and log chunks.
-    return await manager.installBundle(spec, { enabled: true, requestId: randomUUID() })
-  } catch (error) {
-    // A rejection means the call could not run (profile lock, disposed manager);
-    // report it as an outcome, not a 500.
-    return { application: 'failed', error: { code: thrownCode(error) ?? 'operation-error', diagnostic: messageOf(error) } }
-  }
-}
-
-/** `remove-unavailable` on an old Host; `operation-error` when the call throws. */
-async function removeInstalledCopy(manager: UpdatePluginManager): Promise<UpdateChangeResult> {
-  if (typeof manager.removeBundle !== 'function') {
-    return { application: 'failed', error: { code: 'remove-unavailable', diagnostic: 'This Host exposes no removeBundle.' } }
-  }
-  try {
-    return await manager.removeBundle(UPDATE_PACKAGE_NAME)
-  } catch (error) {
-    return { application: 'failed', error: { code: thrownCode(error) ?? 'operation-error', diagnostic: messageOf(error) } }
-  }
-}
-
-function settled(result: UpdateChangeResult): boolean {
-  return result.application === 'applied' || result.application === 'restart-required'
-}
-
-function appliedOutcome(result: UpdateChangeResult, removedFirst: boolean): ApplyOutcome {
-  return {
-    ok: true,
-    installed: result.version ?? 'unknown',
-    // An HMR profile reloads the replaced bundle live and answers `applied`; anything
-    // else leaves loaded modules on the old version.
-    restartRequired: result.application !== 'applied',
-    removedFirst,
-  }
-}
-
-type ApplyOutcome =
-  | { ok: true; installed: string; restartRequired: boolean; removedFirst: boolean }
-  | {
-    ok: false
-    code: UpdateFailureDto['error']['code']
-    message: string
-    rollback?: UpdateRollback
-    restoredVersion?: string
-  }
-
-/**
- * Nothing is installed after this: with the old copy gone or unreadable, the only
- * honest outcome is a refusal naming the way out.
- */
-function removalFailureMessage(result: UpdateChangeResult, currentVersion: string | null): Omit<Extract<ApplyOutcome, { ok: false }>, 'ok'> {
-  const code = result.error?.code
-  if (code === 'stop-profile') {
-    return {
-      code: 'stop-profile',
-      message: `This Host will not remove a plugin its running profile has loaded, so the profile has to be stopped before it can be updated: stop the Host, run ${UPDATE_MANUAL_COMMAND}, then start it again. Settings › Plugins performs the same removal.`,
-    }
-  }
-  if (result.changed === true) {
-    const recovery = currentVersion === null ? UPDATE_MANUAL_COMMAND : updateAddCommand(`${UPDATE_PACKAGE_NAME}@${currentVersion}`)
-    return {
-      code: 'install-failed',
-      rollback: 'failed',
-      message: `Removing the installed copy changed the profile but did not complete cleanly. Inspect Plugins and restore the previous version manually with ${recovery}.`,
-    }
-  }
-  if (code === 'remove-unavailable') {
-    return {
-      code: 'install-failed',
-      message: `This Host refuses to install over a package it already has and offers no way to remove one, so the update cannot run here. Run ${UPDATE_MANUAL_COMMAND} by hand.`,
-    }
-  }
-  if (settled(result) && result.changed === false) {
-    return {
-      code: 'install-failed',
-      message: `The Host reported the removal without changing the profile, so the installed copy is still there and nothing was installed. Run ${UPDATE_MANUAL_COMMAND} by hand.`,
-    }
-  }
-  const detail = result.error?.diagnostic ?? result.packageResult?.output?.trim()
-  const reason = [ 'Removing the installed copy failed, so the new version was not installed.', detail ]
-    .filter((part): part is string => part !== undefined && part !== '')
-    .join(' ')
-  return { code: 'install-failed', message: `${reason} Run ${UPDATE_MANUAL_COMMAND} by hand.` }
-}
-
-/**
- * The removal already happened, so nothing else can restore a working copy. The
- * version comes from this process's manifest, never the request; an unreadable
- * version skips rollback rather than guessing. Report the outcome either way.
- */
-async function rollBackAfterFailedUpdate(
-  manager: UpdatePluginManager,
-  currentVersion: string | null,
-  failed: UpdateChangeResult,
-): Promise<ApplyOutcome> {
-  const reason = installFailureMessage(failed)
-  if (currentVersion === null) {
-    return {
-      ok: false,
-      code: 'install-failed',
-      rollback: 'skipped',
-      message: `${reason} The installed copy had already been removed and this process could not read its own version, so it was not put back. Run ${UPDATE_MANUAL_COMMAND} to install the plugin again.`,
-    }
-  }
-  const spec = `${UPDATE_PACKAGE_NAME}@${currentVersion}`
-  const restored = await installSpec(manager, spec)
-  if (settled(restored)) {
-    const version = restored.version ?? currentVersion
-    return {
-      ok: false,
-      code: 'install-failed',
-      rollback: 'restored',
-      restoredVersion: version,
-      message: `${reason} ${version} was installed again, so the plugin keeps running as it did before.`,
-    }
-  }
-  return {
-    ok: false,
-    code: 'install-failed',
-    rollback: 'failed',
-    message: `${reason} Putting ${currentVersion} back failed as well (${installFailureMessage(restored)}), so the plugin is most likely no longer installed. Reinstall it by hand with ${updateAddCommand(spec)} and restart the Host.`,
-  }
-}
-
-/**
- * Run direct installation first so a Host that accepts it never loses its working
- * copy. Only an existing-installation refusal falls through to remove-then-install,
- * which is the one path that can report a rollback.
- */
-async function applyPublishedUpdate(manager: UpdatePluginManager, currentVersion: string | null): Promise<ApplyOutcome> {
-  const direct = await installSpec(manager, UPDATE_INSTALL_SPEC)
-  if (settled(direct)) return appliedOutcome(direct, false)
-  if (direct.error?.code !== 'already-installed') {
-    // The existing copy is unrelated to this failure; removing it would turn a failed
-    // update into an uninstalled plugin.
-    return { ok: false, code: 'install-failed', message: installFailureMessage(direct) }
-  }
-  const removed = await removeInstalledCopy(manager)
-  if (!settled(removed) || removed.changed === false) {
-    return { ok: false, ...removalFailureMessage(removed, currentVersion) }
-  }
-  const replaced = await installSpec(manager, UPDATE_INSTALL_SPEC)
-  if (settled(replaced)) return appliedOutcome(replaced, true)
-  return await rollBackAfterFailedUpdate(manager, currentVersion, replaced)
-}
-
-/**
- * Carry pnpm's diagnostic through: replacing it with "failed" leaves the user
- * nothing to act on.
- */
-function installFailureMessage(result: UpdateChangeResult): string {
-  const code = result.error?.code
-  const hint = code === undefined ? undefined : INSTALL_FAILURE_HINTS[code]
-  const detail = result.error?.diagnostic ?? result.packageResult?.output?.trim()
-  const parts = [hint, detail].filter((part): part is string => part !== undefined && part !== '')
-  return parts.length === 0 ? 'The installation did not complete.' : parts.join(' ')
-}
-
 async function readAutoPatch(request: IncomingMessage): Promise<UpdateAutoPatchDto> {
   const contentType = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
   if (contentType !== 'application/json') {
@@ -502,20 +322,11 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
     }
   }
 
-  const legacyApply = async (context: UpdateOperationContext) => {
-    if (context.manager === null) {
-      return { ok: false as const, code: 'plugin-manager-missing' as const, message: `This Host exposes no plugin manager. Run ${UPDATE_MANUAL_COMMAND} instead.` }
-    }
-    return applyPublishedUpdate(context.manager, context.manifest?.version ?? null)
-  }
-
   const coordinator = options.coordinator ?? new PluginUpdateCoordinator({
     readManifest,
     manager: () => resolveManager(ctx, options),
     resolveInstallKind,
     legacyCheck,
-    legacyApply,
-    readActiveSessions: () => readUpdateActiveSessions(ctx),
     fetchFn,
     ...(options.store === undefined ? {} : { store: options.store }),
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
@@ -539,12 +350,12 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
     }
   }
 
-  const applyHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+  const stageHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     if (request.method !== 'POST') {
       sendMethodNotAllowed(response, 'POST')
       return
     }
-    // Installing into this profile is a consequential mutation, so it needs the same
+    // Downloading a staged package is a consequential mutation, so it needs the same
     // origin proof as every other mutation.
     if (!isSameOriginMutation(request)) {
       sendFailure(response, 403, 'csrf-rejected', 'Cross-origin request rejected.')
@@ -598,7 +409,7 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
 
   const disposers = [
     ctx.webServer.register({ kind: 'exact', path: UPDATE_CHECK_PATH, handler: checkHandler }),
-    ctx.webServer.register({ kind: 'exact', path: UPDATE_APPLY_PATH, handler: applyHandler }),
+    ctx.webServer.register({ kind: 'exact', path: UPDATE_APPLY_PATH, handler: stageHandler }),
     ctx.webServer.register({ kind: 'exact', path: UPDATE_AUTO_PATH, handler: autoHandler }),
   ]
   return () => {

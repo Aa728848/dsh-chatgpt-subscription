@@ -177,7 +177,7 @@ describe('UpdateCheck', () => {
     await clickButton()
     // One click can install: the accent dot appears and the icon keeps its size.
     expect(container.querySelector('.dsh-hub-update-dot')).not.toBeNull()
-    expect(name()).toBe('更新到 v0.99.0')
+    expect(name()).toBe('下载并校验 v0.99.0')
     // The dot sits inside the button beside the icon.
     expect(button().querySelector('.dsh-hub-update-dot')).not.toBeNull()
     expect(button().querySelector('svg')).not.toBeNull()
@@ -237,7 +237,7 @@ describe('UpdateCheck', () => {
       { url: '/api/dsh-chatgpt-subscription/update/check', method: 'GET' },
     ])
     // The button names the specific version rather than a generic "update".
-    expect(name()).toBe('更新到 v0.99.0')
+    expect(name()).toBe('下载并校验 v0.99.0')
     expect(status()).toContain('0.99.0')
     expect(status()).toContain('0.34.0')
     expect(command()).toBe('')
@@ -257,7 +257,7 @@ describe('UpdateCheck', () => {
     await clickButton()
     // No auto-update button: the offer would replace the linked checkout.
     expect(name()).toBe(zh.hubUpdateCheck)
-    expect(status()).toBe('有新版本 0.99.0；当前是本地链接安装，无法自动更新')
+    expect(status()).toBe('有新版本 0.99.0；当前是本地链接安装，无法自动下载更新')
     expect(command()).toBe('dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@latest')
     // The command is selectable read-only text, not a button.
     expect(container.querySelector('.dsh-hub-update-command')?.tagName).toBe('CODE')
@@ -268,7 +268,7 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     expect(name()).toBe(zh.hubUpdateCheck)
-    expect(status()).toBe('有新版本 0.99.0；宿主未提供 pluginManager，无法自动更新')
+    expect(status()).toBe('有新版本 0.99.0；宿主未提供版本查询能力，无法自动下载更新')
     expect(command()).not.toBe('')
   })
 
@@ -288,19 +288,19 @@ describe('UpdateCheck', () => {
     expect(status()).toBe('最新版本 0.99.0，当前版本未知')
   })
 
-  it('installs the update and says a restart is needed', async () => {
+  it('downloads and verifies the update, and says a restart is needed', async () => {
     const calls = mockHost({ check: checkDto() })
     await render()
     await clickButton()
     await clickButton()
     const post = calls.find((call) => call.method === 'POST')
     expect(post?.url).toBe('/api/dsh-chatgpt-subscription/update/apply')
-    expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
+    expect(status()).toBe('已下载并校验 v0.35.0，重启 DSH 后生效')
     expect(name()).toBe(zh.hubUpdateCheck)
     expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
   })
 
-  it('says a restart is unnecessary when the Host applied the update live', async () => {
+  it('always reports a staged restart even if an older Host claims live application', async () => {
     mockHost({
       check: checkDto(),
       apply: { ok: true, value: { installed: '0.35.0', restartRequired: false, removedFirst: false } },
@@ -308,11 +308,11 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     await clickButton()
-    expect(status()).toBe('已安装 v0.35.0，当前已生效，无需重启')
+    expect(status()).toBe('已下载并校验 v0.35.0，重启 DSH 后生效')
     expect(container.querySelector('.dsh-hub-update-state')?.className).not.toContain('dsh-hub-note-danger')
   })
 
-  it('says the installed copy was removed first when the update took that path', async () => {
+  it('keeps the same staged wording when an older Host reports removedFirst', async () => {
     mockHost({
       check: checkDto(),
       apply: { ok: true, value: { installed: '0.35.0', restartRequired: true, removedFirst: true } },
@@ -321,10 +321,10 @@ describe('UpdateCheck', () => {
     await clickButton()
     await clickButton()
     // Naming the removal is honest: the plugin was briefly uninstalled.
-    expect(status()).toBe('已移除旧版并安装 v0.35.0，重启宿主后生效')
+    expect(status()).toBe('已下载并校验 v0.35.0，重启 DSH 后生效')
   })
 
-  it('shows a failed update that was rolled back, in red, with both facts', async () => {
+  it('shows a download or verification failure in red without claiming a rollback', async () => {
     mockHost({
       check: checkDto(),
       apply: {
@@ -342,12 +342,12 @@ describe('UpdateCheck', () => {
     await clickButton()
     const alert = container.querySelector('[role="alert"]')
     // The red line says the update failed and which version is running again.
-    expect(alert?.textContent).toContain('更新失败，已恢复 v0.34.0')
+    expect(alert?.textContent).toContain('pnpm: ENOSPC')
     expect(alert?.textContent).toContain('pnpm: ENOSPC')
     expect(alert?.className).toContain('dsh-hub-note-danger')
   })
 
-  it('warns that the plugin may be gone when the rollback failed too', async () => {
+  it('shows the download failure detail and keeps the offer for a retry', async () => {
     const recovery = 'dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@0.34.0'
     mockHost({
       check: checkDto(),
@@ -364,14 +364,14 @@ describe('UpdateCheck', () => {
     await clickButton()
     await clickButton()
     const alert = container.querySelector('[role="alert"]')
-    expect(alert?.textContent).toContain(zh.hubUpdateFailedRollbackFailed)
+    expect(alert?.textContent).toContain('ENOSPC')
     expect(alert?.textContent).toContain(recovery)
     expect(alert?.className).toContain('dsh-hub-note-danger')
     // The offer stays: retrying is possible once the Host is fixed.
-    expect(name()).toBe('更新到 v0.99.0')
+    expect(name()).toBe('下载并校验 v0.99.0')
   })
 
-  it('shows a refused install in place, keeping the offer', async () => {
+  it('shows a failed download in place, keeping the offer', async () => {
     mockHost({
       check: checkDto(),
       apply: { ok: false, error: { code: 'install-failed', message: 'pnpm: ENOSPC' } },
@@ -382,7 +382,7 @@ describe('UpdateCheck', () => {
     const alert = container.querySelector('[role="alert"]')
     expect(alert?.textContent).toBe('pnpm: ENOSPC')
     expect(alert?.className).toContain('dsh-hub-note-danger')
-    expect(name()).toBe('更新到 v0.99.0')
+    expect(name()).toBe('下载并校验 v0.99.0')
     expect(button().disabled).toBe(false)
   })
 
@@ -529,7 +529,7 @@ describe('UpdateCheck', () => {
     expect(container.textContent).not.toContain('Host prose')
   })
 
-  it('uses the existing Hub notice for session-gated updates without adding another control', async () => {
+  it('says a download can proceed while sessions run and waits for restart', async () => {
     mockAutomaticHost(autoDto({
       settings: { enabled: true, registry: null, intervalMs: 21_600_000 },
       phase: 'skipped', trigger: 'auto', target: '0.99.0',
@@ -538,8 +538,8 @@ describe('UpdateCheck', () => {
     await render()
     const alert = notice()!
     expect(alert.textContent).toContain('0.99.0')
-    expect(alert.textContent).toContain('2 个会话')
-    expect(alert.textContent).toContain('10 分钟')
+    expect(alert.textContent).toContain('会话运行期间下载')
+    expect(alert.textContent).toContain('重启 DSH 后生效')
     expect(alert.textContent).not.toContain('Host prose')
     expect(row().contains(alert)).toBe(false)
     await openPanel()
@@ -648,7 +648,7 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     await clickButton()
-    expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
+    expect(status()).toBe('已下载并校验 v0.35.0，重启 DSH 后生效')
     await openPanel()
     expect(panel()!.querySelector('[role="alert"]')?.textContent).toContain('status unavailable')
   })
@@ -671,7 +671,7 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     await clickButton()
-    expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
+    expect(status()).toBe('已下载并校验 v0.35.0，重启 DSH 后生效')
     expect(notice()).toBeNull()
   })
   it('invalidates a manual offer when polling adopts another registry', async () => {
@@ -689,13 +689,30 @@ describe('UpdateCheck', () => {
     expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
   })
 
-  it('labels a persisted manual success as manual rather than automatic', async () => {
+  it('shows the restarted version as running after a persisted manual stage', async () => {
     mockAutomaticHost(autoDto({
       trigger: 'manual', phase: 'succeeded', outcome: { code: 'updated', from: '0.34.0', to: '0.35.0' },
     }))
     await render()
     await openPanel()
-    expect(panel()!.querySelector('[role="status"]')?.textContent).toBe('已安装 v0.35.0，当前已生效，无需重启')
+    expect(panel()!.querySelector('[role="status"]')?.textContent).toBe('当前运行 v0.35.0')
+  })
+
+  it('shows a staged version once and does not offer the same download again', async () => {
+    const calls = mockHost({
+      check: checkDto(),
+      auto: autoDto({
+        settings: { enabled: true, registry: null, intervalMs: 21_600_000 }, phase: 'succeeded', trigger: 'auto', target: '0.99.0',
+        outcome: { code: 'restart-required', from: '0.34.0', to: '0.99.0' },
+      }),
+    })
+    await render()
+    expect(notice()?.textContent).toContain('已下载并校验 v0.99.0')
+    expect(notice()?.textContent).toContain('重启 DSH 后生效')
+    await clickButton()
+    expect(name()).toBe(zh.hubUpdateCheck)
+    expect(status()).toBe('已下载并校验 v0.99.0，重启 DSH 后生效')
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
   it('does not call a missing latest tag up to date', async () => {

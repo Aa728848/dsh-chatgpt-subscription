@@ -32,13 +32,15 @@
   "publishConfig": {
     "access": "public"
   },
-  "main": "lib/index.js",
+  "main": "lib/launcher.js",
   "types": "lib/types/index.d.ts",
   "exports": {
     ".": {
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./plugin": "./lib/launcher.js",
+    "./plugin-progress-updates": "./lib/launcher-progress-updates.js",
     "./client": {
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"

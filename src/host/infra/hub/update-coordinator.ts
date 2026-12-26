@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { UPDATE_AUTO_INTERVAL_MS, UPDATE_MANUAL_COMMAND, UPDATE_PACKAGE_NAME, UPDATE_SESSION_RETRY_MS } from '../../../shared/update-contracts.ts'
+import { UPDATE_AUTO_INTERVAL_MS, UPDATE_MANUAL_COMMAND, UPDATE_PACKAGE_NAME } from '../../../shared/update-contracts.ts'
+import { readUpdateBootReport, stagePublishedUpdate, updateStagingRoot } from './update-staging.ts'
 import type {
   UpdateApplyDto, UpdateAutoPatchDto, UpdateAutoStatusDto, UpdateBlockedReason, UpdateCheckDto,
   UpdateFailureCode, UpdateInstallKind, UpdateManagerCapability, UpdateOutcomeCode, UpdateOutcomeDto,
@@ -18,15 +19,6 @@ export interface UpdateBundleRow {
   source?: string
   version?: string
   update?: string
-}
-
-export interface UpdateChangeResult {
-  application?: 'applied' | 'restart-required' | 'overridden' | 'failed' | 'cancelled'
-  version?: string
-  changed?: boolean
-  stage?: string
-  error?: { code?: string; diagnostic?: string }
-  packageResult?: { output?: string }
 }
 
 export interface NativePluginVersion {
@@ -50,21 +42,9 @@ export type NativeVersionList =
   }
   | { status: 'refused'; problem: string; reason: string }
 
-export interface NativeUpdateResult {
-  from: string
-  to: string
-  step: 'check' | 'remove' | 'install'
-  result: UpdateChangeResult
-  restore?: UpdateChangeResult
-}
-
 export interface UpdatePluginManager {
   listBundles?(): Promise<readonly UpdateBundleRow[]>
-  installBundle(spec: string, options?: { enabled?: boolean; requestId?: string }): Promise<UpdateChangeResult>
-  removeBundle?(name: string): Promise<UpdateChangeResult>
   listVersions?(name: string, options?: { registry?: string | null }): Promise<NativeVersionList>
-  updateBundle?(name: string, version: string, options?: { registry?: string | null }): Promise<NativeUpdateResult>
-  setBundleEnabled?(name: string, enabled: boolean): Promise<UpdateChangeResult>
   registries?(): Promise<{ resolved: string | null }>
   listVersionExemptions?():
     | { exemptions: Record<string, string[]>; warnings: string[] }
@@ -77,16 +57,6 @@ export interface UpdateOperationContext {
   installKind: UpdateInstallKind
   capability: UpdateManagerCapability
 }
-
-export type LegacyApplyOutcome =
-  | { ok: true; installed: string; restartRequired: boolean; removedFirst: boolean }
-  | {
-    ok: false
-    code: UpdateFailureCode
-    message: string
-    rollback?: UpdateRollback
-    restoredVersion?: string
-  }
 
 export interface UpdateRuntime {
   tail: Promise<void>
@@ -103,7 +73,6 @@ export interface UpdateCoordinatorOptions {
   readActiveSessions?: () => Promise<number | undefined>
   resolveInstallKind: (manifest: OwnManifest | null, manager: UpdatePluginManager | null) => Promise<UpdateInstallKind>
   legacyCheck: (context: UpdateOperationContext) => Promise<UpdateCheckDto>
-  legacyApply: (context: UpdateOperationContext) => Promise<LegacyApplyOutcome>
   fetchFn?: typeof fetch
   store?: UpdateSettingsStore
   runtime?: UpdateRuntime
@@ -112,6 +81,7 @@ export interface UpdateCoordinatorOptions {
   startupDelayMs?: number
   signal?: AbortSignal
   runTask?: <T>(work: () => Promise<T>) => Promise<T | undefined>
+  stageUpdate?: typeof stagePublishedUpdate
 }
 
 interface NativeCheck {
@@ -165,7 +135,7 @@ function sharedRuntime(): UpdateRuntime {
 
 function capabilityOf(manager: UpdatePluginManager | null): UpdateManagerCapability {
   if (manager === null) return 'manager-missing'
-  return typeof manager.listVersions === 'function' && typeof manager.updateBundle === 'function'
+  return typeof manager.listVersions === 'function'
     && typeof manager.listVersionExemptions === 'function' && typeof manager.registries === 'function'
     ? 'native'
     : 'legacy-manual-only'
@@ -178,14 +148,6 @@ function isSessionWaitOutcome(code: UpdateOutcomeCode | null): boolean {
 function cleanMessage(value: unknown): string {
   const text = String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim()
   return text.slice(0, 1000)
-}
-
-function resultMessage(result: UpdateChangeResult): string {
-  return cleanMessage(result.error?.diagnostic ?? result.packageResult?.output ?? 'The installation did not complete.')
-}
-
-function restored(result: UpdateChangeResult | undefined): boolean {
-  return result?.application === 'applied' || result?.application === 'restart-required'
 }
 
 function unref(timer: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>): void {
@@ -202,6 +164,7 @@ export class PluginUpdateCoordinator {
   private readonly startupDelayMs: number
   private readonly signal: AbortSignal | undefined
   private readonly runTask: <T>(work: () => Promise<T>) => Promise<T | undefined>
+  private readonly stageUpdate: typeof stagePublishedUpdate
   private readonly detachSignal: () => void
   private readonly ready: Promise<void>
   private startupTimer: ReturnType<typeof setTimeout> | null = null
@@ -220,6 +183,7 @@ export class PluginUpdateCoordinator {
     this.startupDelayMs = options.startupDelayMs ?? DEFAULT_STARTUP_DELAY_MS
     this.signal = options.signal
     this.runTask = options.runTask ?? (work => work())
+    this.stageUpdate = options.stageUpdate ?? stagePublishedUpdate
     if (this.signal !== undefined) {
       if (this.signal.aborted) {
         this.disposed = true
@@ -252,7 +216,10 @@ export class PluginUpdateCoordinator {
     const state = this.store.state()
     this.runtime.nextOperationId = Math.max(this.runtime.nextOperationId, state.operationId)
     const active = this.runtime.activeOperationId
-    if ((state.phase === 'checking' || state.phase === 'updating') && state.operationId !== active) {
+    if (state.phase === 'updating' && state.target !== null && this.loadedVersion === state.target) {
+      // The previous process published the pending pointer and exited before saving its final state.
+      await this.finishState({ code: 'updated', from: state.current, to: state.target }, 'succeeded')
+    } else if ((state.phase === 'checking' || state.phase === 'updating') && state.operationId !== active) {
       this.stopAutomatic()
       await this.store.updateSettings({ enabled: false })
       await this.store.updateState({
@@ -293,35 +260,6 @@ export class PluginUpdateCoordinator {
     this.startupTimer = null
   }
 
-  private scheduleSessionRetry(generation: number): void {
-    if (generation !== this.scheduleGeneration || !this.scheduler || this.isStopped() || this.runtime.automaticStop || !this.store.settings().enabled) return
-    this.clearStartupTimer()
-    this.startupTimer = setTimeout(() => {
-      if (this.isStopped() || generation !== this.scheduleGeneration) return
-      void this.runAuto()
-    }, UPDATE_SESSION_RETRY_MS)
-    unref(this.startupTimer)
-  }
-
-  private async activeSessions(): Promise<number | undefined> {
-    try {
-      const value = await this.options.readActiveSessions?.()
-      return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  private sessionWaitOutcome(activeSessions: number | undefined, from: string | null, to: string | null): UpdateOutcomeDto {
-    if (activeSessions === undefined) {
-      return { code: 'activity-unavailable', from, to, message: 'The Host could not verify that every session is idle. Automatic update will retry in 10 minutes.' }
-    }
-    return {
-      code: 'sessions-active', from, to, activeSessions,
-      message: `${activeSessions} session(s) are still running. Automatic update will retry in 10 minutes.`,
-    }
-  }
-
   private async inspectContext(): Promise<UpdateOperationContext> {
     const manifest = await this.options.readManifest()
     const manager = this.options.manager()
@@ -332,9 +270,22 @@ export class PluginUpdateCoordinator {
   private async reconcileRestartRequired(): Promise<boolean> {
     const state = this.store.state()
     if (state.outcomeCode !== 'restart-required') return false
-    if (this.loadedVersion !== state.outcomeTo) return true
-    await this.finishState({ code: 'updated', from: state.outcomeFrom, to: state.outcomeTo }, 'succeeded')
-    return false
+    if (this.loadedVersion === state.outcomeTo) {
+      await this.finishState({ code: 'updated', from: state.outcomeFrom, to: state.outcomeTo }, 'succeeded')
+      return false
+    }
+    const report = await readUpdateBootReport(updateStagingRoot())
+    if (report?.status === 'fallback' && report.version === state.outcomeTo) {
+      await this.store.updateState({
+        quarantineRegistry: state.registryUsed, quarantineTarget: state.outcomeTo,
+      })
+      await this.finishState({
+        code: 'install-failed', from: state.outcomeFrom, to: state.outcomeTo,
+        message: report.message ?? 'The staged update could not start; the installed version is still active.',
+      }, 'failed')
+      return false
+    }
+    return true
   }
 
   async status(): Promise<UpdateAutoStatusDto> {
@@ -450,37 +401,21 @@ export class PluginUpdateCoordinator {
       if (context.manager === null) {
         throw new UpdateOperationError({ code: 'plugin-manager-missing', message: `This Host exposes no plugin manager. Run ${UPDATE_MANUAL_COMMAND} instead.` })
       }
-      if (context.installKind === 'registry' && context.capability === 'native') {
-        const checked = await this.checkNative(context)
-        await this.recordCheck(checked)
-        if (!checked.dto.updateAvailable || !checked.dto.canApply || checked.candidate === null || !checked.registryAnswered) {
-          throw new UpdateOperationError({
-            code: 'install-failed',
-            message: checked.outcome.message ?? 'The published latest version is not an eligible update for this Host.',
-            outcomeCode: checked.outcome.code,
-            ...(checked.outcome.localDshVersion === undefined ? {} : { localDshVersion: checked.outcome.localDshVersion }),
-            ...(checked.outcome.requirements === undefined ? {} : { requirements: checked.outcome.requirements }),
-          })
-        }
-        return this.applyNative(context, checked)
+      if (context.capability !== 'native') {
+        throw new UpdateOperationError({ code: 'unsupported-install', message: 'This Host does not expose npm version discovery; no files were changed.' })
       }
-      const outcome = await this.options.legacyApply(context)
-      if (!outcome.ok) {
+      const checked = await this.checkNative(context)
+      await this.recordCheck(checked)
+      if (!checked.dto.updateAvailable || !checked.dto.canApply || checked.candidate === null || !checked.registryAnswered) {
         throw new UpdateOperationError({
-          code: outcome.code,
-          message: outcome.message,
-          ...(outcome.rollback === undefined ? {} : { rollback: outcome.rollback }),
-          ...(outcome.restoredVersion === undefined ? {} : { restoredVersion: outcome.restoredVersion }),
+          code: 'install-failed',
+          message: checked.outcome.message ?? 'The published latest version is not an eligible update for this Host.',
+          outcomeCode: checked.outcome.code,
+          ...(checked.outcome.localDshVersion === undefined ? {} : { localDshVersion: checked.outcome.localDshVersion }),
+          ...(checked.outcome.requirements === undefined ? {} : { requirements: checked.outcome.requirements }),
         })
       }
-      return {
-        value: { installed: outcome.installed, restartRequired: outcome.restartRequired, removedFirst: outcome.removedFirst },
-        outcome: {
-          code: outcome.restartRequired ? 'restart-required' : 'updated',
-          from: context.manifest?.version ?? null,
-          to: outcome.installed,
-        },
-      }
+      return this.stageChecked(context, checked)
       })
     })
   }
@@ -492,10 +427,6 @@ export class PluginUpdateCoordinator {
       if (this.isStopped() || this.runtime.automaticStop || !this.store.settings().enabled) return
       this.clearStartupTimer()
       if (await this.reconcileRestartRequired()) return
-      const generation = this.scheduleGeneration
-      const previous = this.store.state()
-      const waitingForSessions = isSessionWaitOutcome(previous.outcomeCode)
-      let retryForSessions = false
       await this.executeTracked('auto', operationId, async () => {
         const context = await this.inspectContext()
         if (context.installKind !== 'registry' || context.capability !== 'native') {
@@ -507,23 +438,12 @@ export class PluginUpdateCoordinator {
               code: 'automatic-unavailable',
               from: context.manifest?.version ?? null,
               to: null,
-              message: 'Automatic updates were disabled because safe native updates are unavailable.',
+              message: 'Automatic updates were disabled because npm version discovery is unavailable.',
             },
           }
         }
         const configuredRegistry = this.store.settings().registry
         this.assertAutomaticCurrent(configuredRegistry)
-        if (waitingForSessions) {
-          const active = await this.activeSessions()
-          this.assertAutomaticCurrent(configuredRegistry)
-          if (active !== 0) {
-            retryForSessions = true
-            return {
-              value: null,
-              outcome: this.sessionWaitOutcome(active, previous.outcomeFrom ?? previous.current, previous.outcomeTo ?? previous.target),
-            }
-          }
-        }
         const checked = await this.checkNative(context, configuredRegistry)
         this.assertAutomaticCurrent(configuredRegistry)
         await this.recordCheck(checked)
@@ -543,15 +463,8 @@ export class PluginUpdateCoordinator {
         }
         if (!checked.dto.canApply || !checked.registryAnswered) return { value: null, outcome: checked.outcome }
         this.assertAutomaticCurrent(configuredRegistry)
-        const active = await this.activeSessions()
-        this.assertAutomaticCurrent(configuredRegistry)
-        if (active !== 0) {
-          retryForSessions = true
-          return { value: null, outcome: this.sessionWaitOutcome(active, checked.dto.current, checked.candidate.version) }
-        }
-        return this.applyNative(context, checked, { configuredRegistry })
-      }, { preserveCandidate: waitingForSessions })
-      if (retryForSessions) this.scheduleSessionRetry(generation)
+        return this.stageChecked(context, checked, configuredRegistry)
+      })
     })).catch(() => undefined)
   }
 
@@ -570,14 +483,13 @@ export class PluginUpdateCoordinator {
     trigger: 'manual' | 'auto',
     operationId: number,
     task: () => Promise<{ value: T; outcome: UpdateOutcomeDto }>,
-    options: { preserveCandidate?: boolean } = {},
   ): Promise<T> {
     await this.store.updateState({
       operationId,
       bootId: this.runtime.bootId,
       trigger,
       phase: 'checking',
-      ...(options.preserveCandidate ? {} : { target: null, registryUsed: null, registryIsDefault: false, checkedAt: null }),
+      target: null, registryUsed: null, registryIsDefault: false, checkedAt: null,
       finishedAt: null,
       outcomeCode: null,
       outcomeFrom: null,
@@ -615,7 +527,7 @@ export class PluginUpdateCoordinator {
       return completed.value
     } catch (error) {
       const outcome = this.outcomeFromError(error)
-      if ((outcome.code === 'install-failed' && outcome.rollback === 'restored' || outcome.code === 'overridden') && outcome.to !== null) {
+      if (outcome.code === 'install-failed' && outcome.to !== null) {
         await this.store.updateState({ quarantineRegistry: this.store.state().registryUsed, quarantineTarget: outcome.to })
       }
       if (outcome.code === 'rollback-failed' || outcome.code === 'outcome-unknown') {
@@ -631,7 +543,7 @@ export class PluginUpdateCoordinator {
     const state = this.store.state()
     if (error instanceof UpdateOperationError) {
       return {
-        code: error.outcomeCode ?? (error.rollback === 'failed' ? 'rollback-failed' : 'install-failed'),
+        code: error.outcomeCode ?? 'install-failed',
         from: state.current,
         to: state.target,
         ...(error.rollback === undefined ? {} : { rollback: error.rollback }),
@@ -703,13 +615,16 @@ export class PluginUpdateCoordinator {
         outcome: { code: 'network-error', from: context.manifest?.version ?? null, to: null, message: cleanMessage(listing.reason) },
       }
     }
-    const candidate = listing.versions.find((version) => version.tags.includes('latest')) ?? null
+    const current = context.manifest?.version ?? listing.installed
+    const tagged = listing.versions.find((version) => version.tags.includes('latest')) ?? null
+    // Host listings describe the installed copy, which can trail the verified staged copy loaded for this process.
+    const candidate = tagged !== null && tagged.version !== current ? tagged : null
     if (candidate === null) {
-      const upToDate = listing.versions.length === 0
+      const upToDate = listing.versions.length === 0 || tagged !== null
       return {
         dto: {
-          current: listing.installed,
-          latest: upToDate ? listing.installed : null,
+          current,
+          latest: upToDate ? current : null,
           updateAvailable: false,
           installKind: context.installKind,
           canApply: false,
@@ -721,8 +636,8 @@ export class PluginUpdateCoordinator {
         registryUsed: listing.registry,
         registryAnswered: true,
         outcome: upToDate
-          ? { code: 'up-to-date', from: listing.installed, to: listing.installed }
-          : { code: 'latest-unavailable', from: listing.installed, to: null, message: 'The registry returned newer versions but no usable latest tag.' },
+          ? { code: 'up-to-date', from: current, to: current }
+          : { code: 'latest-unavailable', from: current, to: null, message: 'The registry returned newer versions but no usable latest tag.' },
       }
     }
     let exempted = false
@@ -733,12 +648,12 @@ export class PluginUpdateCoordinator {
     } catch (error) {
       return {
         dto: {
-          current: listing.installed, latest: candidate.version, updateAvailable: true, installKind: context.installKind,
+          current, latest: candidate.version, updateAvailable: true, installKind: context.installKind,
           canApply: false, reason: 'compatibility-unavailable', command: UPDATE_MANUAL_COMMAND, checkedAt,
         },
         candidate, registryUsed: listing.registry, registryAnswered: true,
         outcome: {
-          code: 'compatibility-unavailable', from: listing.installed, to: candidate.version,
+          code: 'compatibility-unavailable', from: current, to: candidate.version,
           message: `The Host could not inspect version exemptions: ${cleanMessage(error)}`,
         },
       }
@@ -748,12 +663,12 @@ export class PluginUpdateCoordinator {
     } catch (error) {
       return {
         dto: {
-          current: listing.installed, latest: candidate.version, updateAvailable: true, installKind: context.installKind,
+          current, latest: candidate.version, updateAvailable: true, installKind: context.installKind,
           canApply: false, reason: 'compatibility-unavailable', command: UPDATE_MANUAL_COMMAND, checkedAt,
         },
         candidate, registryUsed: listing.registry, registryAnswered: true,
         outcome: {
-          code: 'compatibility-unavailable', from: listing.installed, to: candidate.version,
+          code: 'compatibility-unavailable', from: current, to: candidate.version,
           message: `The target did not declare verifiable DSH compatibility: ${cleanMessage(error)}`,
         },
       }
@@ -767,7 +682,7 @@ export class PluginUpdateCoordinator {
             : blocked === 'exempted-target' ? 'exempted' : 'updated'
     return {
       dto: {
-        current: listing.installed,
+        current,
         latest: candidate.version,
         updateAvailable: true,
         installKind: context.installKind,
@@ -781,7 +696,7 @@ export class PluginUpdateCoordinator {
       registryAnswered: true,
       outcome: {
         code: outcomeCode,
-        from: listing.installed,
+        from: current,
         to: candidate.version,
         ...details,
         ...(blocked === undefined ? {} : { message: this.blockedMessage(blocked, candidate) }),
@@ -847,73 +762,31 @@ export class PluginUpdateCoordinator {
     return 'The registry did not provide a usable latest target.'
   }
 
-  private async applyNative(
+  private async stageChecked(
     context: UpdateOperationContext,
     checked: NativeCheck,
-    automatic?: { configuredRegistry: string | null },
+    configuredRegistry?: string | null,
   ): Promise<{ value: UpdateApplyDto; outcome: UpdateOutcomeDto }> {
     const manager = context.manager
     const candidate = checked.candidate
-    if (manager === null || typeof manager.updateBundle !== 'function' || candidate === null || !checked.registryAnswered) {
-      throw new UpdateOperationError({ code: 'install-failed', message: 'The exact native update target is unavailable.' })
+    if (manager === null || candidate === null || !checked.registryAnswered) {
+      throw new UpdateOperationError({ code: 'install-failed', message: 'The exact published update target is unavailable.' })
     }
+    let registry = checked.registryUsed
+    if (registry === null && typeof manager.registries === 'function') registry = (await manager.registries()).resolved
+    if (registry === null) throw new UpdateOperationError({ code: 'install-failed', message: 'The npm registry URL could not be resolved.' })
     await this.store.updateState({ phase: 'updating', target: candidate.version, registryUsed: checked.registryUsed })
-    if (automatic !== undefined) this.assertAutomaticCurrent(automatic.configuredRegistry)
-    let updated: NativeUpdateResult
+    if (configuredRegistry !== undefined) this.assertAutomaticCurrent(configuredRegistry)
     try {
-      updated = await manager.updateBundle(UPDATE_PACKAGE_NAME, candidate.version, { registry: checked.registryUsed })
+      await this.stageUpdate({ fetchFn: this.fetchFn, registry, version: candidate.version })
     } catch (error) {
-      throw new UpdateOperationError({ code: 'install-failed', message: cleanMessage(error), outcomeCode: 'outcome-unknown' })
+      throw new UpdateOperationError({ code: 'install-failed', message: cleanMessage(error instanceof Error ? error.message : error), outcomeCode: 'install-failed' })
     }
-    const application = updated.result.application
-    if (application === 'applied' || application === 'restart-required') {
-      const installed = updated.result.version ?? candidate.version
-      return {
-        value: { installed, restartRequired: application === 'restart-required', removedFirst: application === 'applied' },
-        outcome: {
-          code: application === 'restart-required' ? 'restart-required' : 'updated',
-          from: updated.from,
-          to: installed,
-        },
-      }
+    // Once the verified pointer is published this download is a completed transaction. A setting
+    // change during the transfer controls future checks, not whether the next restart may apply it.
+    return {
+      value: { installed: candidate.version, restartRequired: true, removedFirst: false },
+      outcome: { code: 'restart-required', from: context.manifest?.version ?? checked.dto.current, to: candidate.version },
     }
-    if (application === 'overridden') {
-      throw new UpdateOperationError({
-        code: 'install-failed',
-        message: `${candidate.version} was installed but another profile layer overrides it. Automatic retry for this target was stopped.`,
-        outcomeCode: 'overridden',
-      })
-    }
-    const uncertainChange = updated.restore === undefined && updated.result.changed === true
-    let reactivated: UpdateChangeResult | undefined
-    if (uncertainChange && typeof manager.setBundleEnabled === 'function') {
-      try {
-        reactivated = await manager.setBundleEnabled(UPDATE_PACKAGE_NAME, true)
-      } catch {
-        // The original failure remains the reported outcome when reactivation is unavailable.
-      }
-    }
-    // A changed removal can stop before restore (for example, bundle-in-use). Deselecting the
-    // bundle is what disabled it, so selecting the still-installed previous bundle is its rollback.
-    let rollback: UpdateRollback | undefined
-    let restoredVersion: string | undefined
-    if (uncertainChange) {
-      rollback = restored(reactivated) ? 'restored' : 'failed'
-      restoredVersion = rollback === 'restored' ? updated.from : undefined
-    } else if (updated.restore !== undefined) {
-      // Without a change or a restore attempt the installed copy is intact, so no rollback applies.
-      rollback = restored(updated.restore) ? 'restored' : 'failed'
-      restoredVersion = rollback === 'restored' ? updated.restore.version ?? updated.from : undefined
-    }
-    const failureMessage = uncertainChange && rollback !== 'restored'
-      ? `${resultMessage(updated.result)} The profile may be partially removed or replaced; inspect Plugins and restore the previous version manually.`
-      : resultMessage(updated.result)
-    throw new UpdateOperationError({
-      code: 'install-failed',
-      message: failureMessage,
-      ...(rollback === undefined ? {} : { rollback }),
-      ...(restoredVersion === undefined ? {} : { restoredVersion }),
-      outcomeCode: rollback === 'failed' ? 'rollback-failed' : 'install-failed',
-    })
   }
 }

@@ -70,20 +70,11 @@ export interface UpdateCheckDto {
 export type UpdateRollback = 'restored' | 'failed' | 'skipped'
 
 export interface UpdateApplyDto {
-  /**
-   * Manifest version pnpm actually installed; a supply-chain policy such as
-   * `minimumReleaseAge` can hold it below the newest release.
-   */
+  /** Version downloaded, integrity-checked, unpacked, and marked pending for the next DSH start. */
   installed: string
-  /**
-   * From the install's own `application` field: an HMR profile reloads the
-   * replaced bundle live and answers `applied`, leaving nothing to restart.
-   */
+  /** Always true: staged downloads never alter the running plugin. */
   restartRequired: boolean
-  /**
-   * HMR profiles refuse to install over an existing copy, so the update first
-   * removes it; visible because the plugin is briefly uninstalled.
-   */
+  /** Retained as false for the existing response shape; no live copy is removed. */
   removedFirst: boolean
 }
 
@@ -104,6 +95,7 @@ export interface UpdateAutoSettingsDto {
   intervalMs: typeof UPDATE_AUTO_INTERVAL_MS
 }
 
+/** Older outcome names remain readable for persisted state written before restart-staged updates. */
 export type UpdateOutcomeCode =
   | 'up-to-date'
   | 'updated'
