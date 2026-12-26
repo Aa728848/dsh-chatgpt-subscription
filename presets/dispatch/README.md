@@ -122,9 +122,7 @@ system prompt 因此改写一次；这与计划模式当初刻意用"尾部用�
 插件默认开启的 `teamPolicyCacheGuard` 让这唯一一次重建也消失：守卫把 `team:policy` 段从装配里
 摘掉并捕获原文，切开关时改用尾部用户消息投递一次，关闭时补一条撤销通知——与计划模式同一套做法。
 
-本进程内 spawn 的子代理**继承父代理的 preset 组成**（同一套工具、同一套提示词段落）。
-因此子代理读到的是同一份 persona；文件开头的 `[Role Identification]` 以**宿主提供的子代理身份上下文**为准（任务书本身只是工作输入，避免根会话粘贴结构化任务单时误判身份），子代理不套用面向调度者的 R0 / R-G / R1 / R2 / R4–R9 / R-V / R-W。若需要真正的子代理专属提示词，
-需要在 DSH 侧扩展（`tool-subagent` 的 `persona` 只能整段覆盖，不适用于此）。`tool-ralph` 默认禁用，避免绕过 `dispatch_ledger`、R2 路由与 R6 验收自主循环。
+本进程内 spawn 的子代理**继承父代理的 preset 组成**（同一套工具、同一套提示词段落）。Dispatch 的本地 `subagent` / `subagent_fork` 不自行设置最大深度，每次委派都沿用宿主当前的「最大递归深度」设置：宿主只允许一层时，根会话（depth 0）仍面向用户并拥有最终验收；宿主允许更深后，还有剩余深度的子代理可以成为自己子树的负责人，使用同一套 `dispatch_ledger` 与 R0–R9 规则继续分派、核验和汇总，但 `ask_user_question`、计划模式和目标工具等根专属能力仍只留给根会话，需要人类决定时返回 blocked / hand_back。没有剩余深度时按宿主提示直接执行并回报父代理。子代理的局部验收不会替代父代理对委托任务的验收，最终结果仍由根 Lead 确认。`tool-ralph` 默认禁用，避免绕过 `dispatch_ledger`、R2 路由与 R6 验收自主循环。
 
 **计划模式管线的工具作用域 = preset 行**：`enter_plan_mode` / `leave_plan_mode` 由
 `plan-mode-pipeline` 这一行在 `planning` 隔离组内注册（与 `plan-mode` 同一个 realm，排在其后），

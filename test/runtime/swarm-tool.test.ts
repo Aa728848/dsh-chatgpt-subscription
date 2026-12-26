@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
+import { createSwarmBoardTool as createPromptSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
+
+const createSwarmBoardTool: typeof createPromptSwarmBoardTool = (deps = {}) => createPromptSwarmBoardTool({ allowBlockingDispatch: true, ...deps })
 import { createSwarmWorkerRunner, resolveSwarmRoutes, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
 import type { SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
 import type { SwarmState } from '../../src/shared/swarm-types.ts'
@@ -41,7 +43,7 @@ describe('swarm board', () => {
     const opened = await call(tool, PLAN) as { state: SwarmState }
     expect(opened.state.stage).toBe('planned')
     expect(opened.state.limits).toEqual({ maxActiveMembers: 2, maxDepth: 3 })
-    const dispatched = await call(tool, { action: 'dispatch' }) as { state: SwarmState; limitsSource: string }
+    const dispatched = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState; limitsSource: string }
     expect(peak).toBe(2)
     expect(routes).toEqual(['pool-a/one', 'pool-b/two', 'pool-a/one'])
     expect(dispatched.state.tasks.map(task => task.status)).toEqual(['done', 'done', 'done'])
@@ -68,7 +70,7 @@ describe('swarm board', () => {
     } })
     const opened = await call(tool, { ...PLAN, tasks: PLAN.tasks.slice(0, 2) }) as { state: SwarmState }
     expect(opened.state.limits).toEqual({ maxActiveMembers: 1, maxDepth: 4 })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     expect(peak).toBe(1)
   })
 
@@ -80,7 +82,7 @@ describe('swarm board', () => {
       return { summary: 'done' }
     } })
     await call(tool, { ...PLAN, tasks: PLAN.tasks.slice(0, 2), criteria: [{ id: 'c1', text: 'all done' }] })
-    const blocked = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const blocked = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
     expect(blocked.state.stage).toBe('blocked')
     expect(blocked.state.tasks[1]?.status).toBe('failed')
     expect(blocked.state.tasks[1]?.error).toContain('worker exploded')
@@ -89,7 +91,7 @@ describe('swarm board', () => {
     expect(retried.state.stage).toBe('planned')
     expect(retried.state.tasks[1]?.status).toBe('queued')
     fail = false
-    const done = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const done = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
     expect(done.state.stage).toBe('review')
   })
 
@@ -98,7 +100,18 @@ describe('swarm board', () => {
     const tool = createSwarmBoardTool({ registry, getRoutes: () => [], runWorker: async () => ({ summary: 'never' }) })
     await expect(call(tool, { ...PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a', dependsOn: ['b'] }, { id: 'b', title: 'B', brief: 'b', dependsOn: ['a'] }] })).rejects.toThrow(/cycle/)
     await call(tool, PLAN)
-    await expect(call(tool, { action: 'dispatch' })).rejects.toThrow(/configure the default subagent model/)
+    await expect(call(tool, { action: 'dispatch', background: false })).rejects.toThrow(/configure the default subagent model/)
+  })
+
+  it('does not expose blocking dispatch to prompt-facing callers', async () => {
+    const registry = freshRegistry()
+    let starts = 0
+    const tool = createPromptSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => { starts += 1; return { summary: 'never' } } })
+    const parameters = (tool as unknown as { parameters: Record<string, unknown> }).parameters
+    expect(parameters).not.toHaveProperty('background')
+    await call(tool, PLAN)
+    await expect(call(tool, { action: 'dispatch', background: false })).rejects.toThrow(/blocking dispatch is disabled/)
+    expect(starts).toBe(0)
   })
 })
 

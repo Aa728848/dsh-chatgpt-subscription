@@ -11,8 +11,6 @@ export interface SwarmRunOptions {
   unchangedSummaryChars?: number
   prereqSummaryChars?: number
   prereqTotalChars?: number
-  taskTimeoutMs?: number
-  wallClockMs?: number
   stopGraceMs?: number
   routeCooldownMs?: number
   includePrerequisites?: boolean
@@ -34,7 +32,7 @@ export interface SwarmTask {
   id: string; title: string; brief: string; role: SwarmRole; dependsOn: string[]; writeScope: string[];
   status: SwarmTaskStatus; attempts: number; route?: SwarmRoute; memberId?: string; summary?: string;
   error?: string; startedAt?: number; finishedAt?: number;
-  criteriaIds?: string[]; timeoutMs?: number; partial?: boolean; summaryEmpty?: boolean; stopReason?: string;
+  criteriaIds?: string[]; partial?: boolean; summaryEmpty?: boolean; stopReason?: string;
   priorAttempts?: SwarmAttemptRecord[]
 }
 export interface SwarmCriterion { id: string; text: string; verified: boolean; evidence?: string; previousEvidence?: string; verifiedAt?: number }

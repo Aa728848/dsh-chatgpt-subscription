@@ -40,8 +40,6 @@ export interface ResolvedSwarmOptions {
   unchangedSummaryChars: number
   prereqSummaryChars: number
   prereqTotalChars: number
-  taskTimeoutMs: number
-  wallClockMs: number
   stopGraceMs: number
   routeCooldownMs: number
   includePrerequisites: boolean
@@ -53,8 +51,6 @@ const DEFAULT_SWARM_OPTIONS: ResolvedSwarmOptions = {
   unchangedSummaryChars: 320,
   prereqSummaryChars: 4500,
   prereqTotalChars: 18000,
-  taskTimeoutMs: 0,
-  wallClockMs: 0,
   stopGraceMs: 10000,
   routeCooldownMs: 60000,
   includePrerequisites: true,
@@ -69,8 +65,6 @@ export function resolveSwarmOptions(raw?: SwarmRunOptions): ResolvedSwarmOptions
     unchangedSummaryChars: clampInt(r.unchangedSummaryChars, 0, 4000, DEFAULT_SWARM_OPTIONS.unchangedSummaryChars),
     prereqSummaryChars: clampInt(r.prereqSummaryChars, 200, 12000, DEFAULT_SWARM_OPTIONS.prereqSummaryChars),
     prereqTotalChars: clampInt(r.prereqTotalChars, 500, 60000, DEFAULT_SWARM_OPTIONS.prereqTotalChars),
-    taskTimeoutMs: clampInt(r.taskTimeoutMs, 0, 86_400_000, DEFAULT_SWARM_OPTIONS.taskTimeoutMs),
-    wallClockMs: clampInt(r.wallClockMs, 0, 86_400_000, DEFAULT_SWARM_OPTIONS.wallClockMs),
     stopGraceMs: clampInt(r.stopGraceMs, 20, 120_000, DEFAULT_SWARM_OPTIONS.stopGraceMs),
     routeCooldownMs: clampInt(r.routeCooldownMs, 1000, 1_800_000, DEFAULT_SWARM_OPTIONS.routeCooldownMs),
     includePrerequisites: typeof r.includePrerequisites === 'boolean' ? r.includePrerequisites : DEFAULT_SWARM_OPTIONS.includePrerequisites,
@@ -98,10 +92,7 @@ function normalizedTask(raw: RawTask, index: number, criterionIds: ReadonlySet<s
     task.criteriaIds = [...new Set(cIds)]
   }
   if (raw.timeoutMs !== undefined) {
-    if (typeof raw.timeoutMs !== 'number' || !Number.isSafeInteger(raw.timeoutMs) || raw.timeoutMs <= 0 || raw.timeoutMs > 86_400_000) {
-      throw new SwarmError('INVALID_PLAN', `task ${id} timeoutMs must be a positive integer up to 86400000`)
-    }
-    task.timeoutMs = raw.timeoutMs
+    throw new SwarmError('INVALID_PLAN', `task ${id} timeoutMs is not supported: timed workers can interrupt healthy long work. Omit it and use cancel_task or stop for an explicit intervention.`)
   }
   return task
 }
@@ -131,6 +122,10 @@ export interface OpenSwarmInput {
 
 export function openSwarm(existing: SwarmState | undefined, input: OpenSwarmInput): SwarmState {
   if (existing?.tasks.some(task => task.status === 'running')) throw new SwarmError('BUSY', 'a swarm is still running; wait for dispatch to settle or stop it before replacing the plan')
+  const rawOptions = recordOf(input.options)
+  if (rawOptions?.taskTimeoutMs !== undefined || rawOptions?.wallClockMs !== undefined) {
+    throw new SwarmError('INVALID_PLAN', 'automatic elapsed-time deadlines are not supported: they can interrupt healthy long work. Omit taskTimeoutMs/wallClockMs and use cancel_task or stop for an explicit intervention.')
+  }
   const goal = input.goal.trim()
   if (goal === '') throw new SwarmError('INVALID_PLAN', 'open needs a goal')
   const rawCriteria = Array.isArray(input.criteria) ? input.criteria : []

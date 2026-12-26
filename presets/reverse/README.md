@@ -1,6 +1,6 @@
 # 逆向模式（reverse）
 
-面向逆向工程和 Jeopardy CTF 的图/frontier 预设。Steward 守人类边界；Cell 按显式路线自治；Worker 自取 action；独立 verifier 负责验收。
+面向逆向工程和 Jeopardy CTF 的图/frontier 预设。Steward 守人类边界；Cell 按显式路线自治；Worker 自取 action；独立 verifier 负责验收。本地 `subagent` / `subagent_fork` 不自行设置最大深度，遵循宿主当前的「最大递归深度」设置。宿主允许到 3 时，子树可按 depth 0 Steward、depth 1 Cell、depth 2 Worker、depth 3 Subworker 实际建立；宿主只允许一层时，预设不会替它提高上限。
 
 ## 技能路由
 

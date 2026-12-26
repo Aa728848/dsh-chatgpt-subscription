@@ -193,6 +193,29 @@ describe('the dispatch definition', () => {
     ])
   })
 
+  it('leaves Dispatch and Reverse local delegation on the host recursive-depth setting', () => {
+    for (const [id, preset] of [[DISPATCH_PRESET_ID, DISPATCH_PRESET], [REVERSE_PRESET_ID, REVERSE_PRESET]] as const) {
+      const delegation = preset.plugins.find(row => row.id === 'delegation')
+      const delegationRows = Array.isArray(delegation?.config) ? delegation.config as PresetRow[] : []
+      for (const rowId of ['tool-subagent', 'tool-subagent-fork']) {
+        const row = delegationRows.find(item => item.id === rowId)
+        expect(row?.config).not.toHaveProperty('maxDepth')
+      }
+      const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
+      expect(yml).not.toMatch(/maxDepth: \d/)
+    }
+  })
+
+  it('lets a delegated Dispatch lead coordinate its own subtree without granting root authority', () => {
+    const persona = DISPATCH_PRESET.plugins.find(row => row.id === 'persona')?.config as { prefix?: string } | undefined
+    const prefix = persona?.prefix ?? ''
+    expect(prefix).toContain('when delegation remains it coordinates and accepts its children before reporting')
+    expect(prefix).toContain('delegated acceptance never replaces parent acceptance')
+    expect(prefix).not.toContain('If you are a subagent, coordinator rules')
+    const yml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(yml).toContain('when delegation remains it coordinates and accepts its children before reporting')
+  })
+
   it('mounts the plan-mode pipeline row inside the planMode realm, in both copies', () => {
     // The row calls ctx.planMode.set, so it must stay inside the `planning`
     // group: outside that realm it would resolve no planMode at all and quietly

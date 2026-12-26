@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
+import { createSwarmBoardTool as createPromptSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
+
+const createSwarmBoardTool: typeof createPromptSwarmBoardTool = (deps = {}) => createPromptSwarmBoardTool({ allowBlockingDispatch: true, ...deps })
 import { createSwarmWorkerRunner, workerPrompt, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
 import { installSwarmBoard, installSwarmReadOnlyGuard, createSwarmReadOnlyGuard } from '../../src/host/runtime/swarm/index.ts'
 import { ensureSwarmRuntimeMaps, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
@@ -33,6 +35,38 @@ const BASE_PLAN = {
 afterEach(() => { vi.useRealTimers() })
 
 describe('swarm board reliability and efficiency', () => {
+  it('keeps the background queue alive after the launching tool call is aborted, and wait stays bounded', async () => {
+    const registry = freshRegistry()
+    const gate = deferred<{ summary: string }>()
+    let workerSignal: AbortSignal | undefined
+    const tool = createSwarmBoardTool({
+      registry,
+      getRoutes: () => [{ provider: 'p', model: 'm' }],
+      runWorker: async ({ signal }) => { workerSignal = signal; return await gate.promise },
+    })
+    await call(tool, { ...BASE_PLAN, criteria: [BASE_PLAN.criteria[0]], tasks: [BASE_PLAN.tasks[0]] })
+    const caller = new AbortController()
+    const launched = await call(tool, { action: 'dispatch' }, caller.signal) as { meta: { background: boolean }; state: SwarmState }
+    expect(launched.meta.background).toBe(true)
+    await flush()
+    expect(workerSignal?.aborted).toBe(false)
+
+    caller.abort(new Error('code_run deadline'))
+    await flush()
+    expect(workerSignal?.aborted).toBe(false)
+    await expect(call(tool, { ...BASE_PLAN, goal: 'replacement' })).rejects.toThrow(/running workers/)
+    const pending = await call(tool, { action: 'wait', waitMs: 1 }) as { meta: { timedOut: boolean; running: boolean }; state: SwarmState }
+    expect(pending.meta).toMatchObject({ timedOut: true, running: true })
+    expect(pending.state.tasks[0]!.status).toBe('running')
+
+    gate.resolve({ summary: 'finished after the caller deadline' })
+    const completed = await call(tool, { action: 'wait', waitMs: 1_000 }) as { meta: { timedOut: boolean; running: boolean }; state: SwarmState }
+    expect(completed.meta).toMatchObject({ timedOut: false, running: false })
+    expect(completed.state.tasks[0]!.status).toBe('done')
+    expect(completed.state.tasks[0]!.summary).toBe('finished after the caller deadline')
+    expect(registry.controllers.has('root-session')).toBe(false)
+  })
+
   it('never lets an old dispatch settlement overwrite a newer plan opened after stop', async () => {
     vi.useFakeTimers()
     const registry = freshRegistry()
@@ -44,7 +78,7 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, goal: 'OLD GOAL', tasks: [{ id: 'oldTask', title: 'Old', brief: 'old' }], options: { stopGraceMs: 100 } })
-    const dp = call(tool, { action: 'dispatch' })
+    const dp = call(tool, { action: 'dispatch', background: false })
     await flush()
     await call(tool, { action: 'stop' })
     await call(tool, { ...BASE_PLAN, goal: 'NEW GOAL', tasks: [{ id: 'newTask', title: 'New', brief: 'new' }] })
@@ -75,7 +109,7 @@ describe('swarm board reliability and efficiency', () => {
     } }
     const tool = createSwarmBoardTool({ host, registry, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'k', title: 'K', brief: 'k' }] })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     const task = stateBoard(registry).tasks[0]!
     expect(task.status).toBe('failed')
     expect(task.summary).toContain('PARTIAL finding in src/a.ts:10')
@@ -99,7 +133,7 @@ describe('swarm board reliability and efficiency', () => {
     const tool = createSwarmBoardTool({ host, registry, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'live', title: 'Live', brief: 'b' }], options: { stopGraceMs: 400 } })
     let settled = false
-    const dp = call(tool, { action: 'dispatch' }).then(r => { settled = true; return r })
+    const dp = call(tool, { action: 'dispatch', background: false }).then(r => { settled = true; return r })
     await flush()
     const mid = await call(tool, { action: 'status' }) as { state: SwarmState }
     expect(mid.state.tasks[0]!.memberId).toBe('child-live-1')
@@ -130,7 +164,7 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'late', title: 'Late', brief: 'b', role: 'scout' }], options: { stopGraceMs: 50 } })
-    const dp = call(tool, { action: 'dispatch' })
+    const dp = call(tool, { action: 'dispatch', background: false })
     await flush()
     await call(tool, { action: 'stop' })
     await vi.advanceTimersByTimeAsync(80)
@@ -160,7 +194,7 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'unwind', title: 'Unwind', brief: 'b', role: 'critic' }], options: { stopGraceMs: 100 } })
-    const dp = call(tool, { action: 'dispatch' })
+    const dp = call(tool, { action: 'dispatch', background: false })
     await flush()
     await call(tool, { action: 'stop' })
     const maps = ensureSwarmRuntimeMaps(registry)
@@ -187,7 +221,7 @@ describe('swarm board reliability and efficiency', () => {
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'fast', title: 'F', brief: 'f' }, { id: 'slow', title: 'S', brief: 's' }], options: { stopGraceMs: 100 } })
     const ac = new AbortController()
-    const dp = call(tool, { action: 'dispatch' }, ac.signal)
+    const dp = call(tool, { action: 'dispatch', background: false }, ac.signal)
     await flush()
     ac.abort(new Error('user cancelled'))
     await vi.advanceTimersByTimeAsync(150)
@@ -214,7 +248,7 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a' }] })
-    const dp = call(tool, { action: 'dispatch' })
+    const dp = call(tool, { action: 'dispatch', background: false })
     await flush()
     await call(tool, { action: 'stop' })
     await dp
@@ -222,7 +256,7 @@ describe('swarm board reliability and efficiency', () => {
     const retried = await call(tool, { action: 'retry' }) as { state: SwarmState }
     expect(retried.state.stage).toBe('planned')
     failFirst = false
-    const done = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const done = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
     expect(done.state.stage).toBe('review')
     expect(done.state.tasks[0]!.summary).toBe('recovered cleanly')
   })
@@ -311,12 +345,12 @@ describe('swarm board reliability and efficiency', () => {
     expect(reg.workerRoles).toBeDefined()
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'sc', title: 'SC', brief: 'read', role: 'scout' }] })
     const routedAgent = { session: { id: 'root-session', header: { origin: 'user', provider: 'p', model: 'm' } }, model: { current: () => ({ provider: 'p', model: 'm' }) } }
-    const dp = call(tool, { action: 'dispatch' }, undefined, routedAgent)
+    await call(tool, { action: 'dispatch' }, undefined, routedAgent)
     await flush(30)
     expect(reg.workerRoles!.has('scout-mounted-child')).toBe(true)
     expect(guards[0]!({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeDefined()
     scoutResult.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'scout ok' }] })
-    await dp
+    await call(tool, { action: 'wait', waitMs: 1_000 }, undefined, routedAgent)
     expect(guards[0]?.({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeUndefined()
     disposeInstall()
   })
@@ -347,7 +381,7 @@ describe('swarm board reliability and efficiency', () => {
     const longBrief = 'B'.repeat(1600)
     const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: longSummary }) })
     await call(tool, { ...BASE_PLAN, tasks: [1, 2, 3, 4].map(i => ({ id: 't' + i, title: 'T' + i, brief: longBrief })) })
-    const d = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const d = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
     const compactText = JSON.stringify(d)
     const compactRender = (tool as unknown as { output: { render(a: unknown, v: unknown): Array<{ text: string }> } }).output.render({}, d)[0]!.text
     expect(compactRender).toBe(compactText)
@@ -375,10 +409,10 @@ describe('swarm board reliability and efficiency', () => {
       { id: 'up', title: 'Up', brief: 'u' },
       { id: 'down', title: 'Down', brief: 'd', dependsOn: ['up'] },
     ] })
-    const d1 = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const d1 = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
     expect(d1.state.stage).toBe('blocked')
     expect(d1.state.tasks[1]!.status).toBe('queued')
-    const d2 = await call(tool, { action: 'dispatch' }) as { state: SwarmState; run: { dispatchedCount: number; blockedOn: Array<{ taskId: string }>; noProgressReason?: string }; nextAction: string }
+    const d2 = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState; run: { dispatchedCount: number; blockedOn: Array<{ taskId: string }>; noProgressReason?: string }; nextAction: string }
     expect(d2.run.dispatchedCount).toBe(0)
     expect(d2.run.noProgressReason).toBe('prerequisite_failed_or_cancelled')
     expect(d2.run.blockedOn[0]?.taskId).toBe('down')
@@ -397,7 +431,7 @@ describe('swarm board reliability and efficiency', () => {
       return { summary: 'ok ' + task.id }
     } })
     await call(tool, { ...BASE_PLAN, criteria: [{ id: 'c1', text: 'all pass' }, { id: 'c2', text: 'b ok' }] })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'old check' })
     await expect(call(tool, { action: 'verify', criterionId: 'c1', evidence: 'rewrite' })).rejects.toThrow(/already verified/)
     await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'updated check', replace: true })
@@ -407,7 +441,7 @@ describe('swarm board reliability and efficiency', () => {
     expect(stateBoard(registry).criteria[0]!.verified).toBe(false)
     expect(stateBoard(registry).criteria[0]!.previousEvidence).toBe('updated check')
     failB = false
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     await expect(call(tool, { action: 'accept', summary: 'premature' })).rejects.toThrow(/lead verification is missing/)
     await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'fresh run checked' })
     await call(tool, { action: 'verify', criterionId: 'c2', evidence: 'b verified' })
@@ -427,13 +461,13 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 't1', title: 'T', brief: 'write all sections' }] })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     // Cyclic update is rejected before mutating any task.
     await expect(call(tool, { action: 'retry', updates: { t1: { brief: 'cyclic bad', dependsOn: ['t1'] } } })).rejects.toThrow(/itself|cycle/)
     expect(stateBoard(registry).tasks[0]!.brief).toBe('write all sections')
 
     await call(tool, { action: 'retry', updates: { t1: { brief: 'NARROWED: only section 3' } } })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     expect(prompts[1]).toContain('NARROWED: only section 3')
     expect(prompts[1]).toContain('section 3 failed')
     expect(prompts[1]).toContain('Check files and artifacts')
@@ -451,7 +485,7 @@ describe('swarm board reliability and efficiency', () => {
       ...BASE_PLAN, criteria: [{ id: 'c1', text: 'works' }],
       tasks: [{ id: 'a', title: 'A', brief: 'do A', writeScope: ['a.ts'] }],
     })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     await call(tool, { action: 'verify', criterionId: 'c1', evidence: 'checked old A' })
 
     await expect(call(tool, {
@@ -475,7 +509,7 @@ describe('swarm board reliability and efficiency', () => {
     expect(board.tasks[0]!.priorAttempts).toHaveLength(1)
     expect(board.stage).toBe('planned')
 
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     expect(board.tasks[0]).toMatchObject({ status: 'done', attempts: 2, summary: 'produced: rerun B' })
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toContain('Brief: rerun B')
@@ -496,7 +530,7 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ registry, runWorker: runner, getLimits: () => ({ maxActiveMembers: 3, maxDepth: 2 }), getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a' }, { id: 'stuck', title: 'S', brief: 's' }, { id: 'b', title: 'B', brief: 'b' }], options: { stopGraceMs: 200 } })
-    const dp = call(tool, { action: 'dispatch' })
+    const dp = call(tool, { action: 'dispatch', background: false })
     await flush()
     const cancelRes = await call(tool, { action: 'cancel_task', taskId: 'stuck' }) as { ok: boolean }
     expect(cancelRes.ok).toBe(true)
@@ -534,12 +568,12 @@ describe('swarm board reliability and efficiency', () => {
       getRoutes: () => [{ provider: 'p', model: 'bad' }, { provider: 'p', model: 'good' }],
     })
     await call(tool, { ...BASE_PLAN, tasks: [{ id: 't1', title: 'T1', brief: '1' }, { id: 't2', title: 'T2', brief: '2' }] })
-    const d = await call(tool, { action: 'dispatch' }) as { state: SwarmState }
+    const d = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
     expect(usedModels).toEqual(['bad', 'good'])
     expect(d.state.tasks[0]!.status).toBe('failed')
     expect(d.state.tasks[1]!.status).toBe('done')
     await call(tool, { action: 'retry' })
-    await call(tool, { action: 'dispatch' })
+    await call(tool, { action: 'dispatch', background: false })
     expect(usedModels).toEqual(['bad', 'good', 'good'])
     expect(stateBoard(registry).tasks[0]!.status).toBe('done')
 
@@ -571,7 +605,7 @@ describe('swarm board reliability and efficiency', () => {
     }
     const tool = createSwarmBoardTool({ host, registry, runWorker: runner, getRoutes: () => [{ provider: 'p', model: 'm' }] })
     await call(tool, { ...BASE_PLAN, criteria: [{ id: 'c1', text: 'works' }], tasks: [{ id: 'a', title: 'A', brief: 'a' }] })
-    const dp = call(tool, { action: 'dispatch' })
+    const dp = call(tool, { action: 'dispatch', background: false })
     await flush()
 
     const live = await call(tool, { action: 'steer', taskId: 'a', message: 'focus on file Y' }) as { ok: boolean; memberId: string; steered: boolean }
@@ -589,23 +623,12 @@ describe('swarm board reliability and efficiency', () => {
     expect(delivered).toHaveLength(1)
   })
 
-  it('validates criteriaIds and timeoutMs at open and keeps per-task timeout independent of siblings', async () => {
-    vi.useFakeTimers()
+  it('validates criteriaIds and rejects automatic elapsed deadlines at open', async () => {
     const registry = freshRegistry()
-    const tool = createSwarmBoardTool({ registry, getLimits: () => ({ maxActiveMembers: 2, maxDepth: 1 }), getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async ({ task, signal }) => {
-      if (task.id === 'slow') return new Promise((_res, rej) => { signal.addEventListener('abort', () => rej(new Error('timeout abort')), { once: true }) })
-      return { summary: 'fast ok' }
-    } })
+    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: 'ok' }) })
     await expect(call(tool, { ...BASE_PLAN, tasks: [{ id: 'x', title: 'X', brief: 'x', criteriaIds: ['missing'] }] })).rejects.toThrow(/unknown criterion/)
-    await expect(call(tool, { ...BASE_PLAN, tasks: [{ id: 'x', title: 'X', brief: 'x', timeoutMs: -5 }] })).rejects.toThrow(/timeoutMs/)
-
-    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'fast', title: 'F', brief: 'f' }, { id: 'slow', title: 'S', brief: 's', timeoutMs: 100 }], options: { stopGraceMs: 100 } })
-    const dp = call(tool, { action: 'dispatch' })
-    await vi.advanceTimersByTimeAsync(300)
-    await flush()
-    const res = await dp as { state: SwarmState }
-    expect(res.state.tasks[0]!.status).toBe('done')
-    expect(res.state.tasks[1]!.status).toBe('failed')
-    expect(res.state.tasks[1]!.error).toContain('task timeout')
+    await expect(call(tool, { ...BASE_PLAN, tasks: [{ id: 'x', title: 'X', brief: 'x', timeoutMs: 100 }] })).rejects.toThrow(/timeoutMs is not supported/)
+    await expect(call(tool, { ...BASE_PLAN, options: { taskTimeoutMs: 100 } })).rejects.toThrow(/automatic elapsed-time deadlines/)
+    await expect(call(tool, { ...BASE_PLAN, options: { wallClockMs: 100 } })).rejects.toThrow(/automatic elapsed-time deadlines/)
   })
 })

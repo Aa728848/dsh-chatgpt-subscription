@@ -23,6 +23,8 @@ export interface SwarmTaskControl {
 
 export interface SwarmActiveRun {
   tasks: Map<string, SwarmTaskControl>
+  /** Resolves after the queue settles and all runtime ownership is released. */
+  done?: Promise<void>
 }
 
 export interface SwarmRegistry {
