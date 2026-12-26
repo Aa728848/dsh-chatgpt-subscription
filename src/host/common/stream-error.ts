@@ -20,6 +20,9 @@ const ANTHROPIC_IN_BAND_STATUS: Readonly<Record<string, number>> = {
 /**
  * Responses failures carry evidence in `type`, `code` and the free-text
  * message; read all three or miss the documented `server_error` body.
+ * `audio_processing_unavailable` is an outage of the backend's own audio service.
+ * Codes that reject the recording itself (`invalid_audio`, `audio_too_large`) stay
+ * unlisted: sending the same audio again cannot succeed.
  * Unrecognized failures keep the mapper's verdict.
  */
 export function inBandResponsesCode(error: unknown, message: string): string | null {
@@ -34,6 +37,7 @@ export function inBandResponsesCode(error: unknown, message: string): string | n
     || rawCode === 'upstream_error' || rawCode === 'upstream' || rawCode === 'stream_error'
     || (rawCode === '' && text.trim() === 'upstream response stream was interrupted')
     || rawCode === 'service_unavailable'
+    || rawCode === 'audio_processing_unavailable'
     || rawCode === 'internal_error') return 'SERVER'
   return null
 }

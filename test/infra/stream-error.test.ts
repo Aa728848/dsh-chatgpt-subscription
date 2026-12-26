@@ -57,6 +57,14 @@ describe('in-band error helpers', () => {
     expect(inBandResponsesCode({ code: 'invalid_request' }, 'bad request')).toBeNull()
   })
 
+  it('retries an audio service outage but not a rejected recording', () => {
+    const outage = 'Audio processing is temporarily unavailable. Please try again.'
+    expect(inBandResponsesCode({ code: 'audio_processing_unavailable', message: outage }, outage)).toBe('SERVER')
+    for (const code of ['invalid_audio', 'invalid_audio_data', 'invalid_audio_format', 'audio_too_short', 'audio_too_large']) {
+      expect(inBandResponsesCode({ code }, 'The audio input was rejected.')).toBeNull()
+    }
+  })
+
   it('reclassifies a retryable Anthropic-type failure and preserves the message', () => {
     const thrown = new LlmError('stream error (overloaded_error): Overloaded', 'PROVIDER_ERROR')
     const reclassified = reclassifyInBandError(thrown, { type: 'overloaded_error', message: OVERLOAD }, classify)
