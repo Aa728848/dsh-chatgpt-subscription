@@ -1011,6 +1011,24 @@ describe('Codex stream failure classification', () => {
     expect(policy.mode === 'normal' && policy.retryableCodes.includes(failure.code)).toBe(true)
   })
 
+  it('keeps an audio service outage retryable under the policy this route declares', async () => {
+    const message = 'Audio processing is temporarily unavailable. Please try again.'
+    const client = await codexClient(sse([
+      { type: 'response.created', response: { id: 'resp_audio', status: 'in_progress' } },
+      { type: 'response.failed', response: { id: 'resp_audio', status: 'failed', error: { code: 'audio_processing_unavailable', message } } },
+    ]))
+
+    const failure = await collectFailure(async () => {
+      for await (const chunk of client.stream(requestOptions())) expect(chunk).toBeDefined()
+    })
+
+    const policy = new CodexChatGptAdapter({ stream: () => { throw new Error('unused') } } as never)
+      .providerRetryPolicy()
+    expect(policy.mode === 'normal' && policy.retryableCodes.includes(failure.code)).toBe(true)
+    // Once the retries run out, the report still says what failed.
+    expect(failure.message).toBe(message)
+  })
+
   it('leaves a caller abort reported as an abort rather than a transport fault', async () => {
     const caller = new AbortController()
     const aborted = new DOMException('This operation was aborted', 'AbortError')
