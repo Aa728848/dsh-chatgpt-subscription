@@ -343,6 +343,43 @@ describe('update recovery and quarantine', () => {
     })
   })
 
+  it('reactivates the installed bundle when a changed removal stops in use', async () => {
+    const harness = await createHarness()
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({
+      status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')],
+    })
+    harness.setUpdate(async () => ({
+      from: '1.0.0', to: '2.0.0', step: 'remove',
+      result: { application: 'failed', changed: true, error: { code: 'bundle-in-use' } },
+    }))
+    const enable = vi.fn(async () => ({ application: 'applied' as const }))
+    harness.manager.setBundleEnabled = enable
+    await harness.coordinator.runAuto()
+    expect(enable).toHaveBeenCalledWith(UPDATE_PACKAGE_NAME, true)
+    expect(await harness.coordinator.status()).toMatchObject({
+      settings: { enabled: true }, phase: 'failed',
+      outcome: { code: 'install-failed', rollback: 'restored', restoredVersion: '1.0.0' },
+    })
+  })
+
+  it('still requires manual recovery when the stopped bundle cannot be reactivated', async () => {
+    const harness = await createHarness()
+    await harness.coordinator.updateSettings({ enabled: true })
+    harness.setListing({
+      status: 'listed', installed: '1.0.0', registry: 'https://registry.npmjs.org/', versions: [latest('2.0.0')],
+    })
+    harness.setUpdate(async () => ({
+      from: '1.0.0', to: '2.0.0', step: 'remove',
+      result: { application: 'failed', changed: true, error: { code: 'bundle-in-use' } },
+    }))
+    harness.manager.setBundleEnabled = async () => ({ application: 'failed', error: { code: 'bundle-in-use' } })
+    await harness.coordinator.runAuto()
+    expect(await harness.coordinator.status()).toMatchObject({
+      settings: { enabled: false }, phase: 'failed', outcome: { code: 'rollback-failed', rollback: 'failed' },
+    })
+  })
+
   it('does not accept an overridden restore as recovered', async () => {
     const harness = await createHarness()
     await harness.coordinator.updateSettings({ enabled: true })

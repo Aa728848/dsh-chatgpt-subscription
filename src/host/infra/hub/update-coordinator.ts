@@ -64,6 +64,7 @@ export interface UpdatePluginManager {
   removeBundle?(name: string): Promise<UpdateChangeResult>
   listVersions?(name: string, options?: { registry?: string | null }): Promise<NativeVersionList>
   updateBundle?(name: string, version: string, options?: { registry?: string | null }): Promise<NativeUpdateResult>
+  setBundleEnabled?(name: string, enabled: boolean): Promise<UpdateChangeResult>
   registries?(): Promise<{ resolved: string | null }>
   listVersionExemptions?():
     | { exemptions: Record<string, string[]>; warnings: string[] }
@@ -884,10 +885,27 @@ export class PluginUpdateCoordinator {
       })
     }
     const uncertainChange = updated.restore === undefined && updated.result.changed === true
-    // Without a change or a restore attempt the installed copy is intact, so no rollback outcome applies.
-    const rollback: UpdateRollback | undefined = uncertainChange ? 'failed' : updated.restore === undefined ? undefined : restored(updated.restore) ? 'restored' : 'failed'
-    const restoredVersion = rollback === 'restored' ? updated.restore?.version ?? updated.from : undefined
-    const failureMessage = uncertainChange
+    let reactivated: UpdateChangeResult | undefined
+    if (uncertainChange && typeof manager.setBundleEnabled === 'function') {
+      try {
+        reactivated = await manager.setBundleEnabled(UPDATE_PACKAGE_NAME, true)
+      } catch {
+        // The original failure remains the reported outcome when reactivation is unavailable.
+      }
+    }
+    // A changed removal can stop before restore (for example, bundle-in-use). Deselecting the
+    // bundle is what disabled it, so selecting the still-installed previous bundle is its rollback.
+    let rollback: UpdateRollback | undefined
+    let restoredVersion: string | undefined
+    if (uncertainChange) {
+      rollback = restored(reactivated) ? 'restored' : 'failed'
+      restoredVersion = rollback === 'restored' ? updated.from : undefined
+    } else if (updated.restore !== undefined) {
+      // Without a change or a restore attempt the installed copy is intact, so no rollback applies.
+      rollback = restored(updated.restore) ? 'restored' : 'failed'
+      restoredVersion = rollback === 'restored' ? updated.restore.version ?? updated.from : undefined
+    }
+    const failureMessage = uncertainChange && rollback !== 'restored'
       ? `${resultMessage(updated.result)} The profile may be partially removed or replaced; inspect Plugins and restore the previous version manually.`
       : resultMessage(updated.result)
     throw new UpdateOperationError({
