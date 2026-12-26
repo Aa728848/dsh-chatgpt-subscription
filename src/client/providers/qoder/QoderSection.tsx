@@ -7,6 +7,7 @@ import {
   type QoderModelOption,
   type QoderQuotaBucketDto,
 } from '../../../shared/qoder-contracts.ts'
+import { ContextWindowEditor } from '../../common/ContextWindowEditor.tsx'
 import { formatDate, formatTokenCount } from '../../common/format.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { OAuthPoolLineSection, percentText, tokenText } from '../../common/OAuthPoolLineSection.tsx'
@@ -29,7 +30,8 @@ export function qoderModelRowHint(model: QoderModelOption, t: typeof zh = zh): s
   const efforts = model.reasoningEfforts.length === 0
     ? t.modelRowNoEfforts
     : t.modelRowEfforts.replace('{list}', model.reasoningEfforts.join('/'))
-  const output = t.modelRowOutput.replace('{cap}', formatTokenCount(model.defaultMaxTokens))
+  const outputKey = model.maxTokensSource === 'default' ? t.modelRowOutputDefault : t.modelRowOutput
+  const output = outputKey.replace('{cap}', formatTokenCount(model.defaultMaxTokens))
   return `${capacity} · ${input} · ${efforts} · ${output}`
 }
 
@@ -85,8 +87,8 @@ export function QoderPromotionBanner({ t, now }: { t: typeof zh; now?: number })
 
 export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.JSX.Element {
   const view = useQoderSection({ onModelChange })
-  const { status, busy, region } = view.state
-  const { models, cache } = view.derived
+  const { status, busy, region, maxTokensDrafts, savingMaxTokensModel } = view.state
+  const { models, contextModels, cache, maxTokensOverrideCount } = view.derived
   const { actions } = view
   const t = useLineDict(NS_QODER, zh)
   // Only show the off-peak banner when the live catalog supplied pricing.
@@ -164,6 +166,37 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
         },
       }}
       onChangeEffort={(value) => { void actions.setDefaultReasoningEffort(isQoderReasoningEffort(value) ? value : null) }}
+      afterContextWindow={
+        <section className="dsha-group">
+          <div className="dsha-grouphead"><h3>{t.maxTokensSection}</h3></div>
+          <p className="dsha-muted">{t.maxTokensHint}</p>
+          <ContextWindowEditor
+            rows={contextModels.map((model) => ({
+              id: model.id,
+              name: model.name,
+              draft: maxTokensDrafts[model.id] ?? '',
+              inputLabel: `${model.name} ${t.maxTokensSection}`,
+              resetLabel: `${model.name} ${t.maxTokensSection} ${t.contextWindowReset}`,
+              hasOverride: status?.maxTokensOverrides?.[model.id] !== undefined,
+              saving: savingMaxTokensModel === model.id,
+            }))}
+            labels={{
+              tokens: t.tokens,
+              save: t.save,
+              saving: t.saving,
+              reset: t.contextWindowReset,
+              resetAll: t.contextWindowResetAll,
+              empty: t.contextWindowNoneEnabled,
+            }}
+            busy={busy !== null}
+            overrideCount={maxTokensOverrideCount}
+            onDraftChange={actions.updateMaxTokensDraft}
+            onCommit={(id) => void actions.saveMaxTokens(id)}
+            onReset={(id) => void actions.resetMaxTokens(id)}
+            onResetAll={() => void actions.resetAllMaxTokens()}
+          />
+        </section>
+      }
       quotaSlot={{
         notes: [t.quotaDesc],
         renderCard: (quota) => (

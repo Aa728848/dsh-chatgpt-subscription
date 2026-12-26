@@ -9,6 +9,7 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   modelRowEfforts: 'уровни {list}',
   modelRowNoEfforts: 'без уровней',
   modelRowOutput: 'вывод {cap}',
+  modelRowOutputDefault: 'вывод по умолч. {cap}',
   modelRowFree: 'Бесплатно',
   promotionLive: 'Скидка в непиковые часы действует!',
   promotionUpcoming: 'Скидка в непиковые часы начнётся через {countdown}!',
@@ -84,6 +85,10 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   contextWindowReset: 'Вернуть по умолчанию',
   contextWindowResetAll: 'Вернуть все по умолчанию',
   contextWindowNoneEnabled: 'Отмеченных моделей нет.',
+  maxTokensSection: 'Предел вывода за ответ',
+  maxTokensHint: 'По умолчанию значение берётся из QCS или каталога; 32k — лишь резервный бюджет при отсутствии значения QCS, а не жёсткий предел модели. Здесь можно задать переопределение для модели (например, 100k или 128k, максимум 1 048 576); запрос ограничивается контекстным окном.',
+  maxTokensInvalid: 'Недопустимый предел вывода (нужна ёмкость от 1 до 1 048 576): {value}',
+  maxTokensResetAllConfirm: 'Вернуть все переопределённые пределы вывода к значениям по умолчанию?',
   invalidCapacity: 'Недопустимая ёмкость: {value}',
 
   quotaSection: 'Квота',

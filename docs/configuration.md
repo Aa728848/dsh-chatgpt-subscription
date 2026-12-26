@@ -462,6 +462,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | | `DSH_QODER_REQUEST_COMPRESSION` | 默认开启请求体 zstd 压缩；设为 `0` 强制 identity 上传 |
 | | `DSH_QODER_TOOL_UPDATE` | 默认开启会话中途工具增删的缓存友好表达；设为 `0` 后每轮重新发送当前工具表 |
 | | `QODER_CONFIG_SERVICE_URL` | 覆盖 Qoder 配置服务基址；远程地址必须使用 HTTPS，只有 `localhost`、`127.0.0.1`、`[::1]` 可使用 HTTP，无效或不安全的值回官方区域地址 |
+| | `QODER_MAX_OUTPUT_TOKENS` | 覆盖 Qoder 单次输出上限基线（正安全整数，上限 `1048576`）；优先级高于目录与 QCS、低于设置页逐模型覆盖，默认 `32000` 仅是 QCS 无配置时的兜底预算 |
 | **诊断** | `DSH_PROVIDER_TIMING` | 设为 `1` 时按请求输出 `[provider-timing]` 日志：发包前准备、响应头等待、首个内容块等待三段耗时 |
 | **OpenDesign** | `OPENDESIGN_API_KEY` | 号池为空时自动投射为首要账号的静态 API Key（不落盘） |
 | **WorkBuddy** | `CODEBUDDY_AUTH_DIR` / `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` | 覆盖本机 CodeBuddy / WorkBuddy 桌面端凭据与密钥目录 |

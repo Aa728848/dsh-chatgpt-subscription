@@ -70,7 +70,8 @@ import {
   resolveRequestImages,
 } from './mapper.ts'
 import { clearQoderQueuePosition, recordQoderQueuePosition, recordQoderQueueWait } from './queue-state.ts'
-import { loadQoderOutputBudget, resolveQoderOutputTokens } from './output-budget.ts'
+import { loadQoderOutputBudget, resolveQoderOutputBudgetDetail, type QoderOutputBudget } from './output-budget.ts'
+import { openAiGptContextWindow } from '../../common/openai-gpt-defaults.ts'
 import {
   addQoderUsage,
   canContinueQoderOutput,
@@ -329,6 +330,40 @@ export interface QoderAdapterOptions {
   timing?: (record: StreamTimingRecord) => void
 }
 
+/** 与 `buildResolvedRegionalModelInfo` 对齐的生效上下文窗口，供输出上限安全钳位共用。 */
+function effectiveQoderContextWindow(
+  model: string,
+  defaultContextWindow: number,
+  contextWindowOverride: unknown,
+): number {
+  const override = typeof contextWindowOverride === 'number'
+    && Number.isFinite(contextWindowOverride)
+    && contextWindowOverride > 0
+    ? contextWindowOverride
+    : openAiGptContextWindow(model) ?? defaultContextWindow
+  return override > 0 ? Math.floor(override) : defaultContextWindow
+}
+
+function clampQoderOutputTokens(
+  entry: QoderModelEntry,
+  requestedModel: string,
+  settings: QoderModelSettings,
+  outputBudget: QoderOutputBudget | undefined,
+): number {
+  const detail = resolveQoderOutputBudgetDetail({
+    modelKey: entry.upstreamKey,
+    catalogMaxTokens: entry.catalogMaxTokens,
+    budget: outputBudget,
+    maxTokensOverride: settings.maxTokensOverrides[entry.id] ?? settings.maxTokensOverrides[requestedModel],
+  })
+  const effectiveWindow = effectiveQoderContextWindow(
+    requestedModel,
+    entry.defaultContextWindow,
+    settings.contextWindowOverrides[requestedModel] ?? settings.contextWindowOverrides[entry.id],
+  )
+  return Math.max(1, Math.min(detail.tokens, effectiveWindow))
+}
+
 /** 单凭据存储读出的凭据 → 上游面认得的切片。 */
 function upstreamCredentialOf(credentials: QoderCredentials): QoderUpstreamCredential {
   return {
@@ -568,14 +603,15 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
         fetchFn: this.options.fetchFn,
         ...(signal === undefined ? {} : { signal }),
       })
+    const contextWindowOverride = settings.contextWindowOverrides[model] ?? settings.contextWindowOverrides[entry.id]
     return buildResolvedRegionalModelInfo({
       provider,
       model,
       name: entry.name,
       supportsImages: true,
-      contextWindowOverride: settings.contextWindowOverrides[model],
+      contextWindowOverride,
       defaultContextWindow: entry.defaultContextWindow,
-      declaredMaxOutputTokens: resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget),
+      declaredMaxOutputTokens: clampQoderOutputTokens(entry, model, settings, outputBudget),
       efforts: entry.reasoningEfforts,
       configuredEffort: settings.defaultReasoningEffort,
       toolUpdate: qoderToolUpdateMode() ?? null,
@@ -878,7 +914,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
       const outputBudget = await loadQoderOutputBudget(picked.credentials, { fetchFn, signal })
       activity?.pulse()
       const wireOptions = qoderRequestOptionsFor(entry, {
-        defaultMaxTokens: resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget),
+        defaultMaxTokens: clampQoderOutputTokens(entry, currentModel, settings, outputBudget),
       })
       // 请求体拼一次、串行化一次；编码与签名都吃这同一份字节。
       const replay = createQoderReplayDiagnostics()

@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { t } from '../../common/i18n/index.ts'
+import { isRecord } from '../../common/json-utils.ts'
+import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { QuotaRefresh } from '../../common/quota-refresh.ts'
 import {
   QODER_PROVIDER_ID,
@@ -62,8 +64,9 @@ import { catalogModelOptions, parseQoderModelListing, type QoderModelEntry } fro
 import { beginQoderLogin, getQoderLoginStatus, qoderCredentialsFromPat, resetQoderLogin } from './oauth.ts'
 import { currentQoderQueuePosition } from './queue-state.ts'
 import {
+  isValidQoderMaxOutputTokens,
   loadQoderOutputBudget,
-  resolveQoderOutputTokens,
+  resolveQoderOutputBudgetDetail,
   type QoderOutputBudget,
 } from './output-budget.ts'
 import { isQoderSotaModelEntry, qoderSotaRemaining } from './sota.ts'
@@ -142,20 +145,26 @@ export async function getQoderStatus(sources: QoderStatusSources): Promise<Qoder
     qoderCatalogIsLive(sources.region),
     sources.catalog,
   )
+  const env = sources.options.env ?? process.env
   return {
     ...buildCommonOAuthStatus(QODER_PROVIDER_ID, sources, settingsValue, getQoderLoginStatus()),
     checkinEnabled: settingsValue.checkinEnabled === true,
     checkinAutoClaim: settingsValue.checkinAutoClaim === true,
     sotaModelsRequireCredits: settingsValue.sotaModelsRequireCredits === true,
+    maxTokensOverrides: settingsValue.maxTokensOverrides,
     region: sources.region,
     catalogRefreshing: sources.catalogRefreshing,
     queue: currentQoderQueuePosition() ?? null,
     models: catalogModelOptions(sources.catalog, {
       enabledModelIds,
       contextWindowOverrides: settingsValue.contextWindowOverrides,
-      ...(outputBudget === undefined
-        ? {}
-        : { outputTokens: (entry) => resolveQoderOutputTokens(entry.upstreamKey, entry.catalogMaxTokens, outputBudget) }),
+      outputBudget: (entry) => resolveQoderOutputBudgetDetail({
+        modelKey: entry.upstreamKey,
+        catalogMaxTokens: entry.catalogMaxTokens,
+        budget: outputBudget,
+        maxTokensOverride: settingsValue.maxTokensOverrides[entry.id],
+        env,
+      }),
     }),
     enabledModelIds,
   }
@@ -168,6 +177,15 @@ function patchFromBody(body: Record<string, unknown>): QoderSettingsPatch {
   if (typeof body.checkinEnabled === 'boolean') patch.checkinEnabled = body.checkinEnabled
   if (typeof body.checkinAutoClaim === 'boolean') patch.checkinAutoClaim = body.checkinAutoClaim
   if (typeof body.sotaModelsRequireCredits === 'boolean') patch.sotaModelsRequireCredits = body.sotaModelsRequireCredits
+  if (isRecord(body.maxTokensOverrides)) {
+    const overrides: ContextWindowOverridePatch = {}
+    for (const [key, raw] of Object.entries(body.maxTokensOverrides)) {
+      if (key.trim() === '') continue
+      if (raw === null) overrides[key] = null
+      else if (isValidQoderMaxOutputTokens(raw)) overrides[key] = raw
+    }
+    if (Object.keys(overrides).length > 0) patch.maxTokensOverrides = overrides
+  }
   return patch
 }
 
@@ -385,8 +403,10 @@ export function registerQoderRoutes(
     settings,
     parseSettingsPatch: patchFromBody,
     afterSettingsUpdate: (patch) => {
-      if (patch.sotaModelsRequireCredits !== undefined) {
+      if (patch.maxTokensOverrides !== undefined || patch.sotaModelsRequireCredits !== undefined) {
         ctx.emit?.('llm/adapters-updated')
+      }
+      if (patch.sotaModelsRequireCredits !== undefined) {
         sotaRefresh.start(() => refreshSotaAvailability(true))
       }
       if (patch.checkinEnabled === true || patch.checkinAutoClaim === true) {

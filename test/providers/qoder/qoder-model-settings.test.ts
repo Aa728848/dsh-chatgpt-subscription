@@ -13,6 +13,7 @@ import {
   registerQoderPreferenceStore,
   type QoderModelSettings,
 } from '../../../src/host/providers/qoder/token-store.ts'
+import { QODER_MAX_OUTPUT_TOKENS_CEILING } from '../../../src/host/providers/qoder/output-budget.ts'
 
 function settings(overrides: Partial<QoderModelSettings> = {}): QoderModelSettings {
   return { ...defaultQoderModelSettings(), ...overrides }
@@ -312,5 +313,69 @@ describe('签到开关', () => {
     expect(mergeQoderSettings(current, { checkinEnabled: false }).checkinEnabled).toBe(false)
     expect(mergeQoderSettings(current, { enabled: false }).checkinAutoClaim).toBe(false)
     expect(mergeQoderSettings(current, { checkinAutoClaim: true }).checkinAutoClaim).toBe(true)
+  })
+})
+
+describe('maxTokensOverrides（逐模型单次输出上限）', () => {
+  it('默认为空对象，严格校验正安全整数与上限并静默忽略非法项', () => {
+    expect(defaultQoderModelSettings().maxTokensOverrides).toEqual({})
+    expect(parseQoderModelSettings({}).maxTokensOverrides).toEqual({})
+    expect(parseQoderModelSettings({
+      maxTokensOverrides: {
+        'Kimi-K3.2-Flash': 100_000,
+        Maxed: QODER_MAX_OUTPUT_TOKENS_CEILING,
+        Over: QODER_MAX_OUTPUT_TOKENS_CEILING + 1,
+        Zero: 0,
+        Negative: -1,
+        Decimal: 64_000.5,
+        Text: '100000',
+        NullValue: null,
+        '   ': 32_000,
+      },
+    }).maxTokensOverrides).toEqual({
+      'Kimi-K3.2-Flash': 100_000,
+      Maxed: QODER_MAX_OUTPUT_TOKENS_CEILING,
+    })
+  })
+
+  it('merge 支持 null 删除单个覆盖且忽略非法补丁值不损坏已有项', () => {
+    const start = mergeQoderSettings(defaultQoderModelSettings(), {
+      maxTokensOverrides: { 'Kimi-K3.2-Flash': 100_000, Lite: 64_000 },
+    })
+    expect(start.maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 100_000, Lite: 64_000 })
+
+    const ignored = mergeQoderSettings(start, {
+      maxTokensOverrides: { 'Kimi-K3.2-Flash': QODER_MAX_OUTPUT_TOKENS_CEILING + 1, Bad: -5 },
+    })
+    expect(ignored.maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 100_000, Lite: 64_000 })
+
+    const removed = mergeQoderSettings(ignored, { maxTokensOverrides: { Lite: null } })
+    expect(removed.maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 100_000 })
+  })
+
+  it('在文件后端和 register 后端都能持久化、删除并过滤超限值', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-max-tokens-'))
+    const fileStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    await fileStore.updateSettings({ maxTokensOverrides: { 'Kimi-K3.2-Flash': 100_000, Lite: 64_000 } })
+    expect((await fileStore.read()).maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 100_000, Lite: 64_000 })
+    await fileStore.updateSettings({ maxTokensOverrides: { Lite: null, Over: QODER_MAX_OUTPUT_TOKENS_CEILING + 1 } })
+    expect((await fileStore.read()).maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 100_000 })
+
+    let value: Record<string, unknown> = {}
+    const written: Record<string, unknown>[] = []
+    const scope = {
+      get: () => value,
+      update: async (patch: Record<string, unknown>) => {
+        written.push(patch)
+        value = { ...value, ...patch }
+      },
+      watch: () => () => undefined,
+    }
+    const regStore = registerQoderPreferenceStore({ register: () => scope }, new QoderModelSettingsStore(path.join(dir, 'fallback.json')))
+    await regStore.update({ maxTokensOverrides: { 'Kimi-K3.2-Flash': 128_000, Invalid: -10 } })
+    expect(written[written.length - 1]?.maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 128_000 })
+    expect(regStore.status().maxTokensOverrides).toEqual({ 'Kimi-K3.2-Flash': 128_000 })
+    await regStore.update({ maxTokensOverrides: { 'Kimi-K3.2-Flash': null } })
+    expect(regStore.status().maxTokensOverrides).toEqual({})
   })
 })

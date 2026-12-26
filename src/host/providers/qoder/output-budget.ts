@@ -1,17 +1,24 @@
 import { createHash } from 'node:crypto'
 import { isRecord } from '../../common/json-utils.ts'
 import { isLoopbackAuthority } from '../../common/same-origin.ts'
-import type { QoderRegion } from '../../../shared/qoder-contracts.ts'
+import {
+  QODER_MAX_OUTPUT_TOKENS_CEILING,
+  type QoderOutputTokensSource,
+  type QoderRegion,
+} from '../../../shared/qoder-contracts.ts'
 import {
   DISCOVERY_TIMEOUT_MS,
   QODER_DEFAULT_MAX_OUTPUT_TOKENS,
   openapiBaseForRegion,
 } from './types.ts'
 
+export { QODER_MAX_OUTPUT_TOKENS_CEILING, type QoderOutputTokensSource }
+
 export const QODER_OUTPUT_BUDGET_NAMESPACE = 'qodercli-feature-gates'
 export const QODER_OUTPUT_BUDGET_KEY = 'model_max_output_tokens'
 export const QODER_OUTPUT_BUDGET_PATH = '/api/v1/qcs/config/resolve'
 export const QODER_OUTPUT_BUDGET_BASE_URL_ENV = 'QODER_CONFIG_SERVICE_URL'
+export const QODER_MAX_OUTPUT_TOKENS_ENV = 'QODER_MAX_OUTPUT_TOKENS'
 
 /** 官方客户端每 10 分钟轮询一次；本线路沿用同一刷新节奏。 */
 export const QODER_OUTPUT_BUDGET_TTL_MS = 10 * 60 * 1000
@@ -20,8 +27,24 @@ export const QODER_OUTPUT_BUDGET_FAILURE_TTL_MS = 5 * 60 * 1000
 
 export interface QoderOutputBudget {
   defaultTokens: number
+  /** `defaultTokens` 是否来自 QCS 显式下发，用于区分 `'qcs'` 与 32,000 兜底 `'default'`。 */
+  readonly defaultFromQcs?: boolean
   /** 上游模型 key → 单次请求的 `max_tokens` 上限。 */
   models: ReadonlyMap<string, number>
+}
+
+export interface QoderOutputBudgetDetail {
+  tokens: number
+  baseTokens: number
+  source: QoderOutputTokensSource
+}
+
+export interface QoderOutputBudgetResolveInput {
+  modelKey: string
+  catalogMaxTokens?: number
+  budget?: QoderOutputBudget
+  maxTokensOverride?: number
+  env?: NodeJS.ProcessEnv
 }
 
 export interface QoderOutputBudgetCredential {
@@ -40,6 +63,7 @@ export interface QoderOutputBudgetOptions {
 
 const DEFAULT_BUDGET: QoderOutputBudget = {
   defaultTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
+  defaultFromQcs: false,
   models: new Map(),
 }
 
@@ -48,6 +72,21 @@ function positiveToken(value: unknown): number | undefined {
     ? value
     : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+/** 校验用户覆盖或解析后的环境变量输出上限：必须为 1..QODER_MAX_OUTPUT_TOKENS_CEILING 的安全整数。 */
+export function isValidQoderMaxOutputTokens(value: unknown): value is number {
+  return typeof value === 'number'
+    && Number.isSafeInteger(value)
+    && value > 0
+    && value <= QODER_MAX_OUTPUT_TOKENS_CEILING
+}
+
+function parseMaxOutputTokensEnv(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim() ?? ''
+  if (trimmed === '' || !/^\d+$/u.test(trimmed)) return undefined
+  const parsed = Number(trimmed)
+  return isValidQoderMaxOutputTokens(parsed) ? parsed : undefined
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -74,7 +113,8 @@ export function parseQoderOutputBudget(value: unknown): QoderOutputBudget {
   const source = recordOf(value)
   if (source === undefined) return DEFAULT_BUDGET
 
-  const defaultTokens = positiveToken(source.default) ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
+  const explicitDefault = positiveToken(source.default)
+  const defaultTokens = explicitDefault ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
   const models = new Map<string, number>()
   const rawModels = recordOf(source.models)
   if (rawModels !== undefined) {
@@ -83,7 +123,7 @@ export function parseQoderOutputBudget(value: unknown): QoderOutputBudget {
       if (modelKey.trim() !== '' && limit !== undefined) models.set(modelKey, limit)
     }
   }
-  return { defaultTokens, models }
+  return { defaultTokens, defaultFromQcs: explicitDefault !== undefined, models }
 }
 
 /** 从 QCS resolve 应答里取出目标特性值；配置项既可能是裸值，也可能包在 `value` 里。 */
@@ -95,13 +135,61 @@ export function readQoderOutputBudgetValue(payload: unknown): unknown {
   return isRecord(entry) && Object.hasOwn(entry, 'value') ? entry.value : entry
 }
 
-/** 目录声明优先，其次是 QCS 的模型覆盖，最后才是默认预算。 */
+/**
+ * 解析单次输出上限及其来源（单一事实源）。
+ *
+ * 优先级：用户逐模型覆盖 → 环境变量 `QODER_MAX_OUTPUT_TOKENS` → 目录显式声明 → QCS 模型覆盖 → QCS 默认或 32,000 兜底。
+ */
+export function resolveQoderOutputBudgetDetail(input: QoderOutputBudgetResolveInput): QoderOutputBudgetDetail {
+  const budget = input.budget ?? DEFAULT_BUDGET
+  const envTokens = parseMaxOutputTokensEnv((input.env ?? process.env)[QODER_MAX_OUTPUT_TOKENS_ENV])
+  const catalogTokens = positiveToken(input.catalogMaxTokens)
+  const qcsModelTokens = positiveToken(budget.models.get(input.modelKey))
+  const qcsDefaultTokens = positiveToken(budget.defaultTokens) ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
+  const hasQcsDefault = budget.defaultFromQcs === true || qcsDefaultTokens !== QODER_DEFAULT_MAX_OUTPUT_TOKENS
+
+  let baseTokens: number
+  let baseSource: Exclude<QoderOutputTokensSource, 'override'>
+  if (envTokens !== undefined) {
+    baseTokens = envTokens
+    baseSource = 'env'
+  } else if (catalogTokens !== undefined) {
+    baseTokens = catalogTokens
+    baseSource = 'catalog'
+  } else if (qcsModelTokens !== undefined) {
+    baseTokens = qcsModelTokens
+    baseSource = 'qcs'
+  } else if (hasQcsDefault) {
+    baseTokens = qcsDefaultTokens
+    baseSource = 'qcs'
+  } else {
+    baseTokens = qcsDefaultTokens
+    baseSource = 'default'
+  }
+
+  const overrideTokens = isValidQoderMaxOutputTokens(input.maxTokensOverride)
+    ? input.maxTokensOverride
+    : undefined
+  if (overrideTokens !== undefined) {
+    return { tokens: overrideTokens, baseTokens, source: 'override' }
+  }
+  return { tokens: baseTokens, baseTokens, source: baseSource }
+}
+
+/** 保留旧签名的兼容封装；需要来源或基线回显时使用 {@link resolveQoderOutputBudgetDetail}。 */
 export function resolveQoderOutputTokens(
   modelKey: string,
   catalogMaxTokens: number | undefined,
   budget: QoderOutputBudget = DEFAULT_BUDGET,
+  options: { maxTokensOverride?: number; env?: NodeJS.ProcessEnv } = {},
 ): number {
-  return positiveToken(catalogMaxTokens) ?? budget.models.get(modelKey) ?? budget.defaultTokens
+  return resolveQoderOutputBudgetDetail({
+    modelKey,
+    catalogMaxTokens,
+    budget,
+    maxTokensOverride: options.maxTokensOverride,
+    env: options.env,
+  }).tokens
 }
 
 interface CachedBudget {

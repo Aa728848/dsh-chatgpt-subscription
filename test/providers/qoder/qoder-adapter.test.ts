@@ -1210,18 +1210,21 @@ describe('QoderAdapter 输出预算解析', () => {
 
   afterEach(() => {
     clearCachedQoderModelCatalog()
+    vi.unstubAllEnvs()
   })
 
-  async function adapterWithPool(): Promise<QoderAdapter> {
+  async function adapterWithPool(): Promise<{ adapter: QoderAdapter; settingsStore: QoderModelSettingsStore }> {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-budget-'))
     const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
     await pool.addAccount(credentials())
-    return new QoderAdapter(
+    const settingsStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    const adapter = new QoderAdapter(
       new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
-      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      settingsStore,
       undefined,
       { accountPool: pool },
     )
+    return { adapter, settingsStore }
   }
 
   it('模型解析向宿主报告 QCS 的逐模型预算', async () => {
@@ -1229,7 +1232,7 @@ describe('QoderAdapter 输出预算解析', () => {
       defaultTokens: 32_000,
       models: new Map([['lite', 64_000]]),
     })
-    const resolved = await (await adapterWithPool()).resolveModel('qoder', 'Lite')
+    const resolved = await (await adapterWithPool()).adapter.resolveModel('qoder', 'Lite')
     expect(resolved.defaultMaxTokens).toBe(64_000)
   })
 
@@ -1245,8 +1248,56 @@ describe('QoderAdapter 输出预算解析', () => {
       defaultTokens: 32_000,
       models: new Map([['lite', 64_000]]),
     })
-    const resolved = await (await adapterWithPool()).resolveModel('qoder', 'Lite')
+    const resolved = await (await adapterWithPool()).adapter.resolveModel('qoder', 'Lite')
     expect(resolved.defaultMaxTokens).toBe(48_000)
+  })
+
+  it('逐模型覆盖与环境变量支持 100K 输出不被 32K 夹住，并按上下文窗口钳位', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-kimi-budget-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const settingsStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    const chatBodies: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/business/finish')) return new Response('success')
+      chatBodies.push(typeof init?.body === 'string' ? init.body : '')
+      return sseResponse(ANSWER_SSE)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      settingsStore,
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    vi.stubEnv('QODER_MAX_OUTPUT_TOKENS', '96000')
+    expect((await adapter.resolveModel('qoder', 'Kimi-K3.2-Flash')).defaultMaxTokens).toBe(96_000)
+
+    await settingsStore.updateSettings({ maxTokensOverrides: { 'Kimi-K3.2-Flash': 100_000 } })
+    const resolved = await adapter.resolveModel('qoder', 'Kimi-K3.2-Flash')
+    expect(resolved.defaultMaxTokens).toBe(100_000)
+
+    const prepared = await adapter.prepareCall('qoder', 'Kimi-K3.2-Flash')
+    for await (const _chunk of prepared.stream({
+      provider: 'qoder',
+      model: 'Kimi-K3.2-Flash',
+      sessionId: 'kimi-100k',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '写长文' }] }],
+    } as never)) void _chunk
+    expect(decodeQoderBody(chatBodies[0]!).parameters).toMatchObject({ max_tokens: 100_000 })
+
+    // 上下文窗口收紧到 64K 时，真实发出的 max_tokens 同步被钳位到 64K，且 resolveModel 不会输出超窗预留。
+    await settingsStore.updateSettings({ contextWindowOverrides: { 'Kimi-K3.2-Flash': 64_000 } })
+    expect((await adapter.resolveModel('qoder', 'Kimi-K3.2-Flash')).defaultMaxTokens).toBeUndefined()
+    const clampedCall = await adapter.prepareCall('qoder', 'Kimi-K3.2-Flash')
+    for await (const _chunk of clampedCall.stream({
+      provider: 'qoder',
+      model: 'Kimi-K3.2-Flash',
+      sessionId: 'kimi-clamped',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '写短文' }] }],
+    } as never)) void _chunk
+    expect(decodeQoderBody(chatBodies[1]!).parameters).toMatchObject({ max_tokens: 64_000 })
   })
 })
 

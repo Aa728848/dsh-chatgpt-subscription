@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearQoderOutputBudgetCache,
+  isValidQoderMaxOutputTokens,
   loadQoderOutputBudget,
   parseQoderOutputBudget,
+  QODER_MAX_OUTPUT_TOKENS_CEILING,
+  QODER_MAX_OUTPUT_TOKENS_ENV,
   QODER_OUTPUT_BUDGET_KEY,
   QODER_OUTPUT_BUDGET_FAILURE_TTL_MS,
   QODER_OUTPUT_BUDGET_NAMESPACE,
   QODER_OUTPUT_BUDGET_TTL_MS,
   readQoderOutputBudgetValue,
+  resolveQoderOutputBudgetDetail,
   resolveQoderOutputTokens,
 } from '../../../src/host/providers/qoder/output-budget.ts'
 
@@ -68,6 +72,82 @@ describe('Qoder output budget', () => {
     expect(resolveQoderOutputTokens('qmodel_latest', undefined, budget)).toBe(64_000)
     expect(resolveQoderOutputTokens('unknown', undefined, budget)).toBe(32_000)
     expect(resolveQoderOutputTokens('qmodel_latest', 48_000, budget)).toBe(48_000)
+  })
+
+  it('resolveQoderOutputBudgetDetail 按 override > env > catalog > qcs > default 解析并保留基线', () => {
+    const explicitQcs = parseQoderOutputBudget({ default: 32_000, models: { kmodel: 64_000 } })
+    const modelOnlyQcs = parseQoderOutputBudget({ models: { kmodel: 64_000 } })
+    const fallbackBudget = { defaultTokens: 32_000, models: new Map<string, number>() }
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'kmodel',
+      budget: fallbackBudget,
+      env: {},
+    })).toEqual({ tokens: 32_000, baseTokens: 32_000, source: 'default' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'other',
+      budget: modelOnlyQcs,
+      env: {},
+    })).toEqual({ tokens: 32_000, baseTokens: 32_000, source: 'default' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'other',
+      budget: explicitQcs,
+      env: {},
+    })).toEqual({ tokens: 32_000, baseTokens: 32_000, source: 'qcs' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'kmodel',
+      budget: modelOnlyQcs,
+      env: {},
+    })).toEqual({ tokens: 64_000, baseTokens: 64_000, source: 'qcs' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'kmodel',
+      catalogMaxTokens: 48_000,
+      budget: explicitQcs,
+      env: {},
+    })).toEqual({ tokens: 48_000, baseTokens: 48_000, source: 'catalog' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'kmodel',
+      catalogMaxTokens: 48_000,
+      budget: explicitQcs,
+      env: { [QODER_MAX_OUTPUT_TOKENS_ENV]: ' 96000 ' } as NodeJS.ProcessEnv,
+    })).toEqual({ tokens: 96_000, baseTokens: 96_000, source: 'env' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'kmodel',
+      catalogMaxTokens: 48_000,
+      budget: explicitQcs,
+      maxTokensOverride: 100_000,
+      env: { [QODER_MAX_OUTPUT_TOKENS_ENV]: '96000' } as NodeJS.ProcessEnv,
+    })).toEqual({ tokens: 100_000, baseTokens: 96_000, source: 'override' })
+
+    expect(resolveQoderOutputTokens('kmodel', 48_000, explicitQcs, {
+      maxTokensOverride: 128_000,
+      env: { [QODER_MAX_OUTPUT_TOKENS_ENV]: '96000' } as NodeJS.ProcessEnv,
+    })).toBe(128_000)
+  })
+
+  it('非法或超过上限的环境变量与逐模型覆盖会被忽略，不污染基线', () => {
+    expect(isValidQoderMaxOutputTokens(1)).toBe(true)
+    expect(isValidQoderMaxOutputTokens(QODER_MAX_OUTPUT_TOKENS_CEILING)).toBe(true)
+    expect(isValidQoderMaxOutputTokens(QODER_MAX_OUTPUT_TOKENS_CEILING + 1)).toBe(false)
+    expect(isValidQoderMaxOutputTokens(0)).toBe(false)
+    expect(isValidQoderMaxOutputTokens(-10)).toBe(false)
+    expect(isValidQoderMaxOutputTokens(100.5)).toBe(false)
+    expect(isValidQoderMaxOutputTokens('100000')).toBe(false)
+
+    for (const invalidEnv of ['', ' ', '0', '-5', '1.5', '0x10', 'abc', String(QODER_MAX_OUTPUT_TOKENS_CEILING + 1)]) {
+      expect(resolveQoderOutputBudgetDetail({
+        modelKey: 'kmodel',
+        catalogMaxTokens: 48_000,
+        maxTokensOverride: QODER_MAX_OUTPUT_TOKENS_CEILING + 1,
+        env: { [QODER_MAX_OUTPUT_TOKENS_ENV]: invalidEnv } as NodeJS.ProcessEnv,
+      })).toEqual({ tokens: 48_000, baseTokens: 48_000, source: 'catalog' })
+    }
   })
 
   it('按账号缓存 10 分钟，并发请求共用一次探测', async () => {

@@ -123,7 +123,7 @@ export function OAuthPoolLineSection<
   Selector extends string,
 >({
   provider, prefix, labels: t, view, selector, showPrimaryLogin = true, pasteInputType = 'password',
-  renderAccountDetails, formatAdoptResult, cacheSlot, modelsSlot, onChangeEffort, quotaSlot, afterQuota,
+  renderAccountDetails, formatAdoptResult, cacheSlot, modelsSlot, onChangeEffort, afterContextWindow, quotaSlot, afterQuota,
 }: {
   provider: LineProxyProviderId
   prefix: string
@@ -141,6 +141,7 @@ export function OAuthPoolLineSection<
   cacheSlot?: { showWriteInMeta?: boolean; inCardExtra?: React.ReactNode; afterCardExtra?: React.ReactNode; notes?: ReadonlyArray<string | null> }
   modelsSlot: { beforeList?: React.ReactNode; mapItem: (model: Model) => ModelChecklistItem }
   onChangeEffort?: (value: string) => void
+  afterContextWindow?: React.ReactNode
   quotaSlot: {
     beforeScope?: React.ReactNode
     beforeBody?: React.ReactNode
@@ -393,6 +394,8 @@ export function OAuthPoolLineSection<
         />
         <OAuthMoreNotes prefix={prefix} summary={t.moreNotes} paragraphs={[t.contextWindowHintExtra]} />
       </section>
+
+      {afterContextWindow}
 
       <section className="dsha-group">
         <div className="dsha-grouphead">

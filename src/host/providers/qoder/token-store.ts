@@ -6,6 +6,7 @@ import { t } from '../../common/i18n/index.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
 import { VerifiedCredentialStore } from '../../infra/storage/platform-token-store.ts'
 import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
+import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import {
   RegionalModelSettingsStore,
   attachAdoptMetadata,
@@ -28,6 +29,7 @@ import {
   isQoderRegion,
 } from '../../../shared/qoder-contracts.ts'
 import { listModelIds } from './model-catalog.ts'
+import { isValidQoderMaxOutputTokens } from './output-budget.ts'
 import {
   PROVIDER_ID,
   QODER_DEFAULT_TOKEN_TTL_MS,
@@ -174,6 +176,8 @@ export class QoderCredentialStore extends VerifiedCredentialStore<QoderCredentia
 export interface QoderModelSettings extends RegionalModelSettingsBase<QoderReasoningEffort> {
   /** 三态模型选择：`null` = 不过滤、`[]` = 全关、非空 = 白名单。 */
   enabledModelIds: string[] | null
+  /** 逐模型单次输出上限覆盖；正安全整数且不超过 `QODER_MAX_OUTPUT_TOKENS_CEILING`。 */
+  maxTokensOverrides: Record<string, number>
   /** 默认关闭，避免未经用户授权触发上游签到请求。 */
   checkinEnabled: boolean
   /** 默认关闭，且仅在与 `checkinEnabled` 同时开启时自动领取。 */
@@ -189,6 +193,8 @@ export const QODER_SELECTION_VERSION = 1
 
 export interface QoderSettingsPatch extends RegionalSettingsPatchBase<QoderReasoningEffort> {
   enabledModelIds?: string[] | null
+  /** `null` 删除单个覆盖并恢复 env / 目录 / QCS / 默认基线预算。 */
+  maxTokensOverrides?: ContextWindowOverridePatch
   checkinEnabled?: boolean
   checkinAutoClaim?: boolean
   sotaModelsRequireCredits?: boolean
@@ -197,11 +203,36 @@ export interface QoderSettingsPatch extends RegionalSettingsPatchBase<QoderReaso
 export interface QoderPreferenceStore
   extends RegionalPreferenceStore<QoderModelSettings, QoderSettingsPatch> {}
 
+function parseQoderMaxTokensOverrides(value: unknown): Record<string, number> {
+  const overrides: Record<string, number> = {}
+  if (!isRecord(value)) return overrides
+  for (const [modelId, raw] of Object.entries(value)) {
+    if (modelId.trim() !== '' && isValidQoderMaxOutputTokens(raw)) {
+      overrides[modelId] = raw
+    }
+  }
+  return overrides
+}
+
+function mergeQoderMaxTokensOverrides(
+  current: Record<string, number> | undefined,
+  patch: ContextWindowOverridePatch,
+): Record<string, number> {
+  const merged: Record<string, number> = { ...(current ?? {}) }
+  for (const [modelId, raw] of Object.entries(patch)) {
+    if (modelId.trim() === '') continue
+    if (raw === null) delete merged[modelId]
+    else if (isValidQoderMaxOutputTokens(raw)) merged[modelId] = raw
+  }
+  return merged
+}
+
 export function defaultQoderModelSettings(): QoderModelSettings {
   return {
     enabled: true,
     enabledModelIds: null,
     contextWindowOverrides: {},
+    maxTokensOverrides: {},
     defaultReasoningEffort: null,
     selectedAccountId: null,
     checkinEnabled: false,
@@ -233,6 +264,7 @@ export function parseQoderModelSettings(value: unknown): QoderModelSettings {
   return {
     ...parseRegionalSettingsBase(value, isQoderReasoningEffort),
     enabledModelIds,
+    maxTokensOverrides: parseQoderMaxTokensOverrides(value.maxTokensOverrides),
     checkinEnabled: value.checkinEnabled === true,
     checkinAutoClaim: value.checkinAutoClaim === true,
     sotaModelsRequireCredits: value.sotaModelsRequireCredits === true,
@@ -246,6 +278,9 @@ export function mergeQoderSettings(
 ): QoderModelSettings {
   return {
     ...mergeRegionalSettingsBase(current, patch),
+    maxTokensOverrides: patch.maxTokensOverrides !== undefined
+      ? mergeQoderMaxTokensOverrides(current.maxTokensOverrides, patch.maxTokensOverrides)
+      : current.maxTokensOverrides,
     checkinEnabled: patch.checkinEnabled !== undefined ? patch.checkinEnabled : current.checkinEnabled === true,
     checkinAutoClaim: patch.checkinAutoClaim !== undefined ? patch.checkinAutoClaim : current.checkinAutoClaim === true,
     sotaModelsRequireCredits: patch.sotaModelsRequireCredits !== undefined
@@ -285,6 +320,7 @@ export function registerQoderPreferenceStore(
     schema: z.object({
       ...regionalSettingsSchemaBase(QODER_REASONING_EFFORTS),
       enabledModelIds: z.union([z.array(z.string()), z.const(null)]).default(null),
+      maxTokensOverrides: z.dict(z.number()).default({}),
       // 签到、自动领取、SOTA 保护默认关闭；selectionVersion 默认 0 以触发旧文档迁移。
       checkinEnabled: z.boolean().default(false),
       checkinAutoClaim: z.boolean().default(false),
@@ -297,6 +333,7 @@ export function registerQoderPreferenceStore(
       enabled: normalized.enabled !== false,
       enabledModelIds: normalized.enabledModelIds,
       contextWindowOverrides: normalized.contextWindowOverrides,
+      maxTokensOverrides: normalized.maxTokensOverrides,
       defaultReasoningEffort: normalized.defaultReasoningEffort,
       selectedAccountId: normalized.selectedAccountId,
       checkinEnabled: normalized.checkinEnabled,
