@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { validateJsonSchemaValue, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import {
   DISPATCH_LEDGER_DESCRIPTION,
   DISPATCH_LEDGER_MAX_LIMIT,
@@ -390,6 +390,26 @@ describe('dispatch_ledger 工具：环境 prompt_ref', () => {
       properties: Record<string, unknown>
     }
     expect(schema.properties['prompt_ref']).toEqual({ type: 'string' })
+  })
+
+  it('子代理 mandate 的 role 同时在 output schema 中声明', async () => {
+    const tool = createDispatchLedgerTool({
+      cache: createDispatchLedgerCache(),
+      policyFor: () => POLICY,
+    })
+    const schema = tool.output?.schema as unknown as {
+      properties: Record<string, { properties: Record<string, unknown> }>
+    }
+    expect(schema.properties['mandate']?.properties['role']).toEqual({
+      type: 'string',
+      enum: ['executor', 'uiux', 'optimizer', 'reviewer'],
+    })
+
+    const prompt = withHeader(dispatchFields({ role: 'executor' }))
+    const session = makeSession('child-1', [childPrompt(1, prompt)], 'dispatcher-1')
+    const value = await run(tool, { action: 'self' }, session)
+    expect(value['mandate']).toMatchObject({ role: 'executor' })
+    expect(validateJsonSchemaValue(tool.output.schema, value, 'value')).toEqual([])
   })
 
   it('未注入 prompt_ref 时降级：字段缺省而不是瞎编', async () => {

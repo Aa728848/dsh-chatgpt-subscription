@@ -1,6 +1,7 @@
 // 只读工具，描述与参数表是编译期常量；self 尾部附协议，ledger 查折叠结果，均不追加会话事件。
 
 import { isRecord } from '../../common/json-utils.ts'
+import { SUBAGENT_ROLE_IDS } from '../../../shared/contracts.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -381,6 +382,7 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
               mandate_version: { type: 'number', required: true },
               prompt_ref: { type: 'string', required: true },
               policy: { ...POLICY_OUTPUT, required: true },
+              role: { type: 'string', enum: [...SUBAGENT_ROLE_IDS] },
               task: { type: 'array' },
               boundary: { type: 'array' },
               followup: { type: 'array' },
