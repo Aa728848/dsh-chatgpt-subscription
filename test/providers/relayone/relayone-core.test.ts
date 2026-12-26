@@ -347,13 +347,13 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(body).toMatchObject({ stream_options: { include_usage: true }, tool_choice: 'auto', parallel_tool_calls: true, reasoning_effort: 'low' })
     expect(JSON.stringify(body.tools)).toContain('"function"')
   })
-  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash (0.35x)', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
+  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5', 'step-5-preview', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
     const body = buildRelayOneChatRequest(options({ model, maxTokens: 4096 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
     expect(body.model).toBe(model)
     expect(body.max_tokens).toBe(4096)
     expect(body).not.toHaveProperty('max_completion_tokens')
   })
-  it.each(['moonshotai/kimi-k3.1-pro', 'qwen4-max', 'gpt-6-astra'])('keeps max_completion_tokens for %s', model => {
+  it.each(['moonshotai/kimi-k3.1-pro', 'qwen4-max', 'gpt-6-astra', 'deepseek-v4.1-flash-1017', 'free/deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash (0.35x)', 'deepseek-v4.1-flash-1214 (0.12x)'])('keeps max_completion_tokens for %s', model => {
     const body = buildRelayOneChatRequest(options({ model, maxTokens: 4096 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
     expect(body.max_completion_tokens).toBe(4096)
     expect(body).not.toHaveProperty('max_tokens')
@@ -366,6 +366,24 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(body).not.toHaveProperty('stream_options')
     expect(body).not.toHaveProperty('parallel_tool_calls')
   })
+  it('sends the reported DeepSeek reasoning route its full completion budget', () => {
+    const model = 'deepseek-v4.1-flash-1214 (0.12x)'
+    const tools = [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>
+    const body = buildRelayOneChatRequest(
+      options({ model, maxTokens: 393_216, reasoningEffort: effort('high'), tools }),
+      NO_RESOLVED_IMAGES,
+      liveEntry(model),
+      defaultRelayOneSettings(),
+    )
+    expect(body).toMatchObject({
+      model,
+      max_completion_tokens: 393_216,
+      reasoning_effort: 'high',
+      stream_options: { include_usage: true },
+    })
+    expect(body).not.toHaveProperty('max_tokens')
+  })
+
   it('maps DeepSeek none to its thinking switch instead of an unknown effort', () => {
     const model = 'free/deepseek-v4.1-flash-1017'
     const body = buildRelayOneChatRequest(options({ model, reasoningEffort: effort('none') }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
@@ -383,8 +401,8 @@ describe('RelayOne OpenAI request mapping', () => {
         reasoningEfforts: ['none', 'low', 'high', 'max'],
       })
       const body = buildRelayOneChatRequest(options({ model, maxTokens: 131_072 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
-      expect(body.max_tokens).toBe(131_072)
-      expect(body).not.toHaveProperty('max_completion_tokens')
+      expect(body.max_completion_tokens).toBe(131_072)
+      expect(body).not.toHaveProperty('max_tokens')
     },
   )
 })

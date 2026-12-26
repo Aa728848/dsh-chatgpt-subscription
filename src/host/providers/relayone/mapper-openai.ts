@@ -210,9 +210,11 @@ function chatContent(
 
 function relayOneChatUsesMaxCompletionTokens(entry: RelayOneModelEntry): boolean {
   const model = relayOneGatewayModelId(entry.id)
-  // Kimi and Qwen document the newer field. MiniMax, GLM, Step, DeepSeek,
-  // Gemini and Claude's OpenAI-compatible face document `max_tokens`.
-  return isRelayOneOpenAIModel(entry.id, entry.vendor) || model.startsWith('kimi-') || model.startsWith('qwen')
+  // Kimi, Qwen, and DeepSeek reason through the total completion budget. On
+  // RelayOne's DeepSeek chat route the legacy field can be clamped to a small
+  // reasoning budget even when a much larger limit was requested.
+  return isRelayOneOpenAIModel(entry.id, entry.vendor)
+    || model.startsWith('kimi-') || model.startsWith('qwen') || model.startsWith('deepseek')
 }
 
 export function buildRelayOneChatRequest(
