@@ -399,20 +399,43 @@ describe('DSH pressure compaction', () => {
     expect(denied).toMatchObject({ ok: false, error: { code: 'HISTORY_UNAVAILABLE' } })
   })
   it('keeps the MiniMax retention policy while reusing the same rolling path', async () => {
-    const { before, after, requests, result, retainTailEngine, noOutputDeductionEngine } = await compact('pressure', 180_000, { provider: 'minimax-code', model: 'MiniMax-M2.7' })
+    const minimaxRoute = { provider: 'minimax-code', model: 'MiniMax-M2.7' }
+    const { before, after, requests, result, retainTailEngine, noOutputDeductionEngine } = await compact('pressure', 180_000, minimaxRoute)
     expect(requests).toHaveLength(1)
     if (retainTailEngine) {
+      if (noOutputDeductionEngine) {
+        // On 0.4.0-rc.1 (retainTail:false + minSummaryTokens:16,384), 210K inside a 220K window
+        // exceeds the summary input budget (198,154), so the engine omits the oldest turn and
+        // rolling retention stands down safely.
+        expect(result?.shadowedSeqs).toHaveLength(20)
+        // Because question 2 starts with a user message, compaction-basic omits question 1 / answer 1
+        // without needing OMISSION_NOTE.
+        expect(requests[0]!.messages!.slice(0, -1)).toEqual([before[0], ...before.slice(3)])
+        const checkpointText = JSON.stringify(after[1]?.content ?? [])
+        expect(checkpointText).toContain('recent-messages')
+        expect(checkpointText).toContain('question 10')
+
+        // At the real step-pressure boundary (21 * 9,000 = 189,000 >= 187,232), summary headroom
+        // satisfies minSummaryTokens and MiniMax reuses the rolling path (28,084 cap -> 3 nodes).
+        const bounded = await compact('pressure', 180_000, minimaxRoute, { stepTokens: 9_000 })
+        expect(bounded.requests).toHaveLength(1)
+        expect(bounded.requests[0]!.messages!.slice(0, -1)).toEqual(bounded.before)
+        expect(bounded.result?.shadowedSeqs).toHaveLength(17)
+        expect(bounded.after.slice(0, 4)).toEqual(bounded.before.slice(0, 4))
+        expect(bounded.after).toHaveLength(5)
+        expect(bounded.stats).toMatchObject({ count: 1, rollingCount: 1 })
+        const boundedText = JSON.stringify(bounded.after[4]?.content ?? [])
+        expect(boundedText).toContain('recent-messages')
+        expect(boundedText).toContain('question 10')
+        return
+      }
       // MiniMax inherits the engine's default retainTail:false (quote recent dialogue inside
-      // the checkpoint instead of keeping raw tail messages after it). On 0.4.0-alpha.2+ the
-      // 32,768-token headroom floor lowers the 220K threshold from 209,000 to 187,232, so the
-      // rolling prefix cap drops from 31,350 (3 nodes) to 28,084 (2 nodes).
-      const keepLeading = noOutputDeductionEngine ? 3 : 4
-      const expectedShadowed = noOutputDeductionEngine ? 18 : 17
+      // the checkpoint instead of keeping raw tail messages after it).
       expect(requests[0]!.messages!.slice(0, -1)).toEqual(before)
-      expect(result?.shadowedSeqs).toHaveLength(expectedShadowed)
-      expect(after.slice(0, keepLeading)).toEqual(before.slice(0, keepLeading))
-      expect(after).toHaveLength(keepLeading + 1)
-      const checkpointText = JSON.stringify(after[keepLeading]?.content ?? [])
+      expect(result?.shadowedSeqs).toHaveLength(17)
+      expect(after.slice(0, 4)).toEqual(before.slice(0, 4))
+      expect(after).toHaveLength(5)
+      const checkpointText = JSON.stringify(after[4]?.content ?? [])
       expect(checkpointText).toContain('recent-messages')
       expect(checkpointText).toContain('question 10')
       return

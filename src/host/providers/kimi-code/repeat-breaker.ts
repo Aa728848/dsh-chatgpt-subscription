@@ -4,6 +4,7 @@
 
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
   canonicalToolCallKey,
@@ -14,7 +15,7 @@ import {
   type ExactRepeatExecutionObservation,
 } from '../../common/tool-runaway.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** 重复刹车的提醒上下文。 */
     'kimi-repeat-breaker': { kind: 'kimi-repeat-breaker' } & { form?: 'notice', summary?: string }

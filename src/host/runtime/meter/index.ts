@@ -5,6 +5,7 @@
  */
 import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { RuntimeMeterMode, RuntimeMeterSnapshot } from '../../../shared/runtime-meter.ts'
 import { isRecord } from '../../common/json-utils.ts'
@@ -51,7 +52,7 @@ export {
   formatRuntimeMeterLine,
 } from './formatter.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'runtime-meter': { kind: 'runtime-meter' } & { form?: 'notice'; summary?: string }
   }

@@ -150,14 +150,22 @@ function planRegion(
   )
   if (threshold === undefined) return
   if (span.totalTokens < threshold) return
-  if (isV2Engine) {
-    const rawMinSummary = policy?.minSummaryTokens ?? engine.config.minSummaryTokens
-    if (typeof rawMinSummary !== 'number' || !Number.isSafeInteger(rawMinSummary) || rawMinSummary <= 0) return
-    if (fittedSummaryOutputCap(output, info.contextWindow, span.totalTokens) < rawMinSummary) return
-  }
   const { nodes, first: head, last, selectedTokens: total } = span
   const surface = session.surface.nodes
   if (head !== (session.eventAt(surface[0]!).type === 'system/message' ? 1 : 0)) return
+  if (isV2Engine) {
+    const rawMinSummary = policy?.minSummaryTokens ?? engine.config.minSummaryTokens
+    if (typeof rawMinSummary !== 'number' || !Number.isSafeInteger(rawMinSummary) || rawMinSummary <= 0) return
+    let tailTokens = 0
+    for (let i = last + 1; i < nodes.length; i++) {
+      const tokens = nodes[i]!.tokens
+      if (!Number.isSafeInteger(tokens) || tokens < 0) return
+      tailTokens += tokens
+    }
+    // Exclude retained tail nodes while keeping fixed system-head and tool-schema overhead.
+    const summaryInputTokens = Math.max((head > 0 ? nodes[0]!.tokens : 0) + total, span.totalTokens - tailTokens)
+    if (fittedSummaryOutputCap(output, info.contextWindow, summaryInputTokens) < rawMinSummary) return
+  }
   let generation = 0
   let previousIndex = last
   // A change of task can already be in the untouched recent tail. Never pin the old goal ahead of it.

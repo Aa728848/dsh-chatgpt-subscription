@@ -4,6 +4,7 @@
  * 不改写既有前缀，因此缓存仍可命中。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { DetectedRoute } from '../deepseek-v41-flash/match.ts'
 import {
   ANCHOR_TIER_SPECS,
@@ -30,7 +31,7 @@ export const OPEN_MODEL_ANCHOR_PREFIX = '[Open-Model State Anchor'
 /** 兼容旧配置保留的阈值；状态锚不再因工具失败触发。 */
 export const OPEN_MODEL_CONSECUTIVE_ERROR_THRESHOLD = 2
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'open-model-state-anchor': { kind: 'open-model-state-anchor' } & { form?: 'notice'; summary?: string }
   }

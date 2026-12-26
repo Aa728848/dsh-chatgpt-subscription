@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SessionEffortMemory } from '../../src/host/common/session-effort-memory.ts'
+import { NullableSessionEffortMemory, SessionEffortMemory } from '../../src/host/common/session-effort-memory.ts'
 import type { EffortFollowRequest } from '../../src/host/common/session-effort-memory.ts'
 
 const main = (effort?: string, model = 'm1', sessionId = 's1'): EffortFollowRequest => ({ model, sessionId, ...(effort === undefined ? {} : { reasoningEffort: effort }) })
@@ -60,5 +60,27 @@ describe('SessionEffortMemory', () => {
     memory.follow(main('high', 'm1', 'c'))
     expect(memory.follow({ ...aux(), sessionId: 'b' }).reasoningEffort).toBeUndefined()
     expect(memory.follow({ ...aux(), sessionId: 'a' }).reasoningEffort).toBe('high')
+  })
+})
+
+describe('NullableSessionEffortMemory', () => {
+  it('distinguishes an explicit null sentinel from an unrecorded session', () => {
+    const memory = new NullableSessionEffortMemory()
+    expect(memory.get('s1')).toBeUndefined()
+    memory.remember('s1', null)
+    expect(memory.get('s1')).toBeNull()
+    memory.remember('s1', 'high')
+    expect(memory.get('s1')).toBe('high')
+  })
+
+  it('drops the least recently used session past the cap', () => {
+    const memory = new NullableSessionEffortMemory(2)
+    memory.remember('a', 'low')
+    memory.remember('b', null)
+    memory.remember('a', 'high')
+    memory.remember('c', 'max')
+    expect(memory.get('b')).toBeUndefined()
+    expect(memory.get('a')).toBe('high')
+    expect(memory.get('c')).toBe('max')
   })
 })

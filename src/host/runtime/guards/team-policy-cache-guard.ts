@@ -1,5 +1,6 @@
 // Freeze team:policy and the team tool table across /team toggles; activation changes are delivered once at the tail instead of rebuilding the prefix.
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import {
   bucketOf,
   logWarn,
@@ -25,7 +26,7 @@ export const TEAM_TOOL_NAMES: readonly string[] = Object.freeze([
 
 export const TEAM_BOARD_NOTICE_SOURCE_KIND = 'team-board-notice'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'team-board-notice': { kind: 'team-board-notice' } & { form?: 'notice', summary?: string }
   }

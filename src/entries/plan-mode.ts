@@ -6,6 +6,7 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../host/common/tool-environment-compat.ts'
@@ -42,7 +43,7 @@ export const KEEP_PLANNING_LABEL = 'Keep planning'
 /** Tail-notice message source kind owned by this package. */
 export const PLAN_NOTICE_SOURCE_KIND = 'plan-mode-notice'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'plan-mode-notice': { kind: 'plan-mode-notice' } & { form?: 'notice', summary?: string }
   }

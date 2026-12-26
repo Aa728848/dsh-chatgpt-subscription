@@ -5,6 +5,7 @@
 
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { NOTIFY_USER_TOOL } from './tool.ts'
 
 /**
@@ -25,7 +26,7 @@ export const NUDGE_TEXT = [
 
 export const NUDGE_SOURCE_KIND = 'progress-updates-nudge'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'progress-updates-nudge': { kind: 'progress-updates-nudge' } & { form?: 'notice', summary?: string }
   }

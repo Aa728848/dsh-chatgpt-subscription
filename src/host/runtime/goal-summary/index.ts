@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 import * as Llm from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { MAX_NUMBERED_GOAL_ITEMS, numberedGoalItems } from '../deepseek-v41-flash/goal-intake.ts'
 import { isRuntimeHookEnabled as isEnabled, subscribeRuntimeEvent as subscribe } from '../event-host.ts'
 
@@ -16,9 +17,7 @@ declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap {
     'goal-summary': true
   }
-}
 
-declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'goal-summary': { kind: 'goal-summary' } & { form?: 'notice'; summary?: string }
   }

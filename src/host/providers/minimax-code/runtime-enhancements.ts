@@ -1,6 +1,7 @@
 
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
   DEFAULT_REMIND_AFTER_OCCURRENCES,
@@ -19,7 +20,7 @@ import {
 } from '../../common/tool-runaway.ts'
 import { isMinimaxOpenModel } from '../../runtime/open-models/profiles.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** PTC 直调提醒。 */
     'minimax-direct-call-reminder': { kind: 'minimax-direct-call-reminder' } & { form?: 'notice', summary?: string }

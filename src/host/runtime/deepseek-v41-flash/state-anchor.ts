@@ -3,6 +3,7 @@
  * 追加目标、任务、活动文件与完成条件，并在模型切换时发出缓存失效诊断。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
 import { resolveDshCompactionCeiling } from '../compaction-gate.ts'
 import { defaultResolveReservedOutputTokens, readPressurePolicy } from '../compaction/pressure.ts'
@@ -33,7 +34,7 @@ export const DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND = 'deepseek-v41-flash-anchor'
 
 export const DEEPSEEK_V41_FLASH_ANCHOR_PREFIX = '[V4.1-Flash State Anchor'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'deepseek-v41-flash-anchor': { kind: 'deepseek-v41-flash-anchor' } & { form?: 'notice'; summary?: string }
   }

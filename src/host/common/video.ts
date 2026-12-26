@@ -4,6 +4,8 @@
  * second augmentation would conflict, so every line shares this vocabulary.
  */
 
+import type {} from '@deepseek-ai/dsh-llm/types'
+
 /** Unlisted containers are rejected before base64 expansion. */
 export const VIDEO_MEDIA_TYPES: readonly string[] = [
   'video/mp4',
@@ -41,7 +43,7 @@ export interface VideoBlock {
   attachment: VideoAttachmentRef
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface ModelModalityMap {
     video: 'video'
   }

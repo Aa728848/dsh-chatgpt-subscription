@@ -4,6 +4,8 @@
  * block does; each line that has an audio wire maps the block itself.
  */
 
+import type {} from '@deepseek-ai/dsh-llm/types'
+
 /**
  * Containers the Responses API accepts as inline audio, by file extension, as
  * listed in OpenAI's audio-understanding guide. Raw PCM is left out: it needs a
@@ -50,7 +52,7 @@ export interface AudioBlock {
   attachment: AudioAttachmentRef
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface ModelModalityMap {
     audio: 'audio'
   }

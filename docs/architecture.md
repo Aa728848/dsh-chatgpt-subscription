@@ -215,7 +215,7 @@
 
 ## 6. 跨代际 DSH Harness 兼容策略
 
-**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.4.0-alpha.2` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.4.1-0`，逐包细节见 `peerDependencies`；默认 npm 测试基线为 `0.3.0-rc.5`，`0.4.0-alpha.2` 已通过独立 npm 闭包洁净室验证）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
+**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.4.0-rc.1` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.4.1-0`，逐包细节见 `peerDependencies`；默认 npm 构建与测试基线已推进至 `0.4.0-rc.1`，对应 `@deepseek-ai/cordis` `4.3.0`、`@deepseek-ai/cordis-plugin-loader` `1.3.0` 与 `@deepseek-ai/schemastery` `3.21.0`，同时保留对 `0.2.1-alpha.5` 起旧代际的运行兼容）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
 
 1. **消息与工具结果模型（0.1.7 分界）**：`<= 0.1.6` 将工具结果放在 user 消息的 `tool-result` 内容块中；`>= 0.1.7` 改为独立 `role: 'tool'` 消息（且 `toolCallId` 可能位于顶层、`source.callId` 或内部块上）。所有适配器统一经 `llm-compat` 归一化，严禁假设单一形态。
 2. **偏好设置持久化（0.1.7 分界）**：`<= 0.1.6` 使用 `settings.register`（经 `createRegisteredPreferenceStore` 复用）；`>= 0.1.7` 改用插件自持 `<dshHome>/storages/*` 原子 JSON 存储并在首次启动时无感迁移旧配置。
@@ -235,6 +235,10 @@
     - **主入口压缩协同接线**：`src/index.ts` 将 `isResponsesRemoteCompactionSession`/`isResponsesRemoteCompactionModel` 接入步内提前压缩让路与 `compaction-policy-guard` 高阈值策略；订阅 `session/event` 中的 `compaction/end` 同步每路由连续失败冷却；以惰性同步状态将 `claude-api` 的 `serverCompaction` 偏好接入新版 `retainTail: true` 签名块保护；接入 `resolveColdSummarizationTarget`（仅在缓存非热或关闭跳过热缓存保护、且目标自身未配置不同本地压缩目标时直派，防二次改派），并在 `llm/stream` 干净结束后经 `CompactionRouteHandle.noteDirectRoute` 同步设置卡状态；接入 `overflowLosslessPrune` 在溢出恢复前执行无损 `ref://` 裁剪并跳过思考签名保护线路；将 `defaultMinSafeOutputTokens`（防降帽截断）与 `defaultMaxSoftTokens`（超大窗口软上限）同步接入 `StepCompaction`、闲置临期计划、任务水位判定与 `context-breakdown.ts`。
     - **显式 `WorkspaceLocation` 与绝对路径**：`0.4.0-alpha.2` 的 `remote.workspaceFiles.readBytes` 与 `list` 要求传入 `{ path, hostId? }` 且 `path` 必须为绝对路径。`src/client/providers/minimax-code/workspace-files-compat.ts` 通过 `ctx.get('sessions')` 解析 `executionWorkingDirectory` / `workingDirectoryHost` / `workingDirectory` / `sessions.list`，按服务实例用 `WeakMap` 缓存 `'location'` / `'path'` 模式，仅在抛错或 `gateway/bad-request` 时回退重试一次（不对 `workspace-file/too-large` 等业务错误重试），兼容旧代字符串路径及 `≤0.1.6` 的 `readAll`。
     - **生命周期、删除清理与命令契约**：`src/host/common/fiber-lifecycle.ts` 在宿主提供 Cordis `ctx.fiber.signal` 与 `ctx.fiber.task()` 时接入自动更新协调器（`update-coordinator.ts` / `update-check.ts`），卸载中止即停表并等待在途更新收尾，旧宿主直接回退；`src/index.ts` 监听 `workspace/session-deleted` 按会话清理 `stateAnchorStore`、`goalSummary`、`cache-warmup` 用量计数及落盘 `ref://` 目录（经安全单段 ID 校验）；`package.json` 声明可选 peer `@deepseek-ai/dsh-client-commands`，`commands-contract.ts` 继续保持零值导入。
+12. **LLM 类型映射合并与摘要推理档位透传（0.4.0-alpha.3 / 0.4.0-rc.1 分界）**：
+    - **模块声明统一至 `@deepseek-ai/dsh-llm/types`**：`0.4.0-alpha.3` 起，`MessageSourceMap`、`ContentBlockMap` 与 `ModelModalityMap` 扩展声明统一归口到 `@deepseek-ai/dsh-llm/types`，避免将宿主端 `ctx.llm` / `ctx.attachments` 声明带入浏览器端编译上下文，也避免混合模块名导致 TypeScript 丢弃其中一组扩展声明。本包全部 16 处扩展声明已统一迁移至 `@deepseek-ai/dsh-llm/types` 并补齐 `import type {} from '@deepseek-ai/dsh-llm/types'`（向后兼容 `0.3.0-rc.5` 基线）。
+    - **同路由沿用 `reasoningEffort` 与跨路由剥离**：`0.4.0-rc.1` `compaction-basic` 在摘要目标与最新请求同 `(provider, model)` 且档位受支持时携带 `reasoningEffort` 以匹配热前缀缓存键。`compaction-route` 在热缓存跳过或失败回退原模型时原样保留该字段；在 `withoutOutputCap` 跨 `(provider, model)` 改派时同时剥离 `reasoningEffort`，防止将源模型专属档位透传给异构目标模型。
+    - **构建基线与跨端类型隔离**：`devDependencies` 已推进至 `0.4.0-rc.1`（`cordis 4.3.0`、`cordis-plugin-loader 1.3.0`、`schemastery 3.21.0`），并补齐 `@deepseek-ai/dsh-client-commands`；浏览器端 `ImageAttachmentRef` 纯类型引用已迁移至 `@deepseek-ai/dsh-attachment/types`。`claude` 与 `claude-api` 适配器复用共享的 `NullableSessionEffortMemory`，保留显式 `null` 哨兵并消除重复 LRU 记忆实现。
 
 ### 插件自身热更新接缝
 

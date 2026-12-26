@@ -4,6 +4,7 @@
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 
 /** 分节名全局唯一；保留原拼写，避免搬家后出现第二个分节。 */
 export const PROGRESS_SECTION_NAME = 'plugin:progress-updates'
@@ -56,7 +57,7 @@ export function progressSectionText(): () => string {
 /** 语言覆盖通知的来源 kind，便于客户端与日志区分通知和真人输入。 */
 export const LANGUAGE_NOTICE_SOURCE_KIND = 'progress-updates-language'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'progress-updates-language': { kind: 'progress-updates-language' } & { form?: 'notice', summary?: string }
   }

@@ -4,6 +4,7 @@
  */
 import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
   createToolRunawayGuard,
@@ -43,7 +44,7 @@ export const OBSERVATION_TAG_TOOLS: ReadonlySet<string> = new Set([
 
 export const DEEPSEEK_V41_FLASH_RUNAWAY_SOURCE_KIND = 'deepseek-v41-flash-runaway'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** 仅官方第一方 DeepSeek 线路需要补充工具失控提醒。 */
     'deepseek-v41-flash-runaway': { kind: 'deepseek-v41-flash-runaway' } & { form?: 'notice'; summary?: string }

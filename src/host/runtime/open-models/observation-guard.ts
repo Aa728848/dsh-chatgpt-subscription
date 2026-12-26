@@ -4,6 +4,7 @@
  */
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { cacheWarmupNavigationIntentOf } from '../cache-warmup/retrieval-intent.ts'
 import { CONTROLLED_PROVIDERS, CONTROLLED_ROUTE_PROVIDERS } from '../../common/model-request-control.ts'
@@ -46,7 +47,7 @@ const CONTROLLED_PROVIDER_SET: ReadonlySet<string> = new Set([
   ...CONTROLLED_ROUTE_PROVIDERS,
 ])
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'open-model-guard-notice': { kind: 'open-model-guard-notice' } & { form?: 'notice'; summary?: string }
   }

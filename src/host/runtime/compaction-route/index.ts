@@ -20,6 +20,7 @@ export interface CompactionStreamOptions {
   readonly model?: string | undefined
   readonly purpose?: string | undefined
   readonly maxTokens?: number | undefined
+  readonly reasoningEffort?: string | undefined
   readonly messages?: readonly CompactionMessage[] | undefined
   readonly tools?: readonly unknown[] | undefined
   readonly sessionId?: string | undefined
@@ -220,12 +221,12 @@ export function payloadNeeds(options: CompactionStreamOptions): CompactionPayloa
   return { image, video }
 }
 
-/** Build a detached request for the target: same conversation, no output cap. */
+/** Build a detached request for the target: same conversation, no source output cap or reasoning effort. */
 export function withoutOutputCap(
   options: CompactionStreamOptions,
   target: CompactionRouteTarget,
 ): CompactionStreamOptions {
-  const { maxTokens: _dropped, ...rest } = options
+  const { maxTokens: _dropped, reasoningEffort: _droppedEffort, ...rest } = options
   return { ...rest, provider: target.provider, model: target.model }
 }
 

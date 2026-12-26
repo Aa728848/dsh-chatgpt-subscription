@@ -1,5 +1,6 @@
 // Freeze the timeline system section and timeline_tasks descriptions; live changes replay once at the tail while the cached prefix stays byte-stable.
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { isDeepSeekV41FlashScope } from '../deepseek-v41-flash/match.ts'
 import { isOpenModelPrefixCacheProtected } from '../open-models/profiles.ts'
 import { KIMI_CODE_PROVIDER, MINIMAX_CODE_PROVIDER, readScopeProvider } from './ptc-sdk-cache-guard.ts'
@@ -43,7 +44,7 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
 
 export const TIMELINE_NOTICE_SOURCE_KIND = 'timeline-cache-notice'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'timeline-cache-notice': { kind: 'timeline-cache-notice' } & { form?: 'notice', summary?: string }
   }

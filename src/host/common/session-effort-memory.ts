@@ -26,6 +26,26 @@ function namedEffort(value: unknown): unknown {
   return typeof value === 'string' && value.trim() === '' ? undefined : value
 }
 
+export class NullableSessionEffortMemory {
+  private readonly entries = new Map<string, string | null>()
+
+  constructor(private readonly cap: number = DEFAULT_CAP) {}
+
+  remember(sessionId: string, effort: string | null): void {
+    // Delete-then-set refreshes recency, so the cap drops the least recently used session.
+    this.entries.delete(sessionId)
+    this.entries.set(sessionId, effort)
+    if (this.entries.size > this.cap) {
+      const oldest = this.entries.keys().next().value
+      if (oldest !== undefined) this.entries.delete(oldest)
+    }
+  }
+
+  get(sessionId: string): string | null | undefined {
+    return this.entries.get(sessionId)
+  }
+}
+
 export class SessionEffortMemory {
   private readonly entries = new Map<string, RememberedEffort>()
 

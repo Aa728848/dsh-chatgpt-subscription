@@ -120,12 +120,14 @@ describe('compaction capability rules', () => {
     expect(payloadNeeds({})).toEqual({ image: false, video: false })
   })
 
-  it('drops the host output cap and keeps everything else', () => {
-    const routed = withoutOutputCap(compactionOptions(), TARGET)
+  it('drops the host output cap and source reasoningEffort while keeping everything else', () => {
+    const options = compactionOptions({ reasoningEffort: 'xhigh' })
+    const routed = withoutOutputCap(options, TARGET)
     expect(routed).not.toHaveProperty('maxTokens')
+    expect(routed).not.toHaveProperty('reasoningEffort')
     expect(routed.provider).toBe(TARGET.provider)
     expect(routed.model).toBe(TARGET.model)
-    expect(routed.messages).toEqual(compactionOptions().messages)
+    expect(routed.messages).toEqual(options.messages)
   })
 })
 
@@ -184,14 +186,62 @@ describe('compaction routing listener', () => {
     expect(issued).toHaveLength(0)
   })
 
-  it('re-routes the summary to the configured target without the output cap', async () => {
+  it('re-routes the summary to the configured target without the output cap or source reasoningEffort', async () => {
     const { probe, issued, handle } = install({ target: TARGET })
-    const seen = await collect(probe.listener()!(compactionOptions(), () => chunks({ type: 'finish', reason: { kind: 'error' } })))
+    const seen = await collect(probe.listener()!(
+      compactionOptions({ reasoningEffort: 'xhigh' }),
+      () => chunks({ type: 'finish', reason: { kind: 'error' } }),
+    ))
     expect(issued).toHaveLength(1)
     expect(issued[0]).toMatchObject({ provider: TARGET.provider, model: TARGET.model })
     expect(issued[0]).not.toHaveProperty('maxTokens')
+    expect(issued[0]).not.toHaveProperty('reasoningEffort')
     expect(seen).toEqual([TEXT_CHUNK, OK_FINISH])
     expect(handle?.status()).toMatchObject({ kind: 'routed', provider: TARGET.provider, model: TARGET.model })
+  })
+
+  it('keeps the source reasoningEffort when warm cache skips rerouting or rerouting falls back', async () => {
+    const warmProbe = harness()
+    const warmPassed: CompactionStreamOptions[] = []
+    const warmHandle = installCompactionRoute(warmProbe.ctx, {
+      readTarget: source => source === SESSION.provider ? TARGET : null,
+      stream: () => chunks(TEXT_CHUNK, OK_FINISH),
+      skipWhenOriginCacheWarm: () => true,
+      isOriginCacheWarm: () => true,
+    })!
+    await collect(warmProbe.listener()!(
+      compactionOptions({ reasoningEffort: 'high' }),
+      () => {
+        warmPassed.push(compactionOptions({ reasoningEffort: 'high' }))
+        return chunks(OK_FINISH)
+      },
+    ))
+    expect(warmHandle.status()).toMatchObject({ kind: 'skipped', reason: 'origin-cache-warm' })
+    expect(warmPassed[0]?.reasoningEffort).toBe('high')
+    warmHandle.dispose()
+
+    const fallbackProbe = harness()
+    const fallbackIssued: CompactionStreamOptions[] = []
+    const fallbackOptions = compactionOptions({ reasoningEffort: 'high' })
+    let seenByNext: CompactionStreamOptions | undefined
+    const fallbackHandle = installCompactionRoute(fallbackProbe.ctx, {
+      readTarget: source => source === SESSION.provider ? TARGET : null,
+      stream: (request) => {
+        fallbackIssued.push(request)
+        return chunks({ type: 'finish', reason: { kind: 'error' } })
+      },
+    })!
+    await collect(fallbackProbe.listener()!(
+      fallbackOptions,
+      () => {
+        seenByNext = fallbackOptions
+        return chunks(OK_FINISH)
+      },
+    ))
+    expect(fallbackIssued[0]).not.toHaveProperty('reasoningEffort')
+    expect(seenByNext?.reasoningEffort).toBe('high')
+    expect(fallbackHandle.status()).toMatchObject({ kind: 'fell-back', provider: SESSION.provider })
+    fallbackHandle.dispose()
   })
 
   it('falls back to the conversation model when the target finishes with an error', async () => {

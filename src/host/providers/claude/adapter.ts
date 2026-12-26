@@ -91,6 +91,7 @@ import {
 } from '../../common/request-images.ts'
 import { StickyImageBudgetStore } from '../../common/sticky-image-budget.ts'
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
+import { NullableSessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { ClaudeCodeVersionResolver, type ClaudeCodeVersionSelection } from '../_claude-shared/claude-code-version.ts'
 import {
   ClaudeCodeFirstPartyTracker,
@@ -260,7 +261,7 @@ export class ClaudeAdapter extends LlmAdapter {
   private readonly capabilityMemory: ClaudeCapabilityMemory
   private readonly firstParty = new ClaudeCodeFirstPartyTracker()
   private readonly requestCompressor = new ClaudeRequestCompressor()
-  private readonly sessionEfforts = new Map<string, string | null>()
+  private readonly sessionEfforts = new NullableSessionEffortMemory()
   private readonly cacheTouchRecords = new Map<string, ClaudeCacheTouchRecord>()
   private readonly cacheTouchFlights = new Map<string, Promise<boolean>>()
 
@@ -597,16 +598,6 @@ export class ClaudeAdapter extends LlmAdapter {
     }
   }
 
-  private rememberSessionEffort(sessionId: string, effort: string | null): void {
-    this.sessionEfforts.delete(sessionId)
-    this.sessionEfforts.set(sessionId, effort)
-    while (this.sessionEfforts.size > 500) {
-      const oldest = this.sessionEfforts.keys().next().value
-      if (oldest === undefined) break
-      this.sessionEfforts.delete(oldest)
-    }
-  }
-
   /** Apply one remembered protocol refusal and retry on the same credential. */
   private async correctProtocolFailure(
     status: number,
@@ -752,7 +743,7 @@ export class ClaudeAdapter extends LlmAdapter {
     // snapshot attemptRequest builds the body and the beta header from.
     const waitSessionId = sessionId
     const mainTurn = requestOptions.purpose === undefined && waitSessionId !== undefined
-    if (mainTurn) this.rememberSessionEffort(waitSessionId, namedEffort ?? settings?.defaultReasoningEffort ?? null)
+    if (mainTurn) this.sessionEfforts.remember(waitSessionId, namedEffort ?? settings?.defaultReasoningEffort ?? null)
     const waitTtlMs = cacheTtl === '1h' ? 60 * 60_000 : 5 * 60_000
     let issuedAt = 0
 
