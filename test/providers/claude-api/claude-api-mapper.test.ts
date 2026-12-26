@@ -12,6 +12,7 @@ import {
   deriveClaudeApiBetas,
   type ClaudeApiRequestContext,
 } from '../../../src/host/providers/claude-api/mapper.ts'
+import { encodeCheckpoint } from '../../../src/host/runtime/compaction/task-evidence.ts'
 import {
   CLAUDE_API_BASE_BETAS,
   CLAUDE_API_BETA_CLEAR_AT,
@@ -502,6 +503,88 @@ describe('claude-api checkpoint replacement', () => {
     expect(first?.role).toBe('user')
     expect(JSON.stringify(first?.content)).toContain('<compacted-summary>')
     expect(deriveClaudeApiBetas(body, fable())).not.toContain(CLAUDE_API_BETA_COMPACT)
+  })
+
+  it('keeps local task evidence in a following user turn without mutating the compaction block', () => {
+    const evidence = encodeCheckpoint({ roll: 1, requests: ['fix bug'], files: ['a.ts (tool returned)'], checks: [] })
+    const cp = msg('user', [
+      { type: 'text', text: 'preamble\n\n<compacted-summary>' },
+      { type: 'text', text: 'summary body' },
+      { type: 'text', text: evidence },
+      { type: 'text', text: '</compacted-summary>' },
+    ], { kind: 'compact-checkpoint' })
+    const context = contextFor(fable(), {}, { compactionBlocks: { lookup: summary => summary === 'summary body' ? stored : undefined } })
+    const body = buildClaudeApiRequest(options([cp, assistantText('resume')]), NO_RESOLVED_IMAGES, context)
+    const messages = messagesOf(body)
+    expect(messages[0]).toEqual({ role: 'assistant', content: [{ type: 'compaction', content: 'summary body', signature: 'sig', tool_changes: stored.toolChanges }] })
+    expect(messages[1]).toEqual({ role: 'user', content: [{ type: 'text', text: evidence, cache_control: { type: 'ephemeral' } }] })
+    expect(messages[2]).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'resume' }] })
+  })
+
+  it('preserves <recent-messages> placed after or before the summary and combines it with task evidence', () => {
+    const preamble = 'Checkpoint framing in <compacted-summary>. <recent-messages> records the latest messages.'
+    const recent = '<recent-messages>\n[User] recent request\n[Assistant] recent reply\n</recent-messages>'
+    const evidence = encodeCheckpoint({ roll: 2, requests: ['finish'], files: ['b.ts (tool returned)'], checks: [] })
+    const context = contextFor(fable(), {}, { compactionBlocks: { lookup: summary => summary === 'summary body' ? stored : undefined } })
+
+    const after = msg('user', [{ type: 'text', text: `${preamble}\n\n<compacted-summary>summary body</compacted-summary>\n\n${recent}` }], { kind: 'compact-checkpoint' })
+    const afterMessages = messagesOf(buildClaudeApiRequest(options([after, userText('next')]), NO_RESOLVED_IMAGES, context))
+    expect(afterMessages[0]).toEqual({ role: 'assistant', content: [{ type: 'compaction', content: 'summary body', signature: 'sig', tool_changes: stored.toolChanges }] })
+    expect(afterMessages[1]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: recent },
+        { type: 'text', text: 'next', cache_control: { type: 'ephemeral' } },
+      ],
+    })
+    expect(JSON.stringify(afterMessages[1])).not.toContain('Checkpoint framing')
+    expect(JSON.stringify(afterMessages[1])).not.toContain('summary body')
+
+    const before = msg('user', [{ type: 'text', text: `${preamble}\n\n${recent}\n\n<compacted-summary>summary body</compacted-summary>` }], { kind: 'compact-checkpoint' })
+    const beforeMessages = messagesOf(buildClaudeApiRequest(options([before, assistantText('ok')]), NO_RESOLVED_IMAGES, context))
+    expect(beforeMessages[0]).toEqual({ role: 'assistant', content: [{ type: 'compaction', content: 'summary body', signature: 'sig', tool_changes: stored.toolChanges }] })
+    expect(beforeMessages[1]).toEqual({ role: 'user', content: [{ type: 'text', text: recent, cache_control: { type: 'ephemeral' } }] })
+
+    const both = msg('user', [{ type: 'text', text: `${preamble}\n\n${recent}\n\n<compacted-summary>summary body${evidence}</compacted-summary>` }], { kind: 'compact-checkpoint' })
+    const bothBody = buildClaudeApiRequest(options([both, userText('next')]), NO_RESOLVED_IMAGES, context)
+    const bothMessages = messagesOf(bothBody)
+    expect(bothMessages[0]).toEqual({ role: 'assistant', content: [{ type: 'compaction', content: 'summary body', signature: 'sig', tool_changes: stored.toolChanges }] })
+    expect(bothMessages[1]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: `${recent}\n\n${evidence}` },
+        { type: 'text', text: 'next', cache_control: { type: 'ephemeral' } },
+      ],
+    })
+    expect(JSON.stringify(bothMessages[1])).not.toContain('Checkpoint framing')
+    expect(JSON.stringify(bothMessages[1])).not.toContain('summary body')
+    expect(deriveClaudeApiBetas(bothBody, fable())).toContain(CLAUDE_API_BETA_COMPACT)
+
+    const missed = buildClaudeApiRequest(options([both, userText('next')]), NO_RESOLVED_IMAGES, contextFor(fable(), {}, { compactionBlocks: { lookup: () => undefined } }))
+    const missedFirst = messagesOf(missed)[0]
+    expect(missedFirst?.role).toBe('user')
+    expect((missedFirst?.content as Array<Record<string, unknown>>)[0]?.text).toBe(`${preamble}\n\n${recent}\n\n<compacted-summary>summary body${evidence}</compacted-summary>`)
+    expect(deriveClaudeApiBetas(missed, fable())).not.toContain(CLAUDE_API_BETA_COMPACT)
+  })
+
+  it('keeps placement rules intact when a supplement sits before a turn-scoped or system message', () => {
+    const recent = '<recent-messages>\n[User] recent\n</recent-messages>'
+    const cp = msg('user', [{ type: 'text', text: `preamble\n\n<compacted-summary>summary body</compacted-summary>\n\n${recent}` }], { kind: 'compact-checkpoint' })
+    const context = contextFor(fable(), {}, { compactionBlocks: { lookup: summary => summary === 'summary body' ? stored : undefined } })
+    const body = buildClaudeApiRequest(options([cp, systemText('mid'), assistantText('a')]), NO_RESOLVED_IMAGES, context)
+    const messages = messagesOf(body)
+    expect(messages[0]?.role).toBe('assistant')
+    expect((messages[0]?.content as Array<Record<string, unknown>>)[0]?.type).toBe('compaction')
+    expect(messages.some(m => m.role === 'system')).toBe(false)
+    expect(messages[1]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: recent },
+        { type: 'text', text: '<system-reminder>\nmid\n</system-reminder>', cache_control: { type: 'ephemeral' } },
+      ],
+    })
+    const nudgeBody = buildClaudeApiRequest(options([cp, userText('nudge', { kind: 'progress-updates-nudge' }), assistantText('a')]), NO_RESOLVED_IMAGES, context)
+    expect(messagesOf(nudgeBody).some(m => m.clear_at !== undefined)).toBe(false)
   })
 })
 

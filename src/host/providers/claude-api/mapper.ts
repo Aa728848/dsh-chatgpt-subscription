@@ -42,7 +42,7 @@ import {
   CLAUDE_API_IDENTITY_TEXT,
   claudeApiMetadataUserId,
 } from './types.ts'
-import { extractCheckpointSummary } from './compaction.ts'
+import { extractCheckpointSummary, extractCheckpointSupplement } from './compaction.ts'
 import { isTurnScopedReminderSource } from '../_claude-shared/turn-scoped-reminders.ts'
 
 /** Everything one request build needs beyond the options and the resolved images. */
@@ -552,9 +552,14 @@ export function buildClaudeApiRequest(
   const headIndex = leadingEnd < options.messages.length ? leadingEnd : -1
   const headMessage = headIndex >= 0 ? options.messages[headIndex] : undefined
   let headStored: { content: string; signature: string; toolChanges?: unknown } | undefined
+  let headSupplement: string | null = null
   if (headMessage !== undefined && headMessage.source?.kind === 'compact-checkpoint' && context.compactionBlocks !== undefined) {
-    const summary = extractCheckpointSummary(textOf(headMessage.content))
+    const headText = textOf(headMessage.content)
+    const summary = extractCheckpointSummary(headText)
     headStored = summary === null ? undefined : context.compactionBlocks.lookup(summary)
+    if (headStored !== undefined) {
+      headSupplement = extractCheckpointSupplement(headText)
+    }
   }
   const placementMessages: Message[] = headStored !== undefined
     ? options.messages.map((message, index): Message => index === headIndex ? { role: 'assistant', content: [] } : message)
@@ -590,6 +595,9 @@ export function buildClaudeApiRequest(
           ...(headStored.toolChanges !== undefined ? { tool_changes: headStored.toolChanges } : {}),
         }],
       })
+      if (headSupplement !== null) {
+        entries.push({ role: 'user', content: [{ type: 'text', text: headSupplement }] })
+      }
       continue
     }
     if (message.role === 'system') {
