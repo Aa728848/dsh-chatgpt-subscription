@@ -655,6 +655,55 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
     dispose()
   })
 
+  it('宿主提供实时设置时不再采用旧会话录制的名单，没有该服务时仍以录制为准', async () => {
+    const current = { provider: 'claude-subscription', model: 'claude-opus-5-6' }
+    const recordedOnly = { provider: 'openai-codex', model: 'gpt-5.5' }
+    const events = [{ type: 'subagent/model-selection-policy', data: { allowedModels: [recordedOnly] } }]
+    const recordedSession = (id: string, header: Record<string, unknown> = {}) =>
+      ({ id, header, events, eventAt: (seq: number) => events[seq] })
+    const root = recordedSession('old-root')
+    const child = recordedSession('old-child', { origin: 'subagent', parentSession: 'old-root' })
+
+    const install = (service: unknown) => {
+      let guard: ((execution: unknown) => string | undefined) | undefined
+      let postExecute: ((...args: unknown[]) => Promise<{ value?: string }>) | undefined
+      installSubagentModelAuthorization({
+        get: (name: string) => (name === 'subagentModelSelection' ? service : undefined),
+        tools: { guard: (fn: typeof guard) => { guard = fn; return () => undefined }, definitions: () => [] },
+        on: (event: string, fn: typeof postExecute) => {
+          if (event === 'tools/post-execute') postExecute = fn
+          return () => undefined
+        },
+      } as never, { get: id => (id === 'old-root' ? root : undefined) }, { scope: 'session' })
+      return {
+        deny: (session: unknown, route: Record<string, unknown>) =>
+          guard!({ name: 'subagent', arguments: route, agent: { session } }),
+        discover: async (session: unknown) => (await postExecute!(
+          { name: 'list_subagent_models', agent: { session } },
+          { isError: false, value: '' },
+          async () => ({ kind: 'accept' }),
+        )).value,
+      }
+    }
+
+    const live = install({ allowedRoutes: () => [current] })
+    for (const session of [root, child]) {
+      expect(live.deny(session, current)).toBeUndefined()
+      expect(live.deny(session, recordedOnly)).toContain('is not on the Session allowlist')
+    }
+    const listed = await live.discover(root)
+    expect(listed).toContain('claude-subscription/claude-opus-5-6')
+    expect(listed).not.toContain('openai-codex')
+
+    const legacyHost = install(undefined)
+    expect(legacyHost.deny(root, recordedOnly)).toBeUndefined()
+    expect(legacyHost.deny(root, current)).toContain('is not on the Session allowlist')
+
+    // 调度账本的策略指纹与守卫取同一份名单，否则旧会话的指纹对不上实际授权。
+    expect(routesForSession(root, undefined, [current])).toEqual([current])
+    expect(routesForSession(root, undefined)).toEqual([recordedOnly])
+  })
+
   it('auditedRoutesOf 与 dispatch-ledger 在无录制事件时正确使用实时 subagentModelSelection 回退', () => {
     const emptySession = { id: 'sess-empty', events: [] as const }
     const fallback = [{ provider: 'codex-chatgpt', model: 'gpt-5.4' }]

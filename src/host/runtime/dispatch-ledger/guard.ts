@@ -279,8 +279,12 @@ export function createDispatchLedgerCache(
 export function routesForSession(
   session: DispatchLedgerSessionLike | undefined,
   sessions: DispatchLedgerSessions | undefined,
-  fallbackRoutes?: readonly DispatchPolicyRoute[],
+  liveRoutes?: readonly DispatchPolicyRoute[],
 ): DispatchPolicyRoute[] {
+  // Same precedence as the route guard, so the policy fingerprint covers the routes in force.
+  if (liveRoutes !== undefined && liveRoutes.length > 0) {
+    return liveRoutes.map(route => ({ provider: route.provider, model: route.model }))
+  }
   let current = session
   for (let depth = 0; depth < 8 && current !== undefined; depth += 1) {
     const audited = auditedRoutesOf(current)
@@ -291,9 +295,6 @@ export function routesForSession(
     if (parentId === undefined) break
     current = sessions?.get(parentId)
   }
-  if (fallbackRoutes !== undefined && fallbackRoutes.length > 0) {
-    return fallbackRoutes.map(route => ({ provider: route.provider, model: route.model }))
-  }
   return []
 }
 
@@ -301,9 +302,9 @@ export function policyForSession(
   session: DispatchLedgerSessionLike | undefined,
   sessions: DispatchLedgerSessions | undefined,
   dispatchTools: readonly string[] = DEFAULT_GUARD_DISPATCH_TOOLS,
-  fallbackRoutes?: readonly DispatchPolicyRoute[],
+  liveRoutes?: readonly DispatchPolicyRoute[],
 ): DispatchPolicyDescriptor {
-  return dispatchPolicyDescriptor({ tools: dispatchTools, routes: routesForSession(session, sessions, fallbackRoutes) })
+  return dispatchPolicyDescriptor({ tools: dispatchTools, routes: routesForSession(session, sessions, liveRoutes) })
 }
 
 function latestOtherRunOfBrief(
