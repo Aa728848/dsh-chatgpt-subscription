@@ -45,6 +45,10 @@ export {
   type RuntimeMeterCollectorOptions,
 } from './collector.ts'
 export {
+  readDshContextPressure,
+  type DshContextPressureSample,
+} from '../context-pressure.ts'
+export {
   RUNTIME_METER_PREFIX,
   RUNTIME_METER_SOURCE_KIND,
   formatCompactElapsed,

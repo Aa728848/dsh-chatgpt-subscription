@@ -9,10 +9,12 @@ import type { CacheWarmupUsage } from '../cache-warmup/contracts.ts'
 import { cacheWarmupHitRatio, cacheWarmupUsageReports } from '../cache-warmup/usage.ts'
 import { resolveDshCompactionCeiling, type DshPressurePolicy } from '../compaction-gate.ts'
 import { defaultResolveContextWindow, defaultResolveReservedOutputTokens, readPressurePolicy } from '../compaction/pressure.ts'
+import { readDshContextPressure } from '../context-pressure.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { defaultEstimateContextTokens, estimateContextTokensFromChars } from '../deepseek-v41-flash/state-anchor.ts'
 
 export { defaultResolveContextWindow, defaultResolveReservedOutputTokens } from '../compaction/pressure.ts'
+export { readDshContextPressure, type DshContextPressureSample } from '../context-pressure.ts'
 
 type MeterSample = RuntimeMeterSnapshot & { readonly pressurePolicy?: DshPressurePolicy }
 
@@ -198,6 +200,7 @@ export class RuntimeMeterCollector {
 
     const now = this.now()
     const route = readScopeRoute(agent)
+    const dshPressure = readDshContextPressure(agent)
     const reports = cacheWarmupUsageReports(sessionId, route.provider, route.model)
     const latestReport = reports.length > 0 ? reports[reports.length - 1] : undefined
     const reportIsCurrent = latestReport !== undefined
@@ -218,11 +221,13 @@ export class RuntimeMeterCollector {
     }
 
     let estimatedTokens: number | undefined
-    try {
-      const est = this.estimateContextTokens(agent, 0)
-      if (Number.isFinite(est) && est > 0) estimatedTokens = Math.round(est)
-    } catch {
-      estimatedTokens = undefined
+    if (dshPressure?.contextTokens === undefined) {
+      try {
+        const est = this.estimateContextTokens(agent, 0)
+        if (Number.isFinite(est) && est > 0) estimatedTokens = Math.round(est)
+      } catch {
+        estimatedTokens = undefined
+      }
     }
     if (reportIsCurrent) {
       if (state.usageBaseline !== latestReport) {
@@ -235,14 +240,16 @@ export class RuntimeMeterCollector {
       state.usageBaseline = undefined
       state.postReportToolChars = 0
     }
-    // API prompt usage is the only measured baseline. The text estimate covers only
-    // final root tool output produced after that request began, never historical raw results.
-    const reportedContextTokens = reportIsCurrent && reportPromptTokens !== undefined
+    // Without DSH's pressure view, API prompt usage is the measured baseline. The
+    // text estimate covers only final root tool output after that request began;
+    // historical raw results are never counted again.
+    const reportedContextTokens = dshPressure?.contextTokens ?? (reportIsCurrent && reportPromptTokens !== undefined
       ? reportPromptTokens + estimateContextTokensFromChars(state.postReportToolChars)
-      : undefined
+      : undefined)
     const contextTokens = reportedContextTokens ?? estimatedTokens
 
-    const contextWindow = this.resolveContextWindow(agent, route.provider, route.model)
+    const contextWindow = dshPressure?.contextWindow
+      ?? this.resolveContextWindow(agent, route.provider, route.model)
     const reservedOutputTokens = this.resolveReservedOutputTokens(agent, route.provider, route.model)
     const pressurePolicy = readPressurePolicy(agent, route)
     const compactionCeiling = resolveDshCompactionCeiling({ contextWindow, reservedOutputTokens, ...pressurePolicy })
@@ -267,7 +274,9 @@ export class RuntimeMeterCollector {
       ...(driftCause === undefined ? {} : { driftCause }),
       step: state.step,
       elapsedMs: Math.max(0, now - state.turnStartedAt),
-      at: reportIsCurrent && latestReport !== undefined ? latestReport.at : now,
+      at: dshPressure?.contextTokens !== undefined
+        ? now
+        : (reportIsCurrent && latestReport !== undefined ? latestReport.at : now),
     }
     state.lastSnapshot = snapshot
     return { state, snapshot }

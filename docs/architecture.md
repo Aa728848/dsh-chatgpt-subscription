@@ -239,6 +239,7 @@
     - **模块声明统一至 `@deepseek-ai/dsh-llm/types`**：`0.4.0-alpha.3` 起，`MessageSourceMap`、`ContentBlockMap` 与 `ModelModalityMap` 扩展声明统一归口到 `@deepseek-ai/dsh-llm/types`，避免将宿主端 `ctx.llm` / `ctx.attachments` 声明带入浏览器端编译上下文，也避免混合模块名导致 TypeScript 丢弃其中一组扩展声明。本包全部 16 处扩展声明已统一迁移至 `@deepseek-ai/dsh-llm/types` 并补齐 `import type {} from '@deepseek-ai/dsh-llm/types'`（向后兼容 `0.3.0-rc.5` 基线）。
     - **同路由沿用 `reasoningEffort` 与跨路由剥离**：`0.4.0-rc.1` `compaction-basic` 在摘要目标与最新请求同 `(provider, model)` 且档位受支持时携带 `reasoningEffort` 以匹配热前缀缓存键。`compaction-route` 在热缓存跳过或失败回退原模型时原样保留该字段；在 `withoutOutputCap` 跨 `(provider, model)` 改派时同时剥离 `reasoningEffort`，防止将源模型专属档位透传给异构目标模型。
     - **构建基线与跨端类型隔离**：`devDependencies` 已推进至 `0.4.0-rc.1`（`cordis 4.3.0`、`cordis-plugin-loader 1.3.0`、`schemastery 3.21.0`），并补齐 `@deepseek-ai/dsh-client-commands`；浏览器端 `ImageAttachmentRef` 纯类型引用已迁移至 `@deepseek-ai/dsh-attachment/types`。`claude` 与 `claude-api` 适配器复用共享的 `NullableSessionEffortMemory`，保留显式 `null` 哨兵并消除重复 LRU 记忆实现。
+13. **宿主上下文压力投影（运行时计量与状态锚共享）**：`src/host/runtime/context-pressure.ts` 通过 `sessionProjections.getProjections(session, ['contextPressure'])` 读取 DSH 的持久化上下文压力视图，优先使用 `projectedTokens`、其次 `pressureTokens`，并采用该视图的 `contextWindow`。`projectedTokens` 以最近一次 provider 用量为锚点，叠加该请求之后会话 surface 的带符号增减，因此压缩会立即缩小占用，普通消息和工具结果增长也会纳入，且不会重复计入用量报告。运行时计量、默认上下文估算和 V4.1 Flash 状态锚优先使用此结果；旧版宿主没有该投影或读取失败时保留原有报告用量与文本估算回退。
 
 ### 插件自身暂存更新接缝
 

@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-llm/types'
 import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
 import { resolveDshCompactionCeiling } from '../compaction-gate.ts'
 import { defaultResolveReservedOutputTokens, readPressurePolicy } from '../compaction/pressure.ts'
+import { readDshContextPressure } from '../context-pressure.ts'
 type ScopeRoute = ReturnType<typeof readScopeRoute>
 import {
   asRuntimeEventHost,
@@ -607,6 +608,8 @@ export function modelSwitchNoticeText(message: unknown): string | undefined {
 }
 
 export function defaultEstimateContextTokens(agent: unknown, observedChars: number): number {
+  const dshPressure = readDshContextPressure(agent)
+  if (dshPressure?.contextTokens !== undefined) return dshPressure.contextTokens
   let chars = Number.isFinite(observedChars) && observedChars > 0 ? observedChars : 0
   if (isRecord(agent) && isRecord(agent['session'])) {
     const session = agent['session'] as { events?: readonly SessionEventLike[]; snapshotEvents?: () => readonly SessionEventLike[] }
@@ -894,6 +897,8 @@ export function installStateAnchorCore<TData>(
 
   const approxTokensFor = (agent: unknown, state: AnchorSessionState): number => {
     if (customEstimator !== undefined) return Math.max(0, customEstimator(agent, state.observedChars))
+    const dshPressure = readDshContextPressure(agent)
+    if (dshPressure?.contextTokens !== undefined) return dshPressure.contextTokens
     if (state.lastReportedPromptTokens !== undefined) {
       const deltaChars = Math.max(0, state.observedChars - state.observedCharsAtReport)
       return state.lastReportedPromptTokens + Math.floor(deltaChars / 3.5)
