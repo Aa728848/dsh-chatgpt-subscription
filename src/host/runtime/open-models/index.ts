@@ -8,8 +8,10 @@ import {
   type GuardStreamOptions,
   type ReasoningCollapseContext,
 } from '../reasoning-collapse-guard/index.ts'
+import type { ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { installDeepSeekV41FlashProgressGovernor } from '../deepseek-v41-flash/progress-governor.ts'
+import { installCheckRecovery } from './check-recovery.ts'
 import {
   OPEN_MODEL_DISCIPLINE_ORDER,
   installOpenModelDiscipline,
@@ -148,6 +150,7 @@ export const OPEN_MODEL_PROGRESS_PREFIX = '[Model Progress Check'
 export interface OpenModelsOptimizationOptions {
   readonly enabled?: () => boolean
   readonly runawayEnabled?: () => boolean
+  readonly scaffoldingMode?: () => ScaffoldingMode
   readonly skipCollapseGuard?: boolean
   readonly skipProgressGovernor?: boolean
   readonly collapseGuardOptions?: Omit<GuardOptions, 'matchRequest'>
@@ -244,9 +247,13 @@ export function installOpenModelsOptimizations(
   // Advisory-only: profiles opting into progressGovernor get ds1214's no-progress thresholds as
   // soft pre-step notices, but never the 32k stream cut that could truncate a productive Max chain.
   if (options.skipProgressGovernor !== true) {
+    disposers.push(installCheckRecovery(ctx, {
+      enabled, runawayEnabled: options.runawayEnabled, scaffoldingMode: options.scaffoldingMode,
+    }))
     disposers.push(installDeepSeekV41FlashProgressGovernor(ctx, {
       enabled,
       matchModel: (model, provider) => matchOpenModelProfile(model, provider)?.progressGovernor === true,
+      programOutputEvidence: (model, provider) => matchOpenModelProfile(model, provider)?.executionPolicy?.evidenceReads === true,
       enableStreamCut: false,
       noticePrefix: OPEN_MODEL_PROGRESS_PREFIX,
       noticeSummary: 'Model profile progress check',

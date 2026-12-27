@@ -578,13 +578,17 @@ function shortFileLabel(rawPath: string): string {
   return '...' + normalized.slice(-(MAX_FILE_LABEL_CHARS - 3))
 }
 
+function safeFileLabel(path: unknown): string | undefined {
+  if (typeof path !== 'string' || path.length > 4096 || !path.trim()
+    || /[\u0000-\u001f]|:\/\//.test(path)) return undefined
+  return shortFileLabel(path)
+}
+
 function extractTargetFile(args: unknown): string | undefined {
   if (!isRecord(args)) return undefined
   for (const key of ['path', 'file_path', 'filePath', 'target', 'file', 'AbsolutePath', 'Path']) {
-    const value = args[key]
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return shortFileLabel(value)
-    }
+    const label = safeFileLabel(args[key])
+    if (label) return label
   }
   return undefined
 }
@@ -1091,10 +1095,21 @@ export function installStateAnchorCore<TData>(
         state.taskLine = tasks
       }
     }
-    if (exec?.parent !== undefined) return decision
-
-    const targetFile = extractTargetFile(exec?.arguments)
-    if (targetFile !== undefined) recordActiveFile(state, targetFile)
+    // A program wrapper has no target path. Recover only successful, explicit file operations inside it;
+    // arbitrary child arguments (URLs, search roots, MCP payloads) are not working files.
+    if (failed || !exec) return decision
+    if (exec.name === 'apply_patch' && isRecord(exec.arguments) && typeof exec.arguments.input === 'string') {
+      const input = exec.arguments.input
+      const prefix = input.slice(0, 65_536)
+      const patch = input.length === prefix.length ? prefix : prefix.slice(0, Math.max(0, prefix.lastIndexOf('\n')))
+      for (const match of patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)) {
+        const path = safeFileLabel(match[1])
+        if (path) recordActiveFile(state, path)
+      }
+    } else if (exec.parent === undefined || exec.name === 'read' || exec.name === 'edit' || exec.name === 'write') {
+      const targetFile = extractTargetFile(exec.arguments)
+      if (targetFile !== undefined) recordActiveFile(state, targetFile)
+    }
     return decision
   }
 

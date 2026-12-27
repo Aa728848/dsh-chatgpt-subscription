@@ -47,11 +47,11 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
 /** Fixed per route; leave formatting and tool mechanics to the host. */
 export const DEEPSEEK_FLASH_1214_DISCIPLINE = [
   '## DeepSeek Flash execution',
-  'Follow the latest user goal and corrections. Use tools to check decision-changing facts, then act. Do not re-read unchanged evidence or rerun a passing check without a reason.',
+  'Follow the latest user goal and corrections. Verify decision-changing facts, including unfamiliar APIs against the installed version. Do not repeat unchanged checks.',
   'Batch independent read-only checks. In Code Mode use Promise.allSettled when partial results are useful; keep each result linked to its source and report failed members. Return concise evidence, not entire logs.',
-  'Keep dependent operations and mutations ordered. Check affected callers before changing shared behavior. Verify the resulting state; a dispatched action or a successful sibling check does not prove the whole task succeeded.',
+  'Order dependent actions. Check callers before shared changes. Verify the actual workflow, including rendered UI where relevant; a dispatched action or successful sibling does not prove completion.',
   'If attempts stop producing evidence, change approach or report the blocker. Preserve user approvals and scope. On desktop tasks, observe fresh state after changes or resuming; never repeat uncertain input blindly.',
-  'Finish against the requested criteria. Answer in the user’s language with verified outcomes, remaining risks and unresolved work.',
+  'For speedups compare equivalent workloads and outputs. Report verified outcomes, risks and gaps in the user’s language.',
 ].join('\n')
 
 export interface DisciplineGuardOptions {

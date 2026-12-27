@@ -53,6 +53,13 @@ function objectArgs(value: unknown): Record<string, unknown> {
   return record(value) ? value : {}
 }
 
+/** A pipeline or wrapper can mask a failed check with a successful last command. */
+export function directCheckName(command: string): string | undefined {
+  return /[;&|\r\n]/.test(command) ? undefined : command.trim().match(
+    /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?|npx\s+|python3?\s+-m\s+)?(typecheck|check:models|test|vitest|jest|pytest|tsc|build|lint|cargo test|go test)(?=\s|$)/i,
+  )?.[1]
+}
+
 /** Keep command identities for retries without copying commands, output or credentials into the checkpoint. */
 function observe(name: string, raw: unknown, result: unknown, blocked = false): Observation[] {
   if (reports.has(name) || !record(result)) return []
@@ -71,10 +78,7 @@ function observe(name: string, raw: unknown, result: unknown, blocked = false): 
   }
   if (shells.has(name) || name === 'job_output') {
     const command = typeof args.command === 'string' ? args.command.slice(0, 4096) : ''
-    // Only a directly invoked check can clear the idle deferral. A wrapper or pipeline may mask its exit status.
-    const check = /[;&|\r\n]/.test(command) ? undefined : command.trim().match(
-      /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?|npx\s+|python3?\s+-m\s+)?(typecheck|check:models|test|vitest|jest|pytest|tsc|build|lint|cargo test|go test)(?=\s|$)/i,
-    )?.[1]
+    const check = directCheckName(command)
     const text = visibleText(result, 16384)
     const json = text.startsWith('{') ? objectArgs(text) : {}
     const exit = value.exitCode ?? (record(value.job) ? value.job.exitCode : undefined) ?? json.exitCode

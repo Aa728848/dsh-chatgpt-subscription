@@ -9,6 +9,7 @@ import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deep
 import { cacheWarmupNavigationIntentOf } from '../cache-warmup/retrieval-intent.ts'
 import { CONTROLLED_PROVIDERS, CONTROLLED_ROUTE_PROVIDERS } from '../../common/model-request-control.ts'
 import {
+  READ_ONLY_INSPECTION_TOOLS,
   createReadOnlySpinTracker,
   createToolRunawayGuard,
   observationFromToolExecution,
@@ -29,6 +30,7 @@ import {
   subscribeRuntimeEvent,
   type RuntimeEventHost,
 } from '../event-host.ts'
+import { toolEvidenceKey } from '../deepseek-v41-flash/progress-governor.ts'
 import { defaultEstimateContextTokens } from '../deepseek-v41-flash/state-anchor.ts'
 import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
@@ -114,6 +116,8 @@ function resolveStreamProvider(ctx: RuntimeEventHost | undefined, request: Strea
 }
 
 interface SpinSessionState {
+  readonly routeKey: string
+  lastRead?: string
   readonly tracker: ReadOnlySpinTracker
   remindedThisTurn: boolean
 }
@@ -131,10 +135,10 @@ export function installOpenModelObservationGuard(
   const runawayGuards = new Map<string, ToolRunawayGuard>()
   let disposed = false
 
-  const spinStateFor = (sessionKey: string): SpinSessionState => {
+  const spinStateFor = (sessionKey: string, routeKey: string): SpinSessionState => {
     let state = spinStates.get(sessionKey)
-    if (state === undefined) {
-      state = { tracker: createReadOnlySpinTracker(), remindedThisTurn: false }
+    if (state === undefined || state.routeKey !== routeKey) {
+      state = { routeKey, tracker: createReadOnlySpinTracker(), remindedThisTurn: false }
       spinStates.set(sessionKey, state)
     }
     return state
@@ -174,7 +178,13 @@ export function installOpenModelObservationGuard(
       && isRuntimeHookEnabled(options.runawayEnabled)
       && sessionKey !== undefined
     ) {
-      const spin = spinStateFor(sessionKey)
+      const spin = spinStateFor(sessionKey, JSON.stringify([route.provider, route.model]))
+      if (profile.executionPolicy?.evidenceReads && !spin.remindedThisTurn && READ_ONLY_INSPECTION_TOOLS.has(exec.name)) {
+        // Distinct files, ranges and new contents are productive even in long read-only investigations.
+        const key = toolEvidenceKey(exec.name, exec.arguments, result)
+        if (spin.lastRead !== key) spin.tracker.reset()
+        spin.lastRead = key
+      }
       const streak = spin.tracker.observe(exec.name)
       if (streak > 0 && !spin.remindedThisTurn && !cacheWarmupNavigationIntentOf(exec.agent)) {
         const approxTokens = estimateTokens(exec.agent, 0)
@@ -222,10 +232,13 @@ export function installOpenModelObservationGuard(
   ): Promise<unknown> => {
     const decision = await next()
     if (disposed) return decision
-    const matched = matchOpenModelScope(payload?.agent, payload?.modelSelection)
-    if (matched === undefined) return decision
-    const sessionKey = matched.route.sessionId
+    const route = readScopeRoute(payload?.agent, payload?.modelSelection)
+    const sessionKey = route.sessionId
     if (sessionKey === undefined) return decision
+    const activeSpin = spinStates.get(sessionKey)
+    if (!activeSpin && !runawayGuards.has(sessionKey)) return decision
+    if (activeSpin && (!isRuntimeHookEnabled(options.enabled) || !isRuntimeHookEnabled(options.runawayEnabled)
+      || activeSpin.routeKey !== JSON.stringify([route.provider, route.model]))) spinStates.delete(sessionKey)
     const messages = Array.isArray(payload?.messages) ? payload.messages : []
     // 用白名单而非只排除 `form === 'notice'`，避免 `todo-reminder` / `runtime-context`
     // 这类 snapshot 误重置空转与失控计数器。
@@ -233,6 +246,7 @@ export function installOpenModelObservationGuard(
       const spin = spinStates.get(sessionKey)
       if (spin !== undefined) {
         spin.tracker.reset()
+        delete spin.lastRead
         spin.remindedThisTurn = false
       }
       runawayGuards.get(sessionKey)?.reset()
@@ -279,8 +293,7 @@ export function installOpenModelObservationGuard(
   }
 
   const onDisposed = (payload: { readonly agent?: unknown } | undefined): void => {
-    const matched = matchOpenModelScope(payload?.agent)
-    const key = matched?.route.sessionId
+    const key = readScopeRoute(payload?.agent).sessionId
     if (key !== undefined) {
       spinStates.delete(key)
       runawayGuards.delete(key)

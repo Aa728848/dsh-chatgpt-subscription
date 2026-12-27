@@ -1620,6 +1620,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {
       enabled: () => openModelsEnabled() && cognitiveScaffoldingAllowed(),
+      scaffoldingMode: () => resolveScaffoldingMode(pluginConfig),
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {

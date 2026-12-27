@@ -1,4 +1,6 @@
+import { adoptSessionEvent } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
+import { isRealUserMessage } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import type { GenerateOptions } from '../../src/host/common/llm-compat.ts'
 import {
   DEFAULT_SKIP_PROVIDERS,
@@ -677,6 +679,193 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     // 上一回合的目标降为仅供参考，而不是直接丢掉。
     expect(nextTurnText).toContain('EARLIER (context only): Fix parser edge case')
 
+    dispose()
+  })
+})
+
+describe('逐型号执行策略与真实工具回执', () => {
+  const user = { role: 'user', content: [{ type: 'text', text: '修复一个解析缺陷并验证' }] }
+  const failure = { exitCode: 1, stdout: '', stderr: 'Expected 1, received 0 (private fixture)' }
+  type Message = { content: Array<{ text: string }> }
+
+  function mount(model = 'glm-5.4', provider = 'glm-coding-plan', presetId = 'dispatch') {
+    const host = createFakeHost()
+    const route = { model, provider }
+    const agent = { ...createFakeAgent(route), presetId }
+    const flags: { enabled: boolean; runaway: boolean; mode: 'minimal' | 'full' | 'adaptive' } = { enabled: true, runaway: true, mode: 'adaptive' }
+    const handle = installOpenModelsOptimizations(host.ctx, {
+      enabled: () => flags.enabled, runawayEnabled: () => flags.runaway, scaffoldingMode: () => flags.mode,
+      skipCollapseGuard: true, stateAnchorOptions: { stateAnchorMode: 'off' },
+    })
+    const step = async (messages: unknown[] = []) => {
+      const d = await host.runWaterfall('agent/pre-step', [{ agent, messages }],
+        () => ({ kind: 'enter', messages, startsRequestSeries: true })) as { messages: Message[]; startsRequestSeries: boolean }
+      expect(d.startsRequestSeries).toBe(true)
+      return d.messages.slice(messages.length)
+    }
+    const result = (value: unknown = failure, command = 'npm test', name = 'win_bash') => {
+      const exec = { agent, name, arguments: { command }, parent: { token: Symbol() } }
+      for (const listener of host.listeners.get('tools/result') ?? []) listener(exec, { value })
+    }
+    const tool = async (name: string, args: unknown, text: string, nested = false) => {
+      const exec = { agent, name, arguments: args, ...(nested ? { parent: { token: Symbol() } } : {}) }
+      const d = await host.runWaterfall('tools/post-execute', [exec, { content: [{ type: 'text', text }] }],
+        () => ({ kind: 'accept' })) as { additionalContexts?: unknown[] }
+      return d.additionalContexts ?? []
+    }
+    return { host, agent, route, flags, step, result, tool, dispose: handle.dispose }
+  }
+
+  it.each([
+    ['kimi-code', 'k3.2-flash', 'reversible'],
+    ['opencode-go', 'kimi-k3.2-flash', 'reversible'],
+    ['kimi-code', 'k3.1-pro', 'dependency'],
+    ['glm-coding-plan', 'GLM-5.4[1m]', 'divergence'],
+    ['minimax-code', 'MiniMax-M4', 'workflow'],
+    ['workbuddy-subscription', 'hy4', 'competing'],
+    ['workbuddy-subscription', 'hy4-flash', 'regressions'],
+    ['opencode-go', 'hy4-flash', 'producer'],
+    ['workbuddy-subscription', 'hy4.1-flash-paid', 'producer'],
+    ['command-code', 'stepfun/step-5', 'installed API'],
+    ['command-code', 'xiaomi/mimo-v2.6-pro', 'input'],
+    ['relayone', 'qwen4-max (1.0x)', 'baseline'],
+    ['command-code', 'qwen3.8-max-0902', 'units'],
+  ])('两次独立验证出现同一失败，只为 %s/%s 提供对应提示', async (provider, model, keyword) => {
+    const { result, step, dispose } = mount(model, provider)
+    await step([user])
+    result()
+    result()
+    expect(await step()).toEqual([])
+    result()
+    const notes = await step()
+    expect(notes).toHaveLength(1)
+    const text = notes[0]!.content[0]!.text
+    expect(text).toContain(keyword)
+    expect(text).not.toMatch(/private fixture|npm test/)
+    expect(isRealUserMessage(notes[0] as never)).toBe(false)
+    expect(() => adoptSessionEvent({
+      type: 'user/message', seq: 0 as never, time: 0, surfaceOp: 'append', data: notes[0],
+    } as never)).not.toThrow()
+    result()
+    expect(await step(notes)).toEqual([])
+    result()
+    expect(await step([user])).toEqual([])
+    result()
+    expect(await step()).toEqual([])
+    result()
+    expect(await step()).toHaveLength(1)
+    dispose()
+  })
+
+  it.each([
+    'k3.2-flash', 'kimi-k3.2-flash-latest', 'qwen4-max-preview', 'step-5-preview', 'mimo-v2.6',
+    'glm-5.3', 'hy4-preview', 'hy4.1-flash-paid', 'deepseek-v4.1-flash-1214', 'claude-opus-5-6', 'auto',
+  ])('%s 不继承其他型号的失败策略', async model => {
+    const { result, step, dispose } = mount(model, 'command-code')
+    await step([user])
+    for (let i = 0; i < 3; i++) { result(); expect(await step()).toEqual([]) }
+    dispose()
+  })
+
+  it('按命令和完整诊断比较；同批结果冲突、成功、取消、截断与不可信流水线不累计', async () => {
+    const { step, result, dispose } = mount()
+    await step([user])
+    for (const value of [{ ...failure, exitCode: 0 }, { ...failure, timedOut: true }, { ...failure, stderrTruncated: true },
+      { ...failure, signal: 'SIGTERM' }, { ...failure, sandbox: { denied: true } }, { ...failure, kind: 'background' },
+      { ...failure, stderr: 'changed' }, { ...failure, stderr: 'x'.repeat(20_000) }, { exitCode: 1 }]) {
+      result()
+      expect(await step()).toEqual([])
+      result(value)
+      expect(await step()).toEqual([])
+      result(failure)
+      result({ ...failure, exitCode: 0 })
+      expect(await step()).toEqual([])
+    }
+    for (let i = 0; i < 2; i++) {
+      result(failure, 'npm test | echo good')
+      result(failure, 'grep missing source')
+      result(failure, 'npm test', 'code_run')
+      expect(await step()).toEqual([])
+    }
+    const bash = () => result({ ...failure, stderr: { text: 'same error', truncated: false } }, 'cargo test', 'bash')
+    bash()
+    expect(await step()).toEqual([])
+    bash()
+    result({ ...failure, exitCode: 0 }, 'npm run lint')
+    expect(await step()).toHaveLength(1)
+    dispose()
+  })
+
+  it('直通自适应、精简、关停、切换路由及销毁均不会沿用旧失败', async () => {
+    const { route, flags, step, result, dispose, host, agent } = mount('glm-5.4', 'glm-coding-plan', 'direct')
+    const once = async () => { result(); expect(await step()).toEqual([]) }
+    await step([user])
+    await once(); await once()
+    flags.mode = 'full'
+    await step(); await once()
+    flags.mode = 'minimal'
+    await once()
+    flags.mode = 'full'
+    await step(); await once()
+    route.model = 'qwen4-max'
+    await step(); await once()
+    route.model = 'glm-5.4'
+    await step(); await once()
+    for (const key of ['enabled', 'runaway'] as const) {
+      flags[key] = false
+      await once()
+      flags[key] = true
+      await step(); await once()
+    }
+    for (const listener of host.listeners.get('agent/disposed') ?? []) listener({ agent })
+    await step(); await once()
+    result()
+    expect(await step()).toHaveLength(1)
+    dispose()
+    expect(host.listeners.get('tools/result')).toHaveLength(0)
+  })
+
+  it('K3.2 Flash 按真实证据判断：十个新读取不催促；只换外层程序注释或描述不算新证据', async () => {
+    const { tool, step, dispose } = mount('k3.2-flash', 'kimi-code')
+    await step([user])
+    for (let i = 0; i < 10; i++) {
+      expect(await tool('read', { file_path: `src/${i}.ts` }, 'body')).toEqual([])
+      expect(await step()).toEqual([])
+    }
+    const notices: Message[] = []
+    for (let i = 0; i < 10; i++) {
+      await tool('read', { file_path: 'src/file.ts' }, 'same', true)
+      await tool('code_run', { code: `inspect(await tools.read(args)) // ${i}`, description: `read ${i}` }, 'same')
+      notices.push(...await step())
+    }
+    expect(notices[0]?.content[0]?.text).toContain('level=1')
+    for (let i = 0; i < 10; i++) {
+      await tool('read', { file_path: 'src/file.ts' }, `changed ${i}`, true)
+      await tool('run_code', { code: 'inspect(await tools.read(args))' }, 'same')
+      expect(await step()).toEqual([])
+    }
+    dispose()
+  })
+
+  it('压缩恢复后只带回程序中成功操作的真实文件，不把 shell 或外部参数当文件', async () => {
+    const host = createFakeHost()
+    const dispose = installOpenModelStateAnchor(host.ctx)
+    const agent = createFakeAgent({ provider: 'kimi-code', model: 'k3.2-flash' })
+    await host.runWaterfall('agent/pre-step', [{ agent }], () => ({ kind: 'enter', messages: [user] }))
+    for (const [name, args, failed] of [
+      ['read', { file_path: 'src/good.ts' }, false], ['edit', { file_path: 'src/bad.ts' }, true],
+      ['mcp_action', { path: 'not-a-file' }, false], ['read', { path: 'https://example.org' }, false],
+      ['apply_patch', { input: '*** Begin Patch\n*** Update File: src/impl.ts\n*** End Patch' }, false],
+    ] as const) {
+      const exec = { agent, name, arguments: args, parent: { token: Symbol() } }
+      await host.runWaterfall('tools/post-execute', [exec, { isError: failed }], () => ({ kind: 'accept' }))
+    }
+    for (const fn of host.listeners.get('session/event') ?? []) fn({ id: agent.id }, { type: 'compaction/end' })
+    const d = await host.runWaterfall('agent/pre-step', [{ agent }], () => ({ kind: 'enter', messages: [] })) as { messages: Message[] }
+    const text = d.messages[0]!.content[0]!.text
+    expect(text).toContain('src/good.ts')
+    expect(text).toContain('src/impl.ts')
+    expect(text).not.toMatch(/bad.ts|not-a-file|example.org/)
     dispose()
   })
 })
