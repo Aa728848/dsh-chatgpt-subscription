@@ -6,12 +6,27 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { bundledPresetsRoot, candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
+import {
+  BUNDLED_PRESET_IDS,
+  RETIRED_PRESET_IDS,
+  bundledPresetsRoot,
+  candidatePackageRoots,
+  RENAMED_PACKAGES,
+  resolvesFromHere,
+} from './preset-sync.ts'
 import { DIRECT_PERSONA } from './direct-persona.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
 import { SWARM_PERSONA } from './swarm-persona.ts'
 
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
+
+const LEGACY_PRESET_IDS: ReadonlySet<string> = new Set([...BUNDLED_PRESET_IDS, ...RETIRED_PRESET_IDS])
+const legacyPresetCleanup = new WeakMap<object, Promise<void>>()
+
+interface LegacyPresetConfigEditor {
+  entries(): unknown
+  remove(entry: unknown): Promise<void>
+}
 
 /** Marks a harness that injects the working directory as user context instead of `{{cwd}}`. */
 export const WORKING_DIRECTORY_PACKAGE = '@deepseek-ai/dsh-working-directory'
@@ -798,6 +813,7 @@ async function registerPreset(
     const builtinSkillsDir = resolves === resolvesFromHere && resolves(PRESET_REGISTRY_PACKAGE)
       ? resolveBuiltinAgentPresetSkillsDir()
       : undefined
+    await removeLegacyPresetRows(host, registry)
     const unregister = await registry.register(
       resolvePreset(definition, resolves, { hasProfileContext, builtinSkillsDir }),
     )
@@ -813,4 +829,72 @@ async function registerPreset(
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
+}
+
+function legacyPresetRowId(entry: unknown): string | undefined {
+  const options = recordOf(recordOf(entry)?.['options'])
+  const id = options?.['id']
+  if (typeof id !== 'string' || !id.startsWith('preset-') || options?.['name'] !== PRESET_REGISTRY_PACKAGE) return undefined
+  const config = recordOf(options['config'])
+  const presetId = config?.['id']
+  return typeof presetId === 'string' && LEGACY_PRESET_IDS.has(presetId) ? id : undefined
+}
+
+/**
+ * Remove static agent-preset rows left by older plugin versions before registering the
+ * runtime definitions. DSH's config editor owns the profile lock, formatting, and Loader
+ * reconciliation, so the old registry entry is disposed before our registration in the
+ * same startup instead of surfacing as a duplicate id until the next restart.
+ */
+function removeLegacyPresetRows(host: PresetHost, registry: AgentPresetRegistry): Promise<void> {
+  const cached = legacyPresetCleanup.get(registry)
+  if (cached !== undefined) return cached
+  const task = (async (): Promise<void> => {
+    let service: unknown
+    try {
+      service = host.get('configEditor')
+    } catch {
+      return
+    }
+    const editor = recordOf(service)
+    const entries = editor?.['entries']
+    const remove = editor?.['remove']
+    if (editor === undefined || typeof entries !== 'function' || typeof remove !== 'function') return
+    const configEditor = editor as unknown as LegacyPresetConfigEditor
+    const removed: string[] = []
+    const skipped = new Set<string>()
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      let rows: unknown
+      try {
+        rows = configEditor.entries()
+      } catch (error) {
+        host.logger.warn(`[dsh-chatgpt-subscription] legacy agent preset cleanup could not list rows: ${messageOf(error)}`)
+        return
+      }
+      if (!Array.isArray(rows)) return
+      const entry = rows.find((row) => {
+        const id = legacyPresetRowId(row)
+        return id !== undefined && !skipped.has(id)
+      })
+      if (entry === undefined) break
+      const id = legacyPresetRowId(entry)
+      if (id === undefined) break
+      try {
+        await remove.call(configEditor, entry)
+        removed.push(id)
+      } catch (error) {
+        skipped.add(id)
+        host.logger.warn(`[dsh-chatgpt-subscription] legacy agent preset row "${id}" cleanup failed: ${messageOf(error)}`)
+      }
+    }
+    if (removed.length > 0) {
+      host.logger.info(`[dsh-chatgpt-subscription] removed legacy agent preset declarations: ${removed.join(', ')}`)
+    }
+  })()
+  legacyPresetCleanup.set(registry, task)
+  return task
 }

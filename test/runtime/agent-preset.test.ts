@@ -55,7 +55,7 @@ interface FakeHost {
   infos: string[]
 }
 
-function fakeHost(options: { agentPresets?: unknown; profileContext?: unknown; getThrows?: boolean } = {}): FakeHost {
+function fakeHost(options: { agentPresets?: unknown; profileContext?: unknown; configEditor?: unknown; getThrows?: boolean } = {}): FakeHost {
   const effects: FakeHost['effects'] = []
   const warnings: string[] = []
   const infos: string[] = []
@@ -64,6 +64,7 @@ function fakeHost(options: { agentPresets?: unknown; profileContext?: unknown; g
       if (options.getThrows === true) throw new Error('the service lookup is broken')
       if (name === 'agentPresets') return options.agentPresets
       if (name === 'profileContext') return options.profileContext
+      if (name === 'configEditor') return options.configEditor
       return undefined
     },
     effect: (execute) => {
@@ -558,6 +559,68 @@ describe('declaring the preset to the running harness', () => {
     await expect(disposer()).resolves.toBeUndefined()
     expect(warnings.join('\n')).toContain('was not mounted')
     expect(warnings.join('\n')).toContain('row 3 names no plugin')
+  })
+
+  it('removes legacy profile declarations before registering the runtime preset', async () => {
+    const rows = [{
+      options: { id: 'preset-dispatch', name: PRESET_REGISTRY_PACKAGE, config: { id: DISPATCH_PRESET_ID } },
+    }]
+    const remove = vi.fn(async (entry: unknown) => {
+      const index = rows.indexOf(entry as (typeof rows)[number])
+      if (index >= 0) rows.splice(index, 1)
+    })
+    const unregister = vi.fn(async () => undefined)
+    const register = vi.fn(async (definition: PresetDefinition) => {
+      if (rows.some(row => row.options.config.id === definition.id)) {
+        throw new Error(`Duplicate agent preset: ${definition.id}`)
+      }
+      expect(rows).toEqual([])
+      expect(definition.id).toBe(DISPATCH_PRESET_ID)
+      return unregister
+    })
+    const { host, effects, warnings, infos } = fakeHost({
+      agentPresets: { register } as AgentPresetRegistry,
+      configEditor: { entries: () => rows, remove },
+    })
+
+    expect(installDispatchPreset(host, () => true)).toBe('registered')
+    const disposer = await effects[0]!()
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(register).toHaveBeenCalledTimes(1)
+    expect(await disposer).toBe(unregister)
+    expect(warnings).toEqual([])
+    expect(infos.join('\n')).toContain('removed legacy agent preset declarations: preset-dispatch')
+  })
+
+  it('shares one cleanup pass when several bundled presets register together', async () => {
+    const rows = [
+      { options: { id: 'preset-dispatch', name: PRESET_REGISTRY_PACKAGE, config: { id: DISPATCH_PRESET_ID } } },
+      { options: { id: 'preset-reverse', name: PRESET_REGISTRY_PACKAGE, config: { id: REVERSE_PRESET_ID } } },
+      { options: { id: 'preset-standard', name: PRESET_REGISTRY_PACKAGE, config: { id: 'standard' } } },
+    ]
+    const remove = vi.fn(async (entry: unknown) => {
+      const index = rows.indexOf(entry as (typeof rows)[number])
+      if (index >= 0) rows.splice(index, 1)
+    })
+    const register = vi.fn(async (definition: PresetDefinition) => {
+      if (rows.some(row => row.options.config.id === definition.id)) {
+        throw new Error(`Duplicate agent preset: ${definition.id}`)
+      }
+      return async () => undefined
+    })
+    const { host, effects, warnings, infos } = fakeHost({
+      agentPresets: { register } as AgentPresetRegistry,
+      configEditor: { entries: () => rows, remove },
+    })
+
+    expect(installDispatchPreset(host, () => true)).toBe('registered')
+    expect(installReversePreset(host, () => true)).toBe('registered')
+    await Promise.all(effects.map(effect => effect()))
+    expect(remove).toHaveBeenCalledTimes(2)
+    expect(register).toHaveBeenCalledTimes(2)
+    expect(rows.map(row => row.options.config.id)).toEqual(['standard'])
+    expect(warnings).toEqual([])
+    expect(infos.join('\n')).toContain('removed legacy agent preset declarations: preset-dispatch, preset-reverse')
   })
 
   it('probes the package the harness 0.1.7 row ships', () => {

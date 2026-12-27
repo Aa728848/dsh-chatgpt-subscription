@@ -114,6 +114,7 @@ Kimi 的 `/compact` 即使紧接上一轮，也可能产生新的输入费用。
 | **调用 `subagent_fork` 被拒** | 启用模型选择后，`subagent_fork` 只受「同源分叉」开关控制：开关关闭时一律拒绝（即使主模型在白名单内）；开关开启时也只有主代理能调用（继承主模型），子代理不能再分叉 | 在 **Plugins → 子智能体** 设置卡中开启「允许同源分叉」（全局或针对当前主模型，新会话生效），或改用显式指定白名单内模型的 `subagent` |
 | **在 0.2.1-rc.2 之前的 harness 上用 `dispatch` 预设，派出去的子代理联系不上** | 旧代 Agent Teams 运行时会注册 `spawn_teammate` 并用 team 作用域顶替 `send_message` / `list_agents` / `interrupt_agent`；该代已被 harness 移除，调度模式自 0.2.1-rc.2 起不再按代检测（原 `R0.5` 闸门已删除），因此对更早的 harness 不做兼容承诺 | 把 harness 升级到 ≥ 0.2.1-rc.2；或改用不带子代理编排的会话由主代理直接执行 |
 | **`dispatch` 会话里子代理调用 `ask_user_question` / `enter_plan_mode` 或执行纯 `sleep` 被拦截** | `dispatchExecutionGuard`（默认开启）在执行期保护编排纪律：主控工具只归主代理，等待子代理应结束本轮靠通知唤醒而非 `sleep` 空转 | 属正常护栏行为；子代理应按拒绝提示将未决问题通过报告带回主代理处理 |
+| **升级后“调度模式”或“逆向模式”加载失败，提示 `Duplicate agent preset` 或 `workflow-ptc ... never started`** | 旧 profile 的 `cordis.patch.yml` 仍带有 `preset-dispatch`、`preset-reverse` 等静态预设声明，占用了新版插件要注册的预设名称 | 升级到包含本修复的版本并重载插件；插件会通过 DSH 的配置编辑服务移除 profile 中本插件遗留的静态声明并即时重新注册。如果声明位于 home patch 或命令行覆盖层而无法自动删除，请从对应层移除后重启 |
 
 ---
 
