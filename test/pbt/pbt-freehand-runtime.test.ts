@@ -282,15 +282,17 @@ describe('PBT: FreeHand 启发运行时不变量', () => {
     }, { seed: 20261215, numRuns: 300 })
   })
 
-  it('custom pressure thresholds keep valid reservations and match the idle planner', () => {
+  it('custom pressure thresholds match both generations and the idle planner', () => {
     assertProperty(arb.record({
       contextWindow: arb.constantFrom(200_000, 256_000, 1_000_000),
       thresholdRatio: arb.constantFrom(0.45, 0.65, 0.85, 0.95),
       headroomTokens: arb.constantFrom(0, 32_768, 65_536),
       reservedOutputTokens: arb.integer({ min: 1, max: 115_000 }),
+      deductsOutputReservation: arb.boolean(),
     }), input => {
+      const headroomCap = input.contextWindow - input.headroomTokens
       const cap = Math.floor(Math.min(input.contextWindow * input.thresholdRatio,
-        input.contextWindow - input.reservedOutputTokens - input.headroomTokens))
+        input.deductsOutputReservation ? headroomCap - input.reservedOutputTokens : headroomCap))
       const budget = { ...input, retainTokens: 8192, contextTokens: Math.floor(cap * 0.6), softRatio: 0.6 }
       const watermark = evaluateCompactionWatermarks(budget)
       if (watermark.effectiveCeilingTokens !== cap) throw new Error(`unexpected cap ${cap}`)

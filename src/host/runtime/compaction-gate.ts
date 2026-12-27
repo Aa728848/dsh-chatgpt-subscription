@@ -15,9 +15,10 @@ export const COMPACT_SOFT_RATIO_DEFAULT = 0.6
 /** 默认硬水位比例（占 DSH 实际可用压缩上限 95%，保证在 DSH 硬触发之前告警）。 */
 export const COMPACT_HARD_RATIO_DEFAULT = 0.95
 
-/** 对齐 `@deepseek-ai/dsh-compaction-basic` 的默认窗口压缩上限参数。 */
+/** 旧代 `@deepseek-ai/dsh-compaction-basic` 的窗口压缩上限参数。 */
 export const DSH_COMPACTION_THRESHOLD_RATIO = 0.8
 export const DSH_COMPACTION_HEADROOM_TOKENS = 65_536
+/** 当前 `@deepseek-ai/dsh-compaction-basic` 的窗口压缩上限参数。 */
 export const DSH_COMPACTION_V2_THRESHOLD_RATIO = 0.9
 export const DSH_COMPACTION_V2_HEADROOM_TOKENS = 32_768
 export const DSH_COMPACTION_RETAIN_RATIO = 0.16
@@ -145,6 +146,7 @@ export interface DshPressurePolicy {
   readonly quoteTokens?: number | undefined
   readonly minSummaryTokens?: number | undefined
   readonly maxSummaryOmissions?: number | undefined
+  /** `true` only selects the legacy output-reservation formula; omitted/false uses the current DSH defaults. */
   readonly deductsOutputReservation?: boolean | undefined
   readonly retainTail?: boolean | undefined
 }
@@ -161,7 +163,7 @@ export function dshPressureThreshold(
   reservedOutputTokens: number,
   headroomTokens: number,
   thresholdRatio: number,
-  deductsOutputReservation = true,
+  deductsOutputReservation = false,
 ): number | undefined {
   if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0
     || !Number.isSafeInteger(headroomTokens) || headroomTokens < 0
@@ -179,7 +181,7 @@ export function dshPressureThreshold(
 export function pressureBudgetForStep(
   contextWindow: number, reserved: number, policy: DshPressurePolicy,
 ): { ceiling: number; retain: number } | undefined {
-  const deductsOutput = policy.deductsOutputReservation !== false
+  const deductsOutput = policy.deductsOutputReservation === true
   const defaultHeadroom = deductsOutput ? DSH_COMPACTION_HEADROOM_TOKENS : DSH_COMPACTION_V2_HEADROOM_TOKENS
   const defaultRatio = deductsOutput ? DSH_COMPACTION_THRESHOLD_RATIO : DSH_COMPACTION_V2_THRESHOLD_RATIO
   const ceiling = dshPressureThreshold(
@@ -212,7 +214,7 @@ export function resolveDshCompactionCeiling(
 ): number | undefined {
   const window = input.contextWindow
   if (typeof window !== 'number' || !Number.isFinite(window) || window <= 0) return undefined
-  const deductsOutput = input.deductsOutputReservation !== false
+  const deductsOutput = input.deductsOutputReservation === true
   const defaultRatio = deductsOutput ? DSH_COMPACTION_THRESHOLD_RATIO : DSH_COMPACTION_V2_THRESHOLD_RATIO
   const defaultHeadroom = deductsOutput ? DSH_COMPACTION_HEADROOM_TOKENS : DSH_COMPACTION_V2_HEADROOM_TOKENS
   const thresholdRatio = typeof input.thresholdRatio === 'number'
@@ -251,10 +253,10 @@ export function resolveDshCompactionCeiling(
   }
 
   // Try the real request first. Only retry without its reservation for inconsistent small-window defaults.
-  const threshold = dshPressureThreshold(window, reserved, headroom, thresholdRatio)
+  const threshold = dshPressureThreshold(window, reserved, headroom, thresholdRatio, true)
   if (threshold !== undefined && (retainTokens ?? Math.floor((window - reserved) * retainRatio)) < threshold) return threshold
   if (reserved > 0) {
-    const fallback = dshPressureThreshold(window, 0, headroom, thresholdRatio)
+    const fallback = dshPressureThreshold(window, 0, headroom, thresholdRatio, true)
     if (fallback !== undefined && (retainTokens ?? Math.floor(window * retainRatio)) < fallback) return fallback
   }
   return Math.max(1, Math.floor(window * thresholdRatio))
@@ -369,9 +371,9 @@ export function isSessionCacheWarm(
 }
 
 /**
- * Evaluate dual-watermark compaction state against DSH's real compaction ceiling
- * (after subtracting reserved completion tokens and headroom).
- * Monotonic in `contextTokens`: higher token usage never reduces watermark severity.
+ * Evaluate dual-watermark compaction state against DSH's resolved compaction ceiling.
+ * Current engines leave completion reservation outside the pressure limit; legacy
+ * engines must select that formula explicitly. Monotonic in `contextTokens`.
  */
 export function evaluateCompactionWatermarks(
   input: CompactionWatermarkInput,

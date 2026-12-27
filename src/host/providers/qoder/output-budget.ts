@@ -42,6 +42,8 @@ export interface QoderOutputBudgetDetail {
 export interface QoderOutputBudgetResolveInput {
   modelKey: string
   catalogMaxTokens?: number
+  /** Bundled model-card fallback for models the host catalog does not size explicitly. */
+  modelDefaultTokens?: number
   budget?: QoderOutputBudget
   maxTokensOverride?: number
   env?: NodeJS.ProcessEnv
@@ -138,13 +140,14 @@ export function readQoderOutputBudgetValue(payload: unknown): unknown {
 /**
  * 解析单次输出上限及其来源（单一事实源）。
  *
- * 优先级：用户逐模型覆盖 → 环境变量 `QODER_MAX_OUTPUT_TOKENS` → 目录显式声明 → QCS 模型覆盖 → QCS 默认或 32,000 兜底。
+ * 优先级：用户逐模型覆盖 → 环境变量 → 目录/随包模型声明 → QCS 模型覆盖 → 模型级兜底 → QCS 通用默认 → 32,000。
  */
 export function resolveQoderOutputBudgetDetail(input: QoderOutputBudgetResolveInput): QoderOutputBudgetDetail {
   const budget = input.budget ?? DEFAULT_BUDGET
   const envTokens = parseMaxOutputTokensEnv((input.env ?? process.env)[QODER_MAX_OUTPUT_TOKENS_ENV])
   const catalogTokens = positiveToken(input.catalogMaxTokens)
   const qcsModelTokens = positiveToken(budget.models.get(input.modelKey))
+  const modelDefaultTokens = positiveToken(input.modelDefaultTokens)
   const qcsDefaultTokens = positiveToken(budget.defaultTokens) ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
   const hasQcsDefault = budget.defaultFromQcs === true || qcsDefaultTokens !== QODER_DEFAULT_MAX_OUTPUT_TOKENS
 
@@ -159,6 +162,9 @@ export function resolveQoderOutputBudgetDetail(input: QoderOutputBudgetResolveIn
   } else if (qcsModelTokens !== undefined) {
     baseTokens = qcsModelTokens
     baseSource = 'qcs'
+  } else if (modelDefaultTokens !== undefined) {
+    baseTokens = modelDefaultTokens
+    baseSource = 'default'
   } else if (hasQcsDefault) {
     baseTokens = qcsDefaultTokens
     baseSource = 'qcs'
@@ -181,11 +187,12 @@ export function resolveQoderOutputTokens(
   modelKey: string,
   catalogMaxTokens: number | undefined,
   budget: QoderOutputBudget = DEFAULT_BUDGET,
-  options: { maxTokensOverride?: number; env?: NodeJS.ProcessEnv } = {},
+  options: { maxTokensOverride?: number; modelDefaultTokens?: number; env?: NodeJS.ProcessEnv } = {},
 ): number {
   return resolveQoderOutputBudgetDetail({
     modelKey,
     catalogMaxTokens,
+    modelDefaultTokens: options.modelDefaultTokens,
     budget,
     maxTokensOverride: options.maxTokensOverride,
     env: options.env,

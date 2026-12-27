@@ -49,15 +49,20 @@ function scenario(id = 'step', shared?: StepCompaction, limits = info) {
 }
 
 describe('exact step pressure', () => {
-  it('keeps the host reservation and tail including explicit zero headroom', () => {
-    expect(pressureBudgetForStep(1_048_576, 256_000, {})).toEqual({ ceiling: 727_040, retain: 126_812 })
+  it('uses the current DSH pressure defaults while preserving explicit overrides', () => {
+    expect(pressureBudgetForStep(1_048_576, 256_000, {})).toEqual({ ceiling: 943_718, retain: 126_812 })
     expect(pressureBudgetForStep(200_000, 90_000, { thresholdRatio: 0.95, headroomTokens: 0, retainTokens: 8192 }))
+      .toEqual({ ceiling: 190_000, retain: 8192 })
+    expect(pressureBudgetForStep(200_000, 90_000, { thresholdRatio: 0.95, headroomTokens: 0, retainTokens: 8192, deductsOutputReservation: true }))
       .toEqual({ ceiling: 110_000, retain: 8192 })
-    expect(pressureBudgetForStep(128_000, 80_000, {})).toBeUndefined()
-    expect(pressureBudgetForStep(200_000, 30_000, { retainTokens: 136_000 })).toBeUndefined()
+    expect(pressureBudgetForStep(1_048_576, 256_000, { deductsOutputReservation: true }))
+      .toEqual({ ceiling: 727_040, retain: 126_812 })
+    expect(pressureBudgetForStep(128_000, 80_000, { deductsOutputReservation: true })).toBeUndefined()
+    expect(pressureBudgetForStep(200_000, 30_000, { retainTokens: 136_000 })).toEqual({ ceiling: 167_232, retain: 136_000 })
+    expect(pressureBudgetForStep(200_000, 30_000, { retainTokens: 136_000, deductsOutputReservation: true })).toBeUndefined()
     expect(pressureBudgetForStep(200_000, Infinity, {})).toBeUndefined()
   })
-  it('supports DSH 0.4.0-alpha.2 pressure ceilings without deducting reserved output', () => {
+  it('supports current DSH pressure ceilings without deducting reserved output', () => {
     expect(pressureBudgetForStep(1_048_576, 256_000, { deductsOutputReservation: false, retainTail: false }))
       .toEqual({ ceiling: 943_718, retain: 0 })
     expect(pressureBudgetForStep(272_000, 128_000, { deductsOutputReservation: false, retainTail: false }))
@@ -148,26 +153,13 @@ describe('exact step pressure', () => {
     expect(h.log).toEqual([''])
   })
 
-  it('skips notices and early compaction for remote-managed compaction routes', async () => {
-    const settings = { compactDecisionMode: 'cooperative' as CompactDecisionMode, compactSoftRatio: 0.6, blocked: false, alert: true }
-    let skip = true
-    const controller = new StepCompaction({
-      mode: () => resolveCompactDecisionMode(settings),
-      softRatio: () => resolveCompactSoftRatio(settings),
-      blocked: () => settings.blocked,
-      allowNotice: () => settings.alert,
-      skipRemoteManaged: () => skip,
-    })
-    const h = scenario('remote', controller)
+  it('allows notices and scheduled compaction on routes with server compaction support', async () => {
+    const h = scenario('server-capable')
     h.setTokens(140_000)
-    expect((await h.run()).messages).toHaveLength(0)
-    expect(h.controller.checkpoint(h.input).armed).toBe(false)
-    h.setTokens(158_000)
+    expect((await h.run()).messages).toHaveLength(1)
+    expect(h.controller.checkpoint(h.input).armed).toBe(true)
     await h.run()
-    expect(h.log).toEqual([])
-    skip = false
-    await h.run()
-    expect(h.log).toEqual([''])
+    expect(h.log).toEqual(['server-capable'])
   })
 
   it('triggers local hard protection from minSafeOutputTokens only when output is not deducted', async () => {

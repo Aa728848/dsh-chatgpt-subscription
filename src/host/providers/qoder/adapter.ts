@@ -353,6 +353,7 @@ function clampQoderOutputTokens(
   const detail = resolveQoderOutputBudgetDetail({
     modelKey: entry.upstreamKey,
     catalogMaxTokens: entry.catalogMaxTokens,
+    modelDefaultTokens: entry.modelMaxTokens,
     budget: outputBudget,
     maxTokensOverride: settings.maxTokensOverrides[entry.id] ?? settings.maxTokensOverrides[requestedModel],
   })

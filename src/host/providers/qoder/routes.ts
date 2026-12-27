@@ -161,6 +161,7 @@ export async function getQoderStatus(sources: QoderStatusSources): Promise<Qoder
       outputBudget: (entry) => resolveQoderOutputBudgetDetail({
         modelKey: entry.upstreamKey,
         catalogMaxTokens: entry.catalogMaxTokens,
+        modelDefaultTokens: entry.modelMaxTokens,
         budget: outputBudget,
         maxTokensOverride: settingsValue.maxTokensOverrides[entry.id],
         env,

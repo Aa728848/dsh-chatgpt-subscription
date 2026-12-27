@@ -318,7 +318,7 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
 })
 
 describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift guard', () => {
-  it('sizes all 1214 watermarks against reserved completion space while the 1017 schedule stays unchanged', async () => {
+  it('sizes all 1214 watermarks against the current DSH pressure ceiling while the 1017 schedule stays unchanged', async () => {
     const { ctx, emitWaterfall } = createEventHost()
     let tokens = 0
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
@@ -335,7 +335,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     }
     expect(await step(legacy, 250_000)).not.toContain('trigger=watermark')
     expect(await step(legacy, 294_000)).toContain('trigger=watermark')
-    for (const mark of [204_000, 407_000, 582_000]) {
+    for (const mark of [264_000, 528_000, 755_000]) {
       expect(await step(flash, mark - 1)).not.toContain('trigger=watermark')
       expect(await step(flash, mark)).toContain('trigger=watermark')
     }

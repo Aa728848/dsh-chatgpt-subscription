@@ -80,6 +80,44 @@ describe('parseQoderModelListing', () => {
       .toMatchObject({ catalogMaxTokens: 64_000 })
   })
 
+  it('已知具体模型带模型级上下文与输出兜底，动态路由不继承', () => {
+    const global = QODER_MODEL_CATALOG_GLOBAL
+    const expected = {
+      'Qwen4-Max': [500_000, 64_000],
+      'Qwen3.8-Max': [500_000, 64_000],
+      'GLM-5.4': [500_000, 128_000],
+      'DeepSeek-V4-Pro': [500_000, 393_216],
+      'Kimi-K3.2-Flash': [500_000, 100_000],
+      'Kimi-K3.1-Pro': [500_000, 262_144],
+      'MiniMax-M4': [500_000, 262_144],
+    } as const
+    for (const [id, [contextWindow, maxTokens]] of Object.entries(expected)) {
+      expect(global.find((entry) => entry.id === id)).toMatchObject({
+        defaultContextWindow: contextWindow,
+        defaultMaxTokens: maxTokens,
+        modelMaxTokens: maxTokens,
+      })
+    }
+    expect(global.find((entry) => entry.id === 'Auto')).toMatchObject({
+      defaultContextWindow: 200_000,
+      defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
+    })
+    expect(global.find((entry) => entry.id === 'Auto')?.modelMaxTokens).toBeUndefined()
+
+    const live = parseQoderModelListing({ chat: [{
+      key: 'kmodel',
+      display_name: 'Kimi-K3.2-Flash',
+      enable: true,
+      context_config: { low: { token_count: 200_000 }, high: { token_count: 1_000_000 } },
+    }] }, 'global')[0]!
+    expect(live).toMatchObject({
+      defaultContextWindow: 500_000,
+      defaultMaxTokens: 100_000,
+      modelMaxTokens: 100_000,
+    })
+    expect(live.catalogMaxTokens).toBeUndefined()
+  })
+
   it('display_name 去空白成为公开 id（pi-provider toQoderModelId 同一规则）', () => {
     expect(toQoderModelId('Qwen3.8-Max')).toBe('Qwen3.8-Max')
     expect(toQoderModelId('Qwen3.7 Plus')).toBe('Qwen3.7Plus')

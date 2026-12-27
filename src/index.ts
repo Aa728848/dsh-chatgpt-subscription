@@ -339,7 +339,6 @@ import {
 import { StepCompaction } from './host/runtime/compaction/step-compaction.ts'
 import {
   isResponsesRemoteCompactionModel,
-  isResponsesRemoteCompactionSession,
 } from './host/runtime/compaction/remote-owners.ts'
 import { scanServiceStore, serviceOf } from './host/runtime/guards/cache-guard-shared.ts'
 import { asRuntimeEventHost, subscribeRuntimeEvent } from './host/runtime/event-host.ts'
@@ -1372,8 +1371,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     mode: () => resolveCompactDecisionMode(pluginConfig),
     softRatio: () => resolveCompactSoftRatio(pluginConfig),
     blocked: id => (cacheWaitPendingWork?.(id) ?? false) || (compactAfterTurnController?.state(id).phase ?? 'off') !== 'off',
-    skipRemoteManaged: (sessionId, provider, model) =>
-      isResponsesRemoteCompactionSession(sessionId, provider, model),
     minSafeOutputTokens: (route) => {
       const limits = readCachedModelLimits(route.provider, route.model)
       return defaultMinSafeOutputTokens(limits?.reservedOutputTokens, limits?.contextWindow)

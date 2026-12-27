@@ -17,7 +17,7 @@ export function readPressurePolicy(agent: unknown, route: Route): DshPressurePol
   }
 }
 
-/** Resolved `compaction-basic` configs from DSH 0.4.0-alpha.2+ always carry numeric `minSummaryTokens`. */
+/** Legacy engines are identified by their missing resolved `minSummaryTokens` budget. */
 export function compactionEngineDeductsOutputReservation(config: Record<string, unknown>): boolean {
   return typeof config['minSummaryTokens'] !== 'number'
 }
@@ -31,6 +31,8 @@ export function pressurePolicyOf(config: Record<string, unknown>, route: Route):
   const headroomTokens = local?.headroomTokens ?? config.headroomTokens
   const retention = local?.retainRatio !== undefined || local?.retainTokens !== undefined ? local : config
   const deductsOutputReservation = compactionEngineDeductsOutputReservation(config)
+  // Keep the generation explicit: callers must not fall back to guessing from
+  // an absent optional field when the host's resolved policy is unavailable.
   const retainTail = typeof local?.retainTail === 'boolean'
     ? local.retainTail
     : typeof config.retainTail === 'boolean'
@@ -49,7 +51,7 @@ export function pressurePolicyOf(config: Record<string, unknown>, route: Route):
     ...(quoteTokens !== undefined ? { quoteTokens } : {}),
     ...(minSummaryTokens !== undefined ? { minSummaryTokens } : {}),
     ...(maxSummaryOmissions !== undefined ? { maxSummaryOmissions } : {}),
-    ...(!deductsOutputReservation ? { deductsOutputReservation: false } : {}),
+    deductsOutputReservation,
     ...(retainTail !== undefined ? { retainTail } : {}),
   }
 }

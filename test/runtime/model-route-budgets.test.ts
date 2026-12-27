@@ -75,7 +75,7 @@ describe('per-route pressure budgets', () => {
     expect(formatRuntimeMeterLine(sample)).toContain('ctx=47.5k/95k cap (50%')
     expect(anchorPressureWindow(agent, route, 200_000)).toBe(95_000)
     const policy = readPressurePolicy(agent, route)
-    expect(policy).toEqual({ thresholdRatio: 0.5, headroomTokens: 25_000, retainTokens: 10_000 })
+    expect(policy).toEqual({ thresholdRatio: 0.5, headroomTokens: 25_000, retainTokens: 10_000, deductsOutputReservation: true })
     const idle = { ...policy, cacheAlive: true, cacheTtlMs: 300_000, cacheRemainingMs: 30_000, enabled: true,
       pendingWork: false, contextWindow: 200_000, reservedOutputTokens: 80_000 }
     expect(planIdleExpiryCompaction({ ...idle, contextTokens: 56_999 }).kind).toBe('none')
@@ -92,7 +92,7 @@ describe('per-route pressure budgets', () => {
       const detail = analyzeSessionContextBreakdown({ id, requestHeader: () => ({ config: next }) }, {
         meterCollector: () => collector, resolveModelLimits: () => ({ contextWindow: 1_000_000, reservedOutputTokens: 100_000 }),
       })
-      expect(detail?.summary).toMatchObject({ ...next, contextWindow: 1_000_000, reservedOutputTokens: 100_000, compactionCeiling: 800_000 })
+      expect(detail?.summary).toMatchObject({ ...next, contextWindow: 1_000_000, reservedOutputTokens: 100_000, compactionCeiling: 900_000 })
     }
   })
 
@@ -103,6 +103,6 @@ describe('per-route pressure budgets', () => {
     expect(modelLimitsOf({ contextWindow: Infinity, defaultMaxTokens: -5 })).toEqual({})
     expect(readPressurePolicy({ ctx: { get: () => { throw new Error() } } }, route)).toBeUndefined()
     expect(readPressurePolicy({ ctx: { get: () => ({ config }) } }, { provider, model: model + '-preview' }))
-      .toEqual({ thresholdRatio: 0.75, headroomTokens: 25_000, retainRatio: 0.16 })
+      .toEqual({ thresholdRatio: 0.75, headroomTokens: 25_000, retainRatio: 0.16, deductsOutputReservation: true })
   })
 })

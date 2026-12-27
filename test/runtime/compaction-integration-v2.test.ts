@@ -430,7 +430,7 @@ describe('compaction v2 plugin entry integrations', () => {
     expect(harness.engine.compactRegionCalls).toBe(2)
   })
 
-  it('yields Responses remote-managed routes in StepCompaction and CompactionPolicyGuard', async () => {
+  it('allows StepCompaction compression on Responses server-managed routes while preserving provider priority', async () => {
     vi.stubEnv('DSH_CODEX_REMOTE_COMPACTION', '1')
     const harness = await mountIntegrationHarness({
       modelWindows: {
@@ -442,7 +442,7 @@ describe('compaction v2 plugin entry integrations', () => {
     harness.engine.tokenMeter.tokens = 250_000
 
     await harness.emitPreStep(session, 1)
-    expect(harness.engine.compactRegionCalls).toBe(0)
+    expect(harness.engine.compactRegionCalls).toBe(1)
 
     await harness.llm.resolveModelInfo('codex-chatgpt', 'gpt-5.4')
     const policy = harness.engine.findPolicy('codex-chatgpt', 'gpt-5.4')

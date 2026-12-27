@@ -19,7 +19,6 @@ interface Options {
   softRatio(): number
   blocked(sessionId: string): boolean
   allowNotice(agent: unknown, route: PressureModel): boolean
-  skipRemoteManaged?: ((sessionId: string, provider: string, model: string) => boolean) | undefined
   minSafeOutputTokens?: ((route: PressureModel) => number | undefined) | undefined
 }
 
@@ -201,7 +200,6 @@ export class StepCompaction {
       try {
         const header = session.requestHeader()
         if (!sameRoute(info, header?.config)) return decision
-        if (this.options.skipRemoteManaged?.(session.id, info.provider, info.model) === true) return decision
         const currentRouteKey = `${info.provider}/${info.model}`
         const recordedFailure = this.routeFailures.get(session.id)
         if (recordedFailure && recordedFailure.routeKey !== currentRouteKey) {

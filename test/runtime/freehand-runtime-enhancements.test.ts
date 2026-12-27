@@ -762,7 +762,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(fallback.pruned[0]!.refId).toBeUndefined()
   })
 
-  it('双水位评估严格对齐 DSH 真实压缩上限（扣除最大输出预留与 65.5K headroom），绝不倒挂', () => {
+  it('双水位评估严格对齐当前与旧代 DSH 的压缩上限，绝不倒挂', () => {
     expect(resolveCompactSoftRatio({ compactSoftRatio: { get: () => 0.7 } })).toBe(0.7)
     expect(resolveCompactSoftRatio({ compactSoftRatio: { get: () => 0 } })).toBe(0)
     expect(resolveCompactSoftRatio({ compactSoftRatio: { get: () => Number.NaN } })).toBe(0.6)
@@ -777,23 +777,24 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(isSessionCacheWarm(10_000, 60_000, 40_000)).toBe(true)
     expect(isSessionCacheWarm(10_000, 60_000, 80_000)).toBe(false)
 
-    // 验证典型模型与 DSH compaction-basic 真实上限一字不差
-    expect(resolveDshCompactionCeiling({ contextWindow: 272_000, reservedOutputTokens: 128_000 })).toBe(78_464)
-    expect(resolveDshCompactionCeiling({ contextWindow: 200_000, reservedOutputTokens: 64_000 })).toBe(70_464)
-    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 128_000 })).toBe(800_000)
-    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 393_216 })).toBe(541_248)
+    // 当前 DSH 默认口径：0.9 / 32,768，且压力上限不扣输出预留。
+    expect(resolveDshCompactionCeiling({ contextWindow: 272_000, reservedOutputTokens: 128_000 })).toBe(239_232)
+    expect(resolveDshCompactionCeiling({ contextWindow: 200_000, reservedOutputTokens: 64_000 })).toBe(167_232)
+    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 128_000 })).toBe(900_000)
+    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 393_216 })).toBe(900_000)
 
-    // DSH 0.4.0-alpha.2+ 压力上限不再扣除输出预留（默认 0.9 / 32768）
-    expect(resolveDshCompactionCeiling({ contextWindow: 272_000, reservedOutputTokens: 128_000, deductsOutputReservation: false })).toBe(239_232)
-    expect(resolveDshCompactionCeiling({ contextWindow: 200_000, reservedOutputTokens: 64_000, deductsOutputReservation: false })).toBe(167_232)
-    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 128_000, deductsOutputReservation: false })).toBe(900_000)
-    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 393_216, deductsOutputReservation: false, retainTail: false })).toBe(900_000)
+    // 旧代显式携带扣除规则时仍保持 0.8 / 65,536 与输出预留扣除。
+    expect(resolveDshCompactionCeiling({ contextWindow: 272_000, reservedOutputTokens: 128_000, deductsOutputReservation: true })).toBe(78_464)
+    expect(resolveDshCompactionCeiling({ contextWindow: 200_000, reservedOutputTokens: 64_000, deductsOutputReservation: true })).toBe(70_464)
+    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 128_000, deductsOutputReservation: true })).toBe(800_000)
+    expect(resolveDshCompactionCeiling({ contextWindow: 1_000_000, reservedOutputTokens: 393_216, deductsOutputReservation: true })).toBe(541_248)
 
-    // GPT-6 Codex 272K/128K 输出：DSH 真实上限 78,464，frontier 软水位 51,001，硬水位 74,540
+    // 旧代 272K/128K 输出：上限 78,464，frontier 软水位 51,001，硬水位 74,540
     const gpt6Soft = evaluateCompactionWatermarks({
       contextTokens: 52_000,
       contextWindow: 272_000,
       reservedOutputTokens: 128_000,
+      deductsOutputReservation: true,
       capabilityTier: 'frontier',
       softRatio: 0.6,
     })
@@ -805,17 +806,19 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
       contextTokens: 76_000,
       contextWindow: 272_000,
       reservedOutputTokens: 128_000,
+      deductsOutputReservation: true,
       capabilityTier: 'frontier',
       softRatio: 0.6,
     })
     expect(gpt6Hard.status).toBe('hard-limit')
     expect(gpt6Hard.shouldCompactImmediately).toBe(true)
 
-    // 1M 窗 + 128K 输出（DSH 上限 800K）：440K（占上限 55%）对 lightweight(50%) 已过软水位，对 frontier(65%) 仍正常
+    // 旧代 1M 窗 + 128K 输出（上限 800K）：440K（占上限 55%）对 lightweight(50%) 已过软水位，对 frontier(65%) 仍正常
     const light = evaluateCompactionWatermarks({
       contextTokens: 440_000,
       contextWindow: 1_000_000,
       reservedOutputTokens: 128_000,
+      deductsOutputReservation: true,
       capabilityTier: 'lightweight',
       softRatio: 0.6,
     })
@@ -826,6 +829,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
       contextTokens: 440_000,
       contextWindow: 1_000_000,
       reservedOutputTokens: 128_000,
+      deductsOutputReservation: true,
       capabilityTier: 'frontier',
       softRatio: 0.6,
     })
@@ -836,6 +840,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
       contextTokens: 500_000,
       contextWindow: 1_000_000,
       reservedOutputTokens: 128_000,
+      deductsOutputReservation: true,
       capabilityTier: 'standard',
       softRatio: 0.6,
       cacheTtlMs: 25 * 60_000,
@@ -1025,16 +1030,16 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
       id: 'ctx-tier-1',
       requestHeader: () => ({ config: { provider: 'codex-chatgpt', model: 'gpt-6.1-sol', contextWindow: 272_000, maxTokens: 128_000 } }),
       events: [
-        // 176_000 chars / 3.2 = 55_000 tokens; DSH ceiling = 78_464 (70% >= frontier 65% soft watermark)
+        // 176_000 chars / 3.2 = 55_000 tokens; current DSH ceiling = 239_232 (~23%, below the frontier soft watermark)
         { type: 'user/message', seq: 1, time: 1000, data: { message: { role: 'user', content: [{ type: 'text', text: 'a'.repeat(176_000) }] } } },
       ],
     }
     const detail = analyzeSessionContextBreakdown(session, { softRatio: () => 0.6 })
     expect(detail?.summary.capabilityTier).toBe('frontier')
     expect(detail?.summary.reservedOutputTokens).toBe(128_000)
-    expect(detail?.summary.compactionCeiling).toBe(78_464)
-    expect(detail?.summary.compactionPercent).toBe(70)
-    expect(detail?.summary.watermarkStatus).toBe('soft-milestone')
+    expect(detail?.summary.compactionCeiling).toBe(239_232)
+    expect(detail?.summary.compactionPercent).toBe(23)
+    expect(detail?.summary.watermarkStatus).toBe('normal')
   })
 
   it('多源有效 TTL 解析覆盖官方保底、Ollama keep_alive、聚合网关按模型参考与命中率自感知', () => {
@@ -1193,7 +1198,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
   it('闲置临期看门狗：回合结束不打断连续追问，新回合立即撤钟，真正闲置到期前趁热压缩一次', async () => {
     let now = 1_000_000
     let lastActiveAt = now
-    let contextTokens = 55_000 // GPT-6 272K/128K -> DSH 上限 78,464, frontier 软水位 51,001
+    let contextTokens = 160_000 // GPT-6 272K/128K -> current DSH ceiling 239,232, frontier soft watermark 155,500
     let enabled = true
     let compacted = 0
     const activeTimers = new Map<number, { delayMs: number; fn: () => void }>()
@@ -1264,8 +1269,8 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(compacted).toBe(1)
     expect(activeTimers.size).toBe(0)
 
-    // 4. 压缩后上下文已降到 10K，绝不循环再次排程；中途关开关后即使到点醒来也会二次复核放弃
-    contextTokens = 60_000
+    // 4. 新回合再次越过软水位才排程；中途关开关后即使到点醒来也会二次复核放弃
+    contextTokens = 160_000
     lastActiveAt = now
     controller.observe({ id: 's-idle' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
     controller.onStatus(agent, 'idle')

@@ -33,6 +33,8 @@ export interface QoderModelEntry {
   defaultContextWindow: number
   /** 目录明确声明的单次输出上限；缺失时由 QCS 逐模型预算或默认值决定。 */
   catalogMaxTokens?: number
+  /** 随包模型卡提供的输出兜底；只用于目录没有声明且 QCS 没有模型级覆盖时。 */
+  modelMaxTokens?: number
   defaultMaxTokens: number
   description: string | null
   /** 目录 `price_factor`；0 是免费而不是缺失。 */
@@ -289,8 +291,10 @@ export function entryFromQoderRecord(
   if (record.enable === false) return null
   const thinking = readQoderThinkingConfig(record)
   const catalogMaxTokens = declaredMaxTokensFromRecord(record)
+  const id = toQoderModelId(displayName)
+  const modelMaxTokens = modelMaxTokensFor(id)
   const facts: QoderModelFacts = {
-    id: toQoderModelId(displayName),
+    id,
     name: displayName,
     upstreamKey: key,
     source: nonEmptyString(record.source) ?? 'system',
@@ -301,7 +305,8 @@ export function entryFromQoderRecord(
     supportsImages: true,
     defaultContextWindow: contextWindowFromRecord(record, region),
     ...(catalogMaxTokens === undefined ? {} : { catalogMaxTokens }),
-    defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
+    ...(modelMaxTokens === undefined ? {} : { modelMaxTokens }),
+    defaultMaxTokens: catalogMaxTokens === undefined ? defaultMaxTokensFor(id) : QODER_DEFAULT_MAX_OUTPUT_TOKENS,
     description: nonEmptyString(record.description) ?? null,
     ...(nonNegativeNumber(record.price_factor) === undefined ? {} : { priceFactor: nonNegativeNumber(record.price_factor) }),
     ...(nonNegativeNumber(record.original_price_factor) === undefined
@@ -333,6 +338,41 @@ export function parseQoderModelListing(payload: unknown, region: QoderRegion): Q
   return entries
 }
 
+/**
+ * 模型级输出兜底：QCS 没有该模型覆盖时，用模型卡上限而不是动态路由的
+ * 通用 32K 预算。账号 QCS / 用户逐模型覆盖仍优先，服务端压缩或显式覆盖可再收紧。
+ */
+const QODER_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
+  'Qwen4-Max': 64_000,
+  'Qwen3.8-Max': 64_000,
+  'Qwen3.8-Flash': 64_000,
+  'Qwen3.7Plus': 64_000,
+  'Qwen3.7-Plus': 64_000,
+  'Qwen3.6-Flash': 64_000,
+  'Step-5': 32_768,
+  'GLM-5.4': 128_000,
+  'GLM-5.3': 128_000,
+  'GLM-5.3-Flash': 128_000,
+  'DeepSeek-V4-Pro': 393_216,
+  'DeepSeek-V4-Flash': 393_216,
+  'DeepSeek-Flash': 393_216,
+  'Kimi-K3.2-Flash': 100_000,
+  'Kimi-K3.1-Pro': 262_144,
+  'Kimi-K2.7-Code': 128_000,
+  'MiniMax-M4': 262_144,
+  'MiniMax-M3': 262_144,
+  'MiniMax-M3.1-Flash': 131_072,
+  'MiniMax-M2.7': 131_072,
+}
+
+function modelMaxTokensFor(id: string): number | undefined {
+  return QODER_MODEL_MAX_OUTPUT_TOKENS[id]
+}
+
+function defaultMaxTokensFor(id: string): number {
+  return modelMaxTokensFor(id) ?? QODER_DEFAULT_MAX_OUTPUT_TOKENS
+}
+
 interface StaticSeed {
   id: string
   upstreamKey: string
@@ -340,8 +380,8 @@ interface StaticSeed {
   reasoning: boolean
   supportsEffort: boolean
   supportsImages: boolean
-  /** 覆盖区域兜底窗口时使用（如 Kimi-K2.7-Code 的 256K）。 */
-  contextWindow?: number
+  /** Qoder 目录按模型提供的最高工作窗口（已应用本插件的 500K 上限）。 */
+  contextWindow: number
   /** 该模型真实接受的档位；缺省才用全档兜底（实时目录会覆盖）。 */
   efforts?: readonly QoderReasoningEffort[]
   /** 覆盖随包默认的「思考可关闭」。目录没有 disabled 块时必须显式为 false。 */
@@ -358,33 +398,33 @@ const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
   { id: 'Performance', upstreamKey: 'performance', name: 'Performance', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
   { id: 'Fast', upstreamKey: 'fast', name: 'Fast', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
   { id: 'Efficient', upstreamKey: 'efficient', name: 'Efficient', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
-  { id: 'Lite', upstreamKey: 'lite', name: 'Lite', reasoning: false, supportsEffort: false, supportsImages: true },
-  { id: 'Qwen3.7Plus', upstreamKey: 'qmodel', name: 'Qwen3.7 Plus', reasoning: true, supportsEffort: false, supportsImages: true },
+  { id: 'Lite', upstreamKey: 'lite', name: 'Lite', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'Qwen3.7Plus', upstreamKey: 'qmodel', name: 'Qwen3.7 Plus', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
   // These are provider-observed model options behind rotating gateway keys,
   // not vendor canonical mappings. Keep the selectable names and let the live
   // catalog override them; never expose the raw upstream key as a model name.
-  { id: 'Qwen4-Max', upstreamKey: 'qmodel_latest', name: 'Qwen4-Max', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'xhigh'] },
-  { id: 'Qwen3.8-Max', upstreamKey: 'qmodel_38max', name: 'Qwen3.8-Max', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'medium', 'xhigh'] },
-  { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
-  { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['high', 'max'] },
-  { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
+  { id: 'Qwen4-Max', upstreamKey: 'qmodel_latest', name: 'Qwen4-Max', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['low', 'high', 'xhigh'] },
+  { id: 'Qwen3.8-Max', upstreamKey: 'qmodel_38max', name: 'Qwen3.8-Max', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['low', 'medium', 'xhigh'] },
+  { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['low', 'high', 'max'] },
+  { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['high', 'max'] },
+  { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['low', 'high', 'max'] },
   // The global catalog reassigned kmodel from K2.8 Preview to K3.2 Flash; kmodel_latest remains K3.1 Pro.
-  { id: 'Kimi-K3.2-Flash', upstreamKey: 'kmodel', name: 'Kimi-K3.2-Flash', reasoning: true, supportsEffort: true, supportsImages: true, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { id: 'Kimi-K3.1-Pro', upstreamKey: 'kmodel_latest', name: 'Kimi-K3.1-Pro', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
-  { id: 'MiniMax-M3', upstreamKey: 'mmodel', name: 'MiniMax-M3', reasoning: true, supportsEffort: false, supportsImages: true },
-  { id: 'MiniMax-M4', upstreamKey: 'mmodel_latest', name: 'MiniMax-M4', reasoning: true, supportsEffort: true, supportsImages: true, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { id: 'Kimi-K3.2-Flash', upstreamKey: 'kmodel', name: 'Kimi-K3.2-Flash', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { id: 'Kimi-K3.1-Pro', upstreamKey: 'kmodel_latest', name: 'Kimi-K3.1-Pro', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['low', 'high', 'max'] },
+  { id: 'MiniMax-M3', upstreamKey: 'mmodel', name: 'MiniMax-M3', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
+  { id: 'MiniMax-M4', upstreamKey: 'mmodel_latest', name: 'MiniMax-M4', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
 ]
 
 const STATIC_CN_SEEDS: readonly StaticSeed[] = [
   // Dynamic routing tiers: no capability is attached to the tier itself.
   { id: 'Auto', upstreamKey: 'auto', name: 'Auto', reasoning: false, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
-  { id: 'Qwen4-Max', upstreamKey: 'qmodel_latest', name: 'Qwen4-Max', reasoning: true, supportsEffort: false, supportsImages: true },
-  { id: 'Qwen3.7-Plus', upstreamKey: 'qmodel', name: 'Qwen3.7-Plus', reasoning: true, supportsEffort: false, supportsImages: true },
-  { id: 'Qwen3.6-Flash', upstreamKey: 'q36fmodel', name: 'Qwen3.6-Flash', reasoning: true, supportsEffort: false, supportsImages: true },
-  { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: false, supportsImages: true },
+  { id: 'Qwen4-Max', upstreamKey: 'qmodel_latest', name: 'Qwen4-Max', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
+  { id: 'Qwen3.7-Plus', upstreamKey: 'qmodel', name: 'Qwen3.7-Plus', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
+  { id: 'Qwen3.6-Flash', upstreamKey: 'q36fmodel', name: 'Qwen3.6-Flash', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
+  { id: 'DeepSeek-V4-Pro', upstreamKey: 'dmodel', name: 'DeepSeek-V4-Pro', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
   // Qoder 的 dfmodel 实际服务滚动的最新 DeepSeek V4.1 Flash（显示名 DeepSeek-Flash），原生多模态且有档位。
-  { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
-  { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
+  { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, contextWindow: 500_000, efforts: ['low', 'high', 'max'] },
+  { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 500_000 },
   { id: 'Kimi-K2.7-Code', upstreamKey: 'kmodel', name: 'Kimi-K2.7-Code', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 256_000 },
   { id: 'MiniMax-M2.7', upstreamKey: 'mmodel', name: 'MiniMax-M2.7', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
 ]
@@ -405,8 +445,9 @@ function seedToEntry(seed: StaticSeed, region: QoderRegion): QoderModelEntry {
     reasoningEfforts: seed.reasoning && seed.supportsEffort ? (seed.efforts ?? STATIC_EFFORT_LADDER) : [],
     thinkingDisableable: seed.thinkingDisableable ?? true,
     supportsImages: seed.supportsImages,
-    defaultContextWindow: seed.contextWindow ?? QODER_DEFAULT_CONTEXT_WINDOW[region],
-    defaultMaxTokens: QODER_DEFAULT_MAX_OUTPUT_TOKENS,
+    defaultContextWindow: capQoderContextWindow(seed.contextWindow),
+    ...(modelMaxTokensFor(seed.id) === undefined ? {} : { modelMaxTokens: modelMaxTokensFor(seed.id) }),
+    defaultMaxTokens: defaultMaxTokensFor(seed.id),
     description: null,
   }
   return withHint(facts)

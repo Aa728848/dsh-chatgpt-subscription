@@ -6,6 +6,7 @@ import {
   defaultMinSafeOutputTokens,
   evaluateCompactionWatermarks,
   resolveCompactThreshold,
+  resolveDshCompactionCeiling,
   resolveRollingCompaction,
   taskCompleteSkipReason,
   armedTaskDecision,
@@ -228,6 +229,43 @@ describe('watermark anti-cap clamping, maxSoftTokens, and outputCapRisk', () => 
       deductsOutputReservation: false,
     }).outputCapRisk).toBe(false)
     expect(evaluateCompactionWatermarks({ contextWindow: 200_000 }).outputCapRisk).toBe(false)
+  })
+})
+
+describe('pressurePolicyOf generation selection', () => {
+  it('defaults to the current DSH ceiling and keeps legacy output reservation explicit', () => {
+    expect(resolveDshCompactionCeiling({ contextWindow: 500_000, reservedOutputTokens: 65_536 })).toBe(450_000)
+
+    const current = pressurePolicyOf({
+      thresholdRatio: 0.9,
+      headroomTokens: 32_768,
+      retainTail: false,
+      retainRatio: 0.16,
+      maxTokens: 65_536,
+      minSummaryTokens: 16_384,
+      modelPolicies: [],
+    }, { provider: 'deepseek', model: 'v4' })
+    expect(current).toMatchObject({ deductsOutputReservation: false })
+    expect(resolveDshCompactionCeiling({
+      contextWindow: 500_000,
+      reservedOutputTokens: 65_536,
+      ...current,
+    })).toBe(450_000)
+
+    const legacy = pressurePolicyOf({
+      thresholdRatio: 0.8,
+      headroomTokens: 65_536,
+      retainTail: false,
+      retainRatio: 0.16,
+      maxTokens: 65_536,
+      modelPolicies: [],
+    }, { provider: 'deepseek', model: 'v4' })
+    expect(legacy).toMatchObject({ deductsOutputReservation: true })
+    expect(resolveDshCompactionCeiling({
+      contextWindow: 500_000,
+      reservedOutputTokens: 65_536,
+      ...legacy,
+    })).toBe(368_928)
   })
 })
 

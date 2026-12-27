@@ -74,7 +74,7 @@ describe('Qoder output budget', () => {
     expect(resolveQoderOutputTokens('qmodel_latest', 48_000, budget)).toBe(48_000)
   })
 
-  it('resolveQoderOutputBudgetDetail 按 override > env > catalog > qcs > default 解析并保留基线', () => {
+  it('resolveQoderOutputBudgetDetail 按 override > env > catalog > qcs model > model default > qcs default > global default 解析', () => {
     const explicitQcs = parseQoderOutputBudget({ default: 32_000, models: { kmodel: 64_000 } })
     const modelOnlyQcs = parseQoderOutputBudget({ models: { kmodel: 64_000 } })
     const fallbackBudget = { defaultTokens: 32_000, models: new Map<string, number>() }
@@ -96,6 +96,20 @@ describe('Qoder output budget', () => {
       budget: explicitQcs,
       env: {},
     })).toEqual({ tokens: 32_000, baseTokens: 32_000, source: 'qcs' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'other',
+      modelDefaultTokens: 88_000,
+      budget: explicitQcs,
+      env: {},
+    })).toEqual({ tokens: 88_000, baseTokens: 88_000, source: 'default' })
+
+    expect(resolveQoderOutputBudgetDetail({
+      modelKey: 'kmodel',
+      modelDefaultTokens: 88_000,
+      budget: modelOnlyQcs,
+      env: {},
+    })).toEqual({ tokens: 64_000, baseTokens: 64_000, source: 'qcs' })
 
     expect(resolveQoderOutputBudgetDetail({
       modelKey: 'kmodel',

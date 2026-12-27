@@ -523,7 +523,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     expect(wmAgain.messages).toHaveLength(1)
     expect(wmAgain.messages[0]!.content[0]!.text).toContain('trigger=watermark')
 
-    // 1M 上下文默认压力上限 800K，长窗档首水位为 256K。
+    // 1M 上下文当前压力上限 900K，长窗档首水位为 288K。
     resolvedWin = 1_000_000
     tokens = 150_000
     const qwenAgent = createFakeAgent({ provider: 'qianwen-token-plan', model: 'qwen4-max', sessionId: 'qwen-1m' })
@@ -539,7 +539,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     ) as { messages: unknown[] }
     expect(below1m.messages).toHaveLength(0)
 
-    tokens = 256_000
+    tokens = 288_000
     const above1m = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: qwenAgent, messages: [] }],
@@ -572,7 +572,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     }
 
     // 恢复模式也按实际压力上限缩放水位。
-    tokens = 61_000
+    tokens = 74_000
     const wm = await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
     expect(wm.messages).toHaveLength(1)
     expect(wm.messages[0]!.content[0]!.text).toContain('trigger=watermark')

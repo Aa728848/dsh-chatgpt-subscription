@@ -54,12 +54,12 @@ describe('AWS Quick observed context windows',()=>{
    await adapter.dispose()
   }finally{await cleanup(file)}
  })
- it('turns the migrated 1M Smart window into an 800k DSH compaction ceiling',()=>{
+ it('turns the migrated 1M Smart window into the current DSH compaction ceiling',()=>{
   const settings=parseAwsQuickSettings({lastUsage:{inputTokens:2,outputTokens:3,recordedAt:100,model:'smart',resolvedModelId:'us.anthropic.claude-sonnet-5',contextWindow:1_000_000}})
   const models=quickModelsWithContext(settings.observedContextWindows)
   expect(models.find((model)=>model.id==='quick-smart')?.contextWindow).toBe(1_000_000)
   expect(models.find((model)=>model.id==='quick-fast')?.contextWindow).toBe(131_072)
-  expect(resolveDshCompactionCeiling({contextWindow:models.find((model)=>model.id==='quick-smart')!.contextWindow})).toBe(800_000)
-  expect(resolveDshCompactionCeiling({contextWindow:models.find((model)=>model.id==='quick-fast')!.contextWindow})).toBe(131_072-65_536)
+  expect(resolveDshCompactionCeiling({contextWindow:models.find((model)=>model.id==='quick-smart')!.contextWindow})).toBe(900_000)
+  expect(resolveDshCompactionCeiling({contextWindow:models.find((model)=>model.id==='quick-fast')!.contextWindow})).toBe(98_304)
  })
 })
