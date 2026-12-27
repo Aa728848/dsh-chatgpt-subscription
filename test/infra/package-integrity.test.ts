@@ -65,6 +65,20 @@ describe('Package Integrity & BOM Checks', () => {
     expect(pkg.exports['./api']).toEqual({ types: './lib/types/index.d.ts', default: './lib/index.js' })
   })
 
+  it.runIf(fs.existsSync(path.join(ROOT_DIR, 'lib/index.js')))('emits every type entry advertised by the built package', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')) as {
+      types: string
+      exports: Record<string, string | { types?: string }>
+    }
+    const declarations = new Set([pkg.types])
+    for (const entry of Object.values(pkg.exports)) {
+      if (typeof entry !== 'string' && entry.types) declarations.add(entry.types)
+    }
+    for (const declaration of declarations) {
+      expect(fs.statSync(path.join(ROOT_DIR, declaration), { throwIfNoEntry: false })?.isFile(), declaration).toBe(true)
+    }
+  })
+
   it('ensures all source, config, and documentation files contain no UTF-8 BOM', () => {
     const files = [
       path.join(ROOT_DIR, 'package.json'),

@@ -22,6 +22,8 @@
   },
   "include": [
     "../src/index.ts",
+    "../src/launcher.ts",
+    "../src/launcher-progress-updates.ts",
     "../src/entries/**/*.ts",
     "../src/compat.ts",
     "../src/shared/**/*.ts",
