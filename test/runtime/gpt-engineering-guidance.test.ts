@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { progressSectionText } from '../../src/host/runtime/progress-updates/prompt.ts'
 import type { GenerateOptions } from '../../src/host/common/llm-compat.ts'
 import {
   GPT_63_ENGINEERING_GUIDANCE,
@@ -12,6 +13,20 @@ import {
 const TOOLS = [{ name: 'read_file', description: 'Read one file', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>
 
 describe('GPT engineering guidance profiles', () => {
+  it.each(['gpt-6.3-astra', 'gpt-6-sol'])('preserves the existing owner and never repeats guidance on %s', model => {
+    const base = 'custom instructions'
+    const complete = appendGptEngineeringGuidance(base, TOOLS, model)
+    expect(appendGptEngineeringGuidance(complete, TOOLS, model)).toBe(complete)
+    const progress = progressSectionText()()
+    const withSection = appendGptEngineeringGuidance(progress, TOOLS, model)
+    expect(withSection).not.toContain(GPT_PROGRESS_GUIDANCE)
+    expect(withSection.startsWith(progress)).toBe(true)
+    expect(appendGptEngineeringGuidance(withSection, TOOLS, model)).toBe(withSection)
+    const withHost = appendGptEngineeringGuidance(GPT_PROGRESS_GUIDANCE, TOOLS, model)
+    expect(withHost.split(GPT_PROGRESS_GUIDANCE)).toHaveLength(2)
+    expect(withHost).toContain(model === 'gpt-6.3-astra' ? GPT_63_ENGINEERING_GUIDANCE : GPT_ENGINEERING_GUIDANCE)
+  })
+
   it.each(['gpt-6.3-astra', ' GPT-6.3-ASTRA ', 'openai/gpt-6.3-astra'])('selects the confirmed GPT-6.3 profile for %s', model => {
     expect(gptEngineeringProfileOf(model)).toBe('gpt-6.3')
   })

@@ -105,6 +105,7 @@
   name: '@eddyskywalker/dsh-chatgpt-subscription/codemode'
   config:
     nativeToolsOnly: true
+    compactSection: true
     nativeTools:
       - cache_warmup_result
       - swarm_board

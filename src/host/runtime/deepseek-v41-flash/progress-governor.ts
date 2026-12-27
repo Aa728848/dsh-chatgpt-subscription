@@ -3,6 +3,7 @@
  * 它只看行动是否推进，与看文本重复的推理坍塌守卫互补；最后一级要求就具体阻塞点提问。
  * enableStreamCut 为 false 时只被动累计推理长度并发送尾部软提醒，不取消请求、不截断流式输出。
  */
+import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import {
@@ -38,7 +39,7 @@ const IGNORED_TOOLS: ReadonlySet<string> = new Set(['progress_update', 'dispatch
 
 type Level = 0 | 1 | 2 | 3
 
-export interface ProgressGovernorOptions {
+export interface ProgressGovernorOptions extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
   readonly stepThresholds?: readonly [number, number, number]
   readonly reasoningCharThresholds?: readonly [number, number, number]
@@ -62,7 +63,7 @@ export interface ProgressGovernorOptions {
 }
 
 interface GovernorState {
-  routeKey?: string
+  readonly routeKey: string
   stepsSinceProgress: number
   reasoningSinceProgress: number
   level: Level
@@ -103,8 +104,9 @@ function assertPositive(name: string, value: number): void {
   if (!Number.isInteger(value) || value < 1) throw new Error(`progress-governor: ${name} must be an integer >= 1`)
 }
 
-function createState(): GovernorState {
+function createState(routeKey: string): GovernorState {
   return {
+    routeKey,
     stepsSinceProgress: 0,
     reasoningSinceProgress: 0,
     level: 0,
@@ -182,22 +184,23 @@ export function toolEvidenceKey(name: string, args: unknown, result: unknown): s
   return `${name}\u0000${digest(boundText(stableStringify(args)))}\u0000${digest(boundText(resultText(result)))}`
 }
 
+/** A new range or changed output is evidence; alternating two seen reads is not. Keep only bounded digests. */
+export function rememberToolEvidence(seen: Map<string, true>, name: string, args: unknown, result: unknown): boolean {
+  const fingerprint = toolEvidenceKey(name, args, result)
+  const repeated = seen.delete(fingerprint)
+  seen.set(fingerprint, true)
+  if (seen.size > MAX_EVIDENCE) {
+    const oldest = seen.keys().next().value
+    if (oldest !== undefined) seen.delete(oldest)
+  }
+  return !repeated
+}
+
 function classifyProgress(state: GovernorState, name: string, args: unknown, result: unknown): boolean {
   if (USER_INPUT_TOOLS.has(name)) return true
   if (name === 'todo_write') return todoProgress(state, args)
   if (MUTATING_TOOL.test(name)) return true
-  const fingerprint = toolEvidenceKey(name, args, result)
-  if (state.evidence.has(fingerprint)) {
-    state.evidence.delete(fingerprint)
-    state.evidence.set(fingerprint, true)
-    return false
-  }
-  state.evidence.set(fingerprint, true)
-  if (state.evidence.size > MAX_EVIDENCE) {
-    const oldest = state.evidence.keys().next().value
-    if (oldest !== undefined) state.evidence.delete(oldest)
-  }
-  return true
+  return rememberToolEvidence(state.evidence, name, args, result)
 }
 
 export function renderProgressNotice(input: {
@@ -265,10 +268,9 @@ export function installDeepSeekV41FlashProgressGovernor(
 
   const stateFor = (sessionId: string, model?: string, provider?: string): GovernorState => {
     let state = states.get(sessionId)
-    const routeKey = options.programOutputEvidence?.(model, provider) ? JSON.stringify([provider, model]) : undefined
+    const routeKey = JSON.stringify([provider, model])
     if (state === undefined || state.routeKey !== routeKey) {
-      state = createState()
-      if (routeKey !== undefined) state.routeKey = routeKey
+      state = createState(routeKey)
       states.set(sessionId, state)
     }
     return state
@@ -294,8 +296,8 @@ export function installDeepSeekV41FlashProgressGovernor(
     if (decision === undefined || decision.kind === 'reject' || payload?.signal?.aborted === true) return decision
     const route = readScopeRoute(payload?.agent, payload?.modelSelection)
     if (route.sessionId === undefined) return decision
-    if (!enabled() || !matchModel(route.model, route.provider)) {
-      if (options.programOutputEvidence) states.delete(route.sessionId)
+    if (!enabled() || !matchModel(route.model, route.provider) || !allowsModelGuidance(options, payload?.agent, route)) {
+      states.delete(route.sessionId)
       return decision
     }
     const state = stateFor(route.sessionId, route.model, route.provider)
@@ -304,10 +306,8 @@ export function installDeepSeekV41FlashProgressGovernor(
     // 新的真实用户输入就是新信息：清零停滞计量，并重开本次请求的干预预算。
     if (incoming.some(isRealUserMessage)) {
       markProgress(state)
-      if (state.routeKey !== undefined) {
-        state.evidence.clear()
-        state.todoStatuses.clear()
-      }
+      state.evidence.clear()
+      state.todoStatuses.clear()
       state.noticesThisRequest = 0
       state.cutsThisRequest = 0
       return decision
@@ -339,11 +339,13 @@ export function installDeepSeekV41FlashProgressGovernor(
     if (!enabled()) return decision
     const route = readScopeRoute(exec?.agent)
     if (route.sessionId === undefined || !matchModel(route.model, route.provider)) return decision
+    if (!allowsModelGuidance(options, exec?.agent, route)) return decision
     const name = typeof exec?.name === 'string' ? exec.name : ''
     const failed = (isRecord(result) && result['isError'] === true) || (isRecord(decision) && decision['kind'] === 'block')
     if (failed || name.length === 0 || IGNORED_TOOLS.has(name)) return decision
     const state = stateFor(route.sessionId, route.model, route.provider)
-    const wrapper = state.routeKey !== undefined && (name === 'code_run' || name === 'run_code')
+    const wrapper = (name === 'code_run' || name === 'run_code')
+      && options.programOutputEvidence?.(route.model, route.provider) !== false
     if (classifyProgress(state, name, wrapper ? undefined : exec?.arguments, result)) markProgress(state)
     return decision
   }
@@ -377,6 +379,8 @@ export function installDeepSeekV41FlashProgressGovernor(
     const model = request?.model ?? route?.model
     const provider = request?.provider ?? route?.provider
     if (!matchModel(model, provider)) return next()
+    const streamRoute = { ...(model ? { model } : {}), ...(provider ? { provider } : {}) }
+    if (!allowsModelGuidance(options, agent, streamRoute)) return next()
     const state = stateFor(sessionId, model, provider)
     const canCut = streamCutEnabled && typeof agent?.cancel === 'function' && typeof agent.steer === 'function'
 
@@ -392,6 +396,7 @@ export function installDeepSeekV41FlashProgressGovernor(
             && state.deliveredLevel >= 1
             && attempt >= cutChars
             && state.cutsThisRequest < maxCuts
+            && allowsModelGuidance(options, agent, streamRoute)
           ) {
             cut(state, agent!, sessionId)
             return

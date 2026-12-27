@@ -52,7 +52,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsScaffoldingGroupNote: 'Сила подсказок и строка ресурсов под возможности модели',
   settingsScaffoldingGroupDetailHint: 'Базовая защита префиксного кеша, безопасности и переполнения всегда активна. Здесь настраиваются когнитивные напоминания, объективная телеметрия и подсказки при пустом опросе.',
   settingsScaffoldingModeName: 'Режим каркаса выполнения',
-  settingsScaffoldingModeNote: 'Адаптивный включает подсказки по профилю модели и пресету; минимальный оставляет только базовую защиту и телеметрию для флагманских моделей',
+  settingsScaffoldingModeNote: 'Адаптивный режим учитывает модель и текущий пресет, минимальный отключает подсказки модели. Только полная защита может расходовать дополнительную квоту на сводку цели долгих задач DeepSeek V4.1 Flash.',
   settingsScaffoldingModeAdaptive: 'Адаптивный (рекомендуется)',
   settingsScaffoldingModeFull: 'Полная защита',
   settingsScaffoldingModeMinimal: 'Минимальный прямой',

@@ -10,9 +10,9 @@ import {
   type RuntimeMeterMode,
   type ScaffoldingMode,
 } from '../../shared/runtime-meter.ts'
-import { isDeepSeekV41Flash, readScopeRoute } from './deepseek-v41-flash/match.ts'
-import { matchOpenModelProfile } from './open-models/profiles.ts'
-import { isRecord } from '../common/json-utils.ts'
+import { isDeepSeekV41Flash, readScopeRoute, type DetectedRoute } from './deepseek-v41-flash/match.ts'
+import { matchOpenModelFamily } from './open-models/identity.ts'
+import { activePreset } from './active-preset.ts'
 import { resolveModelCapabilityTier } from '../common/model-capability-tier.ts'
 
 export interface VolatileLike<T> {
@@ -64,25 +64,20 @@ export const DIRECT_PRESET_ID = 'direct'
 
 /** Extract the active preset id from a session or agent scope when exposed by the harness. */
 export function readScopePresetId(scope: unknown): string | undefined {
-  if (!isRecord(scope)) return undefined
-  const candidates: unknown[] = [
-    scope['presetId'],
-    scope['agentPreset'],
-    isRecord(scope['options']) ? scope['options']['preset'] : undefined,
-    isRecord(scope['options']) ? scope['options']['agentPreset'] : undefined,
-    isRecord(scope['session']) && isRecord(scope['session']['header'])
-      ? scope['session']['header']['preset']
-      : undefined,
-    isRecord(scope['session']) && isRecord(scope['session']['header'])
-      ? scope['session']['header']['agentPreset']
-      : undefined,
-  ]
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim() !== '') {
-      return candidate.trim().toLowerCase()
-    }
-  }
-  return undefined
+  return activePreset(scope)?.toLowerCase()
+}
+
+export interface ModelScaffoldingOptions {
+  readonly scaffoldingMode?: (() => ScaffoldingMode) | undefined
+}
+
+/** Only gate model advice. Tool authorization, cache protection and protocol repair are independent. */
+export function allowsModelGuidance(options: ModelScaffoldingOptions, scope: unknown, route: DetectedRoute): boolean {
+  return resolveScaffoldingDecision({
+    scope, mode: options.scaffoldingMode?.() ?? 'adaptive', meterMode: 'off',
+    ...(route.provider ? { provider: route.provider } : {}),
+    ...(route.model ? { model: route.model } : {}),
+  }).allowModelCognitiveCrutches
 }
 
 export function isDirectPresetScope(scope: unknown): boolean {
@@ -125,13 +120,13 @@ export interface ScaffoldingDecision {
  * model tiers, V4.1 Flash, and open-model profiles drive adaptive behaviour.
  */
 export function resolveScaffoldingDecision(input: ScaffoldingPolicyInput): ScaffoldingDecision {
-  const detected = input.scope !== undefined ? readScopeRoute(input.scope) : {}
+  const detected = input.scope !== undefined && (input.provider === undefined || input.model === undefined) ? readScopeRoute(input.scope) : {}
   const provider = input.provider ?? detected.provider
   const model = input.model ?? detected.model
   const presetId = (input.presetId ?? readScopePresetId(input.scope))?.toLowerCase()
   const directPreset = presetId === DIRECT_PRESET_ID
   const matchedModelProfile = isDeepSeekV41Flash(model, provider)
-    || matchOpenModelProfile(model, provider) !== undefined
+    || matchOpenModelFamily(model, provider) !== undefined
   const capabilityTier = resolveModelCapabilityTier(model, provider)
   const effectiveCapabilityTier: ModelCapabilityTier = capabilityTier ?? 'standard'
   const tierFields = {

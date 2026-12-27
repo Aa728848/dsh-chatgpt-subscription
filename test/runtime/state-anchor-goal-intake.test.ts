@@ -385,26 +385,39 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     }
   })
 
-  it('两套状态锚都登记原始目标，并优先采用已校验摘要', async () => {
+  it('全量下两套状态锚只为确需压缩的原始目标申请摘要，已缓存时直接复用', async () => {
     const host = createHost()
     const requests: Array<[string | undefined, string, { provider?: string; model?: string }]> = []
+    let cached = false
     const goalSummary = {
       request(sessionId: string | undefined, source: string, route: { provider?: string; model?: string }) { requests.push([sessionId, source, route]) },
       lookup(source: string, route: { provider?: string; model?: string }) {
-        return source.includes('Qoder') && route.model !== undefined ? '1. 摘要一 2. 摘要二' : undefined
+        return cached && source.includes('Qoder') && route.model !== undefined ? '1. 摘要一 2. 摘要二' : undefined
       },
     }
     installDeepSeekV41FlashStateAnchor(host.ctx, {
+      scaffoldingMode: () => 'full',
       stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0, goalSummary,
     })
     installOpenModelStateAnchor(host.ctx, {
+      scaffoldingMode: () => 'full',
       stateAnchorEnabledOverride: true,
       stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0, goalSummary,
     })
-    const raw = '1. 修复 Qoder 注册恢复。\n2. 补齐测试并运行验证。'
-
-    const flash = await anchorLines(host, agentOf('deepseek-official', 'deepseek-flash', 'flash-summary'), 1, [user(raw)])
-    const open = await anchorLines(host, agentOf('minimax-code', 'MiniMax-M4', 'open-summary'), 1, [user(raw)])
+    const flashAgent = agentOf('deepseek-official', 'deepseek-flash', 'flash-summary')
+    const openAgent = agentOf('minimax-code', 'MiniMax-M4', 'open-summary')
+    const brief = '修复 Qoder 注册恢复。'
+    expect((await anchorLines(host, flashAgent, 1, [user(brief)])).goal).toContain(brief)
+    expect((await anchorLines(host, openAgent, 1, [user(brief)])).goal).toContain(brief)
+    expect(requests).toEqual([])
+    const raw = '修复 Qoder 注册恢复。' + '保留调用方约束与现有配置。'.repeat(40) + '补齐测试并运行验证。'
+    const initialFlash = await anchorLines(host, flashAgent, 2, [user(raw)])
+    const initialOpen = await anchorLines(host, openAgent, 2, [user(raw)])
+    expect(initialFlash.goal).toContain('Qoder')
+    expect(initialOpen.goal).toContain('Qoder')
+    cached = true
+    const flash = await anchorLines(host, flashAgent, 3, [user('继续')])
+    const open = await anchorLines(host, openAgent, 3, [user('继续')])
 
     expect(requests.map(([sessionId, source]) => [sessionId, source])).toEqual([['flash-summary', raw], ['open-summary', raw]])
     expect(requests[0]?.[2]).toMatchObject({ provider: 'deepseek-official', model: 'deepseek-flash' })

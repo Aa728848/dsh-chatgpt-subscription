@@ -388,6 +388,23 @@ describe('apply: 24 轮催促', () => {
     }
   })
 
+  it('嵌套工具已汇报的那一步不被外层 code_run 重计', async () => {
+    projections = stepProjection
+    const fake = mount(true, 1)
+    const exec = stepExec(1, 'code_run')
+    await fake.tools.get(NOTIFY_USER_TOOL)!.execute({ message: 'updated' }, exec as never)
+    expect((await fake.postExecute(exec)).additionalContexts ?? []).toHaveLength(0)
+    expect((await fake.postExecute(stepExec(2))).additionalContexts).toHaveLength(1)
+  })
+
+  it('子代理只携带 id 时也不向它发出整棵树的提醒', async () => {
+    sessionTable.set('root', { header: { id: 'root' } })
+    sessionTable.set('c', { header: { id: 'c', parentSession: 'root' } })
+    const fake = mount(true, 1)
+    expect((await fake.postExecute({ agent: { id: 'c' } })).additionalContexts ?? []).toHaveLength(0)
+    expect((await fake.postExecute({ agent: { id: 'root' } })).additionalContexts).toHaveLength(1)
+  })
+
   it('开关关闭时完全跳过：既不计数也不注入', async () => {
     const enabled = volatileField(false)
     const fake = mount(enabled)
@@ -435,7 +452,36 @@ describe('apply: 24 轮催促', () => {
       // eslint-disable-next-line no-await-in-loop -- 催促计数逐轮累积：本轮结果取决于上一轮的计数，并行会改掉被测语义。
       expect((await fake.postExecute(childExec)).additionalContexts ?? []).toHaveLength(0)
     }
-    expect((await fake.postExecute(childExec)).additionalContexts).toHaveLength(1)
+    expect((await fake.postExecute(childExec)).additionalContexts ?? []).toHaveLength(0)
+    const next = async () => ({ kind: 'enter', messages: [{ role: 'tool' }] })
+    expect((await fake.preStep(childExec.agent, next)).messages).toHaveLength(1)
+    expect((await fake.preStep(rootExec.agent, async () => ({ kind: 'enter', messages: [] }))).messages).toEqual([])
+    expect((await fake.preStep(rootExec.agent, next)).messages).toHaveLength(2)
+    expect((await fake.preStep(rootExec.agent, next)).messages).toHaveLength(1)
+  })
+
+  it('不同会话同序号独立计数；并行交错的同一步只算一次', async () => {
+    projections = stepProjection
+    sessionTable.set('root', { header: { id: 'root' } })
+    const fake = mount(true, 3)
+    const child = { agent: { id: 'child', session: { header: { id: 'child', parentSession: 'root' }, stepSeq: 1 } } }
+    for (const exec of [stepExec(1), child, stepExec(1), child]) {
+      expect((await fake.postExecute(exec)).additionalContexts ?? []).toHaveLength(0)
+    }
+    expect((await fake.postExecute(stepExec(2))).additionalContexts).toHaveLength(1)
+  })
+
+  it('子会话达到门槛后，主代理的新用户轮次或直通策略不补发陈旧催促', async () => {
+    sessionTable.set('root', { header: { id: 'root' } })
+    const fake = mount(true, 1)
+    const child = { agent: { id: 'c', session: { header: { id: 'c', parentSession: 'root' } } } }
+    const next = async () => ({ kind: 'enter', messages: [{ role: 'tool' }] })
+    await fake.postExecute(child)
+    expect((await fake.preStep()).messages).toHaveLength(1)
+    expect((await fake.preStep(undefined, next)).messages).toHaveLength(1)
+    await fake.postExecute(child)
+    expect((await fake.preStep({ id: 'root', presetId: 'direct' }, next)).messages).toHaveLength(1)
+    expect((await fake.preStep(undefined, next)).messages).toHaveLength(1)
   })
 
   it('不同会话各自计数，互不影响', async () => {

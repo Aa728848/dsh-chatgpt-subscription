@@ -381,6 +381,7 @@ Task-scoped only (never carries into the next task). Outside planned direct exec
       name: CODEMODE_PACKAGE,
       config: {
         nativeToolsOnly: true,
+        compactSection: true,
         nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
       },
     },
@@ -431,7 +432,6 @@ function derivePreset(
   rowIds: readonly string[],
   persona: string,
   nativeTools: readonly string[],
-  compactSection = false,
 ): PresetDefinition {
   return {
     id,
@@ -447,7 +447,7 @@ function derivePreset(
             ...row,
             config: {
               nativeToolsOnly: true,
-              ...(compactSection ? { compactSection: true } : {}),
+              compactSection: true,
               nativeTools: [...nativeTools],
             },
           }
@@ -580,7 +580,6 @@ export const DIRECT_PRESET: PresetDefinition = derivePreset(
   DIRECT_ROW_IDS,
   DIRECT_PERSONA,
   DIRECT_NATIVE_TOOLS,
-  true,
 )
 
 /**

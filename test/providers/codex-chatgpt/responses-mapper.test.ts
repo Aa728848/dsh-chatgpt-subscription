@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { GPT_63_ENGINEERING_GUIDANCE, GPT_PROGRESS_GUIDANCE } from '../../../src/host/common/gpt-engineering-guidance.ts'
 import { createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { toToolCallId as ToolCallId } from '../../../src/host/common/brand-compat.ts'
 import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
@@ -22,6 +23,17 @@ function declaredTools(payload: { tools?: unknown; input: Array<Record<string, u
 }
 
 describe('Responses payload mapping', () => {
+  it('does not duplicate instructions supplied by the host in either leading channel', async () => {
+    const payload = await buildResponsesPayload({
+      provider: 'codex-chatgpt', model: 'gpt-6.3-astra', system: GPT_63_ENGINEERING_GUIDANCE,
+      tools: [{ name: 'read', description: 'Read', parameters: { type: 'object' } }],
+      messages: [{ id: 's', role: 'system', content: [{ type: 'text', text: GPT_PROGRESS_GUIDANCE }] }],
+    } as unknown as GenerateOptions, unusedAttachments())
+    const text = developerText(payload)
+    expect(text.split(GPT_PROGRESS_GUIDANCE)).toHaveLength(2)
+    expect(text.split(GPT_63_ENGINEERING_GUIDANCE)).toHaveLength(2)
+  })
+
   it.each(['gpt-5.6-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna'])('maps system, images, tool calls and tool results for %s without provider URLs', async (model) => {
     const options = {
       provider: 'codex-chatgpt', model, system: 'Be precise.',

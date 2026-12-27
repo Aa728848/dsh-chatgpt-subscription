@@ -109,8 +109,8 @@
 | `noAnswerResume` | `object \| false` | `{}`（开启） | 重载插件 | 模型未输出正文也未调工具即结束时自动续跑；新宿主队列有未消费输入时优先唤醒已有队列，否则补发续跑提示 |
 | `reasoningCollapseGuard` | `GuardOptions \| false` | `false`（关闭） | 重载插件 | 字面 + 语义双信号连续越线时切断退化推理流并续跑 |
 | `codexStreamIdleTimeoutMs` | 正整数（ms） | `120000` | 重载插件 | Codex Responses 流式传输活动空闲超时 |
-| `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 是否启用 `progress_update` 工具与提示引导 |
-| `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 连续未汇报工具步数的提醒阈值 |
+| `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 控制进展展示与催促；工具声明和可见时的系统段保持稳定，关闭时返回未展示 |
+| `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 委派树合并计数，有步号时按发出会话去重；子代理达到阈值只待主代理下一次有效工作步处理，不催子代理、不唤醒空闲会话 |
 | `progressUpdatesLanguage` | `'auto' \| 'zh' \| 'en' \| 'ru'` | `'auto'` | **热生效（volatile）** | 进展汇报输出语言 |
 | `promptInjectionEnabled` | `boolean` | `false` | **热生效（volatile）** | 提示词注入总开关；主插件直接注册系统提示词分节，无需安装扩展 |
 | `promptInjectionText` | `string` | `''` | **热生效（volatile）** | 用户自行填写并注入系统提示词的正文；留空不注入，主插件不内置任何提示词 |
@@ -127,10 +127,10 @@
 | `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 检测末尾段落的文字反问并按全篇风险分流（对所有模型生效）：低风险短问句提醒直接执行或改用正式提问工具，含高风险词或超过 500 字的长汇报绝不催促直接执行，仅提醒改用正式提问工具并可先完成无须授权的独立步骤；开启时请关闭 auto-continue 自治循环 |
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Sub2API 生图/编辑、Grok Imagine 生图与视频共 17 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
-| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「运行增强 → 缓存与上下文」中切换） |
+| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | V4.1 Flash 上下文保护与执行优化。仅脚手架选 `full` 时，实际发送状态锚、长目标需压缩且同路由主请求仍有后续工具工作，才可能额外请求一次目标摘要，消耗额度。其余情况用本地目标；失败不逐锚重试 |
 | `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 为已登记的开源模型与特定型号（如 Kimi K3.2 Flash）提供上下文稳定性、针对性执行纪律、按画像启用的无进展软提醒、[重复验证失败时的分型号排查建议](open-model-execution.md)与前缀缓存保护（未登记的模型不受影响；亦可在「运行增强 → 缓存与上下文」中切换） |
 | `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「运行增强 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3/K3.1 Pro/K3.2 Flash 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
-| `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 运行时脚手架分层模式（亦可在「运行增强 → 脚手架与运行度量」中切换）：底层前缀缓存、安全与溢出护栏始终保留；`adaptive` 按精确模型画像与预设自适应启用认知提醒，`full` 保留全部认知增强，`minimal` 剥离周期状态锚、模型说教段与进展催促，适合前沿旗舰模型 |
+| `scaffoldingMode` | `'adaptive' \| 'full' \| 'minimal'` | `'adaptive'` | **热生效（volatile）** | 自适应按当前预设和精确型号判断，直通及前沿档不发模型纪律、状态锚或进展催促。`full` 允许匹配的模型引导及上述可选摘要；`minimal` 关闭模型引导。均保留缓存、权限、溢出保护和独立配置的客观仪表盘。此项不是预设选择器 |
 | `runtimeMeter` | `'auto' \| 'always' \| 'off'` | `'auto'` | **热生效（volatile）** | 前缀缓存友好的尾部单行客观资源仪表盘（亦可在「运行增强 → 脚手架与运行度量」中切换）：`auto` 在跨 15% 水位、大输出或缓存命中异常时附带一行上下文占比、缓存命中、会话累计步数与本轮耗时；上下文优先读取 DSH 的会话上下文压力投影，随会话内容和压缩变化更新，旧版宿主或缺少投影时再退回最近请求用量加后续输出估算；`always` 每步附带，`off` 关闭 |
 | `pollingLoopGuard` | `boolean` | `true` | **热生效（volatile）** | 高频空轮询提醒（亦可在「运行增强 → 脚手架与运行度量」中切换）：同一后台任务或子代理在短窗口内连续多次无增量读取时，在工具结果尾部提示改用更大单次 `timeoutMs` 或等待完成通知 |
 | `skipSessionTitle` | `boolean` | `true` | **热生效（volatile）** | 跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题 |

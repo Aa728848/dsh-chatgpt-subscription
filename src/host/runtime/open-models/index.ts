@@ -201,7 +201,7 @@ export function installOpenModelsOptimizations(
   const disposers: Array<() => void> = []
 
   disposers.push(installOpenModelDiscipline(ctx, {
-    enabled,
+    enabled, scaffoldingMode: options.scaffoldingMode,
     ...(options.stateAnchorOptions?.stateAnchorMode === undefined
       ? {}
       : { stateAnchorMode: options.stateAnchorOptions.stateAnchorMode }),
@@ -222,11 +222,11 @@ export function installOpenModelsOptimizations(
     disposers.push(installOpenModelStateAnchor(ctx, {
       ...options.stateAnchorOptions,
       ...(options.estimateContextTokens === undefined ? {} : { estimateContextTokens: options.estimateContextTokens }),
-      enabled,
+      enabled, scaffoldingMode: options.scaffoldingMode,
     }))
   }
   disposers.push(installOpenModelObservationGuard(ctx, {
-    enabled,
+    enabled, scaffoldingMode: options.scaffoldingMode,
     ...(options.runawayEnabled === undefined ? {} : { runawayEnabled: options.runawayEnabled }),
     ...(options.observationMinChars === undefined ? {} : { minChars: options.observationMinChars }),
     ...(options.estimateContextTokens === undefined ? {} : { estimateContextTokens: options.estimateContextTokens }),
@@ -251,7 +251,7 @@ export function installOpenModelsOptimizations(
       enabled, runawayEnabled: options.runawayEnabled, scaffoldingMode: options.scaffoldingMode,
     }))
     disposers.push(installDeepSeekV41FlashProgressGovernor(ctx, {
-      enabled,
+      enabled, scaffoldingMode: options.scaffoldingMode,
       matchModel: (model, provider) => matchOpenModelProfile(model, provider)?.progressGovernor === true,
       programOutputEvidence: (model, provider) => matchOpenModelProfile(model, provider)?.executionPolicy?.evidenceReads === true,
       enableStreamCut: false,

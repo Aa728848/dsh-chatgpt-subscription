@@ -97,6 +97,38 @@ async function run(host: ReturnType<typeof createHost>, request: GenerateOptions
 }
 
 describe('同主模型目标摘要', () => {
+  it('不为最终答案、取消、换路由、关停或已经失败的同一摘要多发请求', async () => {
+    const host = createHost({ summaryText: 'invalid summary' })
+    let enabled = true
+    const handle = installGoalSummary(host.ctx, { enabled: () => enabled })
+    handle.request('session-1', source, routeA)
+    await run(host, mainRequest('session-1', routeB))
+    await run(host, mainRequest())
+    handle.request('session-1', source, routeA)
+    enabled = false
+    await run(host, mainRequest())
+    enabled = true
+    await run(host, mainRequest())
+    handle.request('session-1', source, routeA)
+    await run(host, { ...mainRequest(), signal: AbortSignal.abort() })
+    expect(host.requests.filter(r => r.purpose)).toHaveLength(0)
+    for (let i = 0; i < 2; i++) {
+      handle.request('session-1', source, routeA)
+      await run(host, mainRequest())
+      await handle.whenIdle()
+    }
+    expect(host.requests.filter(r => r.purpose)).toHaveLength(1)
+    expect(handle.lookup(source, routeA)).toBeUndefined()
+    handle.dispose()
+    const stopped = createHost({ mainChunks: [{ type: 'finish', reason: { kind: 'stop' } }] })
+    const done = installGoalSummary(stopped.ctx)
+    done.request('session-1', source, routeA)
+    await run(stopped, mainRequest())
+    await done.whenIdle()
+    expect(stopped.requests).toHaveLength(1)
+    done.dispose()
+  })
+
   it('主请求成功后复用原前缀，只在尾部追加摘要指令并缓存严格结果', async () => {
     const host = createHost()
     const handle = installGoalSummary(host.ctx)

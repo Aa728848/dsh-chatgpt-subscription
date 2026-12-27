@@ -45,6 +45,7 @@ interface LlmServiceLike {
 }
 
 interface PendingSummary {
+  readonly key: string
   readonly source: string
 }
 
@@ -211,9 +212,10 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
   const maxTokens = Math.max(64, config.maxTokens ?? DEFAULT_MAX_TOKENS)
   const maxEntries = Math.max(1, config.maxEntries ?? DEFAULT_MAX_ENTRIES)
   const pending = new Map<string, PendingSummary>()
+  const attempted = new Map<string, string>()
   const entries = new Map<string, SummaryEntry>()
   const inFlight = new Map<string, Promise<void>>()
-  const controllers = new Set<AbortController>()
+  const controllers = new Map<AbortController, string>()
   const summaryRequests = new WeakSet<object>()
   let disposed = false
 
@@ -231,7 +233,7 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
     const llm = llmOf(host)
     if (llm === undefined) return undefined
     const controller = new AbortController()
-    controllers.add(controller)
+    controllers.set(controller, main.sessionId ?? '')
     const timer = setTimeout(() => controller.abort(new Error('goal summary deadline exceeded')), timeoutMs)
     timer.unref?.()
     const { stop: _stop, signal: _signal, maxTokens: mainMaxTokens, ...stable } = main
@@ -273,17 +275,17 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
       clearTimeout(timer)
       controllers.delete(controller)
     }
-    if (invalid || finishKind === undefined) return undefined
+    if (invalid || controller.signal.aborted || finishKind === undefined) return undefined
     const text = parseGoalSummary(deltas.length > 0 ? deltas.join('') : blocks.join('\n'), request.source)
     return text === undefined ? undefined : { text, ...(usage === undefined ? {} : { usage }) }
   }
 
-  const launch = (sessionId: string, main: GenerateOptions): void => {
-    const request = pending.get(sessionId)
-    if (request === undefined) return
-    pending.delete(sessionId)
+  const launch = (sessionId: string, main: GenerateOptions, request: PendingSummary): void => {
     const key = summaryKey(request.source, { provider: main.provider, model: main.model })
-    if (entries.has(key) || inFlight.has(key)) return
+    if (request.key !== key || entries.has(key) || inFlight.has(key) || attempted.get(sessionId) === key) return
+    // A rejected summary falls back to the local goal, not another request on every anchor.
+    attempted.set(sessionId, key)
+    if (attempted.size > maxEntries) attempted.delete(attempted.keys().next().value!)
     const promise = summarize(main, request)
       .then(entry => { if (entry !== undefined && !disposed) remember(key, entry) })
       .catch(() => undefined)
@@ -298,15 +300,19 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
     if (typeof next !== 'function') return
     const sessionId = stringOf(options.sessionId)
     const main = sessionId !== undefined && !summaryRequests.has(options) && isMainRequest(options)
-    let completed = false
+    const request = main ? pending.get(sessionId) : undefined
+    let continuing = false
     try {
       for await (const chunk of next()) {
-        if (chunk.type === 'finish' && chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted') completed = true
+        if (chunk.type === 'finish') continuing = chunk.reason.kind === 'tool-calls'
         yield chunk
       }
     } finally {
-      // 消费方收到 finish 后可能立即停止；主流已成功结束就仍应调度摘要。
-      if (main && completed && !disposed && isEnabled(config.enabled)) launch(sessionId!, options)
+      // Consume only this main request. A final answer, cancellation or route switch needs no future anchor.
+      if (sessionId && request && pending.get(sessionId) === request) {
+        pending.delete(sessionId)
+        if (continuing && !options.signal?.aborted && !disposed && isEnabled(config.enabled)) launch(sessionId, options, request)
+      }
     }
   }
 
@@ -314,16 +320,17 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
 
   return {
     request(sessionId, source, route) {
-      if (disposed || !isEnabled(config.enabled)) return
       const id = stringOf(sessionId)
-      if (id === undefined || source.trim() === '' || !shouldSummarize(source) || exactRoute(route) === undefined) return
+      if (disposed || id === undefined) return
+      pending.delete(id)
+      if (!isEnabled(config.enabled) || source.trim() === '' || !shouldSummarize(source) || !exactRoute(route)) return
       const key = summaryKey(source, route)
-      if (entries.has(key) || inFlight.has(key)) return
-      pending.set(id, { source })
+      if (entries.has(key) || inFlight.has(key) || attempted.get(id) === key) return
+      pending.set(id, { source, key })
     },
     lookup(source, route) {
       if (source.trim() === '' || exactRoute(route) === undefined) return undefined
-      return entries.get(summaryKey(source, route))?.text
+      return isEnabled(config.enabled) ? entries.get(summaryKey(source, route))?.text : undefined
     },
     usage(source, route) {
       if (source.trim() === '' || exactRoute(route) === undefined) return undefined
@@ -333,6 +340,8 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
       const id = stringOf(sessionId)
       if (id === undefined) return
       pending.delete(id)
+      attempted.delete(id)
+      for (const [controller, owner] of controllers) if (owner === id) controller.abort(new Error('session deleted'))
     },
     async whenIdle() {
       while (inFlight.size > 0) await Promise.all([...inFlight.values()])
@@ -341,9 +350,10 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
       if (disposed) return
       disposed = true
       try { offStream?.() } catch {  }
-      for (const controller of controllers) controller.abort(new Error('goal summary disposed'))
+      for (const controller of controllers.keys()) controller.abort(new Error('goal summary disposed'))
       controllers.clear()
       pending.clear()
+      attempted.clear()
       entries.clear()
       inFlight.clear()
     },

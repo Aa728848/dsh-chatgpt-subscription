@@ -1,10 +1,8 @@
-/**
- * 进展更新的系统提示词引导。文本用函数提供，开关关闭时装配期返回空串；正文为英文，
- * 与工具描述保持同一套表述。
- */
+/** Keep progress policy in one stable section, independent of volatile display and language settings. */
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm/types'
+import { PROGRESS_HEADING } from '../../common/progress-guidance.ts'
 
 /** 分节名全局唯一；保留原拼写，避免搬家后出现第二个分节。 */
 export const PROGRESS_SECTION_NAME = 'plugin:progress-updates'
@@ -18,18 +16,15 @@ export const PROGRESS_UPDATE_LANGUAGES: readonly ProgressUpdateLanguage[] = ['au
 
 /** 引导词说明多步任务应主动汇报思路、结论、阶段、长等待与阻塞；L0 单点不强制开场收尾。 */
 export const PROGRESS_GUIDANCE = [
-  '## Progress updates',
+  PROGRESS_HEADING,
   '',
-  'During multi-step work you can call `progress_update` to report progress without ending your turn: report, then keep working.',
+  'Use `progress_update` without ending the turn. For L2, delegated or long-running work, the lead must send:',
+  '- Opening: before the first tool call, state the plan.',
+  '- Closing: before the final answer, report results, checks and gaps.',
   '',
-  '**For L2, delegated, or long-running multi-step work, two updates are mandatory — missing either one means the job is not finished. L0 single-point work and quick, local L1 tasks do not require opening or closing updates (for L1, report on demand only when a phase shift, long wait, or blocker occurs):**',
-  '',
-  '- **Opening**: before the first tool call of the task, state the plan (which steps, what you touch first).',
-  '- **Closing**: after the work is done and before your final answer, state the result (what changed, what was verified, what is left).',
-  '',
-  'Use at most one opening and one closing update per complex multi-step task; do not manufacture either for L0 single-point or quick L1 work. Never announce an intended tool call instead of making it: after an update, perform actual work, ask a necessary question, or finish before considering another update. If a repeat-tool reminder names `progress_update`, do not answer with another progress update; inspect the previous result and continue with a task tool, a necessary question, or the final response.',
-  '',
-  'Report intermediate updates only on a plan change, meaningful conclusion, stage transition, long wait, or blocker. Format: one short plain-text title line (no Markdown, no trailing period) and a brief Markdown body (use a GFM pipe table when rows share fields). Write in human words without restating tool arguments or unchanged status. As a subagent, describe only your own subtask progress.',
+  'Use at most one opening and one closing update per complex multi-step task. L0 single-point work and quick, local L1 tasks do not require opening or closing updates.',
+  'Otherwise report only a meaningful conclusion, phase change, long wait or blocker; skip unchanged status. As a subagent, describe only your own subtask progress, not overall completion.',
+  'Never announce an intended tool call instead of making it. Work, ask a necessary question or finish between updates. If a repeat-tool reminder names `progress_update`, do not answer with another progress update.',
 ].join('\n')
 
 export const PROGRESS_LANGUAGE_DIRECTIVES: Readonly<Record<ProgressUpdateLanguage, string>> = {

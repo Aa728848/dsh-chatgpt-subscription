@@ -3,8 +3,10 @@
  * 动态派生静默门槛与水位线，支持压缩恢复补发与共享跨模型会话账本；追加发生在尾部，
  * 不改写既有前缀，因此缓存仍可命中。
  */
+import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type {} from '@deepseek-ai/dsh-llm/types'
+import { runtimeModelId } from '../../common/runtime-model-id.ts'
 import type { DetectedRoute } from '../deepseek-v41-flash/match.ts'
 import {
   ANCHOR_TIER_SPECS,
@@ -68,7 +70,7 @@ function readAnchorSetting(
   return option
 }
 
-export interface OpenModelStateAnchorOptions {
+export interface OpenModelStateAnchorOptions extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
   readonly stateAnchorEnabledOverride?: boolean
   readonly stateAnchorMode?: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting)
@@ -84,7 +86,8 @@ export interface OpenModelStateAnchorOptions {
 }
 
 export function renderOpenModelStateAnchorText(input: {
-  readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine' | 'camp'>
+  readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine' | 'camp' | 'recoveryRuleByModel'>
+  readonly route?: DetectedRoute
   readonly step: number
   readonly reason: StateAnchorTrigger
   readonly goal: string
@@ -98,11 +101,14 @@ export function renderOpenModelStateAnchorText(input: {
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string
 }): string {
+  const { profile, route } = input
+  const recovery = input.reason === 'compaction' && route?.model
+    ? profile.recoveryRuleByModel?.[runtimeModelId(route.model, route.provider?.trim().toLowerCase())] : undefined
   return renderStateAnchorText({
     prefix: OPEN_MODEL_ANCHOR_PREFIX,
     modelLabel: input.profile.label,
     goalMerged: input.goalMerged,
-    ruleLine: neutralRuleLine(input.profile.anchorRuleLine, input.doneWhen ?? []),
+    ruleLine: neutralRuleLine(recovery ?? profile.anchorRuleLine, input.doneWhen ?? []),
     step: input.step,
     reason: input.reason,
     goal: input.goal,
@@ -134,18 +140,20 @@ export function installOpenModelStateAnchor(
   ctx: unknown,
   options: OpenModelStateAnchorOptions = {},
 ): () => void {
-  return installStateAnchorCore<OpenModelProfile>(ctx, {
+  return installStateAnchorCore<NonNullable<ReturnType<typeof matchOpenModelScope>>>(ctx, {
     enabled: options.enabled,
     estimateContextTokens: options.estimateContextTokens,
     resolveContextWindow: options.resolveContextWindow,
     sessionStore: options.sessionStore,
     goalSummary: options.goalSummary,
+    scaffoldingMode: options.scaffoldingMode,
     sourceKind: OPEN_MODEL_ANCHOR_SOURCE_KIND,
     subscribeCompaction: true,
     matchScope: (agent, modelSelection, contextWindow) => {
       const matched = matchOpenModelScope(agent, modelSelection)
       if (matched === undefined) return undefined
       const { route, profile } = matched
+      if (!allowsModelGuidance(options, agent, route)) return undefined
       const setting = readAnchorSetting(options.stateAnchorMode)
       const mode = resolveEffectiveOpenModelAnchorMode(profile, setting, options.stateAnchorEnabledOverride)
       if (mode === 'off') return undefined
@@ -161,13 +169,14 @@ export function installOpenModelStateAnchor(
         stepInterval: Math.max(1, options.stepIntervalOverride ?? schedule?.stepInterval ?? profile.anchorStepInterval),
         minPeriodicTokens: Math.max(0, options.minPeriodicTokensOverride ?? schedule?.minPeriodicTokens ?? profile.anchorMinPeriodicTokens),
         watermarks: options.contextWatermarksOverride ?? schedule?.watermarks ?? profile.anchorWatermarks,
-        data: profile,
+        data: matched,
       }
     },
     sessionIdOnDispose: (agent) => matchOpenModelScope(agent)?.route.sessionId,
-    renderAnchor: ({ state, trigger, goal, doneWhen, taskStaleSteps, taskHandoff, data: profile }) =>
+    renderAnchor: ({ state, trigger, goal, doneWhen, taskStaleSteps, taskHandoff, data: { route, profile } }) =>
       renderOpenModelStateAnchorText({
         profile,
+        route,
         step: state.stepsInTurn,
         reason: trigger,
         goal,
@@ -180,6 +189,6 @@ export function installOpenModelStateAnchor(
         activeFiles: state.activeFiles,
         consecutiveErrors: 0,
       }),
-    createMessage: (text, profile) => createAnchorMessage(text, profile.label),
+    createMessage: (text, { profile }) => createAnchorMessage(text, profile.label),
   })
 }

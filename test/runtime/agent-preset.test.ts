@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { parse as parseYaml } from 'yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildCodemodeSectionText, createRules } from '../../src/host/runtime/codemode/rules.ts'
 import {
   CHILD_PRESET_SELECTION_SOURCE,
   DISPATCH_PRESET,
@@ -11,6 +12,7 @@ import {
   DIRECT_PRESET_ID,
   REVERSE_PRESET,
   REVERSE_PRESET_ID,
+  SWARM_PRESET,
   installReversePreset,
   resolveReversePreset,
   PRESET_REGISTRY_PACKAGE,
@@ -104,6 +106,23 @@ function removeTempTree(root: string): void {
 afterEach(() => {
   removeTempTree(presetTargetRoot(dshHomeDir()))
   for (const dir of tempDirs.splice(0)) removeTempTree(dir)
+})
+
+describe('编排预设的紧凑代码说明', () => {
+  it.each([DISPATCH_PRESET, REVERSE_PRESET, SWARM_PRESET])('$id 保留必要的取证、顺序和失败语义', preset => {
+    const config = preset.plugins.find(row => row.id === 'code-mode')!.config as Parameters<typeof createRules>[0]
+    const { options } = createRules(config)
+    const args = { ...options, language: 'typescript', programFormat: 'scoped-repl' }
+    const text = buildCodemodeSectionText(args)
+    expect(options.compactSection).toBe(true)
+    expect(readFileSync(join(bundledPresetsRoot(), preset.id, 'agent.cordis.yml'), 'utf8')).toContain('    compactSection: true')
+    expect(text).toBe(buildCodemodeSectionText(args))
+    expect(text.length).toBeLessThan(2100)
+    expect(text.length).toBeLessThan(buildCodemodeSectionText({ ...args, compactSection: false }).length * 0.35)
+    for (const key of [...options.nativeTools, 'file_path', 'ref://', 'truncated: true', 'Promise.allSettled', 'exit code', 'not rolled back']) {
+      expect(text).toContain(key)
+    }
+  })
 })
 
 describe('the dispatch definition', () => {
@@ -280,11 +299,12 @@ describe('the dispatch definition', () => {
       name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
       config: {
         nativeToolsOnly: true,
+        compactSection: true,
         nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
       },
     })
     const yml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).toContain("    nativeToolsOnly: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output\n      - consult_advisor")
+    expect(yml).toContain("    nativeToolsOnly: true\n    compactSection: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output\n      - consult_advisor")
     expect(yml).not.toContain('      - win_bash')
     const personaPrefix = (rowById('persona').config as { prefix: string }).prefix
     expect(personaPrefix).toContain('including shell tools')
@@ -385,6 +405,7 @@ describe('the dispatch definition', () => {
         name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
         config: {
           nativeToolsOnly: true,
+          compactSection: true,
           nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
         },
       })
@@ -893,6 +914,7 @@ describe('the reverse definition', () => {
       name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
       config: {
         nativeToolsOnly: true,
+        compactSection: true,
         nativeTools: ['cache_warmup_result', 'reverse_board', 'progress_update', 'structured_output', 'consult_advisor'],
       },
     })

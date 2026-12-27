@@ -2,6 +2,7 @@
  * 开放权重与显式登记托管模型的精确身份及运行时画像。身份只来自精确型号和 provider
  * 作用域别名；架构是事实元数据，状态锚触发参数统一收拢为三档比例基线并由运行时窗口派生。
  */
+import { CHECKPOINT_GUIDANCE } from '../../common/progress-guidance.ts'
 import {
   readScopeRoute,
   readSessionRoute,
@@ -64,6 +65,8 @@ export interface OpenModelProfile {
   /** 按参考窗口派生的兜底水位线；运行时优先按当前线路实际窗口比例动态派生。 */
   readonly anchorWatermarks: readonly number[]
   readonly anchorRuleLine: string
+  /** Only a compaction recovery may replace the family rule with an exact wire-ID variant. */
+  readonly recoveryRuleByModel?: Readonly<Record<string, string>>
   readonly executionPolicy?: OpenModelExecutionPolicy
   readonly collapseGuard: boolean
   /** 无进展空转时追加分级尾部软提醒（只读计数与提醒，不截断推理、不改思考档位）。 */
@@ -162,7 +165,7 @@ const KIMI_RULE_LINE = 'RULE: Reference exact file paths/symbols; resume at the 
 // Do not reference [Open-Model State Anchor] directly; discipline.ts appends that line only while active.
 const KIMI_K32_FLASH_DISCIPLINE = [
   '## Kimi K3.2 Flash Execution & Output Guidance',
-  'Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you\'re doing next.',
+  CHECKPOINT_GUIDANCE,
   'Stay strictly within the files, directories, and topics the task needs. Do not explore unrelated paths or modules; respect sandbox, permission, and approval denials instead of looking for ways around them.',
   'Verify facts with tools. At high or max effort, use small checks to distinguish hypotheses. For authorized fixes, move from a reproducible failure to a reversible change and rerun that case. If two attempts add no evidence, change the hypothesis or report the blocker. New evidence is not a reason to stop.',
   'Batch independent reads. Check affected callers. Verify the full requested behavior, including hidden states or alternate views when relevant, not just a polished first frame.',
@@ -279,6 +282,9 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   }),
   'glm-52': defineProfile('glm-52', 'GLM-5.2/5.3', 'block-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: Track the interfaces between changed components; exercise the integrated path, not only its parts.',
+    recoveryRuleByModel: {
+      'glm-5.3': 'RULE: Check unfamiliar APIs against installed docs or types, then exercise the integrated path.',
+    },
   }),
   'glm-53-flash': defineProfile('glm-53-flash', 'GLM-5.3-Flash', 'hybrid-linear-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: For interactive changes, check a real state transition and its visible result, not just initial rendering.',
@@ -399,9 +405,15 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
 
   'ling-open': defineProfile('ling-open', 'Ling', 'hybrid-linear-sparse', 256_000, {
     anchorRuleLine: 'RULE: Keep each claim paired with its source; distinguish retrieved facts from inferences and check disagreements.',
+    recoveryRuleByModel: {
+      'ling-3.1-flash': 'RULE: Resume at the last verified result; keep source pointers and the next unresolved check.',
+    },
   }),
   'hunyuan-hy3': defineProfile('hunyuan-hy3', 'Hunyuan-Hy3', 'dense-full', 256_000, {
     anchorRuleLine: 'RULE: Verify the core operation with actual input and output before adding presentation details.',
+    recoveryRuleByModel: {
+      'hy3': 'RULE: Replay one input through the core action and check the resulting state before visual polish.',
+    },
   }),
   'hunyuan-hy4': defineProfile('hunyuan-hy4', 'Hunyuan-Hy4', 'block-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: For repairs, recheck the initial failure and an adjacent working case; avoid trading one regression for another.',
@@ -430,6 +442,9 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   // Hybrid Mamba-2 + Attention MoE；兜底取 256K 兼容 VL 托管行，1M Ultra 运行时自动重算。
   'nemotron-open': defineProfile('nemotron-open', 'Nemotron', 'hybrid-linear-sparse', 256_000, {
     anchorRuleLine: 'RULE: Retain source locations for key facts; verify retrieved evidence against the exact question.',
+    recoveryRuleByModel: {
+      'nvidia-nemotron-3-ultra-550b-a55b-bf16': 'RULE: Trace the key claim to its original passage and verify that it answers the exact question.',
+    },
   }),
   'muse-spark-open': defineProfile('muse-spark-open', 'Muse-Spark-Open', 'swa-deep', 1_000_000, {
     anchorRuleLine: 'RULE: Separate direct observations from interpretations; flag missing evidence instead of filling gaps.',
@@ -455,6 +470,10 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   // 5:1/4:1 SWA + Global Attention；兜底取 128K（edge），256K 变体运行时自动重算。
   'gemma-4': defineProfile('gemma-4', 'Gemma-4', 'swa-deep', 128_000, {
     anchorRuleLine: 'RULE: Keep one concrete next check in focus; use exact tool keys and inspect the result before continuing.',
+    recoveryRuleByModel: {
+      'gemma-4-e2b-it': 'RULE: Check the latest constraint and exact file or field before the next single action.',
+      'gemma-4-e4b-it': 'RULE: Check the latest constraint and exact file or field before the next single action.',
+    },
   }),
 })
 

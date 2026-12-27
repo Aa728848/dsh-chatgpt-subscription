@@ -84,6 +84,34 @@ function driver(host: ReturnType<typeof createHost>, agent: Agent) {
 }
 
 describe('DeepSeek V4.1 Flash progress governor', () => {
+  it('ignores code wrapper churn, but honors changed child results and real scope switches', async () => {
+    const host = createHost()
+    const agent = { ...makeAgent(...FLASH, 'wrapped'), presetId: 'dispatch' }
+    host.agents.set(agent.id, agent)
+    const dispose = installDeepSeekV41FlashProgressGovernor(host.ctx)
+    const { step, tool, notices } = driver(host, agent)
+    await step([user('Read without editing')])
+    const series = async (fresh: boolean) => {
+      const seen: string[] = []
+      for (let i = 0; i < 8; i++) {
+        await tool('read', { file_path: 'a' }, fresh ? 'v' + i : 'fixed', false, 'nested')
+        await tool('code_run', { code: '// ' + i, description: 'read ' + i })
+        seen.push(...notices(await step()))
+      }
+      return seen
+    }
+    expect(await series(true)).toHaveLength(0)
+    expect(await series(false)).toHaveLength(1)
+    agent.presetId = 'direct'
+    expect(await series(false)).toHaveLength(0)
+    const chunks = reasoning(32_500, 500)
+    expect(await host.stream({ sessionId: agent.id }, chunks)).toHaveLength(chunks.length)
+    expect(agent.cancel).not.toHaveBeenCalled()
+    agent.presetId = 'dispatch'
+    expect(notices(await step())).toEqual([])
+    dispose()
+  })
+
   it('stays silent while each step adds new evidence, edits, or completed tasks', async () => {
     const host = createHost()
     const dispose = installDeepSeekV41FlashProgressGovernor(host.ctx)

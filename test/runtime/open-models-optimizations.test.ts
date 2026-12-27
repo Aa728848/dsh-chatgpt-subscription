@@ -1,5 +1,7 @@
 import { adoptSessionEvent } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
+import { installDeepSeekV41FlashOptimizations } from '../../src/host/runtime/deepseek-v41-flash/index.ts'
+import { readScopePresetId } from '../../src/host/runtime/scaffolding-policy.ts'
 import { isRealUserMessage } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import type { GenerateOptions } from '../../src/host/common/llm-compat.ts'
 import {
@@ -140,7 +142,80 @@ function createFakeAgent(options: {
   }
 }
 
+describe('预设、脚手架与模型实际钩子的联合决策', () => {
+  it.each(['direct', 'dispatch', 'reverse', 'swarm'])('以当前装配的 %s 为准，显式精简与全量可热切换', async preset => {
+    for (const model of ['DeepSeek-Flash', 'Kimi-K3.2-Flash', 'GLM-5.4']) {
+      const host = createFakeHost()
+      let mode: 'full' | 'adaptive' | 'minimal' = 'adaptive'
+      const summary = { request: vi.fn(), lookup: () => undefined }
+      const options = { scaffoldingMode: () => mode, skipCollapseGuard: true,
+        stateAnchorOptions: { estimateContextTokens: () => 64_000, resolveContextWindow: () => 256_000 } }
+      const ds = installDeepSeekV41FlashOptimizations(host.ctx, { ...options,
+        stateAnchorOptions: { ...options.stateAnchorOptions, goalSummary: summary } })
+      const op = installOpenModelsOptimizations(host.ctx, options)
+      const base = createFakeAgent({ model, provider: 'qoder' })
+      const agent = { ...base, ctx: { get: () => ({ composedPreset: () => preset }) },
+        session: { ...base.session, header: { id: base.id, agentPreset: preset === 'direct' ? 'dispatch' : 'direct' } } }
+      host.agents.set(agent.id, agent)
+      for (const selected of ['adaptive', 'minimal', 'full'] as const) {
+        mode = selected
+        const allowed = selected === 'full' || (selected === 'adaptive' && preset !== 'direct')
+        const result = await host.runWaterfall('system-prompt/assemble', [{}, { scope: agent }], () => ({ sections: [] }))
+        expect(result.sections).toHaveLength(allowed ? 1 : 0)
+        const step = async (messages: unknown[]) => host.runWaterfall('agent/pre-step', [{ agent, messages }],
+          () => ({ kind: 'enter', messages }))
+        await step([{ role: 'user', content: [{ type: 'text', text: 'Verify the selected interface. '.repeat(30) }] }])
+        expect(summary.request).not.toHaveBeenCalled()
+        const notices: unknown[] = []
+        for (let n = 0; n < 22; n++) notices.push(...(await step([])).messages)
+        expect(notices.length > 0).toBe(allowed)
+        if (model === 'DeepSeek-Flash' && selected === 'full') expect(summary.request).toHaveBeenCalled()
+        else expect(summary.request).not.toHaveBeenCalled()
+        summary.request.mockClear()
+      }
+      ds.dispose()
+      op.dispose()
+    }
+  })
+
+  it('从投影或最后一次改选恢复，旧会话头和过期事件不能反转选择', () => {
+    const events = ['dispatch', 'swarm', 'direct'].map(agentPreset => ({ type: 'agent-preset/selected', data: { agentPreset } }))
+    const session = { header: { agentPreset: 'reverse' }, events }
+    expect(readScopePresetId({ session })).toBe('direct')
+    expect(readScopePresetId({ session: { ...session, projectionValues: { agentPreset: 'swarm' } } })).toBe('swarm')
+    expect(readScopePresetId({ session, ctx: { get: () => ({ presetForSession: () => 'dispatch' }) } })).toBe('dispatch')
+  })
+})
+
 describe('开源模型精准识别与隔离矩阵', () => {
+  it.each([
+    ['glm-5.3', 'glm-5.2', 'Check unfamiliar APIs'],
+    ['ling-3.1-flash', 'ling-3.1-flash-1019', 'Resume at the'],
+    ['hy3', 'hy3-paid', 'Replay one input'],
+    ['nvidia-nemotron-3-ultra-550b-a55b-bf16', 'nvidia-nemotron-3-ultra-550b-a55b-nvfp4', 'Trace the key'],
+    ['gemma-4-e2b-it', 'gemma-4-e2b', 'Check the latest'],
+    ['gemma-4-e4b-it', 'gemma-4-31b-it', 'Check the latest'],
+  ])('压缩恢复只替换 %s 的一条规则，不外推到 %s', async (model, sibling, marker) => {
+    const host = createFakeHost()
+    const off = installOpenModelStateAnchor(host.ctx)
+    for (const id of [model, sibling]) {
+      const agent = createFakeAgent({ provider: 'test', model: 'vendor/' + id, sessionId: id })
+      const messages = [{ role: 'user', content: [{ type: 'text', text: 'Review the changed file' }] }]
+      const step = (input: unknown[]) => host.runWaterfall('agent/pre-step', [{ agent, messages: input }],
+        () => ({ kind: 'enter', messages: input }))
+      await step(messages)
+      expect((await step([])).messages).toHaveLength(0)
+      for (const listener of host.listeners.get('session/event') ?? []) listener({ id }, { type: 'compaction/end' })
+      const notices = (await step([])).messages as Array<{ content: Array<{ text: string }> }>
+      expect(notices).toHaveLength(1)
+      const text = notices[0]!.content[0]!.text
+      expect(text.match(/RULE:/g)).toHaveLength(1)
+      expect(text.includes(marker)).toBe(id === model)
+      expect(matchOpenModelProfile(id)?.disciplineText).toBeUndefined()
+    }
+    off()
+  })
+
   it('按物理架构准确归类全部主力开源模型，跨线路生效', () => {
     expect(matchOpenModelProfile('k3', 'kimi-code')?.family).toBe('kimi-k3')
     expect(matchOpenModelProfile('k3-256k', 'kimi-code')?.family).toBe('kimi-k3')
@@ -871,7 +946,7 @@ describe('逐型号执行策略与真实工具回执', () => {
 })
 
 describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前观测头）与官方 V4 Pro 失控提醒', () => {
-  it('Kimi K3.1 连续变参只读空转在高上下文（>=200K）第 6 步提醒；写操作归零；纯导航任务不误触', async () => {
+  it.each(['moonshotai/Kimi-K3.1-Pro', 'kimi-k3'])('%s 不催不同文件或内容；高水位连续六次相同读取提醒一次', async model => {
     const host = createFakeHost()
     const dispose = installOpenModelObservationGuard(host.ctx, {
       estimateContextTokens: () => 220_000,
@@ -879,23 +954,23 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
 
     const editAgent = createFakeAgent({
       provider: 'command-code',
-      model: 'moonshotai/Kimi-K3.1-Pro',
+      model,
       sessionId: 'kimi-spin-edit',
       events: [{ type: 'user/message', data: { text: '修复登录路由的错误处理并更新测试' } }],
     })
-    for (let i = 1; i <= 5; i += 1) {
-      const res = await host.runWaterfall(
-        'tools/post-execute',
-        [{ name: i % 2 === 0 ? 'grep' : 'read', arguments: { file_path: `src/f${i}.ts` }, agent: editAgent }, { content: [{ type: 'text', text: 'short' }], isError: false }],
-        () => ({ kind: 'accept' }),
-      ) as { additionalContexts?: unknown[] }
-      expect(res.additionalContexts).toBeUndefined()
-    }
-    const sixth = await host.runWaterfall(
+    const read = (file: string, text: string) => host.runWaterfall(
       'tools/post-execute',
-      [{ name: 'read', arguments: { file_path: 'src/f6.ts' }, agent: editAgent }, { content: [{ type: 'text', text: 'short' }], isError: false }],
+      [{ name: 'read', arguments: { file_path: file }, agent: editAgent }, { content: [{ type: 'text', text }], isError: false }],
       () => ({ kind: 'accept' }),
-    ) as { additionalContexts?: Array<{ source?: { kind?: string }; content?: Array<{ text?: string }> }> }
+    ) as Promise<{ additionalContexts?: Array<{ source?: { kind?: string }; content?: Array<{ text?: string }> }> }>
+    for (let i = 0; i < 10; i++) {
+      expect((await read(`src/f${i}.ts`, 'short')).additionalContexts).toBeUndefined()
+    }
+    for (let i = 0; i < 10; i++) {
+      expect((await read('src/f.ts', 'changed ' + i)).additionalContexts).toBeUndefined()
+    }
+    for (let i = 1; i < 6; i++) expect((await read('src/f.ts', 'same')).additionalContexts).toBeUndefined()
+    const sixth = await read('src/f.ts', 'same')
     expect(sixth.additionalContexts).toHaveLength(1)
     expect(sixth.additionalContexts?.[0]?.source?.kind).toBe(OPEN_MODEL_GUARD_NOTICE_SOURCE_KIND)
     expect(sixth.additionalContexts?.[0]?.content?.[0]?.text).toContain('6 consecutive read-only')

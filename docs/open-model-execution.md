@@ -6,7 +6,7 @@
 
 依据[致知（猫榜）Agent 任务](https://llm2014.github.io/llm_benchmark/#category=code_v3)的[数据集索引](https://llm2014.github.io/llm_benchmark/data/datasets.json)、[项目和档位说明](https://llm2014.github.io/llm_benchmark/assets/i18n.js)与 8 期记录，重点核对[十月](https://github.com/llm2014/llm_benchmark/blob/43e465236da0a50cd77b4fa78d9c71c76926f7e2/docs/data/code_v3/2026-10.json)和[十二月](https://github.com/llm2014/llm_benchmark/blob/43e465236da0a50cd77b4fa78d9c71c76926f7e2/docs/data/code_v3/2026-12.json)的逐项评语。私有题库、不同模型、不同推理档和不同 Agent 不能直接当成同一条件下的对照；跨月重复记录不是独立样本。等级描述需要多少人工干预，不是通过率；`Pass`（前代已达 A，不重测）、`Skip`、`Pending` 不作为本代成功。
 
-例如，K3.2 Flash 两条记录均标为 `max`。只取双方有等级的 H/J/K/M/O/P/Q，Claude Code 评级 7 项均高，累计耗时 1197.6 对 767.9 分钟，榜单成本 ¥85.56 对 ¥51.03。O 调试反而从 115.4 降到 71.3 分钟，Q 优化从 87.6 降到 58.9 分钟。不能据此推断“更长一定更好”或“某种协议更聪明”。[官方发布说明](https://www.kimi.com/en/blog/kimi-k3-2-flash)和[评测脚注](https://kimi-img.kimi.ai/pub/slides/kimi-fs/managed-assets/83d3cb46-f214-4f02-9a2a-1e798fa53f31.webp)也明确区分日常档与跑分环境。
+K3.2 Flash 两条记录均标为 `max`，但评级、总耗时与单题耗时并不总是同向。可比题、成本计算和不同预设的处理建议见[模型与预设执行优化矩阵](model-preset-audit.md#五公开对照能转化成什么)。不能据此推断“更长一定更好”或“某种协议更聪明”。[官方发布说明](https://www.kimi.com/en/blog/kimi-k3-2-flash)和[评测脚注](https://kimi-img.kimi.ai/pub/slides/kimi-fs/managed-assets/83d3cb46-f214-4f02-9a2a-1e798fa53f31.webp)也明确区分日常档与跑分环境。
 
 | 实战记录（仅指该次组合） | 选用的行为 | 反例或验收重点 |
 | --- | --- | --- |
@@ -38,13 +38,27 @@
 | [gpt-oss](https://huggingface.co/openai/gpt-oss-120b)、[Mistral Large 4](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B)、[Nemotron](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16)、[Muse Spark Open](https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B)、[openPangu](https://huggingface.co/openpangu/openPangu-2.0-Pro) | 工具返回与推断分开、字段契约、来源定位、观察与解释分开、单位与空值 |
 | [Ornith](https://huggingface.co/ornith-ai/Ornith-1.5-122B)、[Beam](https://huggingface.co/reflection/Beam-1.0-501B-A23B)、[Inkling](https://huggingface.co/thinkingmachines/Inkling-Small)、[Laguna](https://huggingface.co/poolside/Laguna-S-2.1)、[Gemma 4](https://huggingface.co/google/gemma-4-31B-it) | 不改预期来迁就实现、核对调用方、提取值的不确定性、跨文件接口、单步工具核实 |
 
+### 压缩恢复的精确版本差异
+
+下列材料只用于选择压缩后最先找回的事实，不证明模型固有缺陷或插件提分。仅在 `compaction` 事件沿用同一条 `RULE`，替换家族短句；不叠加静态段、改变频率、切换能力档或增加模型调用。相邻版本、量化后缀、免费别名均须单独取证。
+
+| 精确标识 | 核对材料及边界 | 恢复时优先检查 |
+| --- | --- | --- |
+| `glm-5.3` | [致知八月 K 题](https://raw.githubusercontent.com/llm2014/llm_benchmark/43e465236da0a50cd77b4fa78d9c71c76926f7e2/docs/data/code_v3/2026-08.json)：Max + Claude Code 得 D，评语提到陌生 API 未查文档。[官方工具评测](https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md)不能推出所有技术栈都熟悉。 | 用本地文档或类型核实陌生接口，再验集成路径；5.2 和 Flash 不继承。 |
+| `ling-3.1-flash` | [模型卡](https://huggingface.co/inclusionAI/Ling-3.1-Flash/raw/main/README.md)记录多次压缩、数百轮工具调用的长任务环境；未披露可迁移的最优触发阈值。 | 从上次验证结果、原始出处和下一个未决项续做。 |
+| `hy3` | [厂商报告](https://huggingface.co/tencent/Hy3/raw/main/README.md)称工具恢复已改进，但[十月 J、K](https://llm2014.github.io/llm_benchmark/data/code_v3/2026-10.json)仍有失败。不能由此断定协议错误。 | 实际重放一次输入，核对状态变化再打磨表现。 |
+| `nvidia-nemotron-3-ultra-550b-a55b-bf16` | [模型卡](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16/raw/main/README.md)分别报告 RULER 1M 和 BrowseComp；长窗检索与外部证据核验不是同一能力。 | 把关键结论追到原文，核对是否回答了问题。 |
+| `gemma-4-e2b-it`、`gemma-4-e4b-it` | [Gemma 4 指令模型卡](https://huggingface.co/google/gemma-4-31b-it/raw/main/README.md)的 MRCR v2 八针 128k 均值为 19.1%、25.4%，不据此推导缩窗阈值。 | 先对齐最新约束和精确文件或字段，再执行下一步。 |
+
 ## 三、运行时契约
 
 1. 先按[精确身份表](../src/host/runtime/open-models/identity.ts)确定画像，再按 `executionPolicy` 选择策略。同一画像含多个变体时可以继续按精确 ID 收窄。未登记型号没有兜底策略。常驻纪律不随步骤变化，不动态增删工具，不改思考强度、窗口、价格、缓存或权限。
 2. [重复校验反馈](../src/host/runtime/open-models/check-recovery.ts)只针对上表中 K3.1、K3.2、GLM-5.4、M4、Qwen 两个指定版本、MiMo V2.6 Pro、Step 5 及混元三个版本。前台测试、构建、类型或 lint 检查在不同步骤再次返回相同非零退出码和完整诊断时，下一步最多追加一条该型号的建议，每个用户回合至多一次。不同工作目录和命令分别比较。同批重复只算一次，冲突不判定；不根据程序源码或文本里的退出标记猜测。
 3. 只比较结构化终态回执，内存至多保留 8 个历史检查及 8 个当步检查的摘要。无输出、每条输出流超过 16,384 个字符、截断、取消、权限拒绝、超时、流水线或没有终态事件时不触发。新提示不复制命令或日志。没有更改已有硬护栏。
-4. 新失败建议受[运行增强开关](configuration.md)约束：专项优化、工具失控守卫均须开启；精简模式不发，自适应模式对 Direct 或前沿档不发，全量模式仍须命中画像。用户新输入、切换模型/线路、代理销毁时不继承旧失败。状态锚开关单独控制长任务提醒。
-5. K3.2 只读与进展治理见[线路说明](providers.md)。长任务原有活动文件列表也采集 Code Mode 成功的读写与补丁目标，不把任意外部工具的 `path` 当文件，不把失败调用当修改成功。文件出现只表示触及，不证明通过验收。
+4. 模型常驻纪律、状态锚、只读空转提示、无进展治理及失败建议统一按[实际预设与脚手架](configuration.md)决定。按已装配预设、会话投影和最近有效选择识别，创建时的会话头只作兜底。当前为直通的蜂窝末级成员也适用。精简或自适应直通 / 前沿档不发送；完整护栏仍需对应画像及专项开关。缓存、权限、协议修复与全局推理防坍塌不依靠这些提示。
+5. 工具失控守卫控制重复校验与只读空转。K3、K3.1 和 K3.2 对新文件、读取范围或结果重置只读计数；交替已见内容不算新证据。K3.2 和 DeepSeek V4.1 Flash 的进展治理读取子调用及外层输出，不把只改程序注释或说明视为进展。K3.2 不截流。切换模型、用户新输入不沿用旧失败。
+6. K3.2 与 GPT 的补充播报句仅在已有系统段未提供同类指引时使用。已有 GPT 工程段不重复追加；不修改调用方的系统文本，不根据工具结果或用户消息重排前缀。
+7. 状态锚记录 Code Mode 中成功读写与补丁的目标，不把任意工具的 `path` 当文件，不把失败调用当修改成功。出现文件名仅代表触及，不证明通过验收。
 
 ## 四、如何复验
 

@@ -3,12 +3,11 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/mes
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import { runtimeModelId } from '../../common/runtime-model-id.ts'
-import type { ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 import { directCheckName } from '../compaction/task-evidence.ts'
 import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { asRuntimeEventHost, disposeRuntimeSubscriptions, isRuntimeHookEnabled, subscribeRuntimeEvent } from '../event-host.ts'
-import { resolveScaffoldingDecision } from '../scaffolding-policy.ts'
+import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import { matchOpenModelScope, type OpenModelProfile } from './profiles.ts'
 
 export function repeatedCheckHint(profile: OpenModelProfile | undefined, provider: string | undefined, model: string | undefined): string | undefined {
@@ -16,10 +15,9 @@ export function repeatedCheckHint(profile: OpenModelProfile | undefined, provide
   return typeof rule === 'string' ? rule : model && rule?.[runtimeModelId(model, provider?.trim().toLowerCase())]
 }
 
-interface RecoveryOptions {
+interface RecoveryOptions extends ModelScaffoldingOptions {
   readonly enabled: () => boolean
   readonly runawayEnabled?: (() => boolean) | undefined
-  readonly scaffoldingMode?: (() => ScaffoldingMode) | undefined
 }
 
 interface Checks {
@@ -82,10 +80,7 @@ export function installCheckRecovery(ctx: unknown, options: RecoveryOptions): ()
     const matched = enabled() ? matchOpenModelScope(agent, payload.modelSelection) : undefined
     const { provider, model, sessionId } = matched?.route ?? {}
     const hint = repeatedCheckHint(matched?.profile, provider, model)
-    if (!hint || !model || !sessionId || !resolveScaffoldingDecision({
-      scope: agent, model, ...(provider ? { provider } : {}),
-      mode: options.scaffoldingMode?.() ?? 'adaptive', meterMode: 'off',
-    }).allowModelCognitiveCrutches) {
+    if (!hint || !model || !sessionId || !matched || !allowsModelGuidance(options, agent, matched.route)) {
       checks.delete(agent)
       return decision
     }

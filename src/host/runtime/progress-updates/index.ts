@@ -42,6 +42,7 @@ import {
 } from './store.ts'
 import type { ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 import { resolveScaffoldingDecision } from '../scaffolding-policy.ts'
+import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { NOTIFY_USER_TOOL, createProgressUpdateTool } from './tool.ts'
 
 export interface ProgressUpdatesSettings {
@@ -293,8 +294,30 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
   /** 会话维度状态；键是归并后的计数会话 id。 */
   const stores = new Map<string, ProgressUpdateStore>()
 
-  /** 已计数的模型步，避免同一并行步骤里的后续工具结果重复计数。 */
+  // Step sequence numbers are local to the emitting session, not to the shared family counter.
   const countedSteps = new Map<string, string>()
+  const alreadyCounted = (agent: NudgeAgent | undefined): boolean => {
+    const step = stepKeyOf(agent, projectionsOf())
+    if (step === undefined) return false
+    const emitter = counterSessionIdOf(agent) ?? 'session'
+    if (countedSteps.get(emitter) === step) return true
+    countedSteps.delete(emitter)
+    countedSteps.set(emitter, step)
+    if (countedSteps.size > 1024) countedSteps.delete(countedSteps.keys().next().value!)
+    return false
+  }
+  const delegated = (agent: NudgeAgent | undefined): boolean => {
+    const header = agent?.session?.header
+    return header?.origin === 'subagent' || Boolean(header?.parentSession)
+  }
+  const canNudge = (agent: unknown, settings: ProgressUpdatesSettings): boolean => settings.enabled
+    && resolveScaffoldingDecision({
+      mode: settings.scaffoldingMode ?? 'adaptive', meterMode: 'off', scope: agent,
+    }).allowProgressNudge
+  const due = (store: ProgressUpdateStore, threshold: number): boolean => {
+    const rounds = store.state().roundsSinceUpdate
+    return threshold === NUDGE_THRESHOLD ? shouldNudge(rounds) : rounds >= threshold
+  }
 
   const storeOf = (key: string): ProgressUpdateStore => {
     let store = stores.get(key)
@@ -419,7 +442,10 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
           return true
         },
       }),
-      sourceOf: exec => counterKeyOf(exec),
+      sourceOf: exec => {
+        alreadyCounted((exec as { agent?: NudgeAgent } | undefined)?.agent)
+        return counterKeyOf(exec)
+      },
     })
     return tools.register(tool)
   }, 'dsh-chatgpt-subscription: progress update tool')
@@ -474,15 +500,20 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
       if (messages.length === 0) return decision
       const bucket = languageBucketOf(payload?.agent)
       if (bucket === undefined) return decision
-      // 不能缓存 options.settings()：它是活引用，每一步都要重读。
-      const outcome = resolveLanguageNotice(options.settings().language, rememberedLanguages.get(bucket))
-      if (outcome.notice === undefined) {
-        rememberedLanguages.set(bucket, outcome.remembered)
-        return decision
-      }
-      const notice = createLanguageNotice(outcome.notice.text, outcome.notice.summary)
+      const current = options.settings()
+      const outcome = resolveLanguageNotice(current.language, rememberedLanguages.get(bucket))
       rememberedLanguages.set(bucket, outcome.remembered)
-      return { ...decision, messages: [...messages, notice] }
+      const extras: UserMessage[] = []
+      if (outcome.notice) extras.push(createLanguageNotice(outcome.notice.text, outcome.notice.summary))
+      // A child reaching the threshold never wakes the root. Deliver only on a real root request.
+      const agent = payload?.agent as NudgeAgent | undefined
+      const root = counterSessionIdOf(agent)
+      const store = root && !delegated(agent) ? stores.get(root) : undefined
+      if (store && store.state().roundsSinceUpdate > 0) {
+        if (messages.some(isRealUserMessage) || !canNudge(agent, current)) store.markUpdated()
+        else if (due(store, current.nudgeThreshold)) extras.push(createNudgeContext(store.markNudged().nudges))
+      }
+      return extras.length ? { ...decision, messages: [...messages, ...extras] } : decision
     } catch {
       // 旁路失败不得影响这一步，更不得吞掉 next() 的结果。
       return decision
@@ -504,37 +535,20 @@ export function installProgressUpdates(ctx: ProgressUpdatesContext, options: Pro
     next: () => Promise<PostToolDecision>,
   ): Promise<PostToolDecision> => {
     const decision = await next()
-    // 每次重读活引用，不能缓存设置快照。
     const current = options.settings()
-    if (!current.enabled) return decision
-    const scaffolding = resolveScaffoldingDecision({
-      mode: current.scaffoldingMode ?? 'adaptive',
-      meterMode: 'off',
-      scope: (exec as { agent?: unknown }).agent,
-    })
-    if (!scaffolding.allowProgressNudge) return decision
+    const agent = (exec as { agent?: NudgeAgent }).agent
+    if (!canNudge(agent, current)) return decision
     const key = counterKeyOf(exec)
     const store = storeOf(key)
+    const counted = alreadyCounted(agent)
     if (exec.name === NOTIFY_USER_TOOL) {
-      // 模型自己报了进展就清零，不催促，这一步也不计入轮次。
       store.markUpdated()
-      const reportedStep = stepKeyOf((exec as { agent?: NudgeAgent }).agent, projectionsOf())
-      if (reportedStep !== undefined) countedSteps.set(key, reportedStep)
       return decision
     }
-    const step = stepKeyOf((exec as { agent?: NudgeAgent }).agent, projectionsOf())
-    if (step !== undefined) {
-      if (countedSteps.get(key) === step) return decision
-      countedSteps.set(key, step)
-    }
-    const rounds = store.bumpRound()
-    // 未自定义阈值时沿用 store 的冻结谓词。
-    const reached = current.nudgeThreshold === NUDGE_THRESHOLD
-      ? shouldNudge(rounds)
-      : rounds >= current.nudgeThreshold
-    if (!reached) return decision
-    const nudges = store.markNudged().nudges
-    return withNudge(decision, createNudgeContext(nudges))
+    if (counted) return decision
+    store.bumpRound()
+    if (delegated(agent) || (counterSessionIdOf(agent) ?? 'session') !== key || !due(store, current.nudgeThreshold)) return decision
+    return withNudge(decision, createNudgeContext(store.markNudged().nudges))
   }) as never)
 
   // 卸载时清掉会话状态并交出挂载权，避免下一份挂载继承旧计数。

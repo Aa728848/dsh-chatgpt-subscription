@@ -916,7 +916,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     z.const('full'),
     z.const('minimal'),
   ]).default('adaptive').volatile()
-    .description('运行时脚手架模式：adaptive 按模型画像与预设自适应，full 启用全部认知增强，minimal 仅保留前缀缓存与安全等底层硬护栏及客观仪表盘。'),
+    .description('运行时脚手架模式：adaptive 按模型画像与预设自适应，full 启用全部认知增强并允许 DeepSeek V4.1 Flash 在长任务中额外请求目标摘要，minimal 保留前缀缓存与安全等底层硬护栏及客观仪表盘。'),
   runtimeMeter: z.union([
     z.const('auto'),
     z.const('always'),
@@ -1451,12 +1451,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
    */
   const deepSeekV41FlashEnabled = (): boolean => resolveDeepSeekV41FlashOptimizationEnabled(pluginConfig)
   const openModelsEnabled = (): boolean => resolveOpenModelsOptimizationEnabled(pluginConfig)
-  const cognitiveScaffoldingAllowed = (): boolean => resolveScaffoldingMode(pluginConfig) !== 'minimal'
+  const scaffoldingMode = () => resolveScaffoldingMode(pluginConfig)
   const trial = installModelExperiment(ctx, import.meta.url, {
     mode: resolveScaffoldingMode(pluginConfig), anchor: resolveOpenModelsStateAnchorMode(pluginConfig),
     runaway: resolveToolRunawayGuardEnabled(pluginConfig), openCache: openModelsEnabled(), flashCache: deepSeekV41FlashEnabled(),
   })
-  const modelExecution = (enabled: () => boolean) => trial === undefined ? enabled() && cognitiveScaffoldingAllowed() : trial === 'optimized'
+  // Protocol repair and runaway guards must not be coupled to advisory scaffolding.
+  const modelExecution = (enabled: () => boolean) => trial === undefined ? enabled() : trial === 'optimized'
   const matchProtectedModelScope = (scope: unknown, modelSelection?: unknown): boolean =>
     (deepSeekV41FlashEnabled() && isDeepSeekV41FlashScope(scope, modelSelection))
     || (openModelsEnabled() && isOpenModelPrefixCacheProtected(scope, modelSelection))
@@ -1554,8 +1555,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const stateAnchorStore = createStateAnchorSessionStore()
   ctx.effect(() => () => stateAnchorStore.clear(), 'dsh-chatgpt-subscription: state anchor store')
 
-  // V4.1 Flash 状态锚用主对话同路由异步压缩 GOAL；摘要未就绪或校验失败时用确定性结果。
-  const goalSummary = installGoalSummary(ctx)
+  // Optional same-route summarization is a separate model request, reserved for full scaffolding.
+  const goalSummary = installGoalSummary(ctx, {
+    enabled: () => scaffoldingMode() === 'full' && modelExecution(deepSeekV41FlashEnabled),
+  })
   ctx.effect(() => () => goalSummary.dispose(), 'dsh-chatgpt-subscription: goal summary')
 
   // V4.1 Flash 专属运行时优化，严格按模型门控；全局 reasoningCollapseGuard 已启用时跳过
@@ -1564,6 +1567,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const handle = installDeepSeekV41FlashOptimizations(ctx, {
       generationOf: flashGeneration,
       enabled: () => modelExecution(deepSeekV41FlashEnabled),
+      scaffoldingMode,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
@@ -1626,7 +1630,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {
       enabled: () => modelExecution(openModelsEnabled),
-      scaffoldingMode: () => resolveScaffoldingMode(pluginConfig),
+      scaffoldingMode,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
@@ -2304,7 +2308,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     allowSteering: (session) => resolveScaffoldingDecision({
       mode: resolveScaffoldingMode(pluginConfig),
       meterMode: resolveRuntimeMeterMode(pluginConfig),
-      scope: { session },
+      scope: { session, ctx },
     }).allowTurnSettlementSteering,
     pendingWork: sessionId => cacheWaitPendingWork?.(sessionId) ?? false,
     logger: ctx.logger,

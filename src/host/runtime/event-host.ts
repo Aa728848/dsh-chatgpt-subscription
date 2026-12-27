@@ -68,7 +68,7 @@ export interface AssembledPromptSection {
 }
 
 interface PresentationLike {
-  readonly sections?: readonly { readonly name?: unknown }[]
+  readonly sections?: readonly { readonly name?: unknown; readonly text?: unknown }[]
   readonly [key: string]: unknown
 }
 
@@ -83,7 +83,9 @@ export function installSystemPromptTailSection(
   ctx: unknown,
   config: {
     readonly enabled?: () => boolean
-    readonly resolveSection: (scope: unknown, modelSelection: unknown) => AssembledPromptSection | undefined
+    readonly resolveSection: (
+      scope: unknown, modelSelection: unknown, sections: NonNullable<PresentationLike['sections']>,
+    ) => AssembledPromptSection | undefined
   },
 ): () => void {
   const host = asRuntimeEventHost(ctx)
@@ -95,10 +97,10 @@ export function installSystemPromptTailSection(
   ): Promise<PresentationLike> => {
     const result = await next()
     if (disposed || !isRuntimeHookEnabled(config.enabled)) return result
-    const entry = config.resolveSection(context?.scope ?? context?.agent, context?.modelSelection)
-    if (entry === undefined) return result
-    const sections = Array.isArray(result?.sections) ? result.sections : undefined
-    if (sections === undefined || sections.some(section => section?.name === entry.name)) return result
+    const sections = result?.sections
+    if (!Array.isArray(sections)) return result
+    const entry = config.resolveSection(context?.scope ?? context?.agent, context?.modelSelection, sections)
+    if (!entry || sections.some(section => section?.name === entry.name)) return result
     return { ...result, sections: [...sections, entry] }
   }
   const off = subscribeRuntimeEvent(host, 'system-prompt/assemble', onAssemble as never)

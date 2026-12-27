@@ -214,7 +214,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
     : 'This session runs in Code Mode. The tools in your tool list are called directly, exactly as usual. A second, larger set of tools is deliberately **not** in your context: every MCP tool, and every tool contributed by a plugin outside this preset. Reach them from inside ' + run + '.'
 
   if (input.compactSection === true) {
-    // Minimal frontier-oriented section: byte-constant, zero verbose pitfalls; edge cases surface via error-hints.ts.
+    // Keep detailed remedies in runtime errors instead of repeating them on every request.
     const compactLines = [
       '## Code Mode',
       '',
@@ -229,6 +229,16 @@ export function buildCodemodeSectionText(input: SectionInput): string {
       '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `web_fetch` → `.body.content`' + (shellNames.includes('win_bash') ? ', `win_bash` → `.stdout`' : '') + (shellNames.some((n) => n !== 'win_bash') ? ', `bash`/`pwsh` → `.stdout.text`' : '') + '); run independent read-only calls with `Promise.all` and execute CLIs via ' + (shellCliRefs || 'a registered shell tool') + '.',
       '- Discover hidden tools on demand with `tools.' + searchTool + '({ query })`, `tools.' + describeTool + '({ name })`, or `tools.' + listTool + '({})`.',
     ]
+    // Coordinators need the evidence and ordering contract, not the full REPL tutorial.
+    if (nativeNames.some(name => name === 'dispatch_ledger' || name === 'reverse_board' || name === 'swarm_board')) {
+      compactLines.push(
+        '- Use `file_path` for file tools. A `truncated: true` or `ref://` preview is incomplete: retrieve only the missing evidence with offsets or `cache_warmup_result` before parsing or deciding.',
+        python
+          ? '- Await all sub-calls. Handle partial failures explicitly; completed operations are not rolled back.'
+          : '- Await all sub-calls. Use `Promise.allSettled` when reads may fail independently; report failures with their source. Completed operations are not rolled back.',
+        '- Serialize dependent writes and check their effects before testing. Keep the exit code and first useful diagnostic. A queued job or delegated result is not acceptance; verify the artifact within your role.',
+      )
+    }
     return [...compactLines, ...sharedGuidance].join('\n')
   }
 

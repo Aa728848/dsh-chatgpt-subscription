@@ -2,6 +2,7 @@
  * V4.1 Flash 专属 Append-Only 紧凑状态锚：在长步、高水位、压缩恢复等节点向请求尾部
  * 追加目标、任务、活动文件与完成条件，并在模型切换时发出缓存失效诊断。
  */
+import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type {} from '@deepseek-ai/dsh-llm/types'
 import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
@@ -300,7 +301,7 @@ export function createStateAnchorSessionStore(): StateAnchorSessionStore {
   }
 }
 
-export interface StateAnchorOptions {
+export interface StateAnchorOptions extends ModelScaffoldingOptions {
   readonly generationOf?: FlashGenerationResolver | undefined
   readonly resolveReservedOutputTokens?: (agent: unknown, route: ScopeRoute) => number | undefined
   readonly enabled?: () => boolean
@@ -831,7 +832,7 @@ export interface StateAnchorScopeMatch<TData> {
   readonly data: TData
 }
 
-export interface StateAnchorCoreConfig<TData> {
+export interface StateAnchorCoreConfig<TData> extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
   readonly resolveContextWindow?: (agent: unknown, route: ScopeRoute) => number | undefined
@@ -951,7 +952,6 @@ export function installStateAnchorCore<TData>(
     // 只有真人或上级代理消息能改写目标；“继续”这类短句保留原目标但开启新回合。
     const currentTurn = typeof payload?.turn === 'number' ? payload.turn : undefined
     if (absorbGoalMessages(state.goals, incoming, currentTurn)) {
-      config.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       state.stepsInTurn = 0
       state.lastAnchoredStep = 0
       state.periodicAnchorsInEpoch = 0
@@ -972,7 +972,6 @@ export function installStateAnchorCore<TData>(
       if (events !== undefined) {
         const parentSession = isRecord(session.header) ? session.header['parentSession'] : undefined
         recoverGoalFromEvents(state.goals, events, currentTurn, { allowAgent: typeof parentSession === 'string' && parentSession.length > 0 })
-        config.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       }
     }
 
@@ -998,7 +997,9 @@ export function installStateAnchorCore<TData>(
     }
 
     const goalSource = currentGoalSource(state.goals)
-    const goal = config.goalSummary?.lookup(goalSource, route) ?? currentGoal(state.goals)
+    const summaryService = config.goalSummary && config.scaffoldingMode?.() === 'full' ? config.goalSummary : undefined
+    const summary = summaryService?.lookup(goalSource, route)
+    const goal = summary ?? currentGoal(state.goals)
     const doneWhen = currentDoneWhen(state.goals)
     const fingerprint = `${goal}\0${doneWhen.join('\x01')}\0${state.taskLine}\0${state.activeFiles.join('\x01')}`
     const taskHandoffDue = state.modelHandoffPending
@@ -1050,6 +1051,11 @@ export function installStateAnchorCore<TData>(
 
     if (incoming.some(msg => isRecord(msg) && isRecord(msg['source']) && msg['source']['kind'] === config.sourceKind)) {
       return decision
+    }
+
+    // Only a delivered anchor whose deterministic goal lost detail can justify a later summary.
+    if (summary === undefined && goalSource.length > goal.length) {
+      summaryService?.request(route.sessionId, goalSource, route)
     }
 
     state.lastAnchoredStep = state.stepsInTurn
@@ -1230,11 +1236,13 @@ export function installDeepSeekV41FlashStateAnchor(
     resolveContextWindow: options.resolveContextWindow,
     sessionStore: options.sessionStore,
     goalSummary: options.goalSummary,
+    scaffoldingMode: options.scaffoldingMode,
     sourceKind: DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
     subscribeCompaction: true,
     matchScope: (agent, modelSelection, contextWindow) => {
       const route = readScopeRoute(agent, modelSelection)
       if (!isDeepSeekV41Flash(route.model, route.provider)) return undefined
+      if (!allowsModelGuidance(options, agent, route)) return undefined
       const mode = resolveAnchorModeOption(options.mode)
       if (mode === 'off') return undefined
       // A large request reservation can cause compaction before the last raw-window watermark.

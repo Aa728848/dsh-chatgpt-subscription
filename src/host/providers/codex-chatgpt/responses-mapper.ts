@@ -6,7 +6,7 @@ import {
   type GenerateOptions,
   type Message,
 } from '../../common/llm-compat.ts'
-import { gptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
+import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
 import {
   audioInputParts,
   createAudioWireState,
@@ -357,10 +357,10 @@ async function assembleResponsesPayload(
   const media: MediaWireState = { audio, video: createVideoLabelState(supportsVideoRead(options)) }
   const normalizeCallId = createCallIdNormalizer()
   const leadingEnd = leadingSystemEndIndex(options.messages)
+  const baseInstructions = [options.system?.trim(), leadingSystemPrompt(options.messages, leadingEnd)]
+    .filter(Boolean).join('\n\n')
   const instructionParts = [
-    options.system?.trim(),
-    leadingSystemPrompt(options.messages, leadingEnd),
-    gptEngineeringGuidance(options.tools, options.model),
+    appendGptEngineeringGuidance(baseInstructions, options.tools, options.model),
     commandToolInstruction(options.tools),
     runCodeInstruction(options.tools),
     persistent ? PERSISTENT_MODE_INSTRUCTIONS : undefined,

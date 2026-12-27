@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { CHECKPOINT_GUIDANCE } from '../../src/host/common/progress-guidance.ts'
+import { progressSectionText } from '../../src/host/runtime/progress-updates/prompt.ts'
 import {
   OPEN_MODEL_PROGRESS_PREFIX,
   OPEN_MODEL_PROFILES,
@@ -185,6 +187,23 @@ describe('Kimi K3.2 Flash runtime profile registration', () => {
 })
 
 describe('Kimi K3.2 Flash static discipline tail section', () => {
+  it('keeps one checkpoint owner when the host or the plugin already supplies guidance', async () => {
+    const host = createFakeHost()
+    const off = installOpenModelDiscipline(host.ctx)
+    const scope = makeAgent('kimi-code', 'k3.2-flash', 'existing-progress')
+    for (const text of [CHECKPOINT_GUIDANCE, progressSectionText()()]) {
+      const section = { name: 'behavior:progress-updates', text }
+      const run = () => host.runWaterfall('system-prompt/assemble', [{}, { scope }], () => ({ sections: [section] }))
+      const result = await run()
+      expect(result.sections).toHaveLength(2)
+      expect(result.sections[0]).toBe(section)
+      expect(result.sections[1]?.text).not.toContain(CHECKPOINT_GUIDANCE)
+      expect(result.sections[1]?.text).toContain('sandbox')
+      expect((await run()).sections).toEqual(result.sections)
+    }
+    off()
+  })
+
   it('appends a byte-constant tail section covering the three official limitations and hides anchor line when off', async () => {
     const host = createFakeHost()
     const dispose = installOpenModelDiscipline(host.ctx)

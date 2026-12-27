@@ -2,6 +2,8 @@
  * 已登记模型画像的静态尾部纪律注入器。仅在画像命中并声明了 `disciplineText` 时注入；
  * DeepSeek V4.1 Flash（走专属模块）与未登记画像的模型保持原引用，零字节改动。正文随当前状态锚开关恒定。
  */
+import { CHECKPOINT_GUIDANCE, hasProgressGuidance } from '../../common/progress-guidance.ts'
+import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import {
   matchOpenModelScope,
   resolveEffectiveOpenModelAnchorMode,
@@ -28,7 +30,7 @@ export function resolveOpenModelDisciplineText(
   return `${profile.disciplineText}\n\n${OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE}`
 }
 
-export interface OpenModelDisciplineOptions {
+export interface OpenModelDisciplineOptions extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
   readonly stateAnchorMode?: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting)
   readonly stateAnchorEnabledOverride?: boolean
@@ -56,9 +58,9 @@ export function installOpenModelDiscipline(
 ): () => void {
   return installSystemPromptTailSection(ctx, {
     enabled: options.enabled,
-    resolveSection: (scope, modelSelection) => {
+    resolveSection: (scope, modelSelection, sections) => {
       const matched = matchOpenModelScope(scope, modelSelection)
-      if (matched === undefined) return undefined
+      if (matched === undefined || !allowsModelGuidance(options, scope, matched.route)) return undefined
       const { disciplineSectionName } = matched.profile
       const text = resolveOpenModelDisciplineText(
         matched.profile,
@@ -69,7 +71,8 @@ export function installOpenModelDiscipline(
       return {
         name: disciplineSectionName,
         order: OPEN_MODEL_DISCIPLINE_ORDER,
-        text,
+        text: matched.profile.family === 'kimi-k32-flash' && sections.some(s => hasProgressGuidance(s?.text))
+          ? text.replace(CHECKPOINT_GUIDANCE + '\n', '') : text,
         interpolate: false,
       }
     },

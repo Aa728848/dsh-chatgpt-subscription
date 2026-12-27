@@ -2,6 +2,7 @@
  * 已登记模型画像共享的入库前观测头、只读空转检测、真实 ESC ANSI 清洗与非受控线路
  * 失控提醒。四项能力都经模型画像严格门控，其它模型零改动。
  */
+import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm/types'
@@ -30,7 +31,7 @@ import {
   subscribeRuntimeEvent,
   type RuntimeEventHost,
 } from '../event-host.ts'
-import { toolEvidenceKey } from '../deepseek-v41-flash/progress-governor.ts'
+import { rememberToolEvidence } from '../deepseek-v41-flash/progress-governor.ts'
 import { defaultEstimateContextTokens } from '../deepseek-v41-flash/state-anchor.ts'
 import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
@@ -68,7 +69,7 @@ interface StreamOptionsLike {
   readonly purpose?: string
 }
 
-export interface OpenModelObservationGuardOptions {
+export interface OpenModelObservationGuardOptions extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
   readonly runawayEnabled?: () => boolean
   readonly minChars?: number
@@ -117,7 +118,7 @@ function resolveStreamProvider(ctx: RuntimeEventHost | undefined, request: Strea
 
 interface SpinSessionState {
   readonly routeKey: string
-  lastRead?: string
+  readonly evidence: Map<string, true>
   readonly tracker: ReadOnlySpinTracker
   remindedThisTurn: boolean
 }
@@ -138,7 +139,7 @@ export function installOpenModelObservationGuard(
   const spinStateFor = (sessionKey: string, routeKey: string): SpinSessionState => {
     let state = spinStates.get(sessionKey)
     if (state === undefined || state.routeKey !== routeKey) {
-      state = { routeKey, tracker: createReadOnlySpinTracker(), remindedThisTurn: false }
+      state = { routeKey, evidence: new Map(), tracker: createReadOnlySpinTracker(), remindedThisTurn: false }
       spinStates.set(sessionKey, state)
     }
     return state
@@ -176,24 +177,24 @@ export function installOpenModelObservationGuard(
     if (
       profile.readOnlySpinGuard
       && isRuntimeHookEnabled(options.runawayEnabled)
+      && allowsModelGuidance(options, exec.agent, route)
       && sessionKey !== undefined
     ) {
       const spin = spinStateFor(sessionKey, JSON.stringify([route.provider, route.model]))
-      if (profile.executionPolicy?.evidenceReads && !spin.remindedThisTurn && READ_ONLY_INSPECTION_TOOLS.has(exec.name)) {
-        // Distinct files, ranges and new contents are productive even in long read-only investigations.
-        const key = toolEvidenceKey(exec.name, exec.arguments, result)
-        if (spin.lastRead !== key) spin.tracker.reset()
-        spin.lastRead = key
+      if (!spin.remindedThisTurn && !result.isError && READ_ONLY_INSPECTION_TOOLS.has(exec.name)
+        && rememberToolEvidence(spin.evidence, exec.name, exec.arguments, result)) {
+        spin.tracker.reset()
       }
       const streak = spin.tracker.observe(exec.name)
-      if (streak > 0 && !spin.remindedThisTurn && !cacheWarmupNavigationIntentOf(exec.agent)) {
+      if (streak === 0) spin.evidence.clear()
+      if (streak > 0 && !spin.remindedThisTurn) {
         const approxTokens = estimateTokens(exec.agent, 0)
         const baseThreshold = profile.readOnlySpinThreshold ?? 8
         const highCtxThreshold = profile.readOnlySpinHighContextThreshold ?? 6
         const activeThreshold = approxTokens >= READ_ONLY_SPIN_HIGH_CONTEXT_TOKENS
           ? Math.min(baseThreshold, highCtxThreshold)
           : baseThreshold
-        if (streak >= activeThreshold) {
+        if (streak >= activeThreshold && !cacheWarmupNavigationIntentOf(exec.agent)) {
           spin.remindedThisTurn = true
           nextDecision = appendAdditionalContext(
             nextDecision,
@@ -238,6 +239,7 @@ export function installOpenModelObservationGuard(
     const activeSpin = spinStates.get(sessionKey)
     if (!activeSpin && !runawayGuards.has(sessionKey)) return decision
     if (activeSpin && (!isRuntimeHookEnabled(options.enabled) || !isRuntimeHookEnabled(options.runawayEnabled)
+      || !allowsModelGuidance(options, payload?.agent, route)
       || activeSpin.routeKey !== JSON.stringify([route.provider, route.model]))) spinStates.delete(sessionKey)
     const messages = Array.isArray(payload?.messages) ? payload.messages : []
     // 用白名单而非只排除 `form === 'notice'`，避免 `todo-reminder` / `runtime-context`
@@ -246,7 +248,7 @@ export function installOpenModelObservationGuard(
       const spin = spinStates.get(sessionKey)
       if (spin !== undefined) {
         spin.tracker.reset()
-        delete spin.lastRead
+        spin.evidence.clear()
         spin.remindedThisTurn = false
       }
       runawayGuards.get(sessionKey)?.reset()

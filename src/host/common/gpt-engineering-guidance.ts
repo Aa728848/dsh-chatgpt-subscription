@@ -1,4 +1,5 @@
 import type { GenerateOptions } from './llm-compat.ts'
+import { CHECKPOINT_GUIDANCE, hasProgressGuidance } from './progress-guidance.ts'
 
 /**
  * Static prompt prefixes: they must not vary by turn, time, tool identity, or observed failure.
@@ -9,7 +10,7 @@ export const GPT_ENGINEERING_GUIDANCE = 'Engineering execution rule for coding t
 /** Outcome- and boundary-oriented profile for the confirmed GPT-6.3 route. */
 export const GPT_63_ENGINEERING_GUIDANCE = 'Follow repository conventions. Fix the root cause with the smallest coherent change that fully satisfies the request; inspect affected call sites and shared contracts and avoid unrelated cleanup. Verify real behavior or artifacts, not tool success messages: start focused, broaden only as risk warrants, and recheck only when code, configuration, inputs, or results change. When stuck, try another approach only within authorized task scope; never bypass permissions, approvals, sandbox restrictions, or explicit user instructions, or weaken tests to manufacture success. Ask before substituting a result; if part is blocked, finish the rest and report what remains unverified and why.'
 
-export const GPT_PROGRESS_GUIDANCE = 'Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you\'re doing next.'
+export const GPT_PROGRESS_GUIDANCE = CHECKPOINT_GUIDANCE
 
 export type GptEngineeringProfile = 'legacy' | 'gpt-6.3'
 
@@ -19,16 +20,19 @@ export function gptEngineeringProfileOf(model: string | undefined): GptEngineeri
   return id === 'gpt-6.3-astra' ? 'gpt-6.3' : 'legacy'
 }
 
-export function gptEngineeringGuidance(tools: GenerateOptions['tools'], model?: string): string | undefined {
+export function gptEngineeringGuidance(tools: GenerateOptions['tools'], model?: string, base = ''): string | undefined {
   if (!tools?.length) return undefined
   const engineering = gptEngineeringProfileOf(model) === 'gpt-6.3'
     ? GPT_63_ENGINEERING_GUIDANCE
     : GPT_ENGINEERING_GUIDANCE
-  return engineering + '\n\n' + GPT_PROGRESS_GUIDANCE
+  const parts: string[] = []
+  if (!base.includes(GPT_ENGINEERING_GUIDANCE) && !base.includes(GPT_63_ENGINEERING_GUIDANCE)) parts.push(engineering)
+  if (!hasProgressGuidance(base)) parts.push(GPT_PROGRESS_GUIDANCE)
+  return parts.length ? parts.join('\n\n') : undefined
 }
 
 export function appendGptEngineeringGuidance(base: string, tools: GenerateOptions['tools'], model?: string): string {
-  const guidance = gptEngineeringGuidance(tools, model)
+  const guidance = gptEngineeringGuidance(tools, model, base)
   if (guidance === undefined) return base
   return base === '' ? guidance : base + '\n\n' + guidance
 }

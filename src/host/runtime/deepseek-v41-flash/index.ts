@@ -2,6 +2,7 @@
  * DeepSeek V4.1 Flash 专属优化的挂载总成：静态纪律、观测头、状态锚、进展治理与
  * 推理自适应。所有子能力都按模型精确识别门控，其它模型零字节改动。
  */
+import type { ModelScaffoldingOptions } from '../scaffolding-policy.ts'
 import {
   installReasoningCollapseGuard,
   type GuardOptions,
@@ -146,7 +147,7 @@ export function resolveDeepSeekV41FlashOptimizationEnabled(
   return field !== false
 }
 
-export interface DeepSeekV41FlashOptimizationOptions {
+export interface DeepSeekV41FlashOptimizationOptions extends ModelScaffoldingOptions {
   readonly generationOf?: FlashGenerationResolver
   readonly enabled?: () => boolean
   readonly runawayEnabled?: () => boolean
@@ -198,11 +199,11 @@ export function installDeepSeekV41FlashOptimizations(
 
   const disposers: Array<() => void> = []
 
-  disposers.push(installDeepSeekV41FlashDiscipline(ctx, { enabled, generationOf: options.generationOf }))
+  disposers.push(installDeepSeekV41FlashDiscipline(ctx, { enabled, scaffoldingMode: options.scaffoldingMode, generationOf: options.generationOf }))
   disposers.push(installDeepSeekV41FlashStateAnchor(ctx, {
     ...options.stateAnchorOptions,
     generationOf: options.generationOf,
-    enabled,
+    enabled, scaffoldingMode: options.scaffoldingMode,
   }))
   disposers.push(installDeepSeekV41FlashObservationTagger(ctx, {
     enabled,
@@ -224,7 +225,7 @@ export function installDeepSeekV41FlashOptimizations(
 
   disposers.push(installDeepSeekV41FlashProgressGovernor(ctx, {
     ...options.progressGovernorOptions,
-    enabled,
+    enabled, scaffoldingMode: options.scaffoldingMode,
   }))
 
   let disposed = false

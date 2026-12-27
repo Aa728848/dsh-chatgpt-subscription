@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { progressSectionText } from '../../src/host/runtime/progress-updates/prompt.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import {
   DISABLED_OUTPUT_TEXT,
@@ -39,16 +40,16 @@ describe('progress_update tool definition', () => {
 
   it('工具描述讲清什么时候用，并写明 subagent 的边界', () => {
     expect(PROGRESS_UPDATE_DESCRIPTION).toContain('Report progress to the user without ending your turn')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('state your plan near the beginning')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('meaningful conclusion')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('long wait')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('blocks you')
+    expect(PROGRESS_UPDATE_DESCRIPTION.length).toBeLessThan(320)
+    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('blocker')
     expect(PROGRESS_UPDATE_DESCRIPTION).toContain('run as a subagent')
     expect(PROGRESS_UPDATE_DESCRIPTION).toContain('not the same as finishing the overall task')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('Use at most one opening and one closing update per complex multi-step task')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('L0 single-point work and quick local L1 tasks do not require either update')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('Never announce an intended tool call instead of making it')
-    expect(PROGRESS_UPDATE_DESCRIPTION).toContain('repeat-tool reminder names progress_update')
+    // The timing and loop contract is owned by the system section, not copied into the tool schema.
+    const instructions = progressSectionText()()
+    for (const rule of ['Opening', 'Closing', 'L0 single-point work', 'meaningful conclusion', 'long wait', 'repeat-tool reminder']) {
+      expect(instructions).toContain(rule)
+      expect(PROGRESS_UPDATE_DESCRIPTION).not.toContain(rule)
+    }
     expect(createProgressUpdateTool({ isEnabled: () => true }).description).toBe(PROGRESS_UPDATE_DESCRIPTION)
   })
 
