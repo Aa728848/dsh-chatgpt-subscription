@@ -13,6 +13,7 @@ import {
   type StreamActivity,
 } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
+import { modelTrialArm } from '../../common/model-trial.ts'
 import { requestImageTargetOrOriginal, type AttachmentImageReader } from '../../common/request-images.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import type { StreamTimingOutcome, StreamTimingRecord } from '../../common/stream-timing.ts'
@@ -631,6 +632,8 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     region: QoderRegion,
     settings: QoderModelSettings,
   ): Promise<string | undefined> {
+    // An experiment measures one model. A queued request may wait, but never switch the upstream model.
+    if (modelTrialArm() !== undefined) return undefined
     const live = qoderCatalogIsLive(region)
     const available = this.catalog(region)
     const sotaAvailable = settings.sotaModelsRequireCredits !== true || await this.hasSotaCredits(region)

@@ -22,7 +22,7 @@ it.each(['baseline', 'optimized'])('records actual profile and scaffolding eligi
   expect(installModelExperiment({ provide } as never, import.meta.url, settings)).toBe(arm)
   const service = provide.mock.calls[0]![1]
   expect(service.snapshot('kimi-code', 'k3.2-flash', 'standard')).toMatchObject({
-    ...settings, arm, execution: arm === 'optimized', recoveryEligible: arm === 'optimized',
+    ...settings, arm, advisorEnabled: false, execution: arm === 'optimized', recoveryEligible: arm === 'optimized',
     build: expect.stringMatching(/^[a-f0-9]{64}$/), family: 'kimi-k32-flash',
   })
   expect(service.snapshot('kimi-code', 'k3.2-flash', 'direct').recoveryEligible).toBe(false)

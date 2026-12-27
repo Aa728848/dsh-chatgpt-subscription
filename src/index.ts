@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
+import { modelTrialArm } from './host/common/model-trial.ts'
 import { installModelExperiment } from './host/runtime/model-experiment.ts'
 export { modelExperimentTarget } from './host/runtime/model-experiment.ts'
 import { attachProgressSettings } from './entries/progress-updates.ts'
@@ -1089,7 +1090,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   attachPlanModePipelineSettings(() => resolvePlanModePipelineEnabled(pluginConfig))
 
   // 功能总开关在安装时读取一次；会话默认开关仍按 volatile 配置动态继承。
-  ctx.effect(() => installAdvisor(ctx, pluginConfig), 'dsh-chatgpt-subscription: advisor')
+  // A saved per-session advisor selection must not trigger any extra model calls in either arm.
+  if (modelTrialArm() === undefined) ctx.effect(() => installAdvisor(ctx, pluginConfig), 'dsh-chatgpt-subscription: advisor')
 
   const store = createPlatformTokenStore()
   const preferences = registerPreferenceStore(ctx.settings)

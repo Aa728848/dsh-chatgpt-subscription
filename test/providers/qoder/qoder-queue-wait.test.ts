@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { QoderAdapter } from '../../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
 import { QoderModelSettingsStore, QoderCredentialStore, type QoderCredentials } from '../../../src/host/providers/qoder/token-store.ts'
@@ -132,6 +132,23 @@ describe('上游排队的等待策略', () => {
     expect(h.sleeps).toEqual([30_000])
     expect(h.requestedModels).toHaveLength(2)
     expect(h.requestedModels[1]).toBe(h.requestedModels[0])
+  })
+
+  it.each(['baseline', 'optimized'])('专项实验 %s 排队时保留原模型，不借用其它已启用模型的成绩', async arm => {
+    vi.stubEnv('DSH_SUBSCRIPTION_EXPERIMENT', arm)
+    try {
+      const h = await harness({
+        enabledModelIds: THREE_MODELS,
+        respond: (attempt) => attempt === 0
+          ? queueSse({ queueCount: 3239, serviceAvailable: false, retryAfterSeconds: 30 })
+          : ANSWER_SSE,
+      })
+      const result = await h.run()
+      expect(result.error).toBeUndefined()
+      expect(h.sleeps).toEqual([30_000])
+      expect(h.requestedModels).toHaveLength(2)
+      expect(h.requestedModels[1]).toBe(h.requestedModels[0])
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('真在队列里（3239 人）：保留轮询到下一个不排队的模型，且不等待', async () => {

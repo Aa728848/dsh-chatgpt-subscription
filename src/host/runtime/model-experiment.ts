@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
+import { modelTrialArm } from '../common/model-trial.ts'
 import { isRecord } from '../common/json-utils.ts'
 import { directCheckName } from './compaction/task-evidence.ts'
 import { asRuntimeEventHost, subscribeRuntimeEvent } from './event-host.ts'
@@ -82,8 +83,8 @@ export function createTrialToolMeter(now: () => number = Date.now) {
 /** One SDK process per answer. Override only the two model execution bundles; keep shared safeguards,
  * provider options and the cache policy identical. Never mutate the profile or its volatile fields. */
 export function installModelExperiment(ctx: Context, entry: string, settings: TrialSettings): Arm | undefined {
-  const arm = process.env.DSH_SUBSCRIPTION_EXPERIMENT
-  if (arm !== 'baseline' && arm !== 'optimized') return undefined
+  const arm = modelTrialArm()
+  if (!arm) return undefined
   if (settings.mode === 'minimal') throw new Error('Model experiments require adaptive or full scaffolding')
   const build = createHash('sha256').update(readFileSync(new URL(entry))).digest('hex')
   const service = {
@@ -100,6 +101,7 @@ export function installModelExperiment(ctx: Context, entry: string, settings: Tr
       const decision = resolveScaffoldingDecision({ mode: settings.mode, meterMode: 'off', provider, model, presetId })
       return {
         protocol: 1, arm, build, family, provider, model, presetId, ...settings,
+        advisorEnabled: false,
         execution: arm === 'optimized',
         recoveryEligible: arm === 'optimized' && decision.allowModelCognitiveCrutches && settings.runaway
           && !!repeatedCheckHint(matchOpenModelProfile(model, provider), provider, model),
