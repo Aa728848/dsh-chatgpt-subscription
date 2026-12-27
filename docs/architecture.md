@@ -180,7 +180,7 @@
    - 客户端在插件设置页提供支持「全局默认 + 按主代理模型分别绑定白名单与 `subagent_fork` 自继承开关」的增强子代理设置卡，并在运行时重写误导性英文工具描述、在 `list_subagent_models` 输出末尾直接附加拆解好的 `{ provider, model }` 列表。
 
 3. **前缀缓存零漂移守卫群（`src/host/runtime/guards/`）**
-   - `plan-mode-cache-guard.ts`：摘除 `exit_plan_mode` 的动态 `when` 准入（及 0.2.3+ `tools.include(AgentToolRegistry)` 动态暴露）并将计划模式提示词改为进入时作为尾部用户消息一次性投递，避免进出计划模式重刷整个系统前缀与工具表。
+   - `plan-mode-cache-guard.ts`：摘除 `exit_plan_mode` 的动态 `when` 准入（及 0.2.3+ `tools.include(AgentToolRegistry)` 动态暴露）并将计划模式提示词改为进入时作为尾部用户消息一次性投递，避免进出计划模式重刷整个系统前缀与工具表；这条消息被压缩掉后，若仍在计划模式则补投一次。
    - `ptc-sdk-cache-guard.ts`：冻结前缀敏感线路在 PTC 模式下的 `tools:sdk` 声明段。
    - Code Mode 的说明段对普通轮次是**恒定文本**（`src/host/runtime/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单；`Common mappings` 与 Shell 说明使用的工具名列表取自插件生命周期内冻结一次的根注册表工具快照，不随实时目录变化），所以挂载或卸载 MCP 服务端不会改写系统提示；请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。只有 LiveShare 访客轮次按消息来源切换为 `run_code` 与共享能力说明，下一位宿主轮次恢复原前缀。
    - `tool-result-pruner-guard.ts` & `src/entries/tool-result-pruner.ts`：覆盖插件及 DSH 原生官方前缀缓存线路，默认跳过热态历史工具结果中部修剪；对未跳过线路及冷前缀批量延迟瘦身场景提供基于 `ref://` 句柄的无损降级（替代不可逆头尾硬切）。

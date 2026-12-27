@@ -2,6 +2,7 @@
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import {
   EXIT_PLAN_MODE,
+  PLAN_NOTICE_SOURCE_KIND,
   PLAN_POLICY_SECTION,
   PLAN_PROJECTION_KEY,
   PLAN_STATUS_SECTION,
@@ -33,6 +34,13 @@ interface GuardState {
   policy: string
   pending: string | undefined
   delivered: boolean
+  /** 投递指引时的上下文替换代数；压缩或替换历史后会前进。 */
+  generation: number | undefined
+}
+
+interface SurfaceSessionLike {
+  readonly surface?: { readonly nodes?: readonly number[]; readonly replaceGeneration?: number } | undefined
+  eventAt?(seq: number): { readonly type?: unknown; readonly data?: unknown } | undefined
 }
 
 interface ProjectionsLike {
@@ -47,6 +55,8 @@ interface ToolsRegistryLike {
 
 const EXIT_PLAN_TOOL_NAMES: readonly string[] = [EXIT_PLAN_MODE]
 
+const GUIDANCE_SUMMARY = 'Plan mode guidance'
+
 export function installPlanModeCacheGuard(ctx: unknown): PlanModeCacheGuard {
   const states = new WeakMap<object, GuardState>()
   const restores: (() => void)[] = []
@@ -56,7 +66,7 @@ export function installPlanModeCacheGuard(ctx: unknown): PlanModeCacheGuard {
   const stateOf = (key: object): GuardState => {
     let state = states.get(key)
     if (state === undefined) {
-      state = { policy: '', pending: undefined, delivered: false }
+      state = { policy: '', pending: undefined, delivered: false, generation: undefined }
       states.set(key, state)
     }
     return state
@@ -129,16 +139,18 @@ export function installPlanModeCacheGuard(ctx: unknown): PlanModeCacheGuard {
     if (state.delivered) {
       const active = planActiveOf(ctx, agent?.session)
       if (active === false) state.delivered = false
+      else if (guidanceDropped(agent?.session, state)) state.pending = state.policy
       else return decision
     }
     const text = state.pending
     if (text === undefined) return decision
     state.pending = undefined
     state.delivered = true
+    state.generation = replaceGenerationOf(agent?.session)
     const messages = Array.isArray(decision.messages) ? decision.messages : []
     return {
       ...decision,
-      messages: [...messages, createPlanNotice(text, undefined, 'Plan mode guidance')],
+      messages: [...messages, createPlanNotice(text, undefined, GUIDANCE_SUMMARY)],
     }
   }
 
@@ -194,6 +206,30 @@ export function installPlanModeCacheGuard(ctx: unknown): PlanModeCacheGuard {
       runCleanups(restores)
     },
   }
+}
+
+function replaceGenerationOf(session: unknown): number | undefined {
+  const generation = (session as SurfaceSessionLike | undefined)?.surface?.replaceGeneration
+  return typeof generation === 'number' ? generation : undefined
+}
+
+/**
+ * 系统段已被摘除，指引只存在于那一条通知里，被压缩掉后不会有别处补上。
+ * 只在替换代数变化后查一次，避免每步扫描历史；读不到上下文的宿主保持只投一次。
+ */
+function guidanceDropped(session: unknown, state: GuardState): boolean {
+  const generation = replaceGenerationOf(session)
+  if (generation === undefined || generation === state.generation) return false
+  const live = session as SurfaceSessionLike
+  const nodes = live.surface?.nodes
+  if (!Array.isArray(nodes) || typeof live.eventAt !== 'function') return false
+  const kept = nodes.some((seq) => {
+    const event = live.eventAt?.(seq)
+    const source = (event?.data as { source?: { kind?: unknown; summary?: unknown } } | undefined)?.source
+    return event?.type === 'user/message' && source?.kind === PLAN_NOTICE_SOURCE_KIND && source.summary === GUIDANCE_SUMMARY
+  })
+  state.generation = generation
+  return !kept
 }
 
 function planActiveOf(ctx: unknown, session: unknown): boolean | undefined {
