@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
+import { installModelExperiment } from './host/runtime/model-experiment.ts'
+export { modelExperimentTarget } from './host/runtime/model-experiment.ts'
 import { attachProgressSettings } from './entries/progress-updates.ts'
 import { attachPlanModePipelineSettings, resolvePlanModePipelineEnabled } from './entries/plan-mode-pipeline.ts'
 import { resolveProgressUpdatesSettings } from './host/runtime/progress-updates/index.ts'
@@ -1451,6 +1453,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const deepSeekV41FlashEnabled = (): boolean => resolveDeepSeekV41FlashOptimizationEnabled(pluginConfig)
   const openModelsEnabled = (): boolean => resolveOpenModelsOptimizationEnabled(pluginConfig)
   const cognitiveScaffoldingAllowed = (): boolean => resolveScaffoldingMode(pluginConfig) !== 'minimal'
+  const trial = installModelExperiment(ctx, import.meta.url, {
+    mode: resolveScaffoldingMode(pluginConfig), anchor: resolveOpenModelsStateAnchorMode(pluginConfig),
+    runaway: resolveToolRunawayGuardEnabled(pluginConfig), openCache: openModelsEnabled(), flashCache: deepSeekV41FlashEnabled(),
+  })
+  const modelExecution = (enabled: () => boolean) => trial === undefined ? enabled() && cognitiveScaffoldingAllowed() : trial === 'optimized'
   const matchProtectedModelScope = (scope: unknown, modelSelection?: unknown): boolean =>
     (deepSeekV41FlashEnabled() && isDeepSeekV41FlashScope(scope, modelSelection))
     || (openModelsEnabled() && isOpenModelPrefixCacheProtected(scope, modelSelection))
@@ -1557,7 +1564,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => {
     const handle = installDeepSeekV41FlashOptimizations(ctx, {
       generationOf: flashGeneration,
-      enabled: () => deepSeekV41FlashEnabled() && cognitiveScaffoldingAllowed(),
+      enabled: () => modelExecution(deepSeekV41FlashEnabled),
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
@@ -1619,7 +1626,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 不默认接入后台 goalSummary，避免在本地 Ollama、限流免费或按次计费线路产生额外请求。
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {
-      enabled: () => openModelsEnabled() && cognitiveScaffoldingAllowed(),
+      enabled: () => modelExecution(openModelsEnabled),
       scaffoldingMode: () => resolveScaffoldingMode(pluginConfig),
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,

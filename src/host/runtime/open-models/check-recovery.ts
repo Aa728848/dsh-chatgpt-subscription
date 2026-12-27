@@ -9,7 +9,12 @@ import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { asRuntimeEventHost, disposeRuntimeSubscriptions, isRuntimeHookEnabled, subscribeRuntimeEvent } from '../event-host.ts'
 import { resolveScaffoldingDecision } from '../scaffolding-policy.ts'
-import { matchOpenModelScope } from './profiles.ts'
+import { matchOpenModelScope, type OpenModelProfile } from './profiles.ts'
+
+export function repeatedCheckHint(profile: OpenModelProfile | undefined, provider: string | undefined, model: string | undefined): string | undefined {
+  const rule = profile?.executionPolicy?.repeatedCheck
+  return typeof rule === 'string' ? rule : model && rule?.[runtimeModelId(model, provider?.trim().toLowerCase())]
+}
 
 interface RecoveryOptions {
   readonly enabled: () => boolean
@@ -75,10 +80,8 @@ export function installCheckRecovery(ctx: unknown, options: RecoveryOptions): ()
     const agent = payload?.agent
     if (!isRecord(agent) || !decision || decision.kind === 'reject' || payload.signal?.aborted || disposed) return decision
     const matched = enabled() ? matchOpenModelScope(agent, payload.modelSelection) : undefined
-    const rule = matched?.profile.executionPolicy?.repeatedCheck
     const { provider, model, sessionId } = matched?.route ?? {}
-    const hint = typeof rule === 'string' ? rule
-      : model && rule?.[runtimeModelId(model, provider?.trim().toLowerCase())]
+    const hint = repeatedCheckHint(matched?.profile, provider, model)
     if (!hint || !model || !sessionId || !resolveScaffoldingDecision({
       scope: agent, model, ...(provider ? { provider } : {}),
       mode: options.scaffoldingMode?.() ?? 'adaptive', meterMode: 'off',

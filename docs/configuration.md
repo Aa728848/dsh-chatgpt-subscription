@@ -394,6 +394,12 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 
 环境变量可设置在启动 `dsh` 的 Shell 环境中，部分代理类变量亦支持写入 `$DSH_HOME/.env`。
 
+### 独立评测进程
+
+`DSH_SUBSCRIPTION_EXPERIMENT` 只供 Forever Skywalker AI Benchmark 启动的独立 SDK 作答进程使用，不要写入常用环境或全局配置。`baseline` 关闭、`optimized` 开启 DeepSeek V4.1 Flash 和已登记模型的专项执行总成；两组保持同样的线路、公共护栏、预设、思考档位和缓存开关。其他值不启用实验。精简脚手架不支持此对照。
+
+评测桥核对已加载构建 SHA-256、实际型号画像、分组和开关，并读取主会话的工具执行计数；不把工具内容、日志、密钥或账户交给诊断报告。普通会话不挂载实验服务。插件实现变化后需重新构建并创建新实验。
+
 ### 全局与通用
 
 | 变量名 | 说明 |
