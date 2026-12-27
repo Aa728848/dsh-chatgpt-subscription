@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 
 const ROOT_DIR = path.resolve(__dirname, '../..')
 
@@ -37,6 +38,31 @@ describe('Package Integrity & BOM Checks', () => {
   it('declares an engines.dsh range that covers every supported harness generation', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
     expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.4.1-0')
+  })
+
+  it('keeps the DSH host row on the package root so the web client is discovered', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')) as {
+      name: string
+      main: string
+      exports: Record<string, string | { types?: string; default?: string }>
+    }
+    const patch = parseYaml(fs.readFileSync(path.join(ROOT_DIR, 'cordis.patch.yml'), 'utf8')) as Array<{
+      insert?: Array<{ id?: string; name?: string }>
+    }>
+    const rows = patch[0]?.insert ?? []
+    const mainRow = rows.find((row) => row.id === 'dsh-chatgpt-subscription')
+    const progressRow = rows.find((row) => row.id === 'dsh-chatgpt-subscription-progress-updates')
+
+    // DSH's dsh-client-modules only treats an exact package specifier as a client source.
+    expect(mainRow?.name).toBe(pkg.name)
+    expect(progressRow?.name).toBe(`${pkg.name}/plugin-progress-updates`)
+
+    const rootExport = pkg.exports['.']
+    const rootDefault = typeof rootExport === 'string' ? rootExport : rootExport?.default
+    expect(rootDefault).toBe('./lib/launcher.js')
+    expect(pkg.main).toBe('lib/launcher.js')
+    expect(pkg.exports['./plugin']).toBe('./lib/launcher.js')
+    expect(pkg.exports['./api']).toEqual({ types: './lib/types/index.d.ts', default: './lib/index.js' })
   })
 
   it('ensures all source, config, and documentation files contain no UTF-8 BOM', () => {

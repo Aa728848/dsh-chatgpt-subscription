@@ -33,14 +33,18 @@
     "access": "public"
   },
   "main": "lib/launcher.js",
-  "types": "lib/types/index.d.ts",
+  "types": "lib/types/launcher.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/types/index.d.ts",
-      "default": "./lib/index.js"
+      "types": "./lib/types/launcher.d.ts",
+      "default": "./lib/launcher.js"
     },
     "./plugin": "./lib/launcher.js",
     "./plugin-progress-updates": "./lib/launcher-progress-updates.js",
+    "./api": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
     "./client": {
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"

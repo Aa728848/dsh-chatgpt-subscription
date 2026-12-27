@@ -246,7 +246,7 @@
 
 `update-staging.ts` 从配置解析出的 registry 下载精确版本元数据与 tarball，以元数据的 SHA 完整性值（优先 SRI，仅缺少它时用 sha1）校验字节；压缩与解压大小设有上限，tar 只接受普通文件，拒绝链接、重复路径、绝对路径、盘符和 `..`。解包后必须匹配固定包名、版本、`lib/launcher.js` 主入口、`lib/index.js` 和声明的 DSH bundle patch。先在 `$DSH_HOME/storages/dsh-chatgpt-subscription-update` 写完整版本目录与归档，最后原子发布 `pending.json`；旧 `pending.json` 不存在或格式错误时启动包装器只加载已安装版本。
 
-`package.json` 的 DSH 主入口是 `./plugin` 的稳定 `lib/launcher.js`，进度更新行使用 `./plugin-progress-updates` 包装器；旧 API 导出仍由 `lib/index.js` 提供。DSH 重启导入主包装器时，它读取已验证暂存并尝试加载暂存入口；导入失败则回退已安装版本并写 `last-boot.json`。导入成功后将版本文件逐项临时文件替换到已安装目录，最后写 `package.json`、`lib/launcher.js` 并清除指针；复制失败会保留指针供下次启动重试，当前运行仍使用已加载的暂存版本。协调器下次启动若读到 `restart-required` 且实际版本已等于目标，就把结果改为 `updated`；若读到启动回退报告，则记录失败并隔离该目标。
+`cordis.patch.yml` 的主行必须使用精确包名，不能用子路径：DSH 的 `dsh-client-modules` 只把精确包名根行识别为客户端来源，子路径会在扫描前被过滤，导致整个浏览器界面不加载。包根导出的稳定入口是 `lib/launcher.js`，进度更新行使用 `./plugin-progress-updates` 包装器；`./plugin` 保留为启动器别名，兼容已安装的 2.11.0 配置，旧 API 导出移到 `./api`（`lib/index.js`）。DSH 重启导入主包装器时，它读取已验证暂存并尝试加载暂存入口；导入失败则回退已安装版本并写 `last-boot.json`。导入成功后将版本文件逐项临时文件替换到已安装目录，最后写 `package.json`、`lib/launcher.js` 并清除指针；复制失败会保留指针供下次启动重试，当前运行仍使用已加载的暂存版本。协调器下次启动若读到 `restart-required` 且实际版本已等于目标，就把结果改为 `updated`；若读到启动回退报告，则记录失败并隔离该目标。
 
 `update-settings.ts` 将用户设置与有界运行状态分文件原子保存；`update-check.ts` 只负责 HTTP 同源/输入校验、DTO 映射和路由注册。手动、启动与六小时周期任务共享 `Symbol.for` 进程队列。状态包含 boot id、操作 id、实际 registry、兼容要求与 quarantine；下载或校验失败不关闭自动更新，也不影响正在运行的版本，同一 registry+版本会被隔离到出现更新的 latest 为止；真实事务中断或结果未知仍按保守路径关闭自动重试。测试必须注入下载器、时钟与临时存储，覆盖完整性拒绝、路径安全、失败隔离、重启接管、回退和 UI 一致状态，不得访问真实 npm 或更新真实 profile。
 
