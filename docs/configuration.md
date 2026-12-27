@@ -105,7 +105,7 @@
 | `subagentModelAuthorization` | `boolean` | `true` | 重载插件 | 是否启用子代理路由白名单单调守卫；启用时，`list_subagent_models` 的反馈还会提示按任务需要为选中的模型显式选择思考强度 |
 | `subagentModelTools` | `string[]` | `[]`（内置含 `subagent`） | 重载插件 | 需要强制成对提供 `{ provider, model }` 的额外委派工具 |
 | `subagentModelInheritTools` | `string[]` | `['subagent_fork', 'spawn_teammate']` | 重载插件 | 继承调用者路由的委派工具校验清单；设 `[]` 关闭继承校验 |
-| `subagentModelScope` | `'session' \| 'preference'` | `'session'` | 重载插件 | `session` 仅约束记录了策略的会话；`preference` 额外约束旧会话 |
+| `subagentModelScope` | `'session' \| 'preference'` | `'session'` | 重载插件 | 仅影响 DSH 0.2.3 之前的宿主：`session` 仅约束记录了策略的会话，`preference` 额外约束没有记录的会话。DSH 0.2.3 起，新旧会话都按「子智能体」当前设置判断 |
 | `noAnswerResume` | `object \| false` | `{}`（开启） | 重载插件 | 模型未输出正文也未调工具即结束时自动续跑；新宿主队列有未消费输入时优先唤醒已有队列，否则补发续跑提示 |
 | `reasoningCollapseGuard` | `GuardOptions \| false` | `false`（关闭） | 重载插件 | 字面 + 语义双信号连续越线时切断退化推理流并续跑 |
 | `codexStreamIdleTimeoutMs` | 正整数（ms） | `120000` | 重载插件 | Codex Responses 流式传输活动空闲超时 |

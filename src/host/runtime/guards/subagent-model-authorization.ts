@@ -1,4 +1,4 @@
-// Built-in delegation only rejects an explicit bad route; this guard also enforces omitted and half routes against the Session's durable allowlist, before the child starts.
+// Built-in delegation only rejects an explicit bad route; this guard also enforces omitted and half routes against the allowlist in force for the Session, before the child starts.
 
 import { asString } from '../../common/json-utils.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -562,14 +562,12 @@ function hostRoutePolicyFor(
 ): HostRoutePolicy | undefined {
   // An explicit "off" suspends plugin enforcement.
   if (preference?.enabled === false) return undefined
+  // A host with the live service ignores policies recorded in Sessions, so its current setting
+  // governs old and new Sessions alike. Only hosts without that service still rely on the record.
+  if (preference?.liveService === true) return { routes: preference.allowedModels, authoritative: true }
   const recorded = authorizedRoutesFor(agent, sessions)
-  // DSH 0.2.3+ no longer records `subagent/model-selection-policy` events in
-  // new Sessions; without a legacy policy, the live service is authoritative.
-  const liveAuthoritative = preference?.liveService === true ? preference.allowedModels : undefined
-  const routes = recorded ?? liveAuthoritative ?? (scope === 'preference' ? preference?.allowedModels : undefined)
-  return routes === undefined
-    ? undefined
-    : { routes, authoritative: recorded !== undefined || liveAuthoritative !== undefined }
+  const routes = recorded ?? (scope === 'preference' ? preference?.allowedModels : undefined)
+  return routes === undefined ? undefined : { routes, authoritative: recorded !== undefined }
 }
 
 export function effectiveAllowedRoutes(
