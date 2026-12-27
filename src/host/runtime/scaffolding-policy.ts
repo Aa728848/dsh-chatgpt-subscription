@@ -6,6 +6,8 @@
 import {
   DEFAULT_RUNTIME_METER_MODE,
   DEFAULT_SCAFFOLDING_MODE,
+  normalizeModelStateAnchorSetting,
+  type ModelStateAnchorSetting,
   type ModelCapabilityTier,
   type RuntimeMeterMode,
   type ScaffoldingMode,
@@ -20,6 +22,17 @@ export interface VolatileLike<T> {
 }
 
 export type RuntimeConfigField<T> = VolatileLike<T> | T | undefined
+
+export type StateAnchorOption = ModelStateAnchorSetting | (() => ModelStateAnchorSetting)
+
+/** Both anchor implementations and their prompt sections must see the same live setting. */
+export function readStateAnchorSetting(option: StateAnchorOption | VolatileLike<ModelStateAnchorSetting> | undefined): ModelStateAnchorSetting {
+  try {
+    return normalizeModelStateAnchorSetting(typeof option === 'function' ? option() : readRuntimeConfigField(option))
+  } catch {
+    return 'auto'
+  }
+}
 
 export interface ScaffoldingConfigFields {
   readonly scaffoldingMode?: RuntimeConfigField<ScaffoldingMode>

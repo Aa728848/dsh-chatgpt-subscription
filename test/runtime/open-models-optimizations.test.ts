@@ -1,6 +1,10 @@
 import { adoptSessionEvent } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
-import { installDeepSeekV41FlashOptimizations } from '../../src/host/runtime/deepseek-v41-flash/index.ts'
+import {
+  createStateAnchorSessionStore,
+  DEEPSEEK_V41_FLASH_ANCHOR_PREFIX,
+  installDeepSeekV41FlashOptimizations,
+} from '../../src/host/runtime/deepseek-v41-flash/index.ts'
 import { readScopePresetId } from '../../src/host/runtime/scaffolding-policy.ts'
 import { isRealUserMessage } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import type { GenerateOptions } from '../../src/host/common/llm-compat.ts'
@@ -151,8 +155,9 @@ describe('预设、脚手架与模型实际钩子的联合决策', () => {
       const options = { scaffoldingMode: () => mode, skipCollapseGuard: true,
         stateAnchorOptions: { estimateContextTokens: () => 64_000, resolveContextWindow: () => 256_000 } }
       const ds = installDeepSeekV41FlashOptimizations(host.ctx, { ...options,
-        stateAnchorOptions: { ...options.stateAnchorOptions, goalSummary: summary } })
-      const op = installOpenModelsOptimizations(host.ctx, options)
+        stateAnchorOptions: { ...options.stateAnchorOptions, mode: 'full', goalSummary: summary } })
+      const op = installOpenModelsOptimizations(host.ctx, { ...options,
+        stateAnchorOptions: { ...options.stateAnchorOptions, stateAnchorMode: 'full' } })
       const base = createFakeAgent({ model, provider: 'qoder' })
       const agent = { ...base, ctx: { get: () => ({ composedPreset: () => preset }) },
         session: { ...base.session, header: { id: base.id, agentPreset: preset === 'direct' ? 'dispatch' : 'direct' } } }
@@ -381,7 +386,7 @@ describe('开源模型精准识别与隔离矩阵', () => {
       cacheWarmup: true,
       observationHeader: true,
       stateAnchor: true,
-      stateAnchorMode: 'full',
+      stateAnchorMode: 'recovery',
       anchorStepInterval: 20,
       anchorMinPeriodicTokens: 180_000,
       anchorWatermarks: [320_000, 600_000, 820_000],
@@ -472,6 +477,87 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
 })
 
 describe('分层状态锚（默认按窗口比例与三档基线开启）', () => {
+  it.each([
+    ['deepseek-official', 'deepseek-flash', true],
+    ['opendesign', 'deepseek-v4.1-flash-1017', true],
+    ['opendesign', 'deepseek-v4.1-flash-1214', true],
+    ['qoder', 'DeepSeek-Flash', true],
+    ['qoder', 'DeepSeek-V4-Flash', true],
+    ['deepseek', 'deepseek-v4-pro', false],
+    ['deepseek', 'deepseek-v4-flash', false],
+    ['glm-coding-plan', 'glm-5.4', false],
+    ['minimax-code', 'MiniMax-M4', false],
+    ['kimi-code', 'k3.2-flash', false],
+  ] as const)('%s/%s 热切四档，恢复与水位各一次，完整档才追加周期锚', async (provider, model, flash) => {
+    const host = createFakeHost()
+    const agent = createFakeAgent({ provider, model, sessionId: 'anchor-switch' })
+    const sessionStore = createStateAnchorSessionStore()
+    let selected: 'auto' | 'recovery' | 'full' | 'off' = 'auto'
+    const setting = () => resolveOpenModelsStateAnchorMode({ openModelsStateAnchor: { get: () => selected } })
+    let tokens = 0
+    const common = { sessionStore, estimateContextTokens: () => tokens }
+    const ds = installDeepSeekV41FlashOptimizations(host.ctx, {
+      enabled: () => flash, skipCollapseGuard: true,
+      stateAnchorOptions: { ...common, mode: setting, stepInterval: 2, minPeriodicTokens: 0, contextWatermarks: [30_000] },
+    })
+    const open = installOpenModelsOptimizations(host.ctx, {
+      enabled: () => !flash, skipCollapseGuard: true,
+      stateAnchorOptions: { ...common, stateAnchorMode: setting, stepIntervalOverride: 2, minPeriodicTokensOverride: 0, contextWatermarksOverride: [30_000] },
+    })
+    const prefix = flash ? DEEPSEEK_V41_FLASH_ANCHOR_PREFIX : OPEN_MODEL_ANCHOR_PREFIX
+    const assemble = () => host.runWaterfall('system-prompt/assemble', [{}, { scope: agent }], () => ({ sections: [] as { text: string }[] }))
+    const step = async (messages: unknown[] = []) => {
+      const res = await host.runWaterfall('agent/pre-step', [{ agent, messages }], () => ({ kind: 'enter', messages }))
+      const text = (res.messages as { content: { text: string }[] }[]).map(m => m.content[0]!.text)
+      return text.filter(s => s.startsWith(prefix))
+    }
+    const compact = () => {
+      for (const listener of host.listeners.get('session/event') ?? []) listener({ id: agent.id }, { type: 'compaction/end' })
+    }
+    const start = () => step([{ role: 'user', content: [{ type: 'text', text: 'Validate the actual workflow' }] }])
+    await start()
+    const initial = await assemble()
+    expect(initial.sections).toHaveLength(1)
+    for (let i = 0; i < 8; i++) expect(await step()).toEqual([])
+    tokens = 30_000
+    expect(await step()).toEqual([expect.stringContaining('trigger=watermark')])
+    expect(await step()).toEqual([])
+    compact()
+    expect(await step()).toEqual([expect.stringContaining('trigger=compaction')])
+    expect(await step()).toEqual([])
+    selected = 'full'
+    tokens = 0
+    await start()
+    expect(await step()).toEqual([])
+    expect(await step()).toEqual([expect.stringContaining('trigger=periodic')])
+    selected = 'recovery'
+    for (let i = 0; i < 8; i++) expect(await step()).toEqual([])
+    compact()
+    expect(await step()).toEqual([expect.stringContaining('trigger=compaction')])
+    selected = 'off'
+    compact()
+    tokens = 30_000
+    for (let i = 0; i < 6; i++) expect(await step()).toEqual([])
+    const off = await assemble()
+    expect(off.sections).toHaveLength(1)
+    expect(off.sections[0]!.text).not.toContain('State Anchor]')
+    tokens = 0
+    selected = 'auto'
+    expect(await step()).toEqual([])
+    expect(await assemble()).toEqual(initial)
+    open.dispose()
+    ds.dispose()
+    sessionStore.clear()
+  })
+
+  it('自动档只对指定家族取消周期，读取配置失败回到自动档', () => {
+    const recovery = new Set(['kimi-k3', 'kimi-k31', 'kimi-k32-flash', 'deepseek-v4', 'glm-54', 'minimax-m4'])
+    for (const profile of Object.values(OPEN_MODEL_PROFILES)) {
+      expect(resolveEffectiveOpenModelAnchorMode(profile), profile.family).toBe(recovery.has(profile.family) ? 'recovery' : 'full')
+    }
+    expect(resolveOpenModelsStateAnchorMode({ openModelsStateAnchor: { get() { throw new Error('closed') } } })).toBe('auto')
+  })
+
   it('MiMo 极短滑窗按 12 步 + 非零静默门槛触发，GLM-5 按参考/实际窗口比例水位触发且不干扰导航意图判定', async () => {
     const host = createFakeHost()
     let currentTokens = 130_000
@@ -669,7 +755,7 @@ describe('分层状态锚（默认按窗口比例与三档基线开启）', () =
     expect(resolveOpenModelsStateAnchorMode({ openModelsStateAnchor: 'recovery' })).toBe('recovery')
     expect(resolveOpenModelsStateAnchorMode({ openModelsStateAnchor: { get: () => 'off' } })).toBe('off')
     expect(resolveEffectiveOpenModelAnchorMode(OPEN_MODEL_PROFILES['kimi-k31'], 'auto')).toBe('recovery')
-    expect(resolveEffectiveOpenModelAnchorMode(OPEN_MODEL_PROFILES['minimax-m4'], 'auto')).toBe('full')
+    expect(resolveEffectiveOpenModelAnchorMode(OPEN_MODEL_PROFILES['minimax-m4'], 'auto')).toBe('recovery')
     dispose()
   })
 

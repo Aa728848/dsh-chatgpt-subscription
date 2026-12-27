@@ -9,6 +9,7 @@ import {
   type ReasoningCollapseContext,
 } from '../reasoning-collapse-guard/index.ts'
 import type { ScaffoldingMode } from '../../../shared/runtime-meter.ts'
+import { readStateAnchorSetting } from '../scaffolding-policy.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { installDeepSeekV41FlashProgressGovernor } from '../deepseek-v41-flash/progress-governor.ts'
 import { installCheckRecovery } from './check-recovery.ts'
@@ -132,16 +133,7 @@ export function resolveOpenModelsOptimizationEnabled(
 export function resolveOpenModelsStateAnchorMode(
   config?: OpenModelsOptimizationConfigFields,
 ): OpenModelsStateAnchorSetting {
-  const field = config?.openModelsStateAnchor
-  let raw: unknown = field
-  if (field !== null && typeof field === 'object') {
-    try {
-      raw = field.get()
-    } catch {
-      return 'auto'
-    }
-  }
-  return raw === 'off' || raw === 'recovery' || raw === 'full' || raw === 'auto' ? raw : 'auto'
+  return readStateAnchorSetting(config?.openModelsStateAnchor)
 }
 
 /** Advisory-only header used by profile-gated progress reminders (distinct from V4.1 Flash notices). */

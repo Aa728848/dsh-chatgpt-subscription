@@ -2,7 +2,7 @@
  * V4.1 Flash 专属 Append-Only 紧凑状态锚：在长步、高水位、压缩恢复等节点向请求尾部
  * 追加目标、任务、活动文件与完成条件，并在模型切换时发出缓存失效诊断。
  */
-import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
+import { allowsModelGuidance, readStateAnchorSetting, type ModelScaffoldingOptions, type StateAnchorOption } from '../scaffolding-policy.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type {} from '@deepseek-ai/dsh-llm/types'
 import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
@@ -305,7 +305,7 @@ export interface StateAnchorOptions extends ModelScaffoldingOptions {
   readonly generationOf?: FlashGenerationResolver | undefined
   readonly resolveReservedOutputTokens?: (agent: unknown, route: ScopeRoute) => number | undefined
   readonly enabled?: () => boolean
-  readonly mode?: StateAnchorMode | (() => StateAnchorMode)
+  readonly mode?: StateAnchorOption
   readonly stepInterval?: number
   readonly minPeriodicTokens?: number
   readonly contextWatermarks?: readonly number[]
@@ -373,8 +373,8 @@ function createSessionState(): AnchorSessionState {
   }
 }
 
-function resetStateAfterCompaction(state: AnchorSessionState): void {
-  state.compactionAnchorPending = true
+function resetStateAfterCompaction(state: AnchorSessionState, reanchor: boolean): void {
+  state.compactionAnchorPending = reanchor
   state.observedChars = 0
   state.lastReportedPromptTokens = undefined
   state.observedCharsAtReport = 0
@@ -840,6 +840,7 @@ export interface StateAnchorCoreConfig<TData> extends ModelScaffoldingOptions {
   readonly goalSummary?: GoalSummaryLookup
   readonly sourceKind: string
   readonly subscribeCompaction?: boolean
+  readonly stateAnchorMode?: StateAnchorOption | undefined
   readonly matchScope: (
     agent: unknown,
     modelSelection: unknown,
@@ -1183,8 +1184,11 @@ export function installStateAnchorCore<TData>(
       const id = session?.id
       if (typeof id !== 'string' || id.length === 0) return
       const state = store.statesBySessionId.get(id)
-      if (state !== undefined) resetStateAfterCompaction(state)
-      else addBoundedSet(store.pendingCompactions, id, MAX_PENDING_COMPACTIONS)
+      // A compaction while reminders are off still resets pressure, but must not queue a later replay.
+      const reanchor = readStateAnchorSetting(config.stateAnchorMode) !== 'off'
+      if (state !== undefined) resetStateAfterCompaction(state, reanchor)
+      else if (reanchor) addBoundedSet(store.pendingCompactions, id, MAX_PENDING_COMPACTIONS)
+      else store.pendingCompactions.delete(id)
     }
     offs.push(subscribeRuntimeEvent(host, 'session/event', onSessionEvent as never))
   }
@@ -1209,19 +1213,6 @@ export function anchorPressureWindow(
   }) ?? contextWindow
 }
 
-function resolveAnchorModeOption(mode: StateAnchorOptions['mode']): StateAnchorMode {
-  if (mode === undefined) return 'full'
-  if (typeof mode === 'function') {
-    try {
-      const value = mode()
-      return value === 'off' || value === 'recovery' || value === 'full' ? value : 'full'
-    } catch {
-      return 'full'
-    }
-  }
-  return mode
-}
-
 /** 安装仅对 V4.1 Flash 生效的状态锚与 Effort 缓存诊断器。 */
 export function installDeepSeekV41FlashStateAnchor(
   ctx: unknown,
@@ -1239,11 +1230,13 @@ export function installDeepSeekV41FlashStateAnchor(
     scaffoldingMode: options.scaffoldingMode,
     sourceKind: DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
     subscribeCompaction: true,
+    stateAnchorMode: options.mode,
     matchScope: (agent, modelSelection, contextWindow) => {
       const route = readScopeRoute(agent, modelSelection)
       if (!isDeepSeekV41Flash(route.model, route.provider)) return undefined
       if (!allowsModelGuidance(options, agent, route)) return undefined
-      const mode = resolveAnchorModeOption(options.mode)
+      const setting = readStateAnchorSetting(options.mode)
+      const mode = setting === 'auto' ? 'recovery' : setting
       if (mode === 'off') return undefined
       // A large request reservation can cause compaction before the last raw-window watermark.
       const usePressure = (options.generationOf ?? resolveDeepSeekFlashGeneration)(route) === '1214'

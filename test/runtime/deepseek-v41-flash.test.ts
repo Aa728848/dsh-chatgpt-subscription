@@ -356,6 +356,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     const { ctx, warnings, emitWaterfall } = createEventHost()
     let mockTokens = 50_000
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      mode: 'full',
       stepInterval: 3,
       minPeriodicTokens: 0,
       contextWatermarks: [180_000, 350_000],
@@ -442,6 +443,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
   it('merges same-turn steering and retains only the latest three user turns', async () => {
     const { ctx, emitWaterfall } = createEventHost()
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      mode: 'full',
       stepInterval: 1,
       minPeriodicTokens: 0,
       contextWatermarks: [],
@@ -485,7 +487,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
 
   it('lets the latest turn override a contradicting earlier one, and drops EARLIER once tasks exist', async () => {
     const { ctx, emitWaterfall } = createEventHost()
-    const dispose = installDeepSeekV41FlashStateAnchor(ctx, { stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, { mode: 'full', stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
     const flashAgent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-override', 'high')
     const user = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
     const run = async (turn: number, messages: unknown[]) => await emitWaterfall(
@@ -546,6 +548,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
   it('ages unchanged open tasks and clears the age when todo_write changes them', async () => {
     const { ctx, emitWaterfall } = createEventHost()
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      mode: 'full',
       stepInterval: 1,
       minPeriodicTokens: 0,
       contextWatermarks: [],
@@ -591,6 +594,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
   it('hands stale tasks to the new model once per model-selection notice', async () => {
     const { ctx, emitWaterfall } = createEventHost()
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      mode: 'full',
       stepInterval: 1,
       minPeriodicTokens: 0,
       contextWatermarks: [],
@@ -1090,6 +1094,7 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
       : undefined
 
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      mode: 'full',
       stepInterval: 2,
       contextWatermarks: [],
       estimateContextTokens: () => 0,
@@ -1139,6 +1144,7 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     const { ctx, emitWaterfall } = createEventHost()
     let approx = 20_000
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      mode: 'full',
       stepInterval: 3,
       minPeriodicTokens: 64_000,
       contextWatermarks: [],

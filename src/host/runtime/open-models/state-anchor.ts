@@ -3,7 +3,7 @@
  * 动态派生静默门槛与水位线，支持压缩恢复补发与共享跨模型会话账本；追加发生在尾部，
  * 不改写既有前缀，因此缓存仍可命中。
  */
-import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
+import { allowsModelGuidance, readStateAnchorSetting, type ModelScaffoldingOptions, type StateAnchorOption } from '../scaffolding-policy.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type {} from '@deepseek-ai/dsh-llm/types'
 import { runtimeModelId } from '../../common/runtime-model-id.ts'
@@ -23,7 +23,6 @@ import {
   matchOpenModelScope,
   resolveEffectiveOpenModelAnchorMode,
   type OpenModelProfile,
-  type OpenModelsStateAnchorSetting,
 } from './profiles.ts'
 
 export const OPEN_MODEL_ANCHOR_SOURCE_KIND = 'open-model-state-anchor'
@@ -55,25 +54,10 @@ function tailPackAnchor(profile: Pick<OpenModelProfile, 'camp'>): boolean {
   return profile.camp === 'swa-short' || profile.camp === 'swa-deep'
 }
 
-function readAnchorSetting(
-  option: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting) | undefined,
-): OpenModelsStateAnchorSetting {
-  if (option === undefined) return 'auto'
-  if (typeof option === 'function') {
-    try {
-      const value = option()
-      return value === 'auto' || value === 'off' || value === 'recovery' || value === 'full' ? value : 'auto'
-    } catch {
-      return 'auto'
-    }
-  }
-  return option
-}
-
 export interface OpenModelStateAnchorOptions extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
   readonly stateAnchorEnabledOverride?: boolean
-  readonly stateAnchorMode?: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting)
+  readonly stateAnchorMode?: StateAnchorOption
   readonly stepIntervalOverride?: number
   readonly minPeriodicTokensOverride?: number
   readonly contextWatermarksOverride?: readonly number[]
@@ -149,12 +133,13 @@ export function installOpenModelStateAnchor(
     scaffoldingMode: options.scaffoldingMode,
     sourceKind: OPEN_MODEL_ANCHOR_SOURCE_KIND,
     subscribeCompaction: true,
+    stateAnchorMode: options.stateAnchorMode,
     matchScope: (agent, modelSelection, contextWindow) => {
       const matched = matchOpenModelScope(agent, modelSelection)
       if (matched === undefined) return undefined
       const { route, profile } = matched
       if (!allowsModelGuidance(options, agent, route)) return undefined
-      const setting = readAnchorSetting(options.stateAnchorMode)
+      const setting = readStateAnchorSetting(options.stateAnchorMode)
       const mode = resolveEffectiveOpenModelAnchorMode(profile, setting, options.stateAnchorEnabledOverride)
       if (mode === 'off') return undefined
       const schedule = contextWindow !== undefined

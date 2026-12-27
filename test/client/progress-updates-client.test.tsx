@@ -1278,7 +1278,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(form.writes).toEqual([['progressUpdatesLanguage', 'en']])
   })
 
-  it('缓存与上下文中的模型优化开关和开源模型状态锚默认启用，可热写入并反映弱化态', async () => {
+  it('模型状态锚复用原配置键，任一专项开启即可独立选择档位', async () => {
     const form = fakeForm({ progressUpdates: true })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
@@ -1293,6 +1293,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(v41Switch.getAttribute('aria-checked')).toBe('true')
     expect(openSwitch.getAttribute('aria-checked')).toBe('true')
     expect(anchorSelect.value).toBe('auto')
+    expect(anchorSelect.getAttribute('aria-label')).toBe('模型状态锚')
     expect(Array.from(anchorSelect.options).map((option) => option.value)).toEqual(['auto', 'recovery', 'full', 'off'])
     expect(anchorRow.getAttribute('data-enabled')).toBe('true')
 
@@ -1322,6 +1323,11 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => { openSwitch.click() })
     expect(form.writes.at(-1)).toEqual(['openModelsOptimization', false])
     expect(anchorRow.getAttribute('data-enabled')).toBe('false')
+    await act(async () => { v41Switch.click() })
+    expect(openSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(v41Switch.getAttribute('aria-checked')).toBe('true')
+    expect(anchorRow.getAttribute('data-enabled')).toBe('true')
+    expect(anchorSelect.value).toBe('full')
   })
 
   it('没有设置服务时控件只读，说明行写明原因', async () => {

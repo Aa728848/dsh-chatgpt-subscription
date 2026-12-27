@@ -2,7 +2,7 @@
  * DeepSeek V4.1 Flash 专属静态纪律段：鼓励以查询代替长时间推理，减少工具噪声，
  * 并保持面向用户的输出可读。正文逐字节恒定，不随步数或工具列表变化。
  */
-import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
+import { allowsModelGuidance, readStateAnchorSetting, type ModelScaffoldingOptions, type StateAnchorOption } from '../scaffolding-policy.ts'
 import { isDeepSeekV41Flash, readScopeRoute, resolveDeepSeekFlashGeneration, type FlashGenerationResolver } from './match.ts'
 import { installSystemPromptTailSection } from '../event-host.ts'
 
@@ -41,6 +41,7 @@ export const DEEPSEEK_FLASH_1214_DISCIPLINE = [
 ].join('\n')
 
 export interface DisciplineGuardOptions extends ModelScaffoldingOptions {
+  readonly stateAnchorMode?: StateAnchorOption | undefined
   readonly enabled?: () => boolean
   readonly generationOf?: FlashGenerationResolver | undefined
 }
@@ -71,7 +72,8 @@ export function installDeepSeekV41FlashDiscipline(
       return {
         name: DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
         order: DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
-        text,
+        text: readStateAnchorSetting(options.stateAnchorMode) === 'off'
+          ? text.replace(' and [V4.1-Flash State Anchor]', '') : text,
         interpolate: false,
       }
     },

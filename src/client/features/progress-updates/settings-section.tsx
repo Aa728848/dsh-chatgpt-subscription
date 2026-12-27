@@ -18,7 +18,7 @@ import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import { IDLE_WARMUP_DEFAULTS } from '../../../shared/kimi-code-idle.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
-import type { RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
+import { normalizeModelStateAnchorSetting, type RuntimeMeterMode, type ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 import type { PoolStorageDto, PoolStorageMode } from '../../../shared/contracts.ts'
 import type { CredentialStorageLoader, CredentialStorageUpdater } from './credential-storage.ts'
 import {
@@ -703,11 +703,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   // Missing keys = host defaults (both optimizations on, state anchor auto).
   const deepseekV41FlashOptimization = value.deepseekV41FlashOptimization !== false
   const openModelsOptimization = value.openModelsOptimization !== false
-  const openModelsStateAnchor: OpenModelsStateAnchorOption = value.openModelsStateAnchor === 'recovery'
-    || value.openModelsStateAnchor === 'full'
-    || value.openModelsStateAnchor === 'off'
-    ? value.openModelsStateAnchor
-    : 'auto'
+  const openModelsStateAnchor: OpenModelsStateAnchorOption = normalizeModelStateAnchorSetting(value.openModelsStateAnchor)
   // Missing key = on, matching the host default; otherwise the UI would show off while plan mode still runs.
   const planModePipeline = value.planModePipeline !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while the guard still runs.
@@ -1494,7 +1490,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           ? failure.text
           : translate('settingsOpenModelsStateAnchorNote')}
         danger={failure?.row === 'openModelsStateAnchor'}
-        enabled={openModelsOptimization && openModelsStateAnchor !== 'off'}
+        enabled={(deepseekV41FlashOptimization || openModelsOptimization) && openModelsStateAnchor !== 'off'}
       >
         <select
           className="dsh-progress-select"

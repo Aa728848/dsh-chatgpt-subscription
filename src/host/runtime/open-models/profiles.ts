@@ -2,6 +2,7 @@
  * 开放权重与显式登记托管模型的精确身份及运行时画像。身份只来自精确型号和 provider
  * 作用域别名；架构是事实元数据，状态锚触发参数统一收拢为三档比例基线并由运行时窗口派生。
  */
+import type { ModelStateAnchorSetting } from '../../../shared/runtime-meter.ts'
 import { CHECKPOINT_GUIDANCE } from '../../common/progress-guidance.ts'
 import {
   readScopeRoute,
@@ -36,7 +37,7 @@ export type AttentionArchitectureCamp =
 
 export type OpenModelAnchorTier = 'swa-short' | 'swa-deep' | 'long-context'
 
-export type OpenModelsStateAnchorSetting = 'auto' | StateAnchorMode
+export type OpenModelsStateAnchorSetting = ModelStateAnchorSetting
 
 /** Only explicitly opted-in routes receive event-driven repair advice. Shared families can narrow it to wire IDs. */
 export interface OpenModelExecutionPolicy {
@@ -290,6 +291,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     anchorRuleLine: 'RULE: For interactive changes, check a real state transition and its visible result, not just initial rendering.',
   }),
   'glm-54': defineProfile('glm-54', 'GLM-5.4', 'block-sparse', 1_000_000, {
+    stateAnchorMode: 'recovery',
     executionPolicy: { repeatedCheck: 'Trace one failing input across component boundaries. Compare expected and actual values at the first divergence before another fix.' },
     anchorRuleLine: 'RULE: Follow GOAL, the latest request, with exact file paths; rely on preserved reasoning instead of restarting marathon analysis; verify and converge once criteria pass.',
     disciplineSectionName: 'plugin:open-model-discipline:glm-54',
@@ -312,6 +314,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     anchorRuleLine: 'RULE: Resume from the last confirmed tool result; separate observed effects from intended actions.',
   }),
   'deepseek-v4': defineProfile('deepseek-v4', 'DeepSeek-V4', 'block-sparse', 1_000_000, {
+    stateAnchorMode: 'recovery',
     anchorRuleLine: 'RULE: Follow GOAL, the latest request; verify facts via tools instead of prolonged speculation; switch route after consecutive failures.',
     unmanagedRunawayGuard: true,
     disciplineSectionName: 'plugin:open-model-discipline:deepseek-v4',
@@ -340,6 +343,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   }),
   // MFlashKV 的 SSD KV 卸载属于推理系统，不与 DSH prompt-cache 契约混用。
   'minimax-m4': defineProfile('minimax-m4', 'MiniMax-M4', 'block-sparse', 1_000_000, {
+    stateAnchorMode: 'recovery',
     executionPolicy: { repeatedCheck: 'Defer polish. Isolate the first broken step of the main workflow and exercise it end to end before resuming secondary work.' },
     anchorRuleLine: 'RULE: Keep exact paths, symbols, and active edits visible; restore the main workflow before polishing details.',
     disciplineSectionName: 'plugin:open-model-discipline:minimax-m4',

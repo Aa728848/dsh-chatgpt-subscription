@@ -3,7 +3,7 @@
  * DeepSeek V4.1 Flash（走专属模块）与未登记画像的模型保持原引用，零字节改动。正文随当前状态锚开关恒定。
  */
 import { CHECKPOINT_GUIDANCE, hasProgressGuidance } from '../../common/progress-guidance.ts'
-import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
+import { allowsModelGuidance, readStateAnchorSetting, type ModelScaffoldingOptions, type StateAnchorOption } from '../scaffolding-policy.ts'
 import {
   matchOpenModelScope,
   resolveEffectiveOpenModelAnchorMode,
@@ -32,23 +32,8 @@ export function resolveOpenModelDisciplineText(
 
 export interface OpenModelDisciplineOptions extends ModelScaffoldingOptions {
   readonly enabled?: () => boolean
-  readonly stateAnchorMode?: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting)
+  readonly stateAnchorMode?: StateAnchorOption
   readonly stateAnchorEnabledOverride?: boolean
-}
-
-function readMode(
-  option: OpenModelDisciplineOptions['stateAnchorMode'],
-): OpenModelsStateAnchorSetting {
-  if (option === undefined) return 'auto'
-  if (typeof option === 'function') {
-    try {
-      const value = option()
-      return value === 'auto' || value === 'off' || value === 'recovery' || value === 'full' ? value : 'auto'
-    } catch {
-      return 'auto'
-    }
-  }
-  return option
 }
 
 /** 安装面向各开源模型家族的静态尾部纪律注入器。 */
@@ -64,7 +49,7 @@ export function installOpenModelDiscipline(
       const { disciplineSectionName } = matched.profile
       const text = resolveOpenModelDisciplineText(
         matched.profile,
-        readMode(options.stateAnchorMode),
+        readStateAnchorSetting(options.stateAnchorMode),
         options.stateAnchorEnabledOverride,
       )
       if (disciplineSectionName === undefined || text === undefined) return undefined

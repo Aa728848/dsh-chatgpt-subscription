@@ -140,7 +140,7 @@
 - **模型事实证据表（`model-facts.ts` + `model-facts-data.ts`）**：按 `(provider, wireId)` 精确记录上下文、输出、模态、推理、缓存等字段；每个字段独立携带 `confirmed` / `conflicting` / `not-disclosed` / `not-applicable` 与来源。动态路由不绑定固定后端，未披露不等于不支持。
 - **分代运行时身份（`src/host/runtime/open-models/identity.ts`）**：只用显式型号和 provider 作用域别名选择运行时画像，不以宽泛前缀继承新点版本能力；DeepSeek V4.1 Flash 仍由专属模块隔离处理。
   - `deepseek-v41-flash/match.ts` 在家族准入后再区分快照，优先使用显式日期、官方模型名、线路事实或 OpenCode Zen 当前目录的精确标识。会话内同一路由的提示段不随目录刷新而改变。
-  - `compaction/pressure.ts` 读取当前代理的压缩配置，按线路和型号精确匹配。计量器保留同路由的压力参数，供上下文透视重算。Flash 1214 和已启用的开源模型状态锚使用相同上限并保留各自比例。
+  - `compaction/pressure.ts` 读取当前代理的压缩配置，按线路和型号精确匹配。计量器保留同路由的压力参数，供上下文透视重算。两套状态锚共用 `openModelsStateAnchor` 和触发内核；Flash 1214 与通用画像按压缩压力上限计算水位，1017 和代际未定的 Flash 仍按原窗口。各自保留比例、专属正文与来源标识。
   - `compaction/step-compaction.ts` 在 `agent/pre-step` 中等待原生压力检查。仅在宿主未执行压缩且存在同一请求的模型预算时，才评估一次性检查点与高水位保护。`step-range.ts` 依据当前历史顺序选择保留区，检查工具调用 ID，再将整段事务交给宿主 `compactRegion`。交接内容按会话和异步请求隔离，原有 `compactNow` 继续负责闲置压缩。
   - `cache-warmup/usage.ts` 在同一会话与线路内只保留当前型号的连续用量记录。切换时重置命中序列，避免用另一型号的读缓存量判断续热和滚动压缩。
   - 批次观察按会话和根调用隔离，同批冲突优先保留失败，后续批次只有同一检查的确认成功才消除对应失败。压缩仅读取选区内的证据；明确切换任务时由真实用户消息事件重置运行态，而不是在摘要生成过程中清理近期证据。

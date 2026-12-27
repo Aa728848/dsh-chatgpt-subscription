@@ -1,5 +1,5 @@
 import type { ReasoningSeedTarget } from '../../../shared/reasoning-seed-models.ts'
-import type { RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
+import type { ModelStateAnchorSetting, RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 
 /** Connects this plugin's Config fields to the shared settings form; names must match `src/index.ts` exactly. The profile entry id varies by install shape, so the mirror's `describe()` finds the entry whose value carries `progressUpdates`. */
 
@@ -55,8 +55,8 @@ export interface ProgressUpdatesSettingsValues {
   deepseekV41FlashOptimization?: boolean
   /** Missing key reads as on, matching the host default. */
   openModelsOptimization?: boolean
-  /** The four literals are repeated here because the browser bundle must not import host types. */
-  openModelsStateAnchor?: 'auto' | 'recovery' | 'full' | 'off'
+  /** Keep the stored key shared by model profiles and the dedicated Flash runtime. */
+  openModelsStateAnchor?: ModelStateAnchorSetting
   planModePipeline?: boolean
   dispatchExecutionGuard?: boolean
   /** Non-Kimi lines only warn; Kimi's existing hard-stop configuration stays unchanged. */

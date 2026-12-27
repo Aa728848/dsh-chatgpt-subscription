@@ -199,7 +199,10 @@ export function installDeepSeekV41FlashOptimizations(
 
   const disposers: Array<() => void> = []
 
-  disposers.push(installDeepSeekV41FlashDiscipline(ctx, { enabled, scaffoldingMode: options.scaffoldingMode, generationOf: options.generationOf }))
+  disposers.push(installDeepSeekV41FlashDiscipline(ctx, {
+    enabled, scaffoldingMode: options.scaffoldingMode, generationOf: options.generationOf,
+    stateAnchorMode: options.stateAnchorOptions?.mode,
+  }))
   disposers.push(installDeepSeekV41FlashStateAnchor(ctx, {
     ...options.stateAnchorOptions,
     generationOf: options.generationOf,

@@ -657,7 +657,7 @@ export interface Config {
   minimaxM4ReasoningSeed?: Volatile<boolean>
   /** 已登记开源模型与特定型号画像的运行时专项优化总开关，按精确型号与线路隔离。 */
   openModelsOptimization?: Volatile<boolean>
-  /** 开源模型尾部状态锚模式，默认按模型特性分层启用（热生效）。 */
+  /** 模型状态锚沿用原配置键，供通用画像和 DeepSeek V4.1 Flash 共同读取。 */
   openModelsStateAnchor?: Volatile<OpenModelsStateAnchorSetting>
   /** 运行时脚手架模式：adaptive 按模型画像与预设自适应，full 保留全部认知增强，minimal 仅留底层硬护栏与客观度量。 */
   scaffoldingMode?: Volatile<ScaffoldingMode>
@@ -910,7 +910,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     z.const('full'),
     z.const('off'),
   ]).default('auto').volatile()
-    .description('开源模型长任务尾部状态锚模式：auto 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒）；recovery 仅压缩与跨水位；full 全部含周期；off 关闭。'),
+    .description('模型状态锚（含 DeepSeek V4.1 Flash）：auto 按型号选择；recovery 仅压缩恢复与跨水位；full 另含周期提醒；off 关闭。'),
   scaffoldingMode: z.union([
     z.const('adaptive'),
     z.const('full'),
@@ -1452,8 +1452,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const deepSeekV41FlashEnabled = (): boolean => resolveDeepSeekV41FlashOptimizationEnabled(pluginConfig)
   const openModelsEnabled = (): boolean => resolveOpenModelsOptimizationEnabled(pluginConfig)
   const scaffoldingMode = () => resolveScaffoldingMode(pluginConfig)
+  const stateAnchorMode = () => resolveOpenModelsStateAnchorMode(pluginConfig)
   const trial = installModelExperiment(ctx, import.meta.url, {
-    mode: resolveScaffoldingMode(pluginConfig), anchor: resolveOpenModelsStateAnchorMode(pluginConfig),
+    mode: resolveScaffoldingMode(pluginConfig), anchor: stateAnchorMode(),
     runaway: resolveToolRunawayGuardEnabled(pluginConfig), openCache: openModelsEnabled(), flashCache: deepSeekV41FlashEnabled(),
   })
   // Protocol repair and runaway guards must not be coupled to advisory scaffolding.
@@ -1557,7 +1558,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   // Optional same-route summarization is a separate model request, reserved for full scaffolding.
   const goalSummary = installGoalSummary(ctx, {
-    enabled: () => scaffoldingMode() === 'full' && modelExecution(deepSeekV41FlashEnabled),
+    enabled: () => scaffoldingMode() === 'full' && stateAnchorMode() !== 'off' && modelExecution(deepSeekV41FlashEnabled),
   })
   ctx.effect(() => () => goalSummary.dispose(), 'dsh-chatgpt-subscription: goal summary')
 
@@ -1571,6 +1572,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
       stateAnchorOptions: {
+        mode: stateAnchorMode,
         goalSummary, sessionStore: stateAnchorStore,
         ...anchorLimits,
       },
@@ -1636,7 +1638,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       stateAnchorOptions: {
         sessionStore: stateAnchorStore,
         ...anchorLimits,
-        stateAnchorMode: () => resolveOpenModelsStateAnchorMode(pluginConfig),
+        stateAnchorMode,
       },
     })
     return () => handle.dispose()

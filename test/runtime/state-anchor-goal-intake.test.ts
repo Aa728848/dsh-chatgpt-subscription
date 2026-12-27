@@ -301,7 +301,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
 
   it('V4.1 Flash：目标续跑不会把用户目标挤出，子代理以任务说明为目标', async () => {
     const host = createHost()
-    installDeepSeekV41FlashStateAnchor(host.ctx, { stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
+    installDeepSeekV41FlashStateAnchor(host.ctx, { mode: 'full', stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
     const agent = agentOf('opendesign', 'deepseek-v4.1-flash-1017', 'flash-goal')
 
     await anchorLines(host, agent, 1, [user('Migrate settings storage')])
@@ -319,7 +319,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
 
   it('V4.1 Flash：完成条件进入锚点尾部，周期规则不再暗示交付', async () => {
     const host = createHost()
-    installDeepSeekV41FlashStateAnchor(host.ctx, { stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
+    installDeepSeekV41FlashStateAnchor(host.ctx, { mode: 'full', stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
     const agent = agentOf('deepseek-official', 'deepseek-flash', 'flash-contract')
     const anchored = await anchorLines(host, agent, 1, [user('修复登录；必须跑通且完善才能交付。')])
     const lines = anchored.anchor.split('\n')
@@ -332,7 +332,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(anchored.anchor).not.toMatch(/deliver|finish/i)
   })
 
-  it('开源模型默认分层开启状态锚，并保留 GOAL 修复与 EARLIER 规则', async () => {
+  it('显式周期档跨家族保留 GOAL 修复与 EARLIER 规则', async () => {
     const routes = [
       ['opendesign', 'glm-5'],
       ['glm-coding-plan', 'GLM-5.2'],
@@ -356,7 +356,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(Object.values(OPEN_MODEL_PROFILES).every(profile => profile.stateAnchor === true)).toBe(true)
     expect(routes.every(([provider, model]) => matchOpenModelProfile(model, provider) !== undefined)).toBe(true)
     const host = createHost()
-    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+    installOpenModelStateAnchor(host.ctx, { stateAnchorMode: 'full', stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
 
     for (const [provider, model] of routes) {
       const agent = agentOf(provider, model, `open-${provider}-${model}`, [
@@ -396,10 +396,12 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       },
     }
     installDeepSeekV41FlashStateAnchor(host.ctx, {
+      mode: 'full',
       scaffoldingMode: () => 'full',
       stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0, goalSummary,
     })
     installOpenModelStateAnchor(host.ctx, {
+      stateAnchorMode: 'full',
       scaffoldingMode: () => 'full',
       stateAnchorEnabledOverride: true,
       stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0, goalSummary,

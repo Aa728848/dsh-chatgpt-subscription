@@ -4,6 +4,12 @@
  */
 
 export type ScaffoldingMode = 'adaptive' | 'full' | 'minimal'
+export type ModelStateAnchorSetting = 'auto' | 'recovery' | 'full' | 'off'
+
+export function normalizeModelStateAnchorSetting(value: unknown): ModelStateAnchorSetting {
+  return value === 'off' || value === 'recovery' || value === 'full' ? value : 'auto'
+}
+
 
 export type RuntimeMeterMode = 'auto' | 'always' | 'off'
 
