@@ -251,6 +251,14 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(JSON.stringify(body)).not.toMatch(/responses-lite|originator|x-codex|additional_tools|reasoning.encrypted_content/)
     expect(body.tools).toEqual([{ type: 'function', name: 'lookup', description: 'lookup', strict: false, parameters: { type: 'object' } }])
   })
+  it('uses a price-decorated model capability while preserving the wire id for reasoning summaries', () => {
+    const model = 'gpt-6.1-terra (0.15x)'
+    const body = buildRelayOneResponsesRequest(
+      options({ model, reasoningEffort: effort('medium') }),
+      NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings(),
+    )
+    expect(body).toMatchObject({ model, reasoning: { effort: 'medium', summary: 'auto' } })
+  })
   it.each(['gpt-6.2-sol', 'gpt-6.2-astra'])('keeps the stable prefix of %s cacheable across tool steps', model => {
     const [gpt] = mergeRelayOneCatalog({ data: [{ id: model, supported_endpoint_types: ['openai'] }] })
     const messages = [

@@ -185,7 +185,7 @@ export function buildRelayOneResponsesRequest(
     input,
     ...(tools.length > 0 ? { tools, tool_choice: 'auto', parallel_tool_calls: true } : {}),
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
-    ...gatewayReasoning(options, effort),
+    ...gatewayReasoning({ ...options, model: relayOneGatewayModelId(options.model) }, effort),
     store: false,
   }
 }
