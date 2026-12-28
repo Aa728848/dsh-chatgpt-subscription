@@ -2,6 +2,8 @@
 import { createSwarmBoardTool, SWARM_BOARD_TOOL } from './tool.ts'
 import { swarmRegistry, type SwarmRegistry } from './registry.ts'
 
+export { installSwarmContinuationGuard } from './continuation-guard.ts'
+
 interface ToolsRegistry {
   register(tool: unknown): unknown
   guard?(guard: (exec: { name?: unknown; agent?: unknown }) => { reason: string } | undefined): unknown

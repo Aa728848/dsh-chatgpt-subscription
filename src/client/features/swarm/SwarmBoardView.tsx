@@ -40,7 +40,10 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
   const total = state.tasks.length
   const percent = total === 0 ? 0 : Math.round(done / total * 100)
   const selected = detailed ? state.tasks.find(task => task.id === pickedId) ?? state.tasks.find(task => task.status === 'running') ?? state.tasks[0] : undefined
-  const activeSlotCount = state.tasks.filter(task => task.status === 'running').length
+  const running = state.tasks.filter(task => task.status === 'running').length
+  const queued = state.tasks.filter(task => task.status === 'queued').length
+  const doneIds = new Set(state.tasks.filter(task => task.status === 'done').map(task => task.id))
+  const waitingDependencies = state.tasks.filter(task => task.status === 'queued' && task.dependsOn.some(id => !doneIds.has(id))).length
   return (
     <div className="dsh-swarm-board" data-detailed={detailed ? 'true' : 'false'} data-stage={state.stage}>
       <div className="dsh-swarm-headline">
@@ -52,7 +55,10 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
       </div>
       <div className="dsh-swarm-metrics">
         <span>{format(t('doneCount'), { done, total })}</span>
-        <span>{format(t('limitLabel'), { active: activeSlotCount || state.limits.maxActiveMembers, depth: state.limits.maxDepth })}</span>
+        <span>{format(t('runningCount'), { running })}</span>
+        {queued > 0 ? <span>{format(t('queuedCount'), { queued })}</span> : null}
+        {waitingDependencies > 0 ? <span>{format(t('dependencyWaitCount'), { waiting: waitingDependencies })}</span> : null}
+        <span>{format(t('limitLabel'), { limit: state.limits.maxActiveMembers, depth: state.limits.maxDepth })}</span>
       </div>
       <div className="dsh-swarm-progress" role="progressbar" aria-label={t('progressAria')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <span className="dsh-swarm-progress-fill" style={{ width: percent + '%' }} />

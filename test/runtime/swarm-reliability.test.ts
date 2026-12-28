@@ -35,18 +35,21 @@ const BASE_PLAN = {
 afterEach(() => { vi.useRealTimers() })
 
 describe('swarm board reliability and efficiency', () => {
-  it('keeps the background queue alive after the launching tool call is aborted, and wait stays bounded', async () => {
+  it('keeps the queue alive after the launching call is aborted and wakes the lead once when it settles', async () => {
     const registry = freshRegistry()
     const gate = deferred<{ summary: string }>()
+    const notices: unknown[] = []
+    const followup = vi.fn((message: unknown) => { notices.push(message) })
+    const lead = { ...ROOT, followup }
     let workerSignal: AbortSignal | undefined
     const tool = createSwarmBoardTool({
       registry,
       getRoutes: () => [{ provider: 'p', model: 'm' }],
       runWorker: async ({ signal }) => { workerSignal = signal; return await gate.promise },
     })
-    await call(tool, { ...BASE_PLAN, criteria: [BASE_PLAN.criteria[0]], tasks: [BASE_PLAN.tasks[0]] })
+    await call(tool, { ...BASE_PLAN, criteria: [BASE_PLAN.criteria[0]] }, undefined, lead)
     const caller = new AbortController()
-    const launched = await call(tool, { action: 'dispatch' }, caller.signal) as { meta: { background: boolean }; state: SwarmState }
+    const launched = await call(tool, { action: 'dispatch' }, caller.signal, lead) as { meta: { background: boolean }; state: SwarmState }
     expect(launched.meta.background).toBe(true)
     await flush()
     expect(workerSignal?.aborted).toBe(false)
@@ -54,14 +57,20 @@ describe('swarm board reliability and efficiency', () => {
     caller.abort(new Error('code_run deadline'))
     await flush()
     expect(workerSignal?.aborted).toBe(false)
-    await expect(call(tool, { ...BASE_PLAN, goal: 'replacement' })).rejects.toThrow(/running workers/)
-    const pending = await call(tool, { action: 'wait', waitMs: 1 }) as { meta: { timedOut: boolean; running: boolean }; state: SwarmState }
-    expect(pending.meta).toMatchObject({ timedOut: true, running: true })
+    await expect(call(tool, { ...BASE_PLAN, goal: 'replacement' }, undefined, lead)).rejects.toThrow(/running workers/)
+    await expect(call(tool, { action: 'wait', waitMs: 1 }, undefined, lead)).rejects.toThrow(/action.*must be one of/)
+    const pending = await call(tool, { action: 'status' }, undefined, lead) as { state: SwarmState }
     expect(pending.state.tasks[0]!.status).toBe('running')
+    expect(notices).toHaveLength(0)
 
     gate.resolve({ summary: 'finished after the caller deadline' })
-    const completed = await call(tool, { action: 'wait', waitMs: 1_000 }) as { meta: { timedOut: boolean; running: boolean }; state: SwarmState }
-    expect(completed.meta).toMatchObject({ timedOut: false, running: false })
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    await flush(20)
+    expect(notices).toHaveLength(1)
+    const notice = notices[0] as { source?: { kind?: string; form?: string }; content?: Array<{ type?: string; text?: string }> }
+    expect(notice.source).toMatchObject({ kind: 'dsh-chatgpt-subscription', form: 'notice' })
+    expect(notice.content?.map(block => block.text ?? '').join('')).toContain('done: 2/2')
+    const completed = await call(tool, { action: 'status' }, undefined, lead) as { state: SwarmState }
     expect(completed.state.tasks[0]!.status).toBe('done')
     expect(completed.state.tasks[0]!.summary).toBe('finished after the caller deadline')
     expect(registry.controllers.has('root-session')).toBe(false)
@@ -350,7 +359,7 @@ describe('swarm board reliability and efficiency', () => {
     expect(reg.workerRoles!.has('scout-mounted-child')).toBe(true)
     expect(guards[0]!({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeDefined()
     scoutResult.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'scout ok' }] })
-    await call(tool, { action: 'wait', waitMs: 1_000 }, undefined, routedAgent)
+    await vi.waitFor(() => { expect(reg.workerRoles!.has('scout-mounted-child')).toBe(false) })
     expect(guards[0]?.({ name: 'write', agent: { session: { id: 'scout-mounted-child' } } })).toBeUndefined()
     disposeInstall()
   })

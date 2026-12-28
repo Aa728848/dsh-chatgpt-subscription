@@ -14,6 +14,12 @@ export interface SwarmWorkerRoleRecord {
   instanceId?: string
 }
 
+/** A member this runtime started. Retained after settlement so delayed host notices can be recognized. */
+export interface SwarmWorkerSessionRecord {
+  ownerSessionId: string
+  label: string
+}
+
 /** Per-running-task control that interrupts only that child session. Never serialized onto state. */
 export interface SwarmTaskControl {
   cancel: (reason: string) => void
@@ -23,8 +29,6 @@ export interface SwarmTaskControl {
 
 export interface SwarmActiveRun {
   tasks: Map<string, SwarmTaskControl>
-  /** Resolves after the queue settles and all runtime ownership is released. */
-  done?: Promise<void>
 }
 
 export interface SwarmRegistry {
@@ -33,6 +37,7 @@ export interface SwarmRegistry {
   limitsSource?: () => SwarmLimits
   routeHealth?: Map<string, SwarmRouteHealth>
   workerRoles?: Map<string, SwarmWorkerRoleRecord>
+  workerSessions?: Map<string, SwarmWorkerSessionRecord>
   runs?: Map<string, SwarmActiveRun>
 }
 
@@ -42,12 +47,33 @@ const REGISTRY_KEY = Symbol.for('@eddyskywalker/dsh-chatgpt-subscription/swarm-r
 export function ensureSwarmRuntimeMaps(registry: SwarmRegistry): {
   routeHealth: Map<string, SwarmRouteHealth>
   workerRoles: Map<string, SwarmWorkerRoleRecord>
+  workerSessions: Map<string, SwarmWorkerSessionRecord>
   runs: Map<string, SwarmActiveRun>
 } {
   registry.routeHealth ??= new Map<string, SwarmRouteHealth>()
   registry.workerRoles ??= new Map<string, SwarmWorkerRoleRecord>()
+  registry.workerSessions ??= new Map<string, SwarmWorkerSessionRecord>()
   registry.runs ??= new Map<string, SwarmActiveRun>()
-  return { routeHealth: registry.routeHealth, workerRoles: registry.workerRoles, runs: registry.runs }
+  return {
+    routeHealth: registry.routeHealth,
+    workerRoles: registry.workerRoles,
+    workerSessions: registry.workerSessions,
+    runs: registry.runs,
+  }
+}
+
+const MAX_RETAINED_WORKER_SESSIONS = 4096
+
+/** Remember a worker before its result can arrive. A bounded tail is enough for late notifications. */
+export function rememberSwarmWorker(registry: SwarmRegistry, memberId: string, ownerSessionId: string, taskId: string): void {
+  const sessions = ensureSwarmRuntimeMaps(registry).workerSessions
+  sessions.delete(memberId)
+  sessions.set(memberId, { ownerSessionId, label: `swarm:${taskId}` })
+  while (sessions.size > MAX_RETAINED_WORKER_SESSIONS) {
+    const oldest = sessions.keys().next().value
+    if (oldest === undefined) break
+    sessions.delete(oldest)
+  }
 }
 
 export function swarmRegistry(): SwarmRegistry {
@@ -59,6 +85,7 @@ export function swarmRegistry(): SwarmRegistry {
       controllers: new Map<string, AbortController>(),
       routeHealth: new Map<string, SwarmRouteHealth>(),
       workerRoles: new Map<string, SwarmWorkerRoleRecord>(),
+      workerSessions: new Map<string, SwarmWorkerSessionRecord>(),
       runs: new Map<string, SwarmActiveRun>(),
     }
     holder[REGISTRY_KEY] = value

@@ -113,6 +113,16 @@ describe('swarm board', () => {
     await expect(call(tool, { action: 'dispatch', background: false })).rejects.toThrow(/blocking dispatch is disabled/)
     expect(starts).toBe(0)
   })
+
+  it('removes wait and its timeout from the model contract', async () => {
+    const registry = freshRegistry()
+    const tool = createPromptSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: 'never' }) })
+    const properties = (tool as unknown as { parameters: { properties: Record<string, unknown> } }).parameters.properties
+    expect((properties.action as { enum?: string[] }).enum).not.toContain('wait')
+    expect(properties).not.toHaveProperty('waitMs')
+    await call(tool, PLAN)
+    await expect(call(tool, { action: 'wait', waitMs: 60_000 })).rejects.toThrow(/action.*must be one of/)
+  })
 })
 
 describe('production worker adapter', () => {

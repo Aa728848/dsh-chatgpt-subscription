@@ -370,7 +370,7 @@ import {
   installSwarmPreset,
 } from './host/runtime/presets/agent-preset.ts'
 import { makeSwarmBoardRoute } from './host/runtime/swarm/routes.ts'
-import { installSwarmReadOnlyGuard } from './host/runtime/swarm/index.ts'
+import { installSwarmContinuationGuard, installSwarmReadOnlyGuard } from './host/runtime/swarm/index.ts'
 import { setSwarmLimitsSource } from './host/runtime/swarm/registry.ts'
 import { normalizeSwarmLimits } from './shared/swarm-config.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
@@ -1687,6 +1687,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 蜂窝只读成员可能被独立挂载为 direct 预设，不继承 swarm 预设内的守卫；在主插件
   // 根作用域安装，按本进程运行中的成员会话拦截写文件工具，不影响其他代理。
   ctx.effect(() => installSwarmReadOnlyGuard(ctx), 'dsh-chatgpt-subscription: swarm read-only guard')
+
+  // 蜂窝队列自行汇总结果；宿主若未遵守 caller 投递，或外部代理面板把所有子代理再汇总成
+  // 线程摘要，这些自动消息都会在主代理收尾后额外拉起一轮。按成员归属丢弃，不碰人工输入。
+  ctx.effect(() => installSwarmContinuationGuard(ctx), 'dsh-chatgpt-subscription: swarm continuation guard')
 
   // 调度账本：执行期防重/所有权守卫加只读查询工具；复用 dispatchExecutionGuard 开关，
   // 一次性注册，只走 ctx.tools.guard()，不碰工具声明面。

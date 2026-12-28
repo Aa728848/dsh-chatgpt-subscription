@@ -32,6 +32,23 @@ function mount(element: ReturnType<typeof createElement>) {
 }
 
 describe('swarm chat UI', () => {
+  it('shows the concurrency limit separately from running and dependency-waiting tasks', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
+    const tasks = Array.from({ length: 12 }, (_, index) => ({
+      id: `task-${String(index)}`, title: `Task ${String(index)}`, brief: 'bounded work', role: 'builder' as const,
+      dependsOn: index < 4 ? [] : ['task-0'], writeScope: [], attempts: index < 4 ? 1 : 0,
+      status: index < 4 ? 'running' as const : 'queued' as const,
+    }))
+    const state: SwarmState = { ...STATE, limits: { maxActiveMembers: 32, maxDepth: 1 }, tasks }
+    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: { snapshot: state } } }))
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain('4 个执行中')
+    expect(container.textContent).toContain('8 个排队')
+    expect(container.textContent).toContain('8 个等待前置任务')
+    expect(container.textContent).toContain('并发上限 32 · 深度 1')
+    expect(container.textContent).not.toContain('4 路并发')
+  })
+
   it('renders a persistent overview without member returns, evidence or verdict prose', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
     const richState: SwarmState = { ...STATE, acceptanceSummary: '主验收结论的详细正文不应进入摘要卡', tasks: STATE.tasks.map(task => task.id === 't1' ? { ...task, error: '成员错误详情不应进入摘要卡' } : task) }

@@ -1,0 +1,71 @@
+import { describe, expect, it, vi } from 'vitest'
+import { installSwarmContinuationGuard } from '../../src/host/runtime/swarm/continuation-guard.ts'
+import { rememberSwarmWorker, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
+
+function freshRegistry(): SwarmRegistry { return { boards: new Map(), controllers: new Map() } }
+function message(text: string, source: Record<string, unknown>): Record<string, unknown> {
+  return { role: 'user', content: [{ type: 'text', text }], source }
+}
+function digest(lines: readonly string[]): string {
+  return ['[Thread digest: grouped by who must act.]', '', `Completed (${String(lines.length)}):`, ...lines.map(line => `- ${line}`)].join('\n')
+}
+function harness(registry: SwarmRegistry) {
+  let listener: ((payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
+  const dispose = vi.fn()
+  const host = { on: (name: string, value: typeof listener) => { expect(name).toBe('agent/pre-step'); listener = value; return dispose } }
+  const stop = installSwarmContinuationGuard(host, registry)
+  const step = (sessionId: string, messages: readonly unknown[]) => listener!(
+    { agent: { session: { id: sessionId } } },
+    async () => ({ kind: 'enter', messages }),
+  )
+  return { step, stop, dispose }
+}
+
+describe('swarm continuation guard', () => {
+  it('drops host settlement notices for swarm workers but preserves human input', async () => {
+    const registry = freshRegistry()
+    rememberSwarmWorker(registry, 'worker-12345678', 'lead', 'a')
+    const { step, stop, dispose } = harness(registry)
+    const notice = message('closing output', { kind: 'subagent-settled', form: 'notice', senderSessionId: 'worker-12345678' })
+    const human = message('do this next', { kind: 'user' })
+
+    expect(await step('lead', [notice])).toEqual({ kind: 'reject' })
+    expect(await step('lead', [notice, human])).toEqual({ kind: 'enter', messages: [human] })
+    expect(await step('other', [notice])).toEqual({ kind: 'enter', messages: [notice] })
+    stop()
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an external thread digest when all its threads are swarm workers', async () => {
+    const registry = freshRegistry()
+    rememberSwarmWorker(registry, '36b8fd57-1111-2222-3333-444444444444', 'lead', 'a')
+    rememberSwarmWorker(registry, 'complete-worker', 'lead', 'b')
+    const { step } = harness(registry)
+    const swarmOnly = message(digest(['36b8fd57: ran: tests; showed: pass', 'complete-worker: done']), { kind: 'user' })
+    const mixed = message(digest(['36b8fd57: ran: tests', 'another-agent: a normal teammate']), { kind: 'user' })
+
+    expect(await step('lead', [swarmOnly])).toEqual({ kind: 'reject' })
+    expect(await step('lead', [mixed])).toEqual({ kind: 'enter', messages: [mixed] })
+  })
+
+  it('recognizes nested workers through their owners and suppresses evidence rework prompts', async () => {
+    const registry = freshRegistry()
+    rememberSwarmWorker(registry, 'nested-worker', 'nested-lead', 'inner')
+    rememberSwarmWorker(registry, 'nested-lead', 'root-lead', 'outer')
+    const { step } = harness(registry)
+    const nestedDigest = message(digest(['nested-w: ran: checks']), { kind: 'user' })
+    const rework = message('Agent lead sent a message: Evidence check rejected your closing report because required sections are missing: showed', { kind: 'agent-message' })
+    const normal = message('Agent lead sent a message: continue with this scope', { kind: 'agent-message' })
+
+    expect(await step('root-lead', [nestedDigest])).toEqual({ kind: 'reject' })
+    expect(await step('nested-worker', [rework])).toEqual({ kind: 'reject' })
+    expect(await step('nested-worker', [normal])).toEqual({ kind: 'enter', messages: [normal] })
+  })
+
+  it('stays inert when the host has no event bus or the step has no messages', async () => {
+    const registry = freshRegistry()
+    expect(typeof installSwarmContinuationGuard(undefined, registry)).toBe('function')
+    const { step } = harness(registry)
+    expect(await step('lead', [])).toEqual({ kind: 'enter', messages: [] })
+  })
+})
