@@ -30,6 +30,12 @@ export interface CredentialStore<T> {
   load(): Promise<T | null>
   save(value: T): Promise<void>
   clear(): Promise<void>
+  /**
+   * Optional cheap commit for caller-verified bookkeeping-only changes. The store
+   * must check that storage still equals `previous` and return false without
+   * writing when it cannot apply the change safely; the caller then uses save().
+   */
+  saveBookkeeping?(value: T, previous: T): Promise<boolean>
 }
 
 /**

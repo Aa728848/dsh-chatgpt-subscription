@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { t } from '../../../src/host/common/i18n/index.ts'
+import { AccountPoolCore } from '../../../src/host/common/account-pool.ts'
+import type { PoolAccountSummaryDto } from '../../../src/shared/account-pool-contracts.ts'
 import {
   SecretServiceCredentialStore,
   SECRET_TOOL_MAX_CONCURRENCY,
@@ -169,6 +171,8 @@ describe('Linux Secret Service credential backend', () => {
     await expect(store().load()).rejects.toThrow()
     commandResult(0, JSON.stringify({ __dshChunked: { gen: 'g', chunks: 9999, bytes: 1 } }))
     await expect(store().load()).rejects.toThrow()
+    commandResult(0, JSON.stringify({ __dshChunked: { gen: 'g', chunks: 1, bytes: 1, bookkeeping: [{ p: [] }] } }))
+    await expect(store().load()).rejects.toThrow()
   })
 
   it('cleans up the previous shard generation once the new one is committed', async () => {
@@ -192,6 +196,88 @@ describe('Linux Secret Service credential backend', () => {
       ['clear', 'service', 'dsh-kimi-code', 'account', `test-account#${firstGen}#0`],
       ['clear', 'service', 'dsh-kimi-code', 'account', `test-account#${firstGen}#1`],
     ])
+  })
+
+  it('commits bookkeeping overlays without rewriting or clearing credential shards', async () => {
+    const instance = store()
+    const credentials = { ...oversized(), activeAccountId: 'account-a', lastUsedAt: 1 }
+    const inputs = await saveChunked(instance, credentials)
+    const envelopeStdin = inputs[inputs.length - 1]!
+    const shardStdin = inputs.slice(1, -1)
+    const envelope = JSON.parse(envelopeStdin).__dshChunked as { gen: string; chunks: number; bytes: number }
+    const changed = { ...credentials, activeAccountId: 'account-b', lastUsedAt: 2 }
+    spawn.mockClear()
+
+    commandResult(0, envelopeStdin) // current primary entry, including its manifest
+    for (const piece of shardStdin) commandResult(0, piece)
+    const primaryWrite = commandResult(0)
+    await expect(instance.saveBookkeeping(changed, credentials)).resolves.toBe(true)
+
+    const calls = spawn.mock.calls.map((call) => call[1] as string[])
+    expect(calls.filter((call) => call[0] === 'store')).toEqual([
+      ['store', '--label=DSH dsh-kimi-code', 'service', 'dsh-kimi-code', 'account', 'test-account'],
+    ])
+    expect(calls.some((call) => call[0] === 'clear')).toBe(false)
+    const nextEnvelope = JSON.parse(primaryWrite()).__dshChunked as {
+      gen: string; chunks: number; bytes: number; bookkeeping: Array<{ p: Array<string | number>; v?: unknown }>
+    }
+    expect(nextEnvelope).toMatchObject(envelope)
+    expect(nextEnvelope.bookkeeping).toEqual([
+      { p: ['activeAccountId'], v: 'account-b' },
+      { p: ['lastUsedAt'], v: 2 },
+    ])
+
+    commandResult(0, primaryWrite())
+    for (const piece of shardStdin) commandResult(0, piece)
+    expect(await store().load()).toEqual(changed)
+  })
+
+  it('replaces an existing bookkeeping overlay instead of accumulating updates', async () => {
+    const instance = store()
+    const initial = { ...oversized(), lastUsedAt: 1 }
+    const inputs = await saveChunked(instance, initial)
+    const firstEnvelope = inputs[inputs.length - 1]!
+    const shards = inputs.slice(1, -1)
+    const updated = { ...initial, lastUsedAt: 2 }
+    spawn.mockClear()
+    commandResult(0, firstEnvelope)
+    for (const piece of shards) commandResult(0, piece)
+    const firstWrite = commandResult(0)
+    await expect(instance.saveBookkeeping(updated, initial)).resolves.toBe(true)
+    const firstPrimary = firstWrite()
+
+    spawn.mockClear()
+    commandResult(0, firstPrimary)
+    const secondWrite = commandResult(0)
+    const latest = { ...initial, lastUsedAt: 3 }
+    await expect(instance.saveBookkeeping(latest, updated)).resolves.toBe(true)
+    const second = JSON.parse(secondWrite()).__dshChunked as { bookkeeping: Array<{ p: Array<string | number>; v?: unknown }> }
+    expect(second.bookkeeping).toEqual([{ p: ['lastUsedAt'], v: 3 }])
+
+    commandResult(0, secondWrite())
+    for (const piece of shards) commandResult(0, piece)
+    expect(await store().load()).toEqual(latest)
+  })
+
+  it('declines unsafe bookkeeping shortcuts so the caller can perform a full verified save', async () => {
+    const instance = store()
+    const initial = oversized()
+    const inputs = await saveChunked(instance, initial)
+    const envelope = inputs[inputs.length - 1]!
+    const shards = inputs.slice(1, -1)
+
+    spawn.mockClear()
+    commandResult(0, envelope)
+    for (const piece of shards) commandResult(0, piece)
+    await expect(instance.saveBookkeeping({ ...initial, access: 'y'.repeat(9000) }, initial)).resolves.toBe(false)
+    expect(spawn.mock.calls.every((call) => call[1][0] === 'lookup')).toBe(true)
+
+    spawn.mockClear()
+    commandResult(0, envelope)
+    for (const piece of shards) commandResult(0, piece)
+    await expect(instance.saveBookkeeping({ ...initial, access: 'changed' }, { ...initial, access: 'elsewhere' }))
+      .resolves.toBe(false)
+    expect(spawn.mock.calls.every((call) => call[1][0] === 'lookup')).toBe(true)
   })
 
   it('cleans up shards when a value shrinks back below the single-entry limit', async () => {
@@ -314,5 +400,81 @@ describe('Linux Secret Service credential backend', () => {
     await expect(Promise.all(pending)).resolves.toEqual(Array.from({ length: count }, () => ({ access: 'ok' })))
     expect(spawn).toHaveBeenCalledTimes(count)
     expect(peak).toBeLessThanOrEqual(SECRET_TOOL_MAX_CONCURRENCY)
+  })
+
+  it('keeps last-used updates out of credential shards in a real account-pool transaction sequence', async () => {
+    interface Credentials { access: string }
+    interface Account {
+      id: string
+      alias: string
+      credentials: Credentials
+      addedAt: number
+      lastUsedAt?: number
+      isPrimary?: boolean
+    }
+    interface Pool { version: 1; activeAccountId?: string; rotationStrategy: 'sequential'; accounts: Account[] }
+
+    const keyring = new Map<string, string>()
+    const calls: Array<{ op: string; args: string[] }> = []
+    spawn.mockImplementation((_command: string, args: string[]) => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+      })
+      let input = ''
+      const op = args[0]!
+      calls.push({ op, args })
+      child.stdin.on('data', (chunk) => { input += chunk.toString() })
+      child.stdin.on('end', () => {
+        const key = JSON.stringify(args.slice(-4))
+        const missing = !keyring.has(key)
+        if (op === 'store') keyring.set(key, input)
+        else if (op === 'clear') keyring.delete(key)
+        setImmediate(() => {
+          child.stdout.end(op === 'lookup' ? keyring.get(key) ?? '' : '')
+          child.stderr.end('')
+          child.emit('close', op === 'lookup' && missing ? 1 : 0)
+        })
+      })
+      return child
+    })
+
+    const poolStore = new SecretServiceCredentialStore('dsh-kimi-code', 'test-account', value => value as Pool)
+    const pool = new AccountPoolCore<Credentials, Account, PoolAccountSummaryDto>({
+      providerId: 'toy', displayName: 'Toy', poolFile: '/tmp/toy.json', keychainService: 'dsh-kimi-code',
+      parsePoolData: value => value as Pool,
+      createAccount: ({ id, alias, credentials, addedAt, isPrimary }) => ({ id, alias, credentials, addedAt, isPrimary }),
+      defaultAlias: () => 'mock',
+      backend: poolStore,
+    })
+    const fixture: Pool = {
+      version: 1, rotationStrategy: 'sequential', activeAccountId: 'row0',
+      accounts: Array.from({ length: 7 }, (_, index) => ({
+        id: `row${index}`, alias: `mock${index}`, addedAt: index + 1, isPrimary: index === 0,
+        credentials: { access: 'x'.repeat(4850) },
+      })),
+    }
+    let clock = 1_800_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    await pool.write(fixture)
+    calls.length = 0
+    for (let index = 0; index < 3; index += 1) {
+      clock += 100
+      const picked = await pool.getEffectiveAccount()
+      expect(picked.account.id).toBe('row0')
+    }
+
+    expect(calls.filter((call) => call.op === 'store')).toHaveLength(3)
+    expect(calls.filter((call) => call.op === 'clear')).toHaveLength(0)
+    expect(calls.filter((call) => call.op === 'lookup')).toHaveLength(6)
+    expect(calls.filter((call) => call.op === 'store').every((call) => call.args[call.args.length - 1] === 'test-account'))
+      .toBe(true)
+    const snapshot = await new SecretServiceCredentialStore('dsh-kimi-code', 'test-account', value => value as Pool).load()
+    expect(snapshot?.accounts[0]!.lastUsedAt).toBe(clock)
+    expect(snapshot?.activeAccountId).toBe('row0')
+    const withoutUsage = snapshot === null ? null : {
+      ...snapshot,
+      accounts: snapshot.accounts.map(({ lastUsedAt: _lastUsedAt, ...account }) => account),
+    }
+    expect(withoutUsage).toEqual(fixture)
   })
 })

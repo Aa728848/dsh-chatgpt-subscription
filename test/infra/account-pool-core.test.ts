@@ -393,6 +393,65 @@ describe('AccountPoolCore', () => {
     await expect(degraded.markCooldown(account.id, 60_000, '429')).rejects.toThrow()
   })
 
+  it('uses the store bookkeeping commit for usage changes and a full save for credential or policy changes', async () => {
+    class BookkeepingBackend extends MemoryBackend {
+      fullWrites = 0
+      bookkeepingWrites = 0
+      override async save(data: unknown) {
+        this.fullWrites += 1
+        await super.save(data)
+      }
+      async saveBookkeeping(data: unknown) {
+        this.bookkeepingWrites += 1
+        await super.save(data)
+        return true
+      }
+    }
+    const bookkeeping = new BookkeepingBackend()
+    const pool = build({ backend: bookkeeping as never })
+    const first = await pool.addAccount(makeCredential(1))
+    await pool.addAccount(makeCredential(2))
+    bookkeeping.fullWrites = 0
+
+    const picked = await pool.getEffectiveAccount()
+    expect(picked.account.id).toBe(first.id)
+    expect(bookkeeping.bookkeepingWrites).toBe(1)
+    expect(bookkeeping.fullWrites).toBe(0)
+    const stored = await bookkeeping.load() as { activeAccountId?: string; accounts: ToyAccount[] }
+    expect(stored.activeAccountId).toBe(first.id)
+    expect(stored.accounts[0]!.lastUsedAt).toBeTypeOf('number')
+
+    await pool.markCooldown(first.id, 60_000, '429')
+    expect(bookkeeping.bookkeepingWrites).toBe(1)
+    expect(bookkeeping.fullWrites).toBe(1)
+  })
+
+  it('falls back to the verified full save when a store declines the bookkeeping shortcut', async () => {
+    class DecliningBackend extends MemoryBackend {
+      fullWrites = 0
+      attempts = 0
+      override async save(data: unknown) {
+        this.fullWrites += 1
+        await super.save(data)
+      }
+      async saveBookkeeping() {
+        this.attempts += 1
+        return false
+      }
+    }
+    const backendWithFallback = new DecliningBackend()
+    const pool = build({ backend: backendWithFallback as never })
+    const account = await pool.addAccount(makeCredential(1))
+    backendWithFallback.fullWrites = 0
+
+    await pool.getEffectiveAccount()
+    expect(backendWithFallback.attempts).toBe(1)
+    expect(backendWithFallback.fullWrites).toBe(1)
+    const stored = await backendWithFallback.load() as { accounts: ToyAccount[] }
+    expect(stored.accounts[0]!.id).toBe(account.id)
+    expect(stored.accounts[0]!.lastUsedAt).toBeTypeOf('number')
+  })
+
   it('reports a provider description of where credentials live', () => {
     const pool = build()
     expect(pool.path()).toMatch(/toy-pool\.json\.dpapi$|^Keychain: dsh-toy-pool\/|^Secret Service: dsh-toy-pool\//)
