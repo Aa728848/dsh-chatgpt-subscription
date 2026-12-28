@@ -335,7 +335,7 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
         const nextSafeStep = rawTiming === 'next_safe_step'
         const arm = args.armCompaction !== false
         const agent = (exec as { agent?: unknown } | undefined)?.agent
-        if (arm && deps.compactOnModelRequest?.(sessionId, agent) === false) {
+        if (arm && deps.compactOnModelRequest?.() === false) {
           return failure(action, '', sessionId, 'CHECKPOINT_DISABLED', 'compaction requested by the model is turned off in settings; this call scheduled nothing, continue without it')
         }
         const rawNotes = typeof args.handoffNotes === 'string' ? args.handoffNotes.trim() : ''

@@ -16,17 +16,11 @@ export interface CompactAfterTurnOutcomeDto {
   readonly at: number
 }
 
-export interface ModelRequestStateDto {
-  readonly enabled: boolean
-  readonly source: 'global' | 'ancestor' | 'session'
-}
-
 export interface CompactAfterTurnStateDto {
   readonly sessionId: string
   readonly phase: CompactAfterTurnPhase
   readonly available: boolean
   readonly last: CompactAfterTurnOutcomeDto | null
-  readonly modelRequests?: ModelRequestStateDto
   /** Optional milestone checklist preserved verbatim into the next compaction directive. */
   readonly handoffNotes?: string
 }

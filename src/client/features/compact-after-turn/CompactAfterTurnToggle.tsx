@@ -1,4 +1,4 @@
-/** Both model-menu rows share one poll: the host clears one-shot requests and inherited choices can change. */
+/** Composer model-menu row for the Host-owned one-shot: it polls while open because the Host turns the switch off itself at turn end. The row only mirrors that state and is locked while compaction runs. */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -22,11 +22,9 @@ export interface CompactAfterTurnToggleProps {
   api?: CompactAfterTurnApi
 }
 
-type ToggleUpdate = boolean | { compactOnModelRequest: boolean }
-
 export interface CompactAfterTurnApi {
   read(sessionId: string, signal?: AbortSignal): Promise<CompactAfterTurnStateDto>
-  write(sessionId: string, update: ToggleUpdate): Promise<CompactAfterTurnStateDto>
+  write(sessionId: string, armed: boolean): Promise<CompactAfterTurnStateDto>
 }
 
 class CompactAfterTurnRequestError extends Error {
@@ -51,10 +49,10 @@ async function call(url: string, init?: RequestInit): Promise<CompactAfterTurnSt
 
 export const compactAfterTurnApi: CompactAfterTurnApi = {
   read: (sessionId, signal) => call(`${COMPACT_AFTER_TURN_PATH}?session=${encodeURIComponent(sessionId)}`, { signal }),
-  write: (sessionId, update) => call(COMPACT_AFTER_TURN_PATH, {
+  write: (sessionId, armed) => call(COMPACT_AFTER_TURN_PATH, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, ...(typeof update === 'boolean' ? { armed: update } : update) }),
+    body: JSON.stringify({ sessionId, armed }),
   }),
 }
 
@@ -105,18 +103,14 @@ function SessionToggle({ sessionId, locked, reportFailure, t, api = compactAfter
   const compacting = phase === 'compacting'
   const checked = phase === 'armed' || compacting
   const disabled = state === null || locked || pending || compacting || (!state.available && !checked)
-  const save = (update: ToggleUpdate): void => {
+  const toggle = (): void => {
+    if (disabled) return
     setPending(true)
-    apiRef.current.write(sessionId, update).then((next) => {
-      if (!mounted.current) return
-      // A poll started before the write completed must not restore the old choice.
-      activeRead.current?.abort()
-      activeRead.current = null
-      setState(next)
+    apiRef.current.write(sessionId, !checked).then((next) => {
+      if (mounted.current) setState(next)
     }, (error: unknown) => {
       const code = error !== null && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
-      if (typeof update !== 'boolean') reportFailure(t('modelRequestError'))
-      else reportFailure(code === 'busy'
+      reportFailure(code === 'busy'
         ? t('errorBusy')
         : code === 'unavailable'
           ? t('unavailable')
@@ -139,7 +133,7 @@ function SessionToggle({ sessionId, locked, reportFailure, t, api = compactAfter
   const explanation = notes.join('\n')
   const stateText = compacting ? t('stateCompacting') : phase === 'armed' ? t('stateArmed') : ''
 
-  const turnRow = <div className="dshcat-row" data-phase={phase}>
+  return <div className="dshcat-row" data-phase={phase}>
     <span className="dshcat-label">
       <span className="dshcat-name">{t('label')}</span>
       <InfoTip label={t('infoLabel')} text={explanation} />
@@ -154,34 +148,9 @@ function SessionToggle({ sessionId, locked, reportFailure, t, api = compactAfter
       aria-description={explanation}
       aria-busy={state === null || compacting || undefined}
       disabled={disabled}
-      onClick={() => save(!checked)}
+      onClick={toggle}
     />
   </div>
-
-  const choice = state?.modelRequests
-  if (!choice) return turnRow
-  const source = choice.source === 'session' ? t('modelRequestSession')
-    : choice.source === 'ancestor' ? t('modelRequestAncestor') : t('modelRequestGlobal')
-  const hint = `${source}\n${t('modelRequestHint')}`
-  return <>
-    {turnRow}
-    <div className="dshcat-row">
-      <span className="dshcat-label">
-        <span className="dshcat-name">{t('modelRequestLabel')}</span>
-        <InfoTip label={t('modelRequestInfoLabel')} text={hint} />
-      </span>
-      <button
-        type="button"
-        role="switch"
-        className="dshcat-switch"
-        aria-checked={choice.enabled}
-        aria-label={t('modelRequestLabel')}
-        aria-description={hint}
-        disabled={locked || pending}
-        onClick={() => save({ compactOnModelRequest: !choice.enabled })}
-      />
-    </div>
-  </>
 }
 
 export const INFO_TIP_DELAY_MS = 300

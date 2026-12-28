@@ -17,8 +17,6 @@ import * as compactionRouteModule from '../../src/host/runtime/compaction-route/
 import type { CompactionChunk, CompactionRouteHandle, CompactionStreamOptions } from '../../src/host/runtime/compaction-route/index.ts'
 import { recordCacheWarmupUsage, clearCacheWarmupUsage } from '../../src/host/runtime/cache-warmup/usage.ts'
 import { CACHE_WARMUP_RESULT_TOOL } from '../../src/host/runtime/cache-warmup/result-tool.ts'
-import { CACHE_WARMUP_SECTION_NAME } from '../../src/host/runtime/cache-warmup/install.ts'
-import { ModelRequestStore } from '../../src/host/runtime/compact-after-turn/model-requests.ts'
 import { COMPACT_AFTER_TURN_PATH } from '../../src/shared/compact-after-turn.ts'
 import { PRUNER_SERVICE_NAME } from '../../src/entries/tool-result-pruner.ts'
 import { RUNTIME_CONTEXT_BREAKDOWN_PATH } from '../../src/shared/runtime-meter.ts'
@@ -261,7 +259,6 @@ afterEach(async () => {
 })
 
 interface HarnessOptions {
-  savedModelRequests?: Record<string, boolean>
   initialPreferences?: Record<string, unknown>
   modelWindows?: Record<string, { contextWindow: number; defaultMaxTokens?: number }>
   engineConfig?: Record<string, unknown>
@@ -275,10 +272,6 @@ async function mountIntegrationHarness(options: HarnessOptions = {}) {
   const home = mkdtempSync(join(tmpdir(), 'dsh-compact-int-'))
   tempHomes.push(home)
   vi.stubEnv('DSH_HOME', home)
-  if (options.savedModelRequests) {
-    const store = new ModelRequestStore(() => true, () => undefined)
-    for (const [id, enabled] of Object.entries(options.savedModelRequests)) await store.update(id, enabled)
-  }
   vi.spyOn(platformStore, 'createPlatformTokenStore').mockReturnValue(new MemoryTokenStore())
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
 
@@ -426,76 +419,6 @@ async function mountIntegrationHarness(options: HarnessOptions = {}) {
 }
 
 describe('compaction v2 plugin entry integrations', () => {
-  it('locks an early prompt to the global default but applies the restored choice to later tool calls', async () => {
-    const loading = Promise.withResolvers<void>()
-    const hydrate = ModelRequestStore.prototype.hydrate
-    const startup = vi.spyOn(ModelRequestStore.prototype, 'hydrate').mockImplementationOnce(async function (this: ModelRequestStore) {
-      await loading.promise
-      await hydrate.call(this)
-    })
-    const session = makeSession({ id: 'early', provider: 'kimi-code', model: 'k3' })
-    const h = await mountIntegrationHarness({ sessions: [session], savedModelRequests: { early: false } })
-    const prompt = () => h.sections.get(CACHE_WARMUP_SECTION_NAME)!({ scope: { session } })
-    expect(prompt()).toContain('checkpoint')
-    loading.resolve()
-    await startup.mock.results[0]?.value
-    expect(prompt()).toContain('checkpoint')
-    const tool = h.tools.get(CACHE_WARMUP_RESULT_TOOL)!
-    await expect(tool.execute({ action: 'checkpoint' }, { agent: { session } } as never))
-      .resolves.toMatchObject({ error: { code: 'CHECKPOINT_DISABLED' } })
-  })
-
-  it('uses each conversation’s choice for requests, notices and the first prompt without cancelling pending work', async () => {
-    const startup = vi.spyOn(ModelRequestStore.prototype, 'hydrate')
-    const session = (id: string) => makeSession({ id, provider: 'kimi-code', model: 'k3' })
-    const off = session('off'), on = session('on'), fresh = session('fresh'), child = session('child')
-    Object.assign(child.header, { parentSession: off.id })
-    const h = await mountIntegrationHarness({ sessions: [off, on, fresh, child], savedModelRequests: { off: false },
-      pluginConfig: { scaffoldingMode: 'full', runtimeMeter: 'always' } })
-    const prompt = (target: typeof off) => h.sections.get(CACHE_WARMUP_SECTION_NAME)!({ scope: { session: target } })
-    const checkpoint = (target: typeof off) => h.tools.get(CACHE_WARMUP_RESULT_TOOL)!.execute({ action: 'checkpoint' }, { agent: { session: target } } as never)
-    const route = h.routes.get(COMPACT_AFTER_TURN_PATH)!
-    const choose = async (target: typeof off, enabled: boolean) => {
-      const res = await invokeRoute(route, {
-        method: 'POST', url: route.path, body: { sessionId: target.id, compactOnModelRequest: enabled },
-        headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' },
-      })
-      expect(res.json).toMatchObject({ ok: true, value: { modelRequests: { enabled, source: 'session' } } })
-    }
-    await startup.mock.results[0]?.value
-    expect(prompt(off)).not.toContain('checkpoint')
-    expect(prompt(fresh)).toContain('checkpoint')
-    await expect(checkpoint(off)).resolves.toMatchObject({ error: { code: 'CHECKPOINT_DISABLED' } })
-    await expect(checkpoint(child)).resolves.toMatchObject({ error: { code: 'CHECKPOINT_DISABLED' } })
-    const inherited = await invokeRoute(route, { method: 'GET', url: `${route.path}?session=child` })
-    expect(inherited.json).toMatchObject({ value: { modelRequests: { enabled: false, source: 'ancestor' } } })
-    await choose(on, true)
-    h.setModelRequests(false)
-    expect(prompt(on)).toContain('checkpoint')
-    expect(prompt(fresh)).toContain('checkpoint')
-    await expect(checkpoint(fresh)).resolves.toMatchObject({ error: { code: 'CHECKPOINT_DISABLED' } })
-    h.engine.tokenMeter.tokens = 145_000
-    expect(JSON.stringify(await h.emitPreStep(on, 2))).toContain('next_safe_step')
-    h.setModelRequests(true)
-    expect(JSON.stringify(await h.emitPreStep(off, 2))).not.toContain('next_safe_step')
-    await expect(checkpoint(fresh)).resolves.toMatchObject({ armed: true })
-    h.setModelRequests(false)
-    await expect(checkpoint(on)).resolves.toMatchObject({ armed: true })
-    await choose(on, false)
-    expect(prompt(on)).toContain('checkpoint')
-    await expect(checkpoint(on)).resolves.toMatchObject({ error: { code: 'CHECKPOINT_DISABLED' } })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      for (const target of [off, on]) {
-        h.emitSessionEvent(target, { type: 'turn/end' })
-        const agent = { session: target, ctx: h.ctx }
-        ;(h.ctx as unknown as { emit(name: string, payload: unknown): void }).emit('agent/status', { agent, status: 'idle' })
-        await vi.advanceTimersByTimeAsync(5)
-        expect(h.compactNow).toHaveBeenCalledTimes(target === off ? 0 : 1)
-      }
-    } finally { vi.useRealTimers() }
-  })
-
   it('gates model checkpoints live without disarming manual turn-end compaction', async () => {
     const session = makeSession({ id: 's-checkpoint', provider: 'kimi-code', model: 'k3' })
     const h = await mountIntegrationHarness({ sessions: [session], pluginConfig: { compactDecisionMode: 'conservative' } })

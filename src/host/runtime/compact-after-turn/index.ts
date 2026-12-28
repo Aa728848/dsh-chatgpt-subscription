@@ -12,7 +12,6 @@ import {
 } from '../../../shared/compact-after-turn.ts'
 import { COMPACT_HANDOFF_NOTES_MAX_CHARS } from '../../../shared/runtime-meter.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import type { ModelRequestStore } from './model-requests.ts'
 import {
   armedTaskDecision,
   type ArmedTaskFacts,
@@ -789,7 +788,6 @@ export interface CompactAfterTurnHost {
 }
 
 export interface CompactAfterTurnOptions {
-  readonly modelRequests?: Pick<ModelRequestStore, 'state' | 'update'>
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
   readonly idleExpiryPolicy?: (
     agent: CompactAfterTurnAgent,
@@ -873,7 +871,7 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
     host.on('agent/status', (payload: { agent?: CompactAfterTurnAgent; status?: unknown } | undefined) => controller.onStatus(payload?.agent, payload?.status)),
     host.on('agent/disposed', (payload: { agent?: CompactAfterTurnAgent } | undefined) => controller.onDisposed(payload?.agent)),
   ]
-  const disposeRoute = host.webServer?.register({ kind: 'exact', path: COMPACT_AFTER_TURN_PATH, handler: createCompactAfterTurnHandler(controller, options.modelRequests) })
+  const disposeRoute = host.webServer?.register({ kind: 'exact', path: COMPACT_AFTER_TURN_PATH, handler: createCompactAfterTurnHandler(controller) })
   return () => {
     controller.dispose()
     disposeRoute?.()
@@ -884,43 +882,28 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
   }
 }
 
-/** A same-origin POST changes either the one-shot request or the persistent model permission, never both. */
-export function createCompactAfterTurnHandler(controller: CompactAfterTurnController, modelRequests?: CompactAfterTurnOptions['modelRequests']) {
-  const state = (turn: CompactAfterTurnStateDto) => modelRequests
-    ? { ...turn, modelRequests: modelRequests.state(turn.sessionId) } : turn
+/** `GET ?session=<id>` reads; `POST { sessionId, armed }` writes (same-origin only). */
+export function createCompactAfterTurnHandler(controller: CompactAfterTurnController) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
       if (request.method === 'GET') {
         const sessionId = new URL(request.url ?? '/', 'http://dsh.local').searchParams.get('session') ?? ''
         if (sessionId === '') return refuse(response, 400, 'bad-request', 'A session query parameter is required.')
-        return send(response, 200, { ok: true, value: state(controller.state(sessionId)) })
+        return send(response, 200, { ok: true, value: controller.state(sessionId) })
       }
       if (request.method === 'POST') {
         if (!isSameOriginMutation(request)) return refuse(response, 403, 'forbidden', 'Cross-origin request refused.')
         const body = await readJson(request)
-        if (!isRecord(body) || typeof body.sessionId !== 'string' || !body.sessionId.trim()) {
-          return refuse(response, 400, 'bad-request', 'A sessionId is required.')
-        }
-        const { sessionId, armed, handoffNotes: rawNotes, compactOnModelRequest } = body
-        if (compactOnModelRequest !== undefined) {
-          if (typeof compactOnModelRequest !== 'boolean' || armed !== undefined || rawNotes !== undefined) {
-            return refuse(response, 400, 'bad-request', 'Expected { sessionId: string, compactOnModelRequest: boolean }.')
-          }
-          if (!modelRequests) return refuse(response, 503, 'unavailable', 'Model request settings are unavailable.')
-          try {
-            await modelRequests.update(sessionId, compactOnModelRequest)
-          } catch {
-            return refuse(response, 503, 'unavailable', 'Could not save the model request setting.')
-          }
-          return send(response, 200, { ok: true, value: state(controller.state(sessionId)) })
-        }
-        if (typeof armed !== 'boolean') {
+        const sessionId = (body as { sessionId?: unknown } | null)?.sessionId
+        const armed = (body as { armed?: unknown } | null)?.armed
+        const rawNotes = (body as { handoffNotes?: unknown } | null)?.handoffNotes
+        if (typeof sessionId !== 'string' || sessionId === '' || typeof armed !== 'boolean') {
           return refuse(response, 400, 'bad-request', 'Expected { sessionId: string, armed: boolean }.')
         }
         if (rawNotes !== undefined && typeof rawNotes !== 'string') {
           return refuse(response, 400, 'bad-request', 'Expected optional handoffNotes to be a string.')
         }
-        return send(response, 200, { ok: true, value: state(controller.setArmed(sessionId, armed, rawNotes)) })
+        return send(response, 200, { ok: true, value: controller.setArmed(sessionId, armed, rawNotes) })
       }
       response.setHeader('allow', 'GET, POST')
       return refuse(response, 405, 'bad-request', 'Method not allowed.')

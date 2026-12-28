@@ -70,10 +70,10 @@ export const CACHE_WARMUP_GUIDANCE = [
 
 const GUIDANCE_WITHOUT_CHECKPOINT = CACHE_WARMUP_GUIDANCE.replace(CHECKPOINT_GUIDANCE + '\n', '')
 
-export type ModelRequestCheck = (sessionId?: string, agent?: unknown) => boolean
+export type ModelRequestCheck = () => boolean
 
 export function cacheWarmupSectionText(compactOnModelRequest?: ModelRequestCheck) {
-  return (sessionId?: string, scope?: unknown) => compactOnModelRequest?.(sessionId, scope) === false ? GUIDANCE_WITHOUT_CHECKPOINT : CACHE_WARMUP_GUIDANCE
+  return () => compactOnModelRequest?.() === false ? GUIDANCE_WITHOUT_CHECKPOINT : CACHE_WARMUP_GUIDANCE
 }
 
 export interface CacheWarmupRoute {
@@ -339,7 +339,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
           model: scopeRoute.model ?? fallbackRoute.model,
           sessionId: scopeRoute.sessionId ?? fallbackRoute.sessionId,
         }
-        const text = isRouteEligibleForGuidance(resolved) ? baseSectionText(resolved.sessionId, scope) : ''
+        const text = isRouteEligibleForGuidance(resolved) ? baseSectionText() : ''
         if (bucket !== undefined && resolved.provider !== undefined) {
           sectionTextBySession.set(bucket, text)
         }

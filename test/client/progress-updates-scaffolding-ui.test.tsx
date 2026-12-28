@@ -270,6 +270,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
       await act(async () => { toggle.click() })
       expect(toggle.getAttribute('aria-checked')).toBe('false')
       await act(async () => { toggle.click() })
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
       expect(form.writes).toEqual([['compactOnModelRequest', false], ['compactOnModelRequest', true]])
     })
 

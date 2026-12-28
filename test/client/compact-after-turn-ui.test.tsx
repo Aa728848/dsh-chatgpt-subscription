@@ -36,8 +36,8 @@ describe('CompactAfterTurnToggle', () => {
   }
 
   /** Focus the ⓘ button, read the raised bubble, then dismiss it. */
-  async function explanation(index = 0): Promise<string> {
-    const info = container.querySelectorAll<HTMLButtonElement>('.dshcat-info')[index]!
+  async function explanation(): Promise<string> {
+    const info = container.querySelector<HTMLButtonElement>('.dshcat-info')!
     await act(async () => info.focus())
     const text = document.body.querySelector('.dshcat-tip')?.textContent ?? ''
     await act(async () => info.blur())
@@ -159,33 +159,6 @@ describe('CompactAfterTurnToggle', () => {
     expect(button.getAttribute('aria-checked')).toBe('false')
   })
 
-  it('shares one poll across both switches and explains where the model permission comes from', async () => {
-    vi.useFakeTimers()
-    try {
-      const stale = Promise.withResolvers<CompactAfterTurnStateDto>()
-      const read = vi.fn<CompactAfterTurnApi['read']>()
-        .mockResolvedValueOnce(state('armed', { modelRequests: { enabled: true, source: 'global' } }))
-        .mockResolvedValueOnce(state('armed', { modelRequests: { enabled: false, source: 'ancestor' } }))
-        .mockReturnValueOnce(stale.promise)
-      const write = vi.fn(async () => state('armed', { modelRequests: { enabled: true, source: 'session' } }))
-      await mount({ read, write })
-      const rows = container.querySelectorAll<HTMLButtonElement>('[role="switch"]')
-      expect(Array.from(rows, button => button.getAttribute('aria-label'))).toEqual([zh.label, zh.modelRequestLabel])
-      expect(await explanation(1)).toContain(zh.modelRequestGlobal)
-      await act(async () => { await vi.advanceTimersByTimeAsync(COMPACT_AFTER_TURN_POLL_MS) })
-      expect(read).toHaveBeenCalledTimes(2)
-      expect(await explanation(1)).toContain(zh.modelRequestAncestor)
-      expect(rows[1]!.getAttribute('aria-checked')).toBe('false')
-      await act(async () => { await vi.advanceTimersByTimeAsync(COMPACT_AFTER_TURN_POLL_MS) })
-      await act(async () => rows[1]!.click())
-      expect(write).toHaveBeenCalledWith('s1', { compactOnModelRequest: true })
-      await act(async () => stale.resolve(state('off', { modelRequests: { enabled: false, source: 'ancestor' } })))
-      expect(rows[1]!.getAttribute('aria-checked')).toBe('true')
-      expect(await explanation(1)).toContain(zh.modelRequestSession)
-      expect(rows[0]!.getAttribute('aria-checked')).toBe('true')
-    } finally { vi.useRealTimers() }
-  })
-
   it('locks the switch while the compaction runs', async () => {
     const api: CompactAfterTurnApi = { read: vi.fn(async () => state('compacting')), write: vi.fn() }
     const button = (await mount(api))!
@@ -233,8 +206,6 @@ describe('CompactAfterTurnToggle', () => {
       expect(fetchMock.mock.calls[0]![0]).toBe('/api/dsh-compact-after-turn/state?session=a%20b')
       await expect(compactAfterTurnApi.write('s1', true)).rejects.toMatchObject({ code: 'busy', message: 'running' })
       expect(JSON.parse(String(fetchMock.mock.calls[1]![1]!.body))).toEqual({ sessionId: 's1', armed: true })
-      await expect(compactAfterTurnApi.write('s1', { compactOnModelRequest: false })).rejects.toMatchObject({ code: 'busy' })
-      expect(JSON.parse(String(fetchMock.mock.calls[2]![1]!.body))).toEqual({ sessionId: 's1', compactOnModelRequest: false })
     } finally {
       vi.unstubAllGlobals()
     }
