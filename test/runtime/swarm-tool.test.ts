@@ -123,6 +123,28 @@ describe('swarm board', () => {
     await call(tool, PLAN)
     await expect(call(tool, { action: 'wait', waitMs: 60_000 })).rejects.toThrow(/action.*must be one of/)
   })
+
+  it('reports task-graph width and suggests safe parallel slicing without removing real dependencies', async () => {
+    const registry = freshRegistry()
+    const tool = createSwarmBoardTool({ registry, getLimits: () => ({ maxActiveMembers: 4, maxDepth: 2 }), getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: 'never' }) })
+    const tasks = [
+      { id: 'a', title: 'A', brief: 'a' },
+      { id: 'b', title: 'B', brief: 'b', dependsOn: ['a'] },
+      { id: 'c', title: 'C', brief: 'c', dependsOn: ['b'] },
+      { id: 'd', title: 'D', brief: 'd', dependsOn: ['c'] },
+    ]
+    const narrow = await call(tool, { action: 'open', goal: 'serial work', criteria: [{ id: 'c', text: 'works' }], tasks }) as { parallelism: { firstWave: number; widestWave: number; waves: number[]; slots: number }; warnings?: string[]; state: SwarmState }
+    expect(narrow.parallelism).toEqual({ taskCount: 4, firstWave: 1, widestWave: 1, waves: [1, 1, 1, 1], slots: 4 })
+    expect(narrow.warnings?.some(warning => warning.includes('widest wave 1 of 4 slots'))).toBe(true)
+    expect(narrow.state.tasks[3]!.dependsOn).toEqual(['c'])
+
+    const wide = await call(tool, {
+      action: 'open', goal: 'parallel work', criteria: [{ id: 'c', text: 'works' }],
+      tasks: ['a', 'b', 'c', 'd'].map(id => ({ id, title: id.toUpperCase(), brief: id })),
+    }) as { parallelism: { firstWave: number; widestWave: number; waves: number[] }; warnings?: string[] }
+    expect(wide.parallelism).toEqual({ taskCount: 4, firstWave: 4, widestWave: 4, waves: [4], slots: 4 })
+    expect(wide.warnings).toBeUndefined()
+  })
 })
 
 describe('production worker adapter', () => {

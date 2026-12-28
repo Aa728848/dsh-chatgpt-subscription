@@ -166,6 +166,52 @@ export function readySwarmTasks(state: SwarmState): SwarmTask[] {
   return state.tasks.filter(task => task.status === 'queued' && task.dependsOn.every(dep => done.has(dep)))
 }
 
+export interface SwarmParallelism {
+  readonly taskCount: number
+  readonly firstWave: number
+  readonly widestWave: number
+  readonly waves: readonly number[]
+  readonly slots: number
+}
+
+/** Static plan shape before execution: how many tasks can actually start together at each dependency level. */
+export function analyzeSwarmParallelism(state: SwarmState): SwarmParallelism {
+  const byId = new Map(state.tasks.map(task => [task.id, task]))
+  const levels = new Map<string, number>()
+  const visiting = new Set<string>()
+  const levelOf = (id: string): number => {
+    const cached = levels.get(id)
+    if (cached !== undefined) return cached
+    if (visiting.has(id)) return 0
+    visiting.add(id)
+    const task = byId.get(id)
+    const level = task === undefined || task.dependsOn.length === 0
+      ? 0
+      : Math.max(0, ...task.dependsOn.map(dep => levelOf(dep) + 1))
+    visiting.delete(id)
+    levels.set(id, level)
+    return level
+  }
+  for (const task of state.tasks) levelOf(task.id)
+  const waveCount = levels.size === 0 ? 0 : Math.max(...levels.values()) + 1
+  const waves = Array.from({ length: waveCount }, () => 0)
+  for (const level of levels.values()) waves[level] = (waves[level] ?? 0) + 1
+  return {
+    taskCount: state.tasks.length,
+    firstWave: waves[0] ?? 0,
+    widestWave: waves.length === 0 ? 0 : Math.max(...waves),
+    waves,
+    slots: state.limits.maxActiveMembers,
+  }
+}
+
+/** Advisory only: real ordering remains valid even when the graph is narrower than the slot count. */
+export function swarmParallelismHint(state: SwarmState): string | undefined {
+  const shape = analyzeSwarmParallelism(state)
+  if (shape.taskCount < 4 || shape.widestWave >= Math.min(shape.slots, shape.taskCount)) return undefined
+  return `Parallelism: ready ${shape.firstWave}/${shape.taskCount}, widest wave ${shape.widestWave} of ${shape.slots} slots, wave widths [${shape.waves.join(', ')}]. Keep real dependencies, but before dispatch prefer independent component/file slices over phase chains, do not chain independent review or docs work behind one another, and use a nested swarm for a broad task when depth remains.`
+}
+
 /** Queued tasks that can never become ready because a prerequisite failed or was cancelled. */
 export function blockedSwarmPrerequisites(state: SwarmState): Array<{ taskId: string; blockedBy: string[] }> {
   const byId = new Map(state.tasks.map(task => [task.id, task]))
