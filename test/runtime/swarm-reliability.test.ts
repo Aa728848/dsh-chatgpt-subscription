@@ -593,11 +593,39 @@ describe('swarm board reliability and efficiency', () => {
     expect(afterDone.error).toMatch(/not running in an active dispatch/)
     expect(steered).toEqual([])
 
-    // A forced requeue also drops steerability until a new attempt is actually running.
+    // A forced requeue leaves no live child, so the instruction is kept in the queued brief.
     await call(tool, { action: 'retry', taskIds: ['t1'], force: true })
-    const queued = await call(tool, { action: 'steer', taskId: 't1', message: 'focus on file Y' }) as { ok: boolean; status: string }
-    expect(queued).toMatchObject({ ok: false, status: 'queued' })
+    const queued = await call(tool, { action: 'steer', taskId: 't1', message: 'focus on file Y' }) as { ok: boolean; status: string; queued: boolean; steered: boolean }
+    expect(queued).toMatchObject({ ok: true, status: 'queued', queued: true, steered: false })
     expect(steered).toEqual([])
+    expect(stateBoard(registry).tasks[0]!.brief).toContain('focus on file Y')
+  })
+
+  it('delivers an instruction saved for a queued task in its worker brief when its dependency wave starts', async () => {
+    const registry = freshRegistry()
+    const gate = deferred<{ summary: string }>()
+    let deliveredBrief = ''
+    const tool = createSwarmBoardTool({
+      registry,
+      getRoutes: () => [{ provider: 'p', model: 'm' }],
+      getLimits: () => ({ maxActiveMembers: 1, maxDepth: 1 }),
+      runWorker: async ({ task }) => {
+        if (task.id === 'a') return await gate.promise
+        deliveredBrief = task.brief
+        return { summary: 'b done' }
+      },
+    })
+    await call(tool, {
+      ...BASE_PLAN,
+      tasks: [{ id: 'a', title: 'A', brief: 'first' }, { id: 'b', title: 'B', brief: 'second', dependsOn: ['a'] }],
+    })
+    const running = call(tool, { action: 'dispatch', background: false })
+    await flush()
+    const queued = await call(tool, { action: 'steer', taskId: 'b', message: 'include the new acceptance case' }) as { ok: boolean; queued: boolean }
+    expect(queued).toMatchObject({ ok: true, queued: true })
+    gate.resolve({ summary: 'a done' })
+    await running
+    expect(deliveredBrief).toContain('include the new acceptance case')
   })
 
   it('steers only the current live attempt, not a completed or accepted task', async () => {
