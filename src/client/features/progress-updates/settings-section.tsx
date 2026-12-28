@@ -551,6 +551,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'compactThreshold'
     | 'compactSoftRatio'
     | 'compactDecisionMode'
+    | 'compactOnModelRequest'
     | 'compactBeforeCacheExpiry'
     | 'deferredBatchPruning'
     | 'compactionRouteSkipWarmCache'
@@ -693,6 +694,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     || value.compactDecisionMode === 'aggressive'
     ? value.compactDecisionMode
     : 'cooperative'
+  const compactOnModelRequest = value.compactOnModelRequest !== false
   const compactBeforeCacheExpiry = value.compactBeforeCacheExpiry !== false
   const deferredBatchPruning = value.deferredBatchPruning === true
   const compactionRouteSkipWarmCache = value.compactionRouteSkipWarmCache !== false
@@ -972,7 +974,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
   const cacheFailure = failureIn([
     'cacheWarmup', 'cacheWarmupAllProviders', 'retrieval', 'cacheWaitWarmup', 'idleCacheWarmup', 'compactThreshold',
-    'compactSoftRatio', 'compactDecisionMode', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache', 'rollingCompaction',
+    'compactSoftRatio', 'compactDecisionMode', 'compactOnModelRequest', 'compactBeforeCacheExpiry', 'deferredBatchPruning', 'compactionRouteSkipWarmCache', 'rollingCompaction',
     'cacheAffinity', 'kimiSpeedAffinity', 'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
   const scaffoldingFailure = failureIn(['scaffoldingMode', 'runtimeMeter', 'pollingLoopGuard'])
@@ -1307,6 +1309,27 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <option value="cooperative">{translate('settingsCompactDecisionModeCooperative')}</option>
           <option value="aggressive">{translate('settingsCompactDecisionModeAggressive')}</option>
         </select>
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compact-on-model-request"
+        brand="#7d4a2b"
+        mark={<CompactThresholdMark />}
+        name={translate('settingsCompactOnModelRequestName')}
+        note={failure?.row === 'compactOnModelRequest' ? failure.text : translate('settingsCompactOnModelRequestNote')}
+        danger={failure?.row === 'compactOnModelRequest'}
+        enabled={compactOnModelRequest}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={compactOnModelRequest}
+          aria-label={translate('settingsCompactOnModelRequestName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-compact-on-model-request-switch"
+          disabled={!writable}
+          onClick={() => { write('compactOnModelRequest', 'compactOnModelRequest', !compactOnModelRequest) }}
+        />
       </CardRow>
 
       <CardRow
@@ -2561,7 +2584,7 @@ if (detailView === 'advisor') {
       note: cacheFailure ?? translate('settingsCacheGroupNote'),
       danger: cacheFailure !== undefined,
       chips: countChip([
-        cacheWarmup, cacheWarmupAllProviders, retrieval, cacheWaitWarmup, idleEnabled, compactBeforeCacheExpiry, deferredBatchPruning,
+        cacheWarmup, cacheWarmupAllProviders, retrieval, cacheWaitWarmup, idleEnabled, compactOnModelRequest, compactBeforeCacheExpiry, deferredBatchPruning,
         compactionRouteSkipWarmCache, rollingCompaction, cacheAffinity, kimiSpeedAffinity, deepseekV41FlashOptimization, openModelsOptimization,
       ]),
       action: translate('settingsGroupConfigure'),
@@ -2569,7 +2592,7 @@ if (detailView === 'advisor') {
       subKeys: [
         'settingsCacheWarmupName', 'settingsCacheWarmupAllProvidersName', 'settingsRetrievalName', 'settingsCacheWaitWarmupName',
         'settingsIdleWarmupName', 'settingsCompactThresholdName', 'settingsCompactSoftRatioName', 'settingsCompactDecisionModeName',
-        'settingsCompactBeforeCacheExpiryName', 'settingsDeferredBatchPruningName', 'settingsCompactionRouteSkipWarmCacheName',
+        'settingsCompactOnModelRequestName', 'settingsCompactBeforeCacheExpiryName', 'settingsDeferredBatchPruningName', 'settingsCompactionRouteSkipWarmCacheName',
         'settingsRollingCompactionName', 'settingsCacheAffinityName', 'settingsKimiSpeedAffinityName',
         'settingsDeepSeekV41FlashOptimizationName', 'settingsOpenModelsOptimizationName', 'settingsOpenModelsStateAnchorName',
       ],

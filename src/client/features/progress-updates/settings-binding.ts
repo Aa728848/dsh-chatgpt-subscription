@@ -40,6 +40,8 @@ export interface ProgressUpdatesSettingsValues {
   /** Missing or unknown key reads as cooperative, matching the host default; the three literals are repeated because the browser bundle must not import host types. */
   compactDecisionMode?: 'conservative' | 'cooperative' | 'aggressive'
   /** Missing key reads as on, matching the host default. */
+  compactOnModelRequest?: boolean
+  /** Missing key reads as on, matching the host default. */
   compactBeforeCacheExpiry?: boolean
   /** Missing key reads as off, matching the host default. */
   deferredBatchPruning?: boolean
@@ -123,6 +125,7 @@ export type ProgressUpdatesField =
   | 'compactAfterTasksThreshold'
   | 'compactSoftRatio'
   | 'compactDecisionMode'
+  | 'compactOnModelRequest'
   | 'compactBeforeCacheExpiry'
   | 'deferredBatchPruning'
   | 'compactionRouteSkipWarmCache'

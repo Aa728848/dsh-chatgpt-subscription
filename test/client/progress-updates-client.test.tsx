@@ -369,7 +369,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('cache')
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(17)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(18)
     expect(container.querySelector('[data-dsh-part="settings-row-rolling-compaction"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-compact-decision-mode"]')).not.toBeNull()
     expect(container.textContent).toContain(zh.settingsCacheGroupNote)
@@ -462,8 +462,8 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     )
     expect(chipsOf('settings-row-progress-group')).toEqual([zh.settingsStatusOff])
     expect(chipsOf('settings-row-scaffolding-group')).toEqual([zh.settingsScaffoldingChipMinimal])
-    // Thirteen cache switches; this config turns off warmup, and idle warmup and batch pruning default off.
-    expect(chipsOf('settings-row-cache-group')).toEqual([zh.settingsStatusCount.replace('{on}', '10').replace('{total}', '13')])
+    // This config turns off warmup, and idle warmup and batch pruning default off.
+    expect(chipsOf('settings-row-cache-group')).toEqual([zh.settingsStatusCount.replace('{on}', '11').replace('{total}', '14')])
     expect(chipsOf('settings-row-reasoning-seed')).toContain(zh.settingsStatusExperimental)
     expect(container.querySelector('[data-dsh-part="settings-section-interaction"] [data-dsh-part="settings-row-advisor"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-section-runtime"] [data-dsh-part="settings-row-execution-group"]')).not.toBeNull()
@@ -481,6 +481,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(1)
     expect(container.querySelector('[data-dsh-part="settings-row-cache-group"] .dsh-progress-card-match')?.textContent)
       .toContain(zh.settingsCompactThresholdName)
+    await type(zh.settingsCompactOnModelRequestName)
+    expect(container.querySelector('[data-dsh-part="settings-row-cache-group"] .dsh-progress-card-match')?.textContent)
+      .toContain(zh.settingsCompactOnModelRequestName)
     await type('zz-no-such-setting')
     expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(0)
     expect(container.querySelector('[data-dsh-part="settings-search-empty"]')?.textContent).toBe(zh.settingsSearchEmpty)

@@ -52,6 +52,8 @@ export const CACHE_WARMUP_SECTION_NAME = 'plugin:cache-warmup'
 
 export const CACHE_WARMUP_SECTION_ORDER = 225
 
+const CHECKPOINT_GUIDANCE = '- When `[METER]` shows context crossing the soft watermark and you finish a logical milestone, you may call `cache_warmup_result` with `action: "checkpoint"` and concise `handoffNotes` to request one-shot compaction at the end of the turn, or add `timing: "next_safe_step"` to request it at the next safe step while busy (a one-time request, not immediate; `armCompaction: false` cancels it).'
+
 export const CACHE_WARMUP_GUIDANCE = [
   '## Result previews',
   '',
@@ -61,13 +63,17 @@ export const CACHE_WARMUP_GUIDANCE = [
   '- To read the original, call `cache_warmup_result` with `action: "page"` and that `refId` (pass `query` to jump directly to a literal keyword/error in text logs, or follow `offset` / `nextOffset` until `complete` is true).',
   '- Page in small slices (`limit` around 64-120 lines, `maxBytes` at most 8-16 KB) and read only the slice you actually need. Reading a whole stored result back in one call re-sends what the preview just saved.',
   '- `action: "release"` drops the stored copy. The preview already in the conversation stays identical; it simply can no longer be read back.',
-  '- When `[METER]` shows context crossing the soft watermark and you finish a logical milestone, you may call `cache_warmup_result` with `action: "checkpoint"` and concise `handoffNotes` to request one-shot compaction at the end of the turn, or add `timing: "next_safe_step"` to request it at the next safe step while busy (a one-time request, not immediate; `armCompaction: false` cancels it).',
+  CHECKPOINT_GUIDANCE,
   '- Source code, type and contract definitions, and mixed evidence are never summarized: their bodies stay verbatim in the stored result. A composite `code_run` result may arrive as a member index; use the ref to read the exact body.',
   '- When a program returns many reads, matches or edits, return a filtered or summarized subset rather than the whole batch: everything you return is processed again on the next turn.',
 ].join('\n')
 
-export function cacheWarmupSectionText(): () => string {
-  return () => CACHE_WARMUP_GUIDANCE
+const GUIDANCE_WITHOUT_CHECKPOINT = CACHE_WARMUP_GUIDANCE.replace(CHECKPOINT_GUIDANCE + '\n', '')
+
+export type ModelRequestCheck = (sessionId?: string, agent?: unknown) => boolean
+
+export function cacheWarmupSectionText(compactOnModelRequest?: ModelRequestCheck) {
+  return (sessionId?: string, scope?: unknown) => compactOnModelRequest?.(sessionId, scope) === false ? GUIDANCE_WITHOUT_CHECKPOINT : CACHE_WARMUP_GUIDANCE
 }
 
 export interface CacheWarmupRoute {
@@ -118,6 +124,7 @@ export interface CacheWarmupOptions {
   parallelReads?: (route: CacheWarmupRoute) => boolean
   /** Optional provider cache TTL lookup used by passive stream usage recording. */
   cacheTtlMs?: (provider: string, model?: string) => number | undefined
+  compactOnModelRequest?: ModelRequestCheck
   /** Optional milestone checkpoint handler (including next_safe_step requests with timing and agent). */
   onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
 }
@@ -273,6 +280,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       routeOf: exec => cacheWarmupRouteOf((exec as { agent?: unknown } | undefined)?.agent),
       store: storeOf,
       historyEnabled: () => options.settings().retrievalEnabled === true,
+      compactOnModelRequest: options.compactOnModelRequest,
       ...(options.onCheckpoint === undefined ? {} : { onCheckpoint: options.onCheckpoint }),
       log,
     }))
@@ -281,7 +289,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
   // 引导词：同一会话内首步锁定、绝不随开关中途改字（保护前缀缓存）；同时按工具可见性
   // 与受支持线路门控——在非插件未准入线路或禁用了该工具的 scope 中返回空串，
   // 避免浪费系统提示词 token 并配合 0.2.3+ `retirement` 优雅退役。
-  const sectionVisibleBySession = new WeakMap<object, boolean>()
+  const sectionTextBySession = new WeakMap<object, string>()
   const isRouteEligibleForGuidance = (route: CacheWarmupRoute): boolean => {
     if (route.provider === undefined) return true
     if (isControlledProvider(route.provider)) return true
@@ -294,7 +302,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     }
     return false
   }
-  const baseSectionText = cacheWarmupSectionText()
+  const baseSectionText = cacheWarmupSectionText(options.compactOnModelRequest)
   track(() => {
     const systemPrompt = serviceOf<SystemPromptService>('systemPrompt')
     if (systemPrompt === undefined) return () => undefined
@@ -321,8 +329,8 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
               : scope)
           : undefined
         if (bucket !== undefined) {
-          const locked = sectionVisibleBySession.get(bucket)
-          if (locked !== undefined) return locked ? baseSectionText() : ''
+          const locked = sectionTextBySession.get(bucket)
+          if (locked !== undefined) return locked
         }
         const scopeRoute = readScopeRoute(scope, context?.modelSelection)
         const fallbackRoute = cacheWarmupRouteOf(scope)
@@ -331,11 +339,11 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
           model: scopeRoute.model ?? fallbackRoute.model,
           sessionId: scopeRoute.sessionId ?? fallbackRoute.sessionId,
         }
-        const eligible = isRouteEligibleForGuidance(resolved)
+        const text = isRouteEligibleForGuidance(resolved) ? baseSectionText(resolved.sessionId, scope) : ''
         if (bucket !== undefined && resolved.provider !== undefined) {
-          sectionVisibleBySession.set(bucket, eligible)
+          sectionTextBySession.set(bucket, text)
         }
-        return eligible ? baseSectionText() : ''
+        return text
       },
     })
   }, 'dsh-chatgpt-subscription: cache warmup prompt section')

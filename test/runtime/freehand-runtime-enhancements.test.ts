@@ -35,6 +35,7 @@ import {
   isSessionCacheWarm,
   planIdleExpiryCompaction,
   resolveCompactBeforeCacheExpiry,
+  resolveCompactOnModelRequest,
   resolveCompactSoftRatio,
   resolveCompactionRouteSkipWarmCache,
   resolveDeferredBatchPruning,
@@ -767,6 +768,7 @@ describe('二期进阶闭环：能力档位、无损降级、双水位、热缓�
     expect(resolveCompactSoftRatio({ compactSoftRatio: { get: () => 0 } })).toBe(0)
     expect(resolveCompactSoftRatio({ compactSoftRatio: { get: () => Number.NaN } })).toBe(0.6)
     expect(resolveCompactBeforeCacheExpiry({})).toBe(true)
+    expect(resolveCompactOnModelRequest({})).toBe(true)
     expect(resolveCompactionRouteSkipWarmCache({})).toBe(true)
     expect(resolveDeferredBatchPruning({})).toBe(false)
 

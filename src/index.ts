@@ -56,6 +56,7 @@ import {
   resolveCompactDecisionMode,
   planIdleExpiryCompaction,
   resolveCompactBeforeCacheExpiry,
+  resolveCompactOnModelRequest,
   resolveCompactSoftRatio,
   resolveCompactThreshold,
   resolveCompactionRouteSkipWarmCache,
@@ -90,6 +91,7 @@ import {
   type CompactAfterTurnController,
   type CompactAfterTurnHost,
 } from './host/runtime/compact-after-turn/index.ts'
+import { ModelRequestStore } from './host/runtime/compact-after-turn/model-requests.ts'
 import { installAdvisor } from './host/runtime/advisor/index.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from './shared/advisor-contracts.ts'
 import { CODEX_MODEL_CATALOG } from './shared/model-catalog.ts'
@@ -696,6 +698,7 @@ export interface Config {
   compactAfterTasksThreshold?: Volatile<number>
   /** 仅协同与积极模式启用回合内检查点。 */
   compactDecisionMode?: Volatile<CompactDecisionMode>
+  compactOnModelRequest?: Volatile<boolean>
   /** 软水位以 DSH 的实际压力上限为分母。 */
   compactSoftRatio?: Volatile<number>
   /** 上下文过软水位且缓存即将到期时，优先在缓存失效前顺手压缩。 */
@@ -795,6 +798,7 @@ export interface ConfigInput {
   scaffoldingMode?: ScaffoldingMode
   runtimeMeter?: RuntimeMeterMode
   compactDecisionMode?: CompactDecisionMode
+  compactOnModelRequest?: boolean
   pollingLoopGuard?: boolean
   cacheWarmupAllProviders?: boolean
   cacheWarmup?: boolean
@@ -955,6 +959,8 @@ export const Config: z<ConfigInput, Config> = z.object({
   compactDecisionMode: z.union([z.const('conservative'), z.const('cooperative'), z.const('aggressive')])
     .default('cooperative').volatile()
     .description('保守沿用原流程，智能协同允许在任务阶段之间申请压缩，积极更早开放申请。'),
+  compactOnModelRequest: z.boolean().default(true).volatile()
+    .description('关掉后，模型不能再自己申请压缩，也不会收到阶段提醒。你点的「本轮结束后压缩」和 DSH 的自动压缩照常。每个对话都可以在模型菜单里单独改。'),
   compactSoftRatio: z.number().min(0).max(COMPACT_SOFT_RATIO_MAX).step(0.05)
     .default(COMPACT_SOFT_RATIO_DEFAULT).volatile()
     .description('上下文占窗口达到该软水位比例时标记里程碑压缩时机（默认 0.6，设为 0 关闭比例水位）。'),
@@ -1369,6 +1375,16 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 只在同一路由的摘要请求里还原保留区，压缩指令始终放在末尾。
   let compactAfterTurnController: CompactAfterTurnController | undefined
   let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
+  const modelRequests = new ModelRequestStore(() => resolveCompactOnModelRequest(pluginConfig), id => {
+    const sessions = ctx.get('sessions') as { get?(id: string): { header?: { parentSession?: unknown } } | undefined } | undefined
+    return sessions?.get?.(id)?.header?.parentSession
+  })
+  // A prompt rendered before the file arrives keeps the global default for its prefix only.
+  void modelRequests.hydrate().catch(() => undefined)
+  const compactOnModelRequest = (sessionId?: string, agent?: unknown) => {
+    const header = (agent as { session?: { header?: { parentSession?: unknown } } } | undefined)?.session?.header
+    return modelRequests.state(sessionId, header?.parentSession).enabled
+  }
   const stepCompaction = new StepCompaction({
     mode: () => resolveCompactDecisionMode(pluginConfig),
     softRatio: () => resolveCompactSoftRatio(pluginConfig),
@@ -1378,6 +1394,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       return defaultMinSafeOutputTokens(limits?.reservedOutputTokens, limits?.contextWindow)
     },
     allowNotice: (agent, route) => {
+      if (!compactOnModelRequest(readScopeRoute(agent).sessionId, agent)) return false
       const decision = resolveScaffoldingDecision({
         mode: resolveScaffoldingMode(pluginConfig), meterMode: resolveRuntimeMeterMode(pluginConfig),
         scope: agent, provider: route.provider, model: route.model,
@@ -1978,6 +1995,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       resolveCacheWarmupAllProviders(pluginConfig)
       || (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
       || (openModelsEnabled() && isOpenModelCacheWarmupProtected(route.model, route.provider)),
+    compactOnModelRequest,
     onCheckpoint: input => {
       if (input.timing === 'next_safe_step') return stepCompaction.checkpoint(input)
       const { sessionId, arm, handoffNotes } = input
@@ -2155,6 +2173,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   })
   ctx.effect(() => {
     const dispose = installCompactAfterTurn(ctx as unknown as CompactAfterTurnHost, {
+      modelRequests,
       engine: () => compactionEngine,
       pendingInput: (agent) => {
         try {

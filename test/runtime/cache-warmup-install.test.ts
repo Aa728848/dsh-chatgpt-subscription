@@ -186,6 +186,7 @@ function makeHost(options: { tools?: boolean, systemPrompt?: boolean } = {}): { 
 
 function install(options: {
   parallelReads?: () => boolean,
+  compactOnModelRequest?: () => boolean,
   tools?: boolean,
   systemPrompt?: boolean,
   store?: 'injected' | 'absent' | 'throwing' | 'default',
@@ -200,6 +201,7 @@ function install(options: {
     settings: () => settings,
     ...(options.onCheckpoint === undefined ? {} : { onCheckpoint: options.onCheckpoint }),
     ...(options.parallelReads ? { parallelReads: options.parallelReads } : {}),
+    ...(options.compactOnModelRequest ? { compactOnModelRequest: options.compactOnModelRequest } : {}),
     ...(mode === 'default' ? {} : {
       store: () => {
         if (mode === 'throwing') {
@@ -637,6 +639,23 @@ describe('cache warmup host integration', () => {
     expect(renderWithContext({ scope: kimiScope })).toBe(CACHE_WARMUP_GUIDANCE)
     expect(renderWithContext({ scope: uncontrolledScope })).toBe('')
     expect((section as { retirement?: unknown }).retirement).toContain('cache_warmup_result')
+  })
+
+  it('freezes checkpoint guidance on the first eligible render of each session', () => {
+    let enabled = true
+    const { host } = install({ compactOnModelRequest: () => enabled })
+    const text = host.sections.get(CACHE_WARMUP_SECTION_NAME)!.text as (context: unknown) => string
+    const render = (session: object) => text({ scope: { session, options: { provider: 'kimi-code' } } })
+    const first = {}
+    const second = {}
+    expect(render(first)).toBe(CACHE_WARMUP_GUIDANCE)
+    enabled = false
+    expect(render(first)).toBe(CACHE_WARMUP_GUIDANCE)
+    const withoutCheckpoint = render(second)
+    expect(withoutCheckpoint).toBe(CACHE_WARMUP_GUIDANCE.split('\n').filter(line => !line.includes('checkpoint')).join('\n'))
+    enabled = true
+    expect(render(second)).toBe(withoutCheckpoint)
+    expect(render({})).toBe(CACHE_WARMUP_GUIDANCE)
   })
 
   it('prefers the request header route over the agent options', () => {

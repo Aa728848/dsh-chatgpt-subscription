@@ -613,6 +613,31 @@ function response() {
 }
 
 describe('compact-after-turn route', () => {
+  it('reads both settings and updates them independently, rejecting ambiguous or invalid writes', async () => {
+    const { controller } = setup()
+    let enabled = true
+    const update = vi.fn(async (_id: string, next: boolean) => { enabled = next })
+    const handler = createCompactAfterTurnHandler(controller, {
+      state: () => ({ enabled, source: 'session' }), update,
+    })
+    const call = async (body?: unknown) => {
+      const res = response()
+      await handler(request(body ? 'POST' : 'GET', `${COMPACT_AFTER_TURN_PATH}?session=s1`, body), res)
+      return res
+    }
+    expect(JSON.parse((await call()).body).value.modelRequests).toEqual({ enabled: true, source: 'session' })
+    const manual = await call({ sessionId: 's1', armed: true, handoffNotes: 'keep' })
+    expect(JSON.parse(manual.body).value).toMatchObject({ phase: 'armed', modelRequests: { enabled: true } })
+    const write = await call({ sessionId: 's1', compactOnModelRequest: false })
+    expect(JSON.parse(write.body).value).toMatchObject({ phase: 'armed', handoffNotes: 'keep', modelRequests: { enabled: false } })
+    expect(update).toHaveBeenCalledWith('s1', false)
+    for (const patch of [{ sessionId: '' }, { armed: false }, { handoffNotes: '' }, { compactOnModelRequest: 'yes' }, { compactOnModelRequest: null }]) {
+      expect((await call({ sessionId: 's1', compactOnModelRequest: true, ...patch })).status).toBe(400)
+    }
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1').phase).toBe('armed')
+  })
+
   it('reads state, arms same-origin writes, and refuses cross-origin ones', async () => {
     const { controller } = setup()
     const handler = createCompactAfterTurnHandler(controller)

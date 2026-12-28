@@ -8,7 +8,7 @@ import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import { readCompactedText } from '../compaction/history.ts'
 import { pageHistoryText } from './store.ts'
 import type { ResultReferenceStore } from './index.ts'
-import type { CacheWarmupRoute } from './install.ts'
+import type { CacheWarmupRoute, ModelRequestCheck } from './install.ts'
 import type { CacheWarmupLogEvent } from './logging.ts'
 
 export const CACHE_WARMUP_RESULT_TOOL = 'cache_warmup_result'
@@ -67,6 +67,7 @@ export interface CacheWarmupResultToolDeps {
   readonly routeOf: (exec: unknown) => CacheWarmupRoute
   readonly store: () => ResultReferenceStore | undefined
   readonly historyEnabled?: () => boolean
+  readonly compactOnModelRequest?: ModelRequestCheck | undefined
   readonly onCheckpoint?: (input: CacheWarmupCheckpointInput) => CacheWarmupCheckpointResult | undefined
   readonly log?: (event: CacheWarmupLogEvent) => unknown
 }
@@ -333,11 +334,14 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
         }
         const nextSafeStep = rawTiming === 'next_safe_step'
         const arm = args.armCompaction !== false
+        const agent = (exec as { agent?: unknown } | undefined)?.agent
+        if (arm && deps.compactOnModelRequest?.(sessionId, agent) === false) {
+          return failure(action, '', sessionId, 'CHECKPOINT_DISABLED', 'compaction requested by the model is turned off in settings; this call scheduled nothing, continue without it')
+        }
         const rawNotes = typeof args.handoffNotes === 'string' ? args.handoffNotes.trim() : ''
         const normalizedNotes = rawNotes.length > COMPACT_HANDOFF_NOTES_MAX_CHARS
           ? rawNotes.slice(0, COMPACT_HANDOFF_NOTES_MAX_CHARS)
           : rawNotes
-        const agent = (exec as { agent?: unknown } | undefined)?.agent
         let result: CacheWarmupCheckpointResult | undefined
         try {
           result = deps.onCheckpoint({

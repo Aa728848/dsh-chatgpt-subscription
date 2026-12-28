@@ -35,6 +35,7 @@ export type CompactDecisionMode = 'conservative' | 'cooperative' | 'aggressive'
 
 export interface CompactGateConfigFields {
   compactDecisionMode?: CompactDecisionMode | ConfigRef<CompactDecisionMode> | undefined
+  compactOnModelRequest?: boolean | ConfigRef<boolean> | undefined
   compactAfterTasksThreshold?: number | ConfigRef<number> | undefined
   compactSoftRatio?: number | ConfigRef<number> | undefined
   compactBeforeCacheExpiry?: boolean | ConfigRef<boolean> | undefined
@@ -73,6 +74,10 @@ export function resolveCompactSoftRatio(config?: CompactGateConfigFields): numbe
     ? value : COMPACT_SOFT_RATIO_DEFAULT
   const advance = resolveCompactDecisionMode(config) === 'aggressive' ? 0.1 : 0
   return Math.max(COMPACT_SOFT_RATIO_MIN, Math.round((base - advance) * 100) / 100)
+}
+
+export function resolveCompactOnModelRequest(config?: CompactGateConfigFields): boolean {
+  return readConfigField(config?.compactOnModelRequest) !== false
 }
 
 export function resolveCompactBeforeCacheExpiry(config?: CompactGateConfigFields): boolean {

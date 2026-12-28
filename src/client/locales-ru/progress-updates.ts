@@ -166,6 +166,8 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsCompactDecisionModeConservative: 'Консервативный',
   settingsCompactDecisionModeCooperative: 'Умный совместный (рекомендуется)',
   settingsCompactDecisionModeAggressive: 'Активный',
+  settingsCompactOnModelRequestName: 'Разрешить модели запрашивать сжатие',
+  settingsCompactOnModelRequestNote: 'Если выключить, модель не сможет запрашивать сжатие и не будет получать напоминания на границах этапов. Команда «Сжать после этого хода» и автоматическое сжатие DSH продолжат работать. В меню модели можно изменить эту настройку для каждого диалога отдельно.',
   settingsCompactBeforeCacheExpiryName: 'Сжимать до истечения кеша',
   settingsCompactBeforeCacheExpiryNote: 'Если контекст выше мягкого порога, а префиксный кеш скоро истечёт, выполнить сжатие пока кеш ещё тёплый',
   settingsDeferredBatchPruningName: 'Отложенная пакетная разгрузка',

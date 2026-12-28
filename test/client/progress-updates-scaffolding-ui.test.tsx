@@ -260,6 +260,19 @@ describe('进展更新一级 + 二级分组 UI', () => {
       ])
     })
 
+    it('允许模型申请压缩紧跟决策模式，默认开启并能独立切换', async () => {
+      const form = fakeForm({ compactDecisionMode: 'conservative' })
+      await openCacheDetail(form)
+      const row = container.querySelector('[data-dsh-part="settings-row-compact-decision-mode"]')!.nextElementSibling!
+      const toggle = row.querySelector<HTMLButtonElement>('[data-dsh-part="settings-compact-on-model-request-switch"]')!
+      expect(toggle.getAttribute('aria-label')).toBe(zh.settingsCompactOnModelRequestName)
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
+      await act(async () => { toggle.click() })
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      await act(async () => { toggle.click() })
+      expect(form.writes).toEqual([['compactOnModelRequest', false], ['compactOnModelRequest', true]])
+    })
+
     it('读取已保存的模式，未知值回落为智能协同', async () => {
       expect((await openCacheDetail(fakeForm({ compactDecisionMode: 'conservative' }))).value).toBe('conservative')
       expect((await openCacheDetail(fakeForm({ compactDecisionMode: 'aggressive' }))).value).toBe('aggressive')
@@ -300,11 +313,14 @@ describe('进展更新一级 + 二级分组 UI', () => {
         'settingsCompactDecisionModeConservative',
         'settingsCompactDecisionModeCooperative',
         'settingsCompactDecisionModeAggressive',
+        'settingsCompactOnModelRequestName',
+        'settingsCompactOnModelRequestNote',
       ] as const
       for (const dict of [zh, en, ru]) {
         for (const key of keys) {
           expect(dict[key].trim().length).toBeGreaterThan(0)
           expect(dict[key]).not.toContain('compactDecisionMode')
+          expect(dict[key]).not.toContain('compactOnModelRequest')
         }
       }
     })
