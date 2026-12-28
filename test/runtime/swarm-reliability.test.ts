@@ -37,6 +37,8 @@ afterEach(() => { vi.useRealTimers() })
 describe('swarm board reliability and efficiency', () => {
   it('keeps the queue alive after the launching call is aborted and wakes the lead once when it settles', async () => {
     const registry = freshRegistry()
+    const queueSettled = vi.fn()
+    registry.runSettledSource = queueSettled
     const gate = deferred<{ summary: string }>()
     const notices: unknown[] = []
     const followup = vi.fn((message: unknown) => { notices.push(message) })
@@ -65,6 +67,8 @@ describe('swarm board reliability and efficiency', () => {
 
     gate.resolve({ summary: 'finished after the caller deadline' })
     await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(queueSettled).toHaveBeenCalledTimes(1)
+    expect(queueSettled).toHaveBeenCalledWith('root-session')
     await flush(20)
     expect(notices).toHaveLength(1)
     const notice = notices[0] as { source?: { kind?: string; form?: string }; content?: Array<{ type?: string; text?: string }> }

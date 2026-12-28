@@ -371,7 +371,7 @@ import {
 } from './host/runtime/presets/agent-preset.ts'
 import { makeSwarmBoardRoute } from './host/runtime/swarm/routes.ts'
 import { installSwarmContinuationGuard, installSwarmReadOnlyGuard } from './host/runtime/swarm/index.ts'
-import { setSwarmLimitsSource } from './host/runtime/swarm/registry.ts'
+import { setSwarmLimitsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
 import { normalizeSwarmLimits } from './shared/swarm-config.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
 import {
@@ -2076,10 +2076,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   let idleWarmup: KimiIdleWarmup | undefined
   let idleAdapter: KimiCodeAdapter | undefined
+  let refreshCacheWaitExternalWork: ((sessionId: string) => void) | undefined
   ctx.effect(() => {
     const host = ctx as unknown as KimiCacheWaitContext
+    // A swarm queue survives between dependency waves, when the host may briefly report
+    // no active child. The queue itself remains authoritative delegated work until it drains.
+    const swarmQueueActive = (sessionId: string): boolean => swarmRegistry().controllers.has(sessionId)
     idleWarmup = new KimiIdleWarmup({
-      timer: defaultTimer(), agents: agentRegistry(host), work: createCacheWaitWorkReader(host),
+      timer: defaultTimer(), agents: agentRegistry(host), work: createCacheWaitWorkReader(host, swarmQueueActive),
       policy: () => ({
         enabled: pluginConfig.idleCacheWarmup?.get() === true,
         ttlMs: keepaliveTierMs(KIMI_CODE_PROVIDER_ID),
@@ -2147,14 +2151,21 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
       onController: (controller) => {
         cacheWaitPendingWork = (sessionId) => controller.pendingWork(sessionId)
+        refreshCacheWaitExternalWork = (sessionId) => { controller.refreshExternalWork(sessionId) }
       },
+      externalWork: swarmQueueActive,
       onWorkSettled: (sessionId) => { requestTaskComplete?.(sessionId) },
     })
     if (dispose === undefined) {
       ctx.logger.warn('[dsh-chatgpt-subscription] Kimi cache wait skipped: this harness exposes no event bus')
       return () => undefined
     }
-    return dispose
+    const releaseRunSettled = setSwarmRunSettledSource((sessionId) => { refreshCacheWaitExternalWork?.(sessionId) })
+    return () => {
+      releaseRunSettled()
+      refreshCacheWaitExternalWork = undefined
+      dispose()
+    }
   }, 'dsh-chatgpt-subscription: Kimi cache wait')
 
   // One-shot compact when this turn ends. The controller uses the agent-scoped

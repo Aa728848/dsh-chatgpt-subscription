@@ -6,6 +6,14 @@ import { asSwarmState } from './swarm-client-state.ts'
 export const SWARM_BOARD_CLIENT_PATH = 'api/dsh-swarm/board'
 export const SWARM_POLL_MS = 2000
 
+/** Never paint a live run into a historical card that belongs to another plan instance. */
+function belongsToRun(live: SwarmState, fallback: SwarmState | undefined): boolean {
+  if (fallback === undefined) return true
+  if (live.instanceId !== undefined && fallback.instanceId !== undefined) return live.instanceId === fallback.instanceId
+  if (live.instanceId === undefined && fallback.instanceId === undefined) return live.id === fallback.id
+  return false
+}
+
 export function useSwarmBoardState(sessionId: string | undefined, fallback?: SwarmState): SwarmState | undefined {
   const [live, setLive] = useState<SwarmState | null | undefined>(undefined)
   useEffect(() => {
@@ -29,5 +37,6 @@ export function useSwarmBoardState(sessionId: string | undefined, fallback?: Swa
     const timer = globalThis.setInterval(() => { void load() }, SWARM_POLL_MS)
     return () => { stopped = true; globalThis.clearInterval(timer) }
   }, [sessionId])
-  return live ?? fallback
+  if (live === undefined || live === null) return fallback
+  return belongsToRun(live, fallback) ? live : fallback
 }

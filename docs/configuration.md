@@ -139,7 +139,7 @@
 | `cacheWarmupAllProviders` | `boolean` | `true` | **热生效（volatile）** | 将入库前大结果 `ref://` 预览投影扩展到全部供应线路（亦可在「运行增强 → 缓存与上下文」中切换），从源头控制长日志占用 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影，同时控制本地摘要历史引用的生成和按页回读；关闭后已有历史引用也无法读取 |
-| `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：覆盖所有有效缓存寿命大于 5 分钟的线路（Kimi、Qoder、MiniMax、Claude 1 小时档、OpenAI GPT-5.6/6 30 分钟档、Gemini 1 小时档、运行长 TTL 模型的聚合网关及长 `OLLAMA_KEEP_ALIVE` 的 Ollama）；5 分钟短档与动态磁盘缓存自动跳过 |
+| `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派，蜂窝队列在整组运行期间（包括依赖波次之间的短暂排队）也持续算作委派：覆盖所有有效缓存寿命大于 5 分钟的线路（Kimi、Qoder、MiniMax、Claude 1 小时档、OpenAI GPT-5.6/6 30 分钟档、Gemini 1 小时档、运行长 TTL 模型的聚合网关及长 `OLLAMA_KEEP_ALIVE` 的 Ollama）；5 分钟短档与动态磁盘缓存自动跳过 |
 | `idleCacheWarmup` | `boolean` | `false` | 热生效 | 独立于等待续热。仅 Kimi Code 的 OpenAI 协议主会话在确认空闲时复用上次成功请求，可能额外计费。 |
 | `idleCacheWarmupMaxCount` | `number` | `1` | 热生效 | 一次空闲期间的请求上限，整数 1–6。 |
 | `idleCacheWarmupMaxMinutes` | `number` | `60` | 热生效 | 从上次成功主请求起算，不随续热重置，整数 1–240。 |

@@ -79,6 +79,7 @@ function harness(options: {
   keepalive?: (sessionId: string, provider: string) => Promise<boolean>
   onWorkSettled?: (sessionId: string) => void
   authoritativeWork?: CacheWaitWorkReader
+  externalWork?: (sessionId: string) => boolean
   logger?: { info?: (message: string) => void; warn: (message: string) => void }
 } = {}) {
   const clock = new ManualClock()
@@ -99,6 +100,7 @@ function harness(options: {
     ...(options.keepalive === undefined ? {} : { keepalive: options.keepalive }),
     ...(options.onWorkSettled === undefined ? {} : { onWorkSettled: options.onWorkSettled }),
     ...(options.authoritativeWork === undefined ? {} : { authoritativeWork: options.authoritativeWork }),
+    ...(options.externalWork === undefined ? {} : { externalWork: options.externalWork }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     agents: { get: id => id === PARENT ? agent : undefined },
     activity: () => activity,
@@ -223,6 +225,33 @@ describe('KimiCacheWaitController', () => {
     h.clock.advance(CACHE_WAIT_DECISION_MS)
     expect(h.agent.steer).toHaveBeenCalledTimes(3)
     expect(h.controller.snapshot(PARENT).warmupCount).toBe(3)
+  })
+
+  it('keeps one warmup batch alive across dependency-wave gaps and releases it when the swarm drains', () => {
+    let queueActive = true
+    const settled = vi.fn()
+    const h = harness({
+      warmup: true, totalTokens: 12_000, externalWork: () => queueActive, onWorkSettled: settled,
+    })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+    expect(h.controller.snapshot(PARENT)).toMatchObject({ childCount: 1, scheduled: true })
+
+    // The last member of wave one settled, but the queue is about to start wave two.
+    h.controller.settleChild({ id: CHILD })
+    expect(h.controller.pendingWork(PARENT)).toBe(true)
+    expect(h.controller.snapshot(PARENT)).toMatchObject({ childCount: 0, scheduled: true })
+    expect(settled).not.toHaveBeenCalled()
+    expect(h.clock.nextAt).toBe(CACHE_WAIT_DECISION_MS)
+
+    h.clock.advance(CACHE_WAIT_DECISION_MS)
+    expect(h.agent.steer).toHaveBeenCalledTimes(1)
+
+    queueActive = false
+    h.controller.refreshExternalWork(PARENT)
+    expect(h.controller.pendingWork(PARENT)).toBe(false)
+    expect(h.controller.snapshot(PARENT).scheduled).toBe(false)
+    expect(settled).toHaveBeenCalledTimes(1)
   })
 
   it('does not warm a session that is not on Kimi, and respects a live warmup getter', () => {
@@ -620,6 +649,17 @@ describe('authoritative pending-work reconciliation (#172)', () => {
       jobs: ['job-running', 'job-stopping'],
     })
     expect(createCacheWaitWorkReader({})).toBeUndefined()
+  })
+
+  it('includes an external queue as active so idle warming cannot run between swarm waves', async () => {
+    const services: Record<string, unknown> = {
+      subagents: { listDescendants: async () => [] },
+      jobs: { list: () => [] },
+    }
+    const reader = createCacheWaitWorkReader({ get: name => services[name] }, id => id === PARENT)
+    const work = await reader!(PARENT)
+    expect(work.children?.active).toContain(`external-queue:${PARENT}`)
+    expect(createCacheWaitWorkReader({}, id => id === PARENT)).toBeDefined()
   })
 
   it('never falls back to event-only proof when the installed host exposes no work services', async () => {

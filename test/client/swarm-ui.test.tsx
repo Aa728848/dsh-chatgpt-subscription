@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { SwarmState } from '../../src/shared/swarm-types.ts'
 import { SwarmRunCard } from '../../src/client/features/swarm/SwarmRunCard.tsx'
 import { SwarmSessionSection } from '../../src/client/features/swarm/SwarmSessionSection.tsx'
-import { swarmRunDefinition, SWARM_RUN_NODE_KIND } from '../../src/client/features/swarm/swarm-chat-node.ts'
+import { swarmRunDefinition, SWARM_RUN_CARD_ID, SWARM_RUN_NODE_KIND } from '../../src/client/features/swarm/swarm-chat-node.ts'
 import { installSwarmChatCard } from '../../src/client/features/swarm/index.ts'
 import { installSwarmStyles } from '../../src/client/features/swarm/styles.ts'
 import { SubagentSettingsController, readSubagentPreferences, writeSubagentPreferences, type SubagentModelPreferences } from '../../src/client/features/subagent/subagent-card-controller.ts'
@@ -101,11 +101,34 @@ describe('swarm chat UI', () => {
     const start = { type: 'tool/ptc-dispatch-start', seq: 21, time: 4, data: { rootCallId: 'root-9', subCallId: 'sub-1', name: 'swarm_board', arguments: { action: 'dispatch' } } }
     expect(swarmRunDefinition.match(start as never)).toBeNull()
     const result = { type: 'tool/ptc-dispatch', seq: 22, time: 5, data: { rootCallId: 'root-9', subCallId: 'sub-1', name: 'swarm_board', content: [{ type: 'text', text: JSON.stringify({ ok: true, state: STATE }) }] } }
-    expect(swarmRunDefinition.match(result as never)).toEqual({ id: 'ptc:root-9', role: 'start' })
+    expect(swarmRunDefinition.match(result as never)).toEqual({ id: SWARM_RUN_CARD_ID, role: 'start' })
     const state = swarmRunDefinition.start({} as never, { event: result, role: 'start', location } as never, {} as never)
     const node = swarmRunDefinition.buildViewNode!({ key: 'ptc-key', kind: 'swarm-run', id: 'ptc:root-9', state, matches: [{ event: result, location }], start: { event: result, location } } as never) as unknown as Record<string, unknown>
     expect(node).toMatchObject({ kind: SWARM_RUN_NODE_KIND, anchorSeq: 22, groupTree: 'turn', data: { source: 'ptc', snapshot: { goal: 'ship the hive mode' } } })
   })
+  it('keeps one card identity across turns and PTC roots while advancing it to the latest snapshot', () => {
+    const location = { kind: 'step' as const }
+    const firstTurn = { type: 'turn/start', seq: 40, time: 1, surfaceOp: 'append', data: { turn: 7 } }
+    const nextTurn = { type: 'turn/start', seq: 47, time: 8, surfaceOp: 'append', data: { turn: 8 } }
+    const call = { type: 'tool/call', seq: 41, time: 2, surfaceOp: 'append', data: { turn: 7, step: 1, callId: 'call-7', name: 'swarm_board', arguments: '{"action":"open"}' } }
+    const firstResult = { type: 'tool/result', seq: 42, time: 3, surfaceOp: 'append', data: { turn: 7, message: { source: { kind: 'tool', callId: 'call-7' }, content: [{ type: 'text', text: JSON.stringify({ ok: true, state: STATE }) }] } } }
+    const nextState: SwarmState = { ...STATE, revision: 5, updatedAt: 5, goal: 'next swarm goal' }
+    const ptcResult = { type: 'tool/ptc-dispatch', seq: 48, time: 9, data: { rootCallId: 'root-next', subCallId: 'sub-next', name: 'swarm_board', content: [{ type: 'text', text: JSON.stringify({ ok: true, state: nextState }) }] } }
+
+    const matches = [firstTurn, call, firstResult, nextTurn, ptcResult].map(event => swarmRunDefinition.match(event as never))
+    expect(matches.every(match => match?.id === SWARM_RUN_CARD_ID)).toBe(true)
+    expect(new Set(matches.map(match => match?.id)).size).toBe(1)
+
+    let state = swarmRunDefinition.start({} as never, { event: firstTurn, role: 'start', location } as never, {} as never)
+    state = swarmRunDefinition.update({ state } as never, { event: call, role: 'update', location } as never)
+    state = swarmRunDefinition.update({ state } as never, { event: firstResult, role: 'update', location } as never)
+    state = swarmRunDefinition.update({ state } as never, { event: nextTurn, role: 'update', location } as never)
+    state = swarmRunDefinition.update({ state } as never, { event: ptcResult, role: 'update', location } as never)
+    const node = swarmRunDefinition.buildViewNode!({ key: 'swarm-key', kind: 'swarm-run', id: SWARM_RUN_CARD_ID, state, matches: [firstTurn, call, firstResult, nextTurn, ptcResult].map(event => ({ event, location })), start: { event: firstTurn, location } } as never) as unknown as Record<string, unknown>
+    expect(node).toMatchObject({ key: 'swarm-key', id: SWARM_RUN_CARD_ID, anchorSeq: 48, visibility: 'visible' })
+    expect((node.data as { snapshot?: SwarmState }).snapshot?.goal).toBe('next swarm goal')
+  })
+
   it('never publishes a card for a swarm-capable worker that has not opened a swarm', () => {
     const location = { kind: 'step' as const }
     const turnStart = { type: 'turn/start', seq: 30, time: 1, surfaceOp: 'append', data: { turn: 4 } }
@@ -130,6 +153,16 @@ describe('swarm chat UI', () => {
     act(() => { first.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     expect(view?.querySelector('.dsh-swarm-detail')?.textContent).toContain('Slots and routes mapped.')
     expect(view?.querySelector('.dsh-swarm-detail')?.textContent).toContain('pool-a/scout')
+  })
+
+  it('keeps a historical card on its own run instead of painting another run live state into it', async () => {
+    const historical: SwarmState = { ...STATE, instanceId: 'run-old', goal: 'old run goal' }
+    const current: SwarmState = { ...STATE, instanceId: 'run-new', goal: 'new run goal' }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: current })))
+    const container = mount(createElement(SwarmRunCard as never, { sessionId: 's1', node: { data: { snapshot: historical } } }))
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain('old run goal')
+    expect(container.textContent).not.toContain('new run goal')
   })
 
   it('installs native plus Claude-skin scoped styles, with the skin keyed off the existing body marker', async () => {

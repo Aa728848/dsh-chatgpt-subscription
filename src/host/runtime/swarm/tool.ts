@@ -403,6 +403,9 @@ async function dispatchSwarm(options: {
     controller.signal.removeEventListener('abort', onParentAbort)
     if (maps.runs.get(sessionId) === runRecord) maps.runs.delete(sessionId)
     if (registry.controllers.get(sessionId) === controller) registry.controllers.delete(sessionId)
+    // The queue no longer counts as external work after this point. Release any wait-time
+    // keepalive timer immediately instead of waiting for the next host lifecycle event.
+    try { registry.runSettledSource?.(sessionId) } catch { /* cache maintenance is best-effort */ }
     touchSwarm(state, now())
     persist()
   }

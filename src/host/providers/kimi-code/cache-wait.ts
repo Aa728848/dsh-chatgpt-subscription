@@ -122,6 +122,8 @@ export interface CacheWaitOptions {
    * allowed after this read still proves that delegated work is running.
    */
   readonly authoritativeWork?: CacheWaitWorkReader
+  /** In-process work not represented by host children yet (for example, the gap between swarm waves). */
+  readonly externalWork?: (sessionId: string) => boolean
   /** Provider-specific cache touch. True consumes the event; false falls back to steer. */
   readonly keepalive?: (sessionId: string, provider: string) => Promise<boolean>
   /**
@@ -348,6 +350,7 @@ export class KimiCacheWaitController {
   private readonly decisionMs?: number
   private readonly minWarmupTokens: number
   private readonly authoritativeWork?: CacheWaitWorkReader
+  private readonly externalWork?: (sessionId: string) => boolean
   private nextTimerId = 0
   private disposed = false
 
@@ -365,6 +368,7 @@ export class KimiCacheWaitController {
     this.decisionMs = options.decisionMs
     this.minWarmupTokens = options.minWarmupTokens ?? DEFAULT_MIN_WARMUP_TOKENS
     this.authoritativeWork = options.authoritativeWork
+    this.externalWork = options.externalWork
   }
 
   /** Observe one durable Session event. */
@@ -465,10 +469,32 @@ export class KimiCacheWaitController {
     this.modelBySession.delete(id)
   }
 
-  /** Whether any tracked child or background job still runs for this session. */
+  private hasExternalWork(sessionId: string): boolean {
+    try { return this.externalWork?.(sessionId) === true } catch { return false }
+  }
+
+  private hasAnyWork(sessionId: string, state: WaitState): boolean {
+    return state.children.size > 0 || state.jobs.size > 0 || this.hasExternalWork(sessionId)
+  }
+
+  /** Whether any tracked child, background job, or external queue still runs for this session. */
   pendingWork(sessionId: string): boolean {
+    if (this.hasExternalWork(sessionId)) return true
     const state = this.states.get(sessionId)
     return state !== undefined && (state.children.size > 0 || state.jobs.size > 0)
+  }
+
+  /** Re-evaluate a session after an in-process owner reports that its work changed. */
+  refreshExternalWork(sessionId: string): void {
+    if (this.disposed) return
+    const state = this.states.get(sessionId)
+    if (state === undefined) return
+    this.bump(state)
+    if (this.hasAnyWork(sessionId, state)) {
+      if (state.waiting && !state.handled) this.requestReconcile(state.session ?? { id: sessionId }, state)
+      return
+    }
+    this.drainIfIdle(state, sessionId, true, 'event')
   }
 
   /** Test/diagnostic view; no mutable state escapes. */
@@ -642,7 +668,7 @@ export class KimiCacheWaitController {
       state.unverifiedChildren.delete(childId)
       if (removed) this.bump(state)
       this.drainIfIdle(state, sessionId, hadWork && removed, 'event')
-      if (removed && authorityPending && state.waiting && (state.children.size > 0 || state.jobs.size > 0)) {
+      if (removed && authorityPending && state.waiting && this.hasAnyWork(sessionId, state)) {
         this.requestReconcile(state.session ?? { id: sessionId }, state)
       }
     }
@@ -658,7 +684,7 @@ export class KimiCacheWaitController {
       state.unverifiedJobs.delete(jobId)
       if (removed) this.bump(state)
       this.drainIfIdle(state, sessionId, hadWork && removed, 'event')
-      if (removed && authorityPending && state.waiting && (state.children.size > 0 || state.jobs.size > 0)) {
+      if (removed && authorityPending && state.waiting && this.hasAnyWork(sessionId, state)) {
         this.requestReconcile(state.session ?? { id: sessionId }, state)
       }
     }
@@ -670,7 +696,7 @@ export class KimiCacheWaitController {
     transitioned: boolean,
     reason: 'event' | 'reconciled',
   ): void {
-    if (state.children.size > 0 || state.jobs.size > 0) return
+    if (this.hasAnyWork(sessionId, state)) return
     this.clearTimer(state)
     if (!transitioned) return
     state.lastSettledReason = reason
@@ -736,6 +762,7 @@ export class KimiCacheWaitController {
     if (provider === undefined) return false
     const waitPolicy = this.effectiveWaitPolicy(session, provider)
     if (waitPolicy === undefined) return false
+    if (this.hasExternalWork(session.id)) return true
     const childCount = state.children.size - state.unverifiedChildren.size
     const jobCount = waitPolicy.waitJobs ? state.jobs.size - state.unverifiedJobs.size : 0
     return childCount > 0 || jobCount > 0
@@ -761,7 +788,7 @@ export class KimiCacheWaitController {
     this.clearTimer(state)
     if (this.disposed || !state.waiting) return
     if (!queueWarmup && state.handled) return
-    if (state.children.size === 0 && state.jobs.size === 0) return
+    if (!this.hasAnyWork(session.id, state)) return
     const read = this.authoritativeWork
     if (read === undefined) {
       if (queueWarmup) this.queueWarmup(session, state)
@@ -781,7 +808,7 @@ export class KimiCacheWaitController {
       if (!this.isCurrent(session.id, state, revision)) return
       state.authorityPending = false
       this.applyAuthoritativeWork(session.id, state, work)
-      if (state.children.size === 0 && state.jobs.size === 0) return
+      if (!this.hasAnyWork(session.id, state)) return
       if (!this.hasPolicyVerifiedWork(session, state)) {
         this.diagnostic('unverified', session.id, state)
         return
@@ -905,7 +932,7 @@ export class KimiCacheWaitController {
   private reconcile(session: CacheWaitSession, state: WaitState): void {
     this.clearTimer(state)
     if (this.disposed || !state.waiting || state.handled) return
-    if (state.children.size === 0 && state.jobs.size === 0) return
+    if (!this.hasAnyWork(session.id, state)) return
     const provider = this.providerForSession(session)
     if (provider === undefined) return
     state.provider = provider
@@ -914,7 +941,8 @@ export class KimiCacheWaitController {
     // Background jobs count as delegated work only on a line that opted in.
     const childCount = state.children.size - state.unverifiedChildren.size
     const jobCount = waitPolicy.waitJobs ? state.jobs.size - state.unverifiedJobs.size : 0
-    if (childCount === 0 && jobCount === 0) return
+    const external = this.hasExternalWork(session.id)
+    if (childCount === 0 && jobCount === 0 && !external) return
     const activity = this.activity(session.id, provider, this.modelForSession(session))
     // Tier gating: a session whose last request wrote another cache lifetime is not on
     // this policy's tier. The timer was already cleared above, so nothing stays armed.
@@ -939,7 +967,7 @@ export class KimiCacheWaitController {
     const decisionMs = this.decisionMs ?? computedDecisionMs
     const action = evaluateCacheWait({
       waiting: state.waiting,
-      hasChildren: childCount > 0 || jobCount > 0,
+      hasChildren: childCount > 0 || jobCount > 0 || external,
       now,
       lastActiveAt: effectiveLastActiveAt,
       totalTokens: activity?.totalTokens,
@@ -1037,12 +1065,12 @@ function hostService(ctx: KimiCacheWaitContext, name: string): unknown {
  * every supported DSH generation exposes. Missing or failing sources stay
  * `undefined`, which the controller treats as unverified rather than empty.
  */
-export function createCacheWaitWorkReader(ctx: KimiCacheWaitContext): CacheWaitWorkReader | undefined {
+export function createCacheWaitWorkReader(ctx: KimiCacheWaitContext, pendingWork?: (sessionId: string) => boolean): CacheWaitWorkReader | undefined {
   const jobs = record(hostService(ctx, 'jobs'))
   const subagents = record(hostService(ctx, 'subagents'))
   const listJobs = jobs?.list
   const listDescendants = subagents?.listDescendants
-  if (typeof listJobs !== 'function' && typeof listDescendants !== 'function') return undefined
+  if (typeof listJobs !== 'function' && typeof listDescendants !== 'function' && pendingWork === undefined) return undefined
   const agents = agentRegistry(ctx)
 
   return async (sessionId: string): Promise<CacheWaitAuthoritativeWork> => {
@@ -1119,6 +1147,24 @@ export function createCacheWaitWorkReader(ctx: KimiCacheWaitContext): CacheWaitW
       }
     }
 
+    try {
+      if (pendingWork?.(sessionId) === true) {
+        work.children = {
+          active: [...(work.children?.active ?? []), `external-queue:${sessionId}`],
+          inactive: work.children?.inactive ?? [],
+          unknown: work.children?.unknown ?? [],
+          complete: work.children?.complete ?? false,
+        }
+      }
+    } catch {
+      // A failing in-process source is unknown work; do not claim the host is idle.
+      work.children = {
+        active: work.children?.active ?? [],
+        inactive: work.children?.inactive ?? [],
+        unknown: [...(work.children?.unknown ?? []), `external-queue:${sessionId}`],
+        complete: false,
+      }
+    }
     return work
   }
 }

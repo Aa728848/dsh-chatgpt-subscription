@@ -35,6 +35,7 @@ export interface SwarmRegistry {
   readonly boards: Map<string, SwarmState>
   readonly controllers: Map<string, AbortController>
   limitsSource?: () => SwarmLimits
+  runSettledSource?: (sessionId: string) => void
   routeHealth?: Map<string, SwarmRouteHealth>
   workerRoles?: Map<string, SwarmWorkerRoleRecord>
   workerSessions?: Map<string, SwarmWorkerSessionRecord>
@@ -101,5 +102,15 @@ export function setSwarmLimitsSource(source: (() => SwarmLimits) | undefined): (
   registry.limitsSource = source
   return () => {
     if (registry.limitsSource === source) registry.limitsSource = previous
+  }
+}
+
+/** Let wait-time cache maintenance release its timer as soon as the whole swarm queue drains. */
+export function setSwarmRunSettledSource(source: ((sessionId: string) => void) | undefined): () => void {
+  const registry = swarmRegistry()
+  const previous = registry.runSettledSource
+  registry.runSettledSource = source
+  return () => {
+    if (registry.runSettledSource === source) registry.runSettledSource = previous
   }
 }
