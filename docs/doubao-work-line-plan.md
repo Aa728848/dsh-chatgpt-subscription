@@ -99,7 +99,6 @@
 
 - **不把 CDP 当传输层。** 运行时只走原始 HTTP + Cookie；不启动/连接桌面应用，不依赖浏览器自动化。CDP 能证明的是页面请求形状，而不是可以长期使用的接口承诺。
 - **没有发现公开的登录、刷新 Token 或签名服务协议。** 所以只支持用户导入、更新 Cookie；过期后要求重新导入，不构造 refresh 循环。Cookie 原文、解析对、指纹和由其生成的头只留在宿主侧，不进入 DTO、日志或错误消息。
-- **本机浏览器导入是显式、受控的凭据入口。** 只支持 Windows 的 Chrome 与 Edge，宿主只枚举其固定根目录下的 `Default` 与 `Profile N`，并生成不编码路径的候选 ID；HTTP 扫描只返回候选元数据，确认时只接收该 ID 并重新扫描。候选扫描只读查询域名、Cookie 名称和有效期，并检查 Local State 路径；不读取 Cookie 明文、完整密文或 DPAPI 密钥。确认后才读取完整行。SQLite 始终只读，只筛选 `doubao.com`、`.doubao.com`、`www.doubao.com` 中 `path='/'` 且未过期的 Cookie（`expires_utc=0` 的会话 Cookie 保留），并要求存在非空 `sessionid` 或 `sessionid_ss`。只支持明文及 AES-256-GCM 的 v10/v11；数据库 v24 及以上严格验证并移除 `SHA256(host_key)` 前缀，域名哈希不匹配即拒绝。v20 App-Bound、未知前缀、缺少密钥、解密失败、数据库锁定或不可读都会明确返回不可导入，不绕过浏览器保护，也不尝试降级解密。当前用户通过 DPAPI CurrentUser 解密 Local State：密文只从 stdin 交给固定 `SystemRoot` 下的 PowerShell，明文只从 stdout 返回；响应和错误不含路径、Cookie 值、密钥或底层解密内容。数据库锁定时提示关闭浏览器后重试。账号持久化是确认路由的提交点；其后的号池同步或状态读取失败仍返回 `imported=true`，不得误报导入失败。设置页在确认成功后重载状态并自动请求一次官方账号菜单刷新，失败时保留账号并显示独立错误，不回滚导入。手动粘贴导入仍需再显式刷新。
 - **导入与替换分开。** 导入接受裸 Cookie、`Cookie:` 请求头、单个 JSON 账号、数组或 `{accounts:[...]}`；每批最多 100 个账号。Cookie 必须含非空 `sessionid` 或 `sessionid_ss`，并保留全部合法 Cookie 对。重复导入同一 Cookie 只刷新元数据并保留账号 UUID；“替换 Cookie”只更新所选账号的凭据，不换账号 id；新 Cookie 变化时会清除该账号的失效标记与冷却，让它重新参与调度。
 - **复用共享 `AccountPoolCore` 和平台/DSH 加密凭据存储。** 冻结的导入上限是每账号 512 个 Cookie 项、64 KiB Cookie 头、512 KiB 导入输入、单批 100 项、最多 200 账号；这些是本线路的本地安全边界，不是已证实的上游配额。
 - **账号 id 是不可变 UUID。** 首次导入后 Cookie 轮换只更新凭据，不换账号 id；去重只使用瞬时指纹，不把 Cookie 哈希当账号身份。每个账号保留稳定 `device_id/web_id`，`web_tab_id` 每请求新生成。
@@ -204,7 +203,7 @@ M/S 的菜单与测试样本还表明：菜单随账号类型和配置变化。�
 
 ## 5. 离线验收与协议测试矩阵（已接入）
 
-下表是本线路应保持的验收断言。豆包专项离线测试位于 `test/providers/doubao-work/`；本机浏览器导入的专项文件是 `local-browser-cookies.test.ts`，只使用临时 SQLite 与假 DPAPI 注入；共享模型注册、事实、能力档位和画像测试仍由仓库门禁负责。测试证明本地协议形状，不证明当前线上行为。其中“逐行区分四类上下文来源”仍是验收目标：现有合同、合并与展示缺口见 §4.1，不得把它记为已通过测试。
+下表是本线路应保持的验收断言。豆包专项离线测试位于 `test/providers/doubao-work/`；共享模型注册、事实、能力档位和画像测试仍由仓库门禁负责。测试证明本地协议形状，不证明当前线上行为。其中“逐行区分四类上下文来源”仍是验收目标：现有合同、合并与展示缺口见 §4.1，不得把它记为已通过测试。
 
 文档收口时复跑 `npx vitest run test/providers/doubao-work test/infra/model-registry-sync.test.ts test/infra/model-facts.test.ts test/runtime/open-models-optimizations.test.ts --reporter=dot`，专项与共享模型测试应全部通过；`npm run check:models`：通过（97 条结论事实、242+57 个能力档位、149+39 个开源 ID → 37 个画像、33 条受控线路同步）。
 
@@ -213,7 +212,6 @@ M/S 的菜单与测试样本还表明：菜单随账号类型和配置变化。�
 | 范围 | 必须覆盖的离线断言 |
 | --- | --- |
 | 凭据（手动） | 裸 Cookie/`Cookie:` 头/JSON 导入；保留全部对；`sessionid` 必需；非法和超限错误不回显秘密；轮换保留稳定 UUID；重复只做瞬时去重 |
-| 凭据（本机浏览器） | 仅 Windows 的 Chrome/Edge 和固定 `Default`/`Profile N`；扫描只给宿主生成的候选 ID 与必要元数据，确认后重新扫描；只读 SQLite，只取 `doubao.com`/`.doubao.com`/`www.doubao.com`、`path='/'`、未过期或零过期会话 Cookie；只支持明文与 v10/v11 AES-256-GCM；v20 App-Bound 和未知格式拒绝且不触碰解密；缺少会话、Local State/DPAPI 失败、数据库锁定或不可读都不可导入；响应与错误不含路径、Cookie 值、密钥或底层细节；路由只接收候选 ID，不接收路径；扫描不清空手动导入 |
 | 账号与会话 | 并发/冷却/轮换走共享池；每轮都新建远端会话；换账号、模型、工具、投影或压缩后不携带旧会话；响应流打开/已输出后绝不换号重放；聊天首个响应打开前最多换号一次，图片阶段只有 prepare/Apply 的认证/限流进入同一次换号，整个请求至多一次 |
 | 请求映射 | 单条消息和一个文本块；system/历史/工具结果按标签压平；新会话与续会话二选一；`conversation_init_option` 对象/JSON 字符串、effort 整数/字符串类型正确 |
 | 查询/错误 | 默认 query + 每账号 device/fp/web/tea 字段；不把固定版本值当永久事实；401/403/200+`710012001` 与 `710010702`/`710010202` 分开；HTTP 200 拒单可识别 |
@@ -242,11 +240,10 @@ M/S 的菜单与测试样本还表明：菜单随账号类型和配置变化。�
 11. **模型清单不完整。** `qwen3-8-flash` 与 MiniMax M4 Highspeed 只见到名称，没有可引用的完整上游 `person-...` wireId，未写入目录；在线菜单随账号变化，不能把当前快照当全局固定名单。bundled 9 项只是冷启动基线，7 个可选行只有在线菜单或有效快照点名后才提供。
 12. **CDP 只佐证、不是产品依赖。** 若未来页面版本/反自动化让纯 HTTP 失效，应报告为未验证边界并单独设计，不悄悄引入桌面依赖或抓取用户机器状态。
 13. **图片上传与聊天附件未 live 验证。** 当前 `/chat/completion` 与官方网页抓取 `/samantha/chat/completion` 不是同一入口；`scene_id=4` 与网页观察的 `5` 冲突；`10000` 后接 `10052` 的顺序也只在离线断言中成立。必须由专用账号显式运行随机四色探针并取得全部门槛结果；严格四象限匹配、附件 URI 与聊天正常结束缺一不可，mock 测试或任一局部门槛通过都不能替代完整 live 记录，也不能据此把图片能力开放为生产默认。
-14. **本机浏览器导入尚未在真实 Windows Chrome/Edge 上端到端验证。** 当前只用临时 SQLite 测试数据与假 DPAPI 注入证明候选筛选、确认、拒绝和脱敏形状，没有读取真实浏览器数据库或 Local State。v10/v11 只实现 AES-256-GCM；若该 Chrome/Edge 数据实际是旧 AES-CBC，会明确返回不可导入而不会降级。v20 App-Bound 始终拒绝，不能用关闭保护、注入浏览器或第三方解密工具绕过后声称导入可用。
 
 ## 7. 维护与在线验收清单
 
-1. 保持 provider id `doubao-work` 和 route 前缀 `/doubao-work/api`；`status`、`settings`、`accounts`、`accounts/import`、`accounts/browser/candidates`、`accounts/browser/import`、`accounts/action`、`quota/refresh`、`checkin/run`、`catalog/refresh`、`connection/test` 均已挂载，写操作执行同源校验，错误响应不含 Cookie。宿主导入路由只保存账号；设置页在本机候选确认成功后会自动请求一次官方账号菜单刷新，失败不回滚账号，其它导入仍需显式刷新。
+1. 保持 provider id `doubao-work` 和 route 前缀 `/doubao-work/api`；`status`、`settings`、`accounts`、`accounts/import`、`accounts/action`、`quota/refresh`、`checkin/run`、`catalog/refresh`、`connection/test` 均已挂载，写操作执行同源校验，错误响应不含 Cookie。宿主导入路由只保存账号；设置页仍需用户显式刷新官方账号菜单。
 2. 共享账号池、冷却、加密凭据、设置、目录快照、线路本地 Cookie 作用域并发门控、诊断、Hub 卡片、共享账号/模型/上下文组件、额度缓存与胶囊、中英俄文案均已接入。
 3. 模型事实、15 个具体型号的线路作用域能力档位、精确画像映射、厂商分组与禁用缓存策略均已登记；`auto` 和未知 id 不继承能力。
 4. 后续改动必须重跑模型门禁、typecheck、构建和离线测试；涉及流式、预算、Cookie 或签到时还要复核第 5 节对应断言。
