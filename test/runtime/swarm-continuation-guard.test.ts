@@ -14,22 +14,22 @@ function harness(registry: SwarmRegistry) {
   const dispose = vi.fn()
   const host = { on: (name: string, value: typeof listener) => { expect(name).toBe('agent/pre-step'); listener = value; return dispose } }
   const stop = installSwarmContinuationGuard(host, registry)
-  const step = (sessionId: string, messages: readonly unknown[]) => listener!(
-    { agent: { session: { id: sessionId } } },
+  const step = (sessionId: string, messages: readonly unknown[], stepNumber = 1, claimed = messages) => listener!(
+    { agent: { session: { id: sessionId } }, messages: claimed, turn: 1, step: stepNumber },
     async () => ({ kind: 'enter', messages }),
   )
   return { step, stop, dispose }
 }
 
 describe('swarm continuation guard', () => {
-  it('drops host settlement notices for swarm workers but preserves human input', async () => {
+  it('drops host settlement notices for swarm workers without rejecting the step and preserves human input', async () => {
     const registry = freshRegistry()
     rememberSwarmWorker(registry, 'worker-12345678', 'lead', 'a')
     const { step, stop, dispose } = harness(registry)
     const notice = message('closing output', { kind: 'subagent-settled', form: 'notice', senderSessionId: 'worker-12345678' })
     const human = message('do this next', { kind: 'user' })
 
-    expect(await step('lead', [notice])).toEqual({ kind: 'reject' })
+    expect(await step('lead', [notice])).toEqual({ kind: 'enter', messages: [] })
     expect(await step('lead', [notice, human])).toEqual({ kind: 'enter', messages: [human] })
     expect(await step('other', [notice])).toEqual({ kind: 'enter', messages: [notice] })
     stop()
@@ -44,7 +44,7 @@ describe('swarm continuation guard', () => {
     const swarmOnly = message(digest(['36b8fd57: ran: tests; showed: pass', 'complete-worker: done']), { kind: 'user' })
     const mixed = message(digest(['36b8fd57: ran: tests', 'another-agent: a normal teammate']), { kind: 'user' })
 
-    expect(await step('lead', [swarmOnly])).toEqual({ kind: 'reject' })
+    expect(await step('lead', [swarmOnly])).toEqual({ kind: 'enter', messages: [] })
     expect(await step('lead', [mixed])).toEqual({ kind: 'enter', messages: [mixed] })
   })
 
@@ -57,8 +57,8 @@ describe('swarm continuation guard', () => {
     const rework = message('Agent lead sent a message: Evidence check rejected your closing report because required sections are missing: showed', { kind: 'agent-message' })
     const normal = message('Agent lead sent a message: continue with this scope', { kind: 'agent-message' })
 
-    expect(await step('root-lead', [nestedDigest])).toEqual({ kind: 'reject' })
-    expect(await step('nested-worker', [rework])).toEqual({ kind: 'reject' })
+    expect(await step('root-lead', [nestedDigest])).toEqual({ kind: 'enter', messages: [] })
+    expect(await step('nested-worker', [rework])).toEqual({ kind: 'enter', messages: [] })
     expect(await step('nested-worker', [normal])).toEqual({ kind: 'enter', messages: [normal] })
   })
 
@@ -67,5 +67,29 @@ describe('swarm continuation guard', () => {
     expect(typeof installSwarmContinuationGuard(undefined, registry)).toBe('function')
     const { step } = harness(registry)
     expect(await step('lead', [])).toEqual({ kind: 'enter', messages: [] })
+  })
+
+  it('keeps a live turn going when a late swarm notice is the only next-step input', async () => {
+    const registry = freshRegistry()
+    rememberSwarmWorker(registry, 'worker-12345678', 'lead', 'a')
+    const { step } = harness(registry)
+    const lateNotice = message('closing output', { kind: 'subagent-settled', form: 'notice', senderSessionId: 'worker-12345678' })
+
+    // Step 2 is the continuation after the lead's tool result. The host must enter
+    // the next model step with the existing tool history, not end the turn as blocked.
+    expect(await step('lead', [lateNotice], 2)).toEqual({ kind: 'enter', messages: [] })
+  })
+
+  it('does not let synthetic context revive a turn whose only input was a suppressed notice', async () => {
+    const registry = freshRegistry()
+    rememberSwarmWorker(registry, 'worker-12345678', 'lead', 'a')
+    const { step } = harness(registry)
+    const lateNotice = message('closing output', { kind: 'subagent-settled', form: 'notice', senderSessionId: 'worker-12345678' })
+    const runtimeContext = message('fresh PTC environment', { kind: 'runtime-context', form: 'snapshot' })
+
+    expect(await step('lead', [lateNotice, runtimeContext], 1, [lateNotice])).toEqual({ kind: 'enter', messages: [] })
+    // A later step already owns an in-flight model/tool chain, so it keeps the context
+    // while still removing only the redundant notification.
+    expect(await step('lead', [lateNotice, runtimeContext], 2, [lateNotice])).toEqual({ kind: 'enter', messages: [runtimeContext] })
   })
 })
