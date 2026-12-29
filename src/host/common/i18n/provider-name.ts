@@ -16,7 +16,6 @@ const NAME_KEYS: ReadonlyMap<string, HostLocaleKey> = new Map<string, HostLocale
   ['step-code', 'provider.step-code'],
   ['antigravity-acp', 'provider.antigravity-acp'],
   ['aws-quick', 'provider.aws-quick'],
-  ['doubao-work', 'provider.doubao-work'],
 ])
 
 /** Localized provider name, or `fallback` when the id has no translation. */

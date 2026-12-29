@@ -357,7 +357,7 @@ describe('installPtcSdkCacheGuard — system-prompt/assemble', () => {
     guard.dispose()
   })
 
-  it.each(['unmanaged-provider', 'doubao-work'])('leaves an unprotected provider alone: %s', async (provider) => {
+  it.each(['unmanaged-provider'])('leaves an unprotected provider alone: %s', async (provider) => {
     const tools = new FakeTools([{ name: 'a' }, { name: 'b' }])
     const { ctx, listeners } = createHost(tools)
     const guard = installPtcSdkCacheGuard(ctx)

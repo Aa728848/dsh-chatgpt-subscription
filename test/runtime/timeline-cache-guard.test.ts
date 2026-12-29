@@ -108,7 +108,6 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'codearts',
       'vercel-token-pass',
     ])
-    expect([...DEFAULT_TIMELINE_CACHE_PROVIDERS]).not.toContain('doubao-work')
   })
 })
 
@@ -166,7 +165,7 @@ describe('installTimelineCacheGuard', () => {
     guard.dispose()
   })
 
-  it.each(['unmanaged-provider', 'doubao-work'])('leaves providers outside the list untouched: %s', async (provider) => {
+  it.each(['unmanaged-provider'])('leaves providers outside the list untouched: %s', async (provider) => {
     const { ctx, listeners } = createHost()
     const guard = installTimelineCacheGuard(ctx)
     const scope = scopeOf(provider)

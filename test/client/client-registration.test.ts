@@ -20,14 +20,6 @@ declare global {
 }
 
 describe('client registration', () => {
-  it('registers the Doubao Work proxy id and session quota adapter', () => {
-    expect(LINE_PROXY_PROVIDER_IDS).toContain('doubao-work')
-    const adapter = SESSION_QUOTA_ADAPTERS.get('doubao-work')
-    expect(adapter).toMatchObject({ providerId: 'doubao-work' })
-    expect(adapter?.readStatus).toBeTypeOf('function')
-    expect(adapter?.toSnapshot).toBeTypeOf('function')
-  })
-
   it('parses context capacities within the GPT-5.6 provider limit', () => {
     expect(parseCapacity('128K')).toBe(128_000)
     expect(parseCapacity('256,000')).toBe(256_000)
@@ -326,7 +318,6 @@ describe('client registration', () => {
 
     // Claude API registers dictionaries and its sheet only; the line has no quota badge.
     expect(localeNamespaces).toContain('dsh-claude-api')
-    expect(localeNamespaces).toContain('dsh-doubao-work')
     expect(document.getElementById('dsh-claude-api-settings-style')).not.toBeNull()
     expect(registrations.some((registration) => registration.id === 'claude-api-quota')).toBe(false)
     expect(registrations.filter((registration) => registration.name === 'conversation.input.right'
@@ -456,7 +447,7 @@ describe('client registration', () => {
   })
 
   it('hosts every subscription provider behind an overview hub in one settings page', async () => {
-    const TAB_IDS = ['chatgpt', 'command-code', 'kimi-code', 'minimax-code', 'glm-coding-plan', 'claude', 'claude-api', 'ollama', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'chatgpt-api', 'codearts', 'vercel-token-pass', 'composio', 'doubao-work'] as const
+    const TAB_IDS = ['chatgpt', 'command-code', 'kimi-code', 'minimax-code', 'glm-coding-plan', 'claude', 'claude-api', 'ollama', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'chatgpt-api', 'codearts', 'vercel-token-pass', 'composio'] as const
     const originalActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
     const originalFetch = globalThis.fetch
@@ -572,14 +563,6 @@ describe('client registration', () => {
           conflict: null,
         } })
       }
-      if (url.startsWith('/doubao-work/api/status')) {
-        return Response.json({ ok: true, value: {
-          providerId: 'doubao-work', enabled: true, authenticated: false, poolInstalled: true, serving: false, conflict: null,
-          accounts: [], rotationStrategy: 'sequential', storagePath: '/tmp/doubao-work-credentials.json', models: [],
-          enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null, quotaSupported: true,
-          catalogSource: 'bundled', catalogFetchedAt: null, catalogRefreshing: false,
-        } })
-      }
       if (url.startsWith('/claude/api') || url.startsWith('/command-code/api') || url.startsWith('/kimi-code/api')) {
         return Response.json({ ok: true, value: {
           authenticated: false,
@@ -622,35 +605,24 @@ describe('client registration', () => {
 
       // The opening screen is the overview: one card per provider in registry order, with no section underneath.
       const cards = [...container.querySelectorAll<HTMLElement>('.dsh-hub-card')]
-      expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'MOSBRIDGE', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'Grok（SuperGrok / API Key）', 'OpenCode Zen', 'ChatGPT API', '华为云 CodeArts（码道）', 'Vercel Token Pass', 'Composio Sandbox（实验）', '豆包工作'])
+      expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'MOSBRIDGE', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'Grok（SuperGrok / API Key）', 'OpenCode Zen', 'ChatGPT API', '华为云 CodeArts（码道）', 'Vercel Token Pass', 'Composio Sandbox（实验）'])
       // New cards carry the vendor's own artwork, not a monogram: a letter beside real marks reads as unfinished.
-      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts', 'vercel-token-pass', 'composio', 'doubao-work'] as const) {
+      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts', 'vercel-token-pass', 'composio'] as const) {
         const src = PROVIDER_BRANDS[id].image?.src ?? ''
         expect(src.startsWith('data:image/svg+xml;base64,') || src.startsWith('data:image/x-icon;base64,') || src.startsWith('data:image/png;base64,')).toBe(true)
       }
-      for (const id of ['copilot', 'volcengine-ark', 'doubao-work'] as const) {
+      for (const id of ['copilot', 'volcengine-ark'] as const) {
         expect((PROVIDER_BRANDS[id] as { monogram?: string }).monogram).toBeUndefined()
       }
       expect(container.querySelector('.dsh-hub-detail')).toBeNull()
       expect(container.querySelector('#dsh-codex-title')).toBeNull()
       // Every toggleable line renders a switch; Ollama has no host switch, while Step Code posts enabled to its own /settings.
-      expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(31)
+      expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(30)
       const ollamaCard = cards.find((card) => card.textContent?.includes('Ollama'))!
       expect(ollamaCard.querySelector('[role="switch"]')).toBeNull()
       // Annotations carry the account count from the aggregated overview.
       expect(cards[1]?.textContent).toContain('1 个账号')
 
-      // The newly appended Doubao Work card opens its own section and status route.
-      fetchMock.mockClear()
-      const doubaoCard = container.querySelector<HTMLElement>('.dsh-hub-card[data-id="doubao-work"]')
-      expect(doubaoCard).not.toBeNull()
-      expect(doubaoCard?.getAttribute('data-enabled')).toBe('true')
-      await act(async () => { doubaoCard?.click() })
-      expect(Boolean(container.querySelector('.dsh-hub-overview')), 'Doubao Work card').toBe(false)
-      expect(container.querySelector('.dsh-hub-detail .dsha-page')).not.toBeNull()
-      expect(fetchMock.mock.calls.some((call) => String(call[0]).startsWith('/doubao-work/api/status'))).toBe(true)
-      await act(async () => { container.querySelector<HTMLButtonElement>('.dsh-hub-back')?.click() })
-      expect(container.querySelector('.dsh-hub-overview')).not.toBeNull()
 
       // Drilling in unmounts the overview and mounts that line's section under the back bar.
       for (const [index, apiPrefix] of [[1, '/command-code/api/status'], [2, '/kimi-code/api/status'], [3, '/minimax-code/api/status'], [4, '/glm-coding-plan/api/status'], [5, '/claude/api/status']] as const) {

@@ -251,21 +251,6 @@ export const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<s
   'minimax-code': Object.freeze({
     'minimax-m3.1-flash-preview': 'minimax-m3',
   }),
-  // The Doubao Work menu deliberately uses hyphenated stable ids. Reuse only
-  // families whose names map exactly to an existing profile; unknown/dynamic
-  // rows stay on the generic path.
-  'doubao-work': Object.freeze({
-    'kimi-k3-1-pro': 'kimi-k31',
-    'kimi-k3-1-pro-highspeed': 'kimi-k31',
-    'kimi-k3': 'kimi-k3',
-    'glm-5-3': 'glm-52',
-    'glm-5-3-flash': 'glm-53-flash',
-    'glm-5-4': 'glm-54',
-    'deepseek-v4-pro-ga': 'deepseek-v4',
-    'qwen4-max': 'qwen-open',
-    'qwen3-8-max': 'qwen-open',
-    'minimax-m4': 'minimax-m4',
-  }),
 })
 
 export function bareOpenModelId(model: string): string {

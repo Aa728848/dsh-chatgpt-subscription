@@ -233,7 +233,6 @@ describe('修剪配置', () => {
       'minimax',
     ])
     expect(Object.isFrozen(DEFAULT_SKIP_PROVIDERS)).toBe(true)
-    expect(DEFAULT_SKIP_PROVIDERS).not.toContain('doubao-work')
     expect(PRUNER_SERVICE_NAME).toBe('toolResultPruner')
   })
 
@@ -496,7 +495,7 @@ describe('provider 感知的会话修剪', () => {
     expect(Object.isFrozen(message.content)).toBe(true)
   })
 
-  it.each(['unmanaged-provider', 'custom-no-cache', 'doubao-work'])('%s provider 也会照常修剪', (provider) => {
+  it.each(['unmanaged-provider', 'custom-no-cache'])('%s provider 也会照常修剪', (provider) => {
     const pruner = createPruner()
     const mock = createMockSession({
       provider,
@@ -930,7 +929,6 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
       'vercel-token-pass',
     ])
     expect(Object.isFrozen(DEFAULT_PTC_SDK_CACHE_PROVIDERS)).toBe(true)
-    expect(DEFAULT_PTC_SDK_CACHE_PROVIDERS).not.toContain('doubao-work')
   })
 
   it('minimax-code 的 scope 默认就冻结 tools:sdk 段', async () => {

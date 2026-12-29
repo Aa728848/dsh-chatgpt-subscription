@@ -44,7 +44,6 @@ import {
 import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_ROUTE_PREFIX, type XiaomiMimoStatusDto } from '../../../shared/xiaomi-mimo-contracts.ts'
 import { CODEARTS_PROVIDER_ID, CODEARTS_PROVIDER_NAME, CODEARTS_ROUTE_PREFIX, type CodeartsStatusDto } from '../../../shared/codearts-contracts.ts'
 import { VERCEL_TOKEN_PASS_PROVIDER_ID, VERCEL_TOKEN_PASS_ROUTE_PREFIX, type VercelTokenPassStatusDto } from '../../../shared/vercel-token-pass-contracts.ts'
-import { DOUBAO_WORK_PROVIDER_ID, DOUBAO_WORK_PROVIDER_NAME, type DoubaoWorkStatusDto } from '../../../shared/doubao-work-contracts.ts'
 import { quotaLevel } from '../../common/ComposerQuotaBadge.tsx'
 import { formatPercent } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
@@ -101,7 +100,6 @@ const openDesignApi = new OpenDesignApi()
 const antigravityApi = new AntigravityAcpApi()
 const openCodeGoApi = createLineApi(OPENCODE_GO_ROUTE_PREFIX, 'OpenCode Go')
 const codeartsApi = createLineApi(CODEARTS_ROUTE_PREFIX, 'Huawei Cloud CodeArts')
-const doubaoWorkApi = createLineApi('/doubao-work/api', 'Doubao Work')
 
 function compactTokens(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '—'
@@ -949,44 +947,6 @@ export function vercelTokenPassToSnapshot(
   return cacheOnlySnapshot(VERCEL_TOKEN_PASS_PROVIDER_ID, 'Vercel Token Pass', dict, status.cacheStats)
 }
 
-export function doubaoWorkToSnapshot(
-  status: DoubaoWorkStatusDto,
-  _modelId: string | undefined,
-  dict: SessionQuotaDict,
-  nowMs?: number,
-): SessionQuotaSnapshot | null {
-  if (!status.authenticated) return null
-  const quota = status.quota
-  if (quota === undefined) return null
-  const bars: QuotaBarItem[] = []
-  for (const [index, window] of quota.windows.entries()) {
-    if (typeof window.remainingPercent !== 'number' || !Number.isFinite(window.remainingPercent)) continue
-    const remaining = window.exhausted ? 0 : clampPercent(window.remainingPercent)
-    const label = window.label.trim() !== ''
-      ? window.label
-      : window.windowDurationMins === undefined || window.windowDurationMins === null
-        ? dict.creditBucket.replace('{index}', String(index + 1))
-        : formatWindowDurationLabel(window.windowDurationMins, dict.creditBucket.replace('{index}', String(index + 1)), dict)
-    bars.push({
-      key: 'doubao-work-' + index,
-      label,
-      remainingPercent: remaining,
-      ...(window.resetsAt === undefined || window.resetsAt === null
-        ? {} : { resetText: formatResetCountdown(window.resetsAt, dict, nowMs) }),
-      level: quotaLevel(remaining),
-    })
-  }
-  if (bars.length === 0) return null
-  const summary = summarizeBars(bars)
-  return {
-    providerId: DOUBAO_WORK_PROVIDER_ID,
-    providerName: DOUBAO_WORK_PROVIDER_NAME,
-    ...summary,
-    ...(quota.planLabel === null ? {} : { planBadge: quota.planLabel }),
-    bars,
-    facts: [],
-  }
-}
 
 export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any>> = new Map<string, SessionQuotaAdapter<any>>([
   [CODEX_CHATGPT_PROVIDER_ID, {
@@ -1130,13 +1090,6 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
     providerId: VERCEL_TOKEN_PASS_PROVIDER_ID,
     readStatus: () => vercelTokenPassApi.get<VercelTokenPassStatusDto>('/status'),
     toSnapshot: vercelTokenPassToSnapshot,
-  }],
-  [DOUBAO_WORK_PROVIDER_ID, {
-    providerId: DOUBAO_WORK_PROVIDER_ID,
-    readStatus: (refresh) => refresh
-      ? doubaoWorkApi.post<DoubaoWorkStatusDto>('/quota/refresh', {})
-      : doubaoWorkApi.get<DoubaoWorkStatusDto>('/status'),
-    toSnapshot: doubaoWorkToSnapshot,
   }],
 ])
 

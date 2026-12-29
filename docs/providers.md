@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **33 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **32 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -45,7 +45,6 @@
 31. [ChatGPT API：`chatgpt-api`](#31-chatgpt-apichatgpt-api)
 32. [华为云 CodeArts（码道）：`codearts`](#32-华为云-codearts码道codearts)
 33. [Vercel Token Pass：`vercel-token-pass`](#33-vercel-token-passvercel-token-pass)
-34. [豆包工作（Cookie）：`doubao-work`](#34-豆包工作cookiedoubao-work)
 
 ---
 
@@ -86,10 +85,9 @@
 | `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（默认按模型自动选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 | `codearts` | 华为云 CodeArts（码道） | OpenAI Chat Completions（华为云签名） | OAuth2（PKCE + DPoP）换取临时 STS AK/SK；加密账号池与自动续期 | 实时 `/v1/model/builtin` 等发现 + 落盘快照 + 随包保守参数表 | `/codearts/api` |
 | `vercel-token-pass` | Vercel Token Pass | OpenAI Chat Completions | 单一 Vercel AI Gateway API Key，Host 加密 | 公开 `/v1/models` 精选 ID 过滤 + 落盘快照 + 随包表 | `/vercel-token-pass/api` |
-| `doubao-work` | 豆包工作 | 网页 HTTP `/chat/completion` + `/alice/*` 控制面 | 手动导入 / 替换网页 Cookie；Host 加密多账号池，无登录/续期流程 | 账号菜单 `brief_list` 协议 + 落盘快照 + 随包第三方基线与本地预算；上下文按来源口径区分 | `/doubao-work/api` |
 | `composio` | Composio Arena（实验） | AI SDK UI SSE（Dashboard Arena） | Composio Dashboard 登录会话；Host 加密多账号池 | Dashboard Arena 13 个模型与各型号声明，本地预算仅估算 | `/composio/api` |
 
-**图片输入的统一规则**：除下文 `doubao-work` 外，所有线路的所有可选模型（包括未知、新发现或旧目录标成纯文本的模型）都允许附加图片，DSH 能力上报一律包含图片输入。图片与工具结果中的图片由各协议映射器按真实载荷发送，旧目录能力位只可作为历史元数据，不能再让本地静默丢图。上游是否真正接受图片由上游判定；若上游明确以“不支持图片/视觉/多模态”为由拒绝，错误会说明原因并提示改用接受图片的模型或线路，或移除附件后重试。`doubao-work` 的生产构造现已启用图片上传并在运行时广告图片输入；真实线上图片链路仍未验证。
+**图片输入的统一规则**：所有线路的所有可选模型（包括未知、新发现或旧目录标成纯文本的模型）都允许附加图片，DSH 能力上报一律包含图片输入。图片与工具结果中的图片由各协议映射器按真实载荷发送，旧目录能力位只可作为历史元数据，不能再让本地静默丢图。上游是否真正接受图片由上游判定；若上游明确以“不支持图片/视觉/多模态”为由拒绝，错误会说明原因并提示改用接受图片的模型或线路，或移除附件后重试。
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -167,7 +165,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/status` | 账号（脱敏）、连接状态、额度、抓取后端状态及本机 Codex CLI 文件存在性 |
-| `GET` | `/hub/overview` | 订阅中心首页 33 条线路的聚合只读摘要 |
+| `GET` | `/hub/overview` | 订阅中心首页 32 条线路的聚合只读摘要 |
 | `GET` / `POST` | `/update`（检测 / 应用） | 检查 npm 新版本并在支持的部署上一键升级插件 |
 | `POST` | `/i18n/locale` | 客户端向宿主同步当前界面语言（`zh` / `en` / `ru`） |
 | `POST` | `/login/start` | 启动浏览器回调 OAuth 登录 |
@@ -706,21 +704,6 @@
 - **额度**：没有公开可用推理 Key 读取的 Token Pass 额度接口，卡片链接控制台且不画 0% 条。连接测试不证明实际由 Token Pass 结算；应检查 Observability 的最终提供方。
 - **路由**：`GET status`、`PUT/POST/DELETE credentials`、`POST settings`、`POST connection`、`POST cache/reset`、`POST catalog/refresh`；写操作全部执行同源校验。
 - **验证边界**：官方文档与公开目录已核对，协议、存储、UI 和身份测试均离线完成；未用真实 Token Pass Key 验证生成、扣费、额度窗口或缓存命中。详见 [线路设计与证据](vercel-token-pass-line-plan.md)。
-
-## 34. 豆包工作（Cookie）：`doubao-work`
-
-- **Cookie 与账号**：卡片不提供登录按钮，只接受网页 Cookie。可粘贴裸 Cookie、`Cookie:` 请求头、单个 JSON 账号、数组或 `{accounts:[...]}`；必须含非空 `sessionid` 或 `sessionid_ss`，并保留全部合法 Cookie 对。每批最多 100 个账号，每账号最多 512 对 Cookie、64 KiB Cookie 头，号池最多 200 个账号；这些是本地安全边界，不是上游配额。“替换 Cookie”只更新所选账号，不新建账号；换成不同 Cookie 时会清除该账号原有的失效标记与冷却。重复导入相同 Cookie 也不会重复建号。Cookie 只保存在 Host 侧，不进入 DTO、日志或错误消息；没有 OAuth、密码或 Token 刷新流程，过期后重新导入或替换即可。
-- **目录与模型**：随包冷启动基线有 9 项：自动、豆包 2.1 Lite、DeepSeek V4.1 Flash、Kimi K3 / K3.1 Pro / K3.1 Pro 高速、GLM 5.3 / 5.3 Flash、DeepSeek V4 Pro。另有 7 个受账号菜单约束的精确型号：豆包 2.1 Pro、GLM 5.4、Qwen 4 Max / 3.8 Max、MiMo V2.6 Flash / Pro、MiniMax M4；只有菜单或快照点名后才显示，需要升级的菜单项被跳过。点击刷新会调用已证实的 `POST /alice/slot/action_bar_v3/brief_list` 控制协议，从 `deep-thinking` 的 `active_switch_conf.menu_conf_v2` 办公模式菜单按精确 ID 合并实时目录、快照和基线；未知或动态型号不继承上下文、思考档位或厂商能力。宿主导入路由只增加或更新账号，不在导入事务里读取模型目录；设置页仍需用户显式刷新官方账号菜单。
-- **上下文与输出**：官方公开[使用工作任务模式](https://www.doubao.com/work/docs/zh-cn/articles/047323472965-work-task-mode)帮助只说明模型名称、自动路由和推理强度，未披露任何豆包工作模型的上下文长度，因此这些数值都不是官方上限，必须按每行的证据来源分别理解：**官方实时菜单**是本次账号成功刷新时菜单响应给出的值（协议来自公开实现，并非官方公开稳定 API）；**已保存菜单**是上次成功刷新后落盘的值，不代表本次实时结果；**第三方菜单快照**是随包基线及合并时保留的第三方公开项目观测（例如 miaocell 的离线兜底表），不代表豆包官方；**本地保守预算**用于自动、未知型号或菜单未提供窗口值的行，128,000 是本仓库的非官方保守值。当前随包的非自动具体型号基线属于第三方菜单快照，不能因为整个目录这次刷新过就改称官方菜单。方舟或其它厂商 API 的 1024K 等规格不能映射为豆包工作承诺。
-在数值用法上，冷启动基线里的已知型号默认 256K，部分第三方菜单快照行列出 300K 或 1M 选项；1M 只在设置里把窗口显式调到超过 300,000 时随请求选择 `1m` profile，256K/300K 不声明 1M，300K-only 行也不能升到 1M，1M 在豆包工作上的真实效果仍未验证。设置页可覆盖上下文，但会被精确型号证据上限钳位；四类来源逐行保存并显示，全局“实时目录”状态不再提升未出现在本次账号菜单中的基线行。所有型号的 32,768 输出预算都是本地请求预留，不是上游最大输出；线路不发送 `max_tokens`。压平文本还受本地 240,000 字符安全线约束。
-- **文本、流式与工具**：生产构造现已接受并广告图片输入，图片路径见下；真实线上图片链路仍未验证。模型按菜单给出的精确档位选择推理强度，无法保证关闭思考；本轮思考可流式展示，但不能算成功回答，历史思考不回放。回答需要完整结束、非空正文或有效文本桥接工具调用才算成功；仅思考、空正文、提前 EOF、错误事件或非零业务码均失败。线路用提示词约定桥接 DSH 工具，并解析完整的声明工具调用；不是原生 function calling，也不支持结构化输出。没有证据支持自定义 gzip/zstd、提示缓存控制、缓存 TTL 或命中计数，因此这些能力保持关闭或不展示；宿主的透明解压也不算线路能力。
-- **图片（生产开关已启用，live 未验证）**：生产构造显式启用 `enableImageUpload`，向运行时模型广告图片输入；仅处理 PNG/JPEG/WebP，先在本地解析内联、附件及嵌套工具结果图片并校验 20 MiB、16384 单边与预算，再取得账号租约；每个账号内逐张完成准备、ImageX Apply、TOS 上传和 Commit，并用返回的 URI 构造 `10052` 附件块。该协议没有 live 验证：官方网页抓取走 `/samantha/chat/completion`，当前线路仍走 `/chat/completion`，`scene_id` 取值与附件块顺序也待确认；生产开关虽已启用，但不能视为图片链路已经验证可用。
-- **图片传输与换号边界（生产启用，live 未验证）**：每个动态上传 origin 先解析，并要求所有地址都严格属于公网；空 DNS、私网/回环、代理 fake-IP、ULA、混合公网/非公网结果和重定向直接失败。默认用独立 undici `Agent` 与固定 `lookup`，连接只落到已验证地址，同一上传内按 origin 复用，因此 Apply/Commit 不会因后续 DNS 变化而重解析，Cookie 只留在控制面。图片阶段只有 prepare/Apply 的 `AUTH` / `RATE_LIMIT` 会保留状态与等待值并进入原有换号，显式 `0` 同样按共享下限冷却 10 秒；换号会按新账号重新上传，整个请求至多换号一次。TOS/Commit 的传输、响应、顶层业务错误或 `ResponseMetadata.Error` 不确定时统一为不可重试的 `PROVIDER_ERROR`，不会再次提交或降级纯文本；上传边界重建错误并移除 `cause`、上游原话及自定义字段，不泄露 Cookie、STS 或签名。
-- **账号池与限流**：复用共享号池的主账号、顺序耗尽/轮流/固定当前策略和冷却机制。聊天阶段只在首个响应流尚未打开时对认证失败或 429 最多换一个账号重试一次；429 优先使用错误体 `error.failure.providerRetryAfterMs` 的毫秒值，缺失时回退 `Retry-After` 头的秒数或 HTTP 日期，都缺失时冷却 60 秒；显式 `0` 仍视为已上报，按共享号池下限冷却 10 秒。替换 Cookie 后，旧 Cookie 的在途请求不再写入新凭据的失效或冷却状态。响应流一旦打开、或已有正文/思考/工具输出，不再换号重放；普通 4xx、5xx、传输失败和上下文错误也不靠换号掩盖。`710010702` 可能是系统或查询错误，不能直接当成 Cookie 失效。聊天并发由线路按临时 Cookie 作用域本地门控：同一 Cookie 串行、不同 Cookie 并行，只有 `POST /chat/completion` 占用槽位，控制面旁路；临时作用域不上送也不入日志。共享 `model-request-control` 只保留通用受控线路登记和闸门，不含本线路请求或凭据识别分支。
-- **额度与签到**：用量会合并所有返回窗口的额度 section，金额缺失或尚未读取时显示未知，不画 0%；设置页显示当前账号真实缓存的额度、刷新中与读取错误状态。缓存按账号隔离并在 2 分钟 TTL 后失效，过期或读取失败不会显示成 0；手动刷新同一时间只执行一次，账号替换会中止在途读取，旧 Cookie 的结果不能写回。提示 token 来自上游计数，输出 token 是本地估算；没有可信的缓存命中率。自动签到默认关闭，开启后定时运行，也可点“立即签到”显式执行一次。结果区分本次领取、已签到、未参与和失败；已签到但奖励失败不会显示成领取成功。当前 HTTP 入口没有页面完整查询捕获，缺签到入口时会显示未确认，不把缩水结果误报成“不参与”；状态不明时先在豆包官方客户端核对，不自动重试签到。
-- **界面与路由**：设置卡复用共享账号池、按厂商分组的模型清单、上下文编辑器和额度胶囊，中英俄文案齐全。`/doubao-work/api` 挂载 `GET status`、`GET settings`、`POST/PATCH settings`、`GET accounts`、`POST/PUT accounts/import`、`POST accounts/action`、`POST quota/refresh`、`POST checkin/run`、`POST catalog/refresh`、`POST connection/test`；所有写操作执行同源校验。
-- **验证边界**：协议依据来自公开项目和豆包一条工作模式官方说明，前者不是官方稳定 API；官方帮助没有披露工作菜单上下文，第三方快照和本地保守预算都不是官方值。本仓库完成了离线协议、目录、号池、流式、预算、签到、UI 和模型门禁测试；没有用真实 Cookie 验证当前线上聊天、续流、额度、`brief_list` 菜单或签到。专用随机四象限探针只在显式 `--live` 时发请求，必须取得非空附件 URI、聊天正常结束，并让回答严格按本次布局的象限顺序匹配；未执行的 live 结果不作通过记录。公开项目对 WorkBuddy 的 1M 端到端验证不能外推到豆包工作。详见 [线路设计与证据](doubao-work-line-plan.md)。
-
 
 ## Composio Arena（`composio`，实验）
 

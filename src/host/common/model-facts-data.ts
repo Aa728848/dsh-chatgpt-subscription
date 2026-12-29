@@ -70,84 +70,6 @@ const AS_OF_K3_2_FLASH_GATEWAYS = '2026-12-23'
 const AS_OF_HY4_1_FLASH = '2026-12-24'
 const AS_OF_KIMI_CODE = '2026-12-24'
 const AS_OF_WORKBUDDY_DESKTOP_CATALOG = '2026-12-25'
-const DOUBAO_WORK_MENU_SOURCE = 'https://github.com/miaocell/magpie-doubao-work-auth/blob/c48678acb256d1e6f7db332eb5d713a15a0bed87/lib/models.mjs'
-const DOUBAO_WORK_OFFICIAL_HELP_SOURCE = 'https://www.doubao.com/work/docs/zh-cn/articles/047323472965-work-task-mode (page updated 2026-12-11)'
-const AS_OF_DOUBAO_WORK = '2026-12-29'
-
-interface DoubaoWorkFactSeed {
-  readonly id: string
-  readonly wireId: string
-  readonly name: string
-  readonly dynamic?: boolean
-  readonly context?: number
-  readonly contextNote?: string
-  readonly efforts?: readonly string[]
-  readonly defaultEffort?: string
-  readonly reasoningSource?: string
-}
-
-function doubaoWorkFactFields(seed: DoubaoWorkFactSeed): ModelFactsRecord['fields'] {
-  const reasoningSource = seed.reasoningSource ?? DOUBAO_WORK_MENU_SOURCE
-  return {
-    contextWindowTokens: seed.context === undefined
-      ? notDisclosedFact<number>(DOUBAO_WORK_MENU_SOURCE, 'No exact Work menu/snapshot row discloses this window for this account-dependent model; the line keeps only a local budget.')
-      : seed.contextNote === undefined
-        ? confirmedFact(seed.context, DOUBAO_WORK_MENU_SOURCE, 'Exact Work brief_list menu evidence carried by the route catalog; this is not a vendor-published API limit.')
-        : confirmedFact(seed.context, DOUBAO_WORK_MENU_SOURCE, seed.contextNote),
-    maxOutputTokens: notDisclosedFact<number>(DOUBAO_WORK_MENU_SOURCE, 'No upstream output ceiling is disclosed; the line reserves 32,768 tokens locally and does not send max_tokens.'),
-    defaultMaxOutputTokens: notDisclosedFact<number>(DOUBAO_WORK_MENU_SOURCE, 'No upstream default output is disclosed; 32,768 is a local request budget only.'),
-    reasoningEfforts: seed.efforts === undefined
-      ? notDisclosedFact<readonly string[]>(reasoningSource, 'No exact reasoning ladder was captured for this model.')
-      : confirmedFact(seed.efforts, reasoningSource, 'Exact Work menu evidence mapped from the upstream integer levels; no extra effort is inferred.'),
-    defaultReasoningEffort: seed.defaultEffort === undefined
-      ? notDisclosedFact<string>(reasoningSource, 'No default reasoning effort is disclosed for this model.')
-      : confirmedFact(seed.defaultEffort, reasoningSource, 'Exact Work menu default; the route still clamps to each row ladder.'),
-    inputModalities: notDisclosedFact<readonly ModelInputModality[]>(DOUBAO_WORK_MENU_SOURCE, 'No native input-modality contract is disclosed; this line sends text only and does not bridge images.'),
-    structuredOutput: notDisclosedFact<boolean>(DOUBAO_WORK_MENU_SOURCE, 'No structured-output contract is disclosed for this route.'),
-    automaticPromptCaching: notDisclosedFact<boolean>(DOUBAO_WORK_MENU_SOURCE, 'No upstream cache field, hit counter or TTL evidence exists for this route.'),
-    explicitCacheControl: notDisclosedFact<boolean>(DOUBAO_WORK_MENU_SOURCE, 'No explicit cache-control field is evidenced for this route.'),
-  }
-}
-
-/** Exact rows plus their upstream wire aliases, so route ids and captured wire ids resolve to the same facts. */
-function doubaoWorkFactRecords(): ModelFactsRecord[] {
-  const lite = ['low', 'medium', 'high'] as const
-  const standard = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-  const glm = ['low', 'high', 'max'] as const
-  const seeds: readonly DoubaoWorkFactSeed[] = [
-    { id: 'auto', wireId: '9', name: 'Auto', dynamic: true },
-    { id: 'seed-lite-7b', wireId: 'seed-lite-7b', name: 'Doubao 2.1 Lite', context: 256_000, efforts: lite, defaultEffort: 'high' },
-    { id: 'deepseek-v4-1-flash', wireId: 'person-deepseek-v4-1-flash-261017', name: 'DeepSeek V4.1 Flash', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an option and requires the explicit 1m profile.', efforts: standard, defaultEffort: 'high' },
-    { id: 'kimi-k3-1-pro', wireId: 'person-kimi-k3-1-pro-261111', name: 'Kimi K3.1 Pro', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option.', efforts: standard, defaultEffort: 'high' },
-    { id: 'kimi-k3-1-pro-highspeed', wireId: 'person-kimi-k3-1-pro-highspeed-261111', name: 'Kimi K3.1 Pro Highspeed', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option.', efforts: standard, defaultEffort: 'high' },
-    { id: 'kimi-k3', wireId: 'person-kimi-k3-261111', name: 'Kimi K3', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option.', efforts: standard, defaultEffort: 'high' },
-    { id: 'glm-5-3', wireId: 'person-glm-5-3-261111', name: 'GLM 5.3', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option.', efforts: glm, defaultEffort: 'high' },
-    { id: 'glm-5-3-flash', wireId: 'person-glm-5-3-flash-261111', name: 'GLM 5.3 Flash', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option.', efforts: glm, defaultEffort: 'high' },
-    { id: 'deepseek-v4-pro-ga', wireId: 'person-deepseek-v4-pro-ga-260813', name: 'DeepSeek V4 Pro', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option.', efforts: standard, defaultEffort: 'high' },
-    { id: 'doubao-2-1-pro', wireId: '5', name: 'Doubao 2.1 Pro', context: 256_000, efforts: lite, defaultEffort: 'high', reasoningSource: DOUBAO_WORK_OFFICIAL_HELP_SOURCE },
-    { id: 'glm-5-4', wireId: 'person-glm-5-4', name: 'GLM 5.4', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option; no reasoning ladder was captured.' },
-    { id: 'qwen4-max', wireId: 'person-qwen4-max', name: 'Qwen 4 Max', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option; no reasoning ladder was captured.' },
-    { id: 'qwen3-8-max', wireId: 'person-qwen3-8-max', name: 'Qwen 3.8 Max', context: 256_000, contextNote: 'The menu default is 256,000; 300,000 is advertised only as an option; no reasoning ladder was captured.' },
-    { id: 'mimo-v2-6-flash', wireId: 'person-mimo-v2-6-flash', name: 'MiMo V2.6 Flash', context: 256_000, contextNote: 'The menu default is 256,000; 1M is advertised only as an explicit profile option; no reasoning ladder was captured.' },
-    { id: 'mimo-v2-6-pro', wireId: 'person-mimo-v2-6-pro', name: 'MiMo V2.6 Pro', context: 256_000, contextNote: 'The menu default is 256,000; 300,000 is advertised only as an option; no reasoning ladder was captured.' },
-    { id: 'minimax-m4', wireId: 'person-minimax-m4', name: 'MiniMax M4' },
-  ]
-  return seeds.flatMap((seed): ModelFactsRecord[] => {
-    const fields = doubaoWorkFactFields(seed)
-    const identity = seed.dynamic === true ? 'dynamic-route' as const : 'exact' as const
-    const canonicalId = seed.dynamic === true ? null : seed.id
-    const records = [defineModelFactsRecord({
-      id: seed.id, provider: 'doubao-work', wireId: seed.id, identity, canonicalId,
-      resolvedVersion: seed.name, asOf: AS_OF_DOUBAO_WORK, fields,
-    })]
-    if (seed.wireId !== seed.id) records.push(defineModelFactsRecord({
-      id: seed.id, provider: 'doubao-work', wireId: seed.wireId,
-      identity: seed.dynamic === true ? 'dynamic-route' : 'provider-alias', canonicalId,
-      resolvedVersion: seed.name, asOf: AS_OF_DOUBAO_WORK, fields,
-    }))
-    return records
-  })
-}
 
 function relayOneDeepSeekFields(): ModelFactsRecord['fields'] {
   return {
@@ -1333,8 +1255,6 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       openWeights: confirmedFact(true, HUNYUAN_HY41_FLASH_MODEL_CARD),
     },
   }),
-
-  ...doubaoWorkFactRecords(),
 ]
 
 export default MODEL_FACT_RECORDS

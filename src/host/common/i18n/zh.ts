@@ -11,7 +11,6 @@ export const zh = {
   'provider.minimax-code': 'MiniMax Code（编程订阅）',
   'provider.qoder': 'Qoder（订阅）',
   'provider.step-code': 'Step Code（Step Plan 订阅）',
-  'provider.doubao-work': '豆包工作（Cookie）',
 
   // Provider names travel as parameters because one pool serves every line.
   'pool.maxAccounts': '{provider} 号池最多支持 {max} 个账号，请先删除不再使用的账号。',

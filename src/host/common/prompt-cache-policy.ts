@@ -170,8 +170,6 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   }),
   // Experimental raw remote-sandbox bridge exposes no cache contract; declare none honestly.
   composio: policy({ ...DISABLED, mode: 'none', scope: 'unknown' }),
-  // The Cookie line exposes no cache fields, TTL, hit accounting, or affinity evidence.
-  'doubao-work': DISABLED,
 })
 
 const OVERRIDE_KEYS = new Set([

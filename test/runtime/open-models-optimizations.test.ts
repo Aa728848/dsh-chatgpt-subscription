@@ -310,41 +310,6 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('google/gemma-4-26b-a4b-it', 'ollama')?.family).toBe('gemma-4')
   })
 
-  it('maps only exact Doubao Work menu ids to the existing profiles and keeps their fields route-scoped', () => {
-    const expected = [
-      ['kimi-k3-1-pro', 'kimi-k31'],
-      ['kimi-k3-1-pro-highspeed', 'kimi-k31'],
-      ['kimi-k3', 'kimi-k3'],
-      ['glm-5-3', 'glm-52'],
-      ['glm-5-3-flash', 'glm-53-flash'],
-      ['glm-5-4', 'glm-54'],
-      ['deepseek-v4-pro-ga', 'deepseek-v4'],
-      ['qwen4-max', 'qwen-open'],
-      ['qwen3-8-max', 'qwen-open'],
-      ['minimax-m4', 'minimax-m4'],
-    ] as const
-    for (const [model, family] of expected) {
-      expect(matchOpenModelProfile(model, 'doubao-work')?.family, model).toBe(family)
-    }
-    expect(matchOpenModelProfile('kimi-k3-1-pro', 'doubao-work')).toMatchObject({
-      family: 'kimi-k31', camp: 'hybrid-linear-sparse', anchorReferenceWindow: 1_000_000,
-    })
-    expect(matchOpenModelProfile('deepseek-v4-pro-ga', 'doubao-work')).toMatchObject({
-      family: 'deepseek-v4', camp: 'block-sparse', stateAnchorMode: 'recovery',
-    })
-    expect(matchOpenModelProfile('minimax-m4', 'doubao-work')).toMatchObject({
-      family: 'minimax-m4', camp: 'block-sparse', anchorTier: 'long-context', anchorReferenceWindow: 1_000_000,
-    })
-    for (const model of [
-      'auto', 'deepseek-v4-1-flash', 'seed-lite-7b', 'doubao-2-1-pro',
-      'kimi-k3-1-pro-high', 'glm-5-30', 'qwen3-8-maxx', 'deepseek-v4-pro-ga-2', 'minimax-m4x',
-    ]) {
-      expect(matchOpenModelProfile(model, 'doubao-work'), model).toBeUndefined()
-    }
-    expect(matchOpenModelProfile('kimi-k3', 'doubao-work')?.family).toBe('kimi-k3')
-    expect(matchOpenModelProfile('glm-5-3', 'unmanaged-provider')).toBeUndefined()
-  })
-
   it('未知点版本、伪装后缀和未确认别名不继承画像', () => {
     for (const [model, provider] of [
       ['glm-50', 'glm-coding-plan'],
