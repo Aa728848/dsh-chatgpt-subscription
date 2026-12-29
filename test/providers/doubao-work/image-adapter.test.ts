@@ -1,5 +1,6 @@
 /** Offline account-scoped image upload integration tests for Doubao Work. */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DoubaoWorkAdapter, type DoubaoWorkAdapterOptions } from '../../../src/host/providers/doubao-work/adapter.ts'
 import {
@@ -526,5 +527,14 @@ describe('Doubao Work adapter account-scoped uploads', () => {
     expect(upload).toHaveBeenCalledTimes(2)
     expect(open).not.toHaveBeenCalled()
     expect(new Set(upload.mock.calls.map(([credentials]) => credentials.id)).size).toBe(2)
+  })
+
+  it('enables image upload in the production adapter construction', () => {
+    const source = readFileSync(new URL('../../../src/index.ts', import.meta.url), 'utf8')
+    const start = source.indexOf('const doubaoWorkAdapter = new DoubaoWorkAdapter({')
+    const end = source.indexOf('const doubaoWorkClaim', start)
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    expect(source.slice(start, end)).toContain('enableImageUpload: true')
   })
 })

@@ -3556,6 +3556,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       readCatalog: async () => (await readDoubaoWorkCatalog()).models,
       client: doubaoWorkClient,
       fetchFn: modelFetch[DOUBAO_WORK_PROVIDER_ID],
+      enableImageUpload: true,
     })
     const doubaoWorkClaim = claimProviderRoute(ctx, {
       providerId: DOUBAO_WORK_PROVIDER_ID, label: DOUBAO_WORK_PROVIDER_NAME, adapter: doubaoWorkAdapter,
