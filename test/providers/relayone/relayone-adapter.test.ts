@@ -583,6 +583,31 @@ describe('RelayOne adapter protocol integration', () => {
     expect(JSON.stringify(deepseek)).toContain('deepseek')
     expect(seen.map(item => item.url)).toEqual([RELAYONE_MESSAGES_URL, RELAYONE_CHAT_URL])
   })
+  it('keeps every streaming model protocol uncompressed', async () => {
+    const seen: Array<{ url: string; headers: Headers }> = []
+    const fetchFn = catalogFetch(async (url, init) => {
+      seen.push({ url, headers: new Headers(init?.headers) })
+      if (url === RELAYONE_RESPONSES_URL) {
+        return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [] } }) + '\n\n')
+      }
+      if (url === RELAYONE_MESSAGES_URL) return new Response('data: {"type":"message_stop"}\n\n')
+      if (url === RELAYONE_CHAT_URL) return chatResponse()
+      throw new Error('unexpected fetch ' + url)
+    })
+    const stores = fakeStores()
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    for (const model of ['gpt-6-astra', 'claude-opus-5-5', 'deepseek-v4.1-flash-1017']) {
+      await collect(adapter.stream(options(model)))
+    }
+
+    expect(seen.map(item => item.url)).toEqual([RELAYONE_RESPONSES_URL, RELAYONE_MESSAGES_URL, RELAYONE_CHAT_URL])
+    expect(seen.map(item => item.headers.get('accept-encoding'))).toEqual(['identity', 'identity', 'identity'])
+    expect(seen.every(item => item.headers.get('accept') === 'text/event-stream')).toBe(true)
+  })
+
   it('preserves an explicit small output cap and reports length without auto-continuing', async () => {
     const bodies: Record<string, unknown>[] = []
     let generationCalls = 0

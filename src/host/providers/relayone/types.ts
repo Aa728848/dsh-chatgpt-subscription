@@ -33,6 +33,9 @@ export const RELAYONE_DOCS_URL = RELAYONE_ORIGIN + '/docs'
 export const RELAYONE_USER_AGENT = 'dsh-chatgpt-subscription (+https://github.com/Aa728848/dsh-chatgpt-subscription)'
 export const RELAYONE_CATALOG_TTL_MS = 5 * 60_000
 export const RELAYONE_MAX_REQUEST_IMAGE_BYTES = 32 * 1024 * 1024
+export const RELAYONE_DIRECT_KEEPALIVE_TIMEOUT_MS = 5 * 60_000
+export const RELAYONE_DIRECT_KEEPALIVE_MAX_TIMEOUT_MS = 10 * 60_000
+export const RELAYONE_DIRECT_CONNECTIONS = 16
 
 /** Re-home one of the default-endpoint URLs onto the endpoint the user selected. */
 export function relayOneUrlAt(url: string, endpoint: RelayOneEndpointId = RELAYONE_DEFAULT_ENDPOINT): string {

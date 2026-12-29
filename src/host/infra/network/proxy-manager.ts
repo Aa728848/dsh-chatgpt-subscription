@@ -43,8 +43,17 @@ function agentCacheKey(proxyUrl: string, allowH2?: boolean, poolKey?: string, he
   return `${line ?? 'shared'}:${poolKey ?? 'shared'}:${allowH2 === false ? 'h1' : 'auto'}:${headersTimeoutMs ?? 'default'}:${bodyTimeoutMs ?? 'default'}:${proxyUrl}`
 }
 
-function directAgentKey(poolKey: string, allowH2?: boolean, omitAlpn?: boolean, headersTimeoutMs?: number, bodyTimeoutMs?: number): string {
-  return `direct:${poolKey}:${allowH2 === true ? 'auto' : 'h1'}:${omitAlpn === true ? 'noalpn' : 'alpn'}:${headersTimeoutMs ?? 'default'}:${bodyTimeoutMs ?? 'default'}`
+function directAgentKey(
+  poolKey: string,
+  allowH2?: boolean,
+  omitAlpn?: boolean,
+  headersTimeoutMs?: number,
+  bodyTimeoutMs?: number,
+  keepAliveTimeoutMs?: number,
+  keepAliveMaxTimeoutMs?: number,
+  connections?: number,
+): string {
+  return `direct:${poolKey}:${allowH2 === true ? 'auto' : 'h1'}:${omitAlpn === true ? 'noalpn' : 'alpn'}:${headersTimeoutMs ?? 'default'}:${bodyTimeoutMs ?? 'default'}:${keepAliveTimeoutMs ?? 'default'}:${keepAliveMaxTimeoutMs ?? 'default'}:${connections ?? 'default'}`
 }
 
 /**
@@ -690,15 +699,35 @@ export class ProxyManager {
    */
   private getOrCreateDirectAgent(
     poolKey: string,
-    overrides?: { allowH2?: boolean; omitAlpn?: boolean; headersTimeoutMs?: number; bodyTimeoutMs?: number },
+    overrides?: {
+      allowH2?: boolean
+      omitAlpn?: boolean
+      headersTimeoutMs?: number
+      bodyTimeoutMs?: number
+      keepAliveTimeoutMs?: number
+      keepAliveMaxTimeoutMs?: number
+      connections?: number
+    },
   ): Agent {
-    const key = directAgentKey(poolKey, overrides?.allowH2, overrides?.omitAlpn, overrides?.headersTimeoutMs, overrides?.bodyTimeoutMs)
+    const key = directAgentKey(
+      poolKey,
+      overrides?.allowH2,
+      overrides?.omitAlpn,
+      overrides?.headersTimeoutMs,
+      overrides?.bodyTimeoutMs,
+      overrides?.keepAliveTimeoutMs,
+      overrides?.keepAliveMaxTimeoutMs,
+      overrides?.connections,
+    )
     const existing = this.agents.get(key)
     if (existing instanceof Agent) return existing
     const agent = new Agent({
       allowH2: overrides?.allowH2 === true,
       ...(overrides?.headersTimeoutMs === undefined ? {} : { headersTimeout: overrides.headersTimeoutMs }),
       ...(overrides?.bodyTimeoutMs === undefined ? {} : { bodyTimeout: overrides.bodyTimeoutMs }),
+      ...(overrides?.keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeout: overrides.keepAliveTimeoutMs }),
+      ...(overrides?.keepAliveMaxTimeoutMs === undefined ? {} : { keepAliveMaxTimeout: overrides.keepAliveMaxTimeoutMs }),
+      ...(overrides?.connections === undefined ? {} : { connections: overrides.connections }),
       ...(overrides?.omitAlpn === true ? { connect: NATIVE_CONNECTOR } : {}),
     })
     this.remember(key, agent)
@@ -756,6 +785,9 @@ export class ProxyManager {
     omitAlpn?: boolean
     headersTimeoutMs?: number
     bodyTimeoutMs?: number
+    keepAliveTimeoutMs?: number
+    keepAliveMaxTimeoutMs?: number
+    connections?: number
   }): FetchLike {
     const shape = <T extends object>(dispatcher: T): T => {
       const headers = overrides?.stripHeaders
@@ -769,9 +801,15 @@ export class ProxyManager {
     return async (input: Parameters<FetchLike>[0], init?: Parameters<FetchLike>[1]): Promise<Response> => {
       const poolKey = overrides?.credentialPools === true ? credentialPoolKey(init) : undefined
       const activeProxy = this.resolveActiveProxyUrl(overrides?.line)
+      const requiresDirectAgent = poolKey !== undefined
+        || overrides?.headersTimeoutMs !== undefined
+        || overrides?.bodyTimeoutMs !== undefined
+        || overrides?.keepAliveTimeoutMs !== undefined
+        || overrides?.keepAliveMaxTimeoutMs !== undefined
+        || overrides?.connections !== undefined
 
       if (!activeProxy) {
-        return poolKey === undefined && overrides?.headersTimeoutMs === undefined && overrides?.bodyTimeoutMs === undefined
+        return !requiresDirectAgent
           ? this.baseFetch(input, init)
           : this.dispatchWith(input, init, shape(this.getOrCreateDirectAgent(poolKey ?? 'shared', overrides)))
       }
@@ -779,7 +817,7 @@ export class ProxyManager {
       // Loopback or NO_PROXY targets are reached better directly; a fake-ip proxy
       // cannot reach its own host at all.
       if (shouldBypassProxy(requestTarget(input), this.getNoProxyList())) {
-        return poolKey === undefined && overrides?.headersTimeoutMs === undefined && overrides?.bodyTimeoutMs === undefined
+        return !requiresDirectAgent
           ? this.baseFetch(input, init)
           : this.dispatchWith(input, init, shape(this.getOrCreateDirectAgent(poolKey ?? 'shared', overrides)))
       }

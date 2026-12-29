@@ -873,6 +873,80 @@ describe('ProxyManager credential pools', () => {
     manager.dispose()
   })
 
+  it('states long-lived direct options and includes them in the pool identity', async () => {
+    const dispatchers: unknown[] = []
+    const manager = capturingManager('direct', dispatchers)
+    const fetchWith = manager.createFetch({
+      allowH2: false,
+      credentialPools: true,
+      keepAliveTimeoutMs: 300_000,
+      keepAliveMaxTimeoutMs: 600_000,
+      connections: 16,
+    })
+    const shorter = manager.createFetch({
+      allowH2: false,
+      credentialPools: true,
+      keepAliveTimeoutMs: 300_000,
+      keepAliveMaxTimeoutMs: 600_000,
+      connections: 8,
+    })
+
+    await fetchWith('https://api.example.com/v1', { headers: bearer('token-a') })
+    await fetchWith('https://api.example.com/v1', { headers: bearer('token-a') })
+    await shorter('https://api.example.com/v1', { headers: bearer('token-a') })
+
+    expect(dispatchers[0]).toBeInstanceOf(Agent)
+    expect(dispatchers[0]).toBe(dispatchers[1])
+    expect(dispatchers[2]).not.toBe(dispatchers[0])
+    const optionsSymbol = Object.getOwnPropertySymbols(dispatchers[0]!).find(symbol => symbol.description === 'options')!
+    expect((dispatchers[0] as any)[optionsSymbol]).toMatchObject({
+      keepAliveTimeout: 300_000,
+      keepAliveMaxTimeout: 600_000,
+      connections: 16,
+    })
+    expect((dispatchers[2] as any)[optionsSymbol].connections).toBe(8)
+    manager.dispose()
+  })
+
+  it('reuses a direct socket beyond the default undici idle window', async () => {
+    const sockets: net.Socket[] = []
+    let received = 0
+    const server = http.createServer((_request, response) => {
+      received += 1
+      response.end('ok')
+    })
+    server.keepAliveTimeout = 60_000
+    server.on('connection', socket => { sockets.push(socket) })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as net.AddressInfo).port
+    const manager = new ProxyManager({
+      getPreferences: () => ({ proxyMode: 'direct', customProxyUrl: '' }),
+      baseFetch: (async () => new Response('shared')) as never,
+      proxyFetchFn: realUndiciFetch as never,
+      noProxyReader: () => '',
+    })
+    try {
+      const fetchWith = manager.createFetch({
+        allowH2: false,
+        credentialPools: true,
+        keepAliveTimeoutMs: 300_000,
+        keepAliveMaxTimeoutMs: 600_000,
+        connections: 16,
+      })
+      const request = { headers: bearer('token-a') }
+      expect(await (await fetchWith(`http://127.0.0.1:${port}/one`, request)).text()).toBe('ok')
+      await new Promise(resolve => setTimeout(resolve, 4_500))
+      expect(await (await fetchWith(`http://127.0.0.1:${port}/two`, request)).text()).toBe('ok')
+    } finally {
+      manager.dispose()
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+
+    expect(received).toBe(2)
+    expect(sockets).toHaveLength(1)
+  })
+
   it('keeps uncredentialed calls on the shared pool', async () => {
     const dispatchers: unknown[] = []
     const baseFetch = vi.fn(async () => new Response('shared', { status: 200 }))

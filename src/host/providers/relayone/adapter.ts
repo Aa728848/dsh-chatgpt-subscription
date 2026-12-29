@@ -302,6 +302,7 @@ export class RelayOneAdapter extends LlmAdapter {
         headers: {
           ...relayOneHeaders(apiKey),
           accept: 'text/event-stream',
+          'accept-encoding': 'identity',
           ...(protocol === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {}),
           ...(remoteCompaction ? { 'x-codex-beta-features': 'remote_compaction_v2' } : {}),
         },

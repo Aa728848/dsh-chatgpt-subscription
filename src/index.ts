@@ -530,7 +530,13 @@ import { registerRelayOneRoutes, warmRelayOneCatalogOnStartup } from './host/pro
 import { RelayOneCredentialStore, RelayOneSettingsStore } from './host/providers/relayone/token-store.ts'
 import { RelayOneCatalogManager } from './host/providers/relayone/catalog-manager.ts'
 import { relayOneModelOptions } from './host/providers/relayone/model-catalog.ts'
-import { PROVIDER_ID as RELAYONE_PROVIDER_ID, PROVIDER_NAME as RELAYONE_PROVIDER_NAME } from './host/providers/relayone/types.ts'
+import {
+  PROVIDER_ID as RELAYONE_PROVIDER_ID,
+  PROVIDER_NAME as RELAYONE_PROVIDER_NAME,
+  RELAYONE_DIRECT_CONNECTIONS,
+  RELAYONE_DIRECT_KEEPALIVE_MAX_TIMEOUT_MS,
+  RELAYONE_DIRECT_KEEPALIVE_TIMEOUT_MS,
+} from './host/providers/relayone/types.ts'
 import { createRelayOneImageTool } from './host/providers/relayone/image-tool.ts'
 import { createRelayOneVideoTool } from './host/providers/relayone/video-tool.ts'
 import { createGrokImageTool } from './host/providers/grok/image-tool.ts'
@@ -2383,6 +2389,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           // Cloudflare and local proxies can reset h2 with NGHTTP2_PROTOCOL_ERROR; HTTP/1.1
           // is accepted by every hop.
           ...(line === 'opendesign' ? { allowH2: false } : {}),
+          // MOSBRIDGE turns often wait several seconds between requests. Keep those
+          // direct sockets alive, but scope the pool to the selected key; proxied
+          // requests still use the normal ProxyAgent path.
+          ...(line === RELAYONE_PROVIDER_ID ? {
+            credentialPools: true,
+            keepAliveTimeoutMs: RELAYONE_DIRECT_KEEPALIVE_TIMEOUT_MS,
+            keepAliveMaxTimeoutMs: RELAYONE_DIRECT_KEEPALIVE_MAX_TIMEOUT_MS,
+            connections: RELAYONE_DIRECT_CONNECTIONS,
+          } : {}),
         })
         lineProxyFetches.set(line, fetchForLine)
       }
