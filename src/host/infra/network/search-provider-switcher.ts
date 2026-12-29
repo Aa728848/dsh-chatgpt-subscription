@@ -139,11 +139,14 @@ export class SearchProviderSwitcher {
     const deadline = Date.now() + RESTART_TIMEOUT_MS
     let sawRestart = false
     while (Date.now() < deadline) {
-      const state = fiber.state
+      const candidate = fiber as { readonly state?: number; readonly isReady?: boolean; readonly isLive?: boolean }
+      const state = candidate.state
+      const ready = typeof candidate.isReady === 'boolean' ? candidate.isReady : state === FIBER_ACTIVE
       if (state === FIBER_LOADING || state === FIBER_UNLOADING) sawRestart = true
-      if (sawRestart && state === FIBER_ACTIVE) return
+      if (sawRestart && ready) return
       await fiber.await()
-      if (fiber.state === FIBER_ACTIVE) return
+      const afterReady = typeof candidate.isReady === 'boolean' ? candidate.isReady : fiber.state === FIBER_ACTIVE
+      if (afterReady) return
       await delay(RESTART_POLL_MS)
     }
   }

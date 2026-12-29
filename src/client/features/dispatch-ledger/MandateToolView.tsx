@@ -1,6 +1,6 @@
 /** Dispatches (`subagent` / `subagent_fork`) rendered structurally: brief, run, route and boundary are separated from the prompt, and a `MANDATE_*` rejection stays visible. The slot replaces the whole row, so the result text and a raw-arguments toggle are drawn here to avoid losing evidence. */
 
-import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { zh, type DispatchLedgerLocaleKey } from './locales.ts'
 
 export interface MandateContentBlock {
@@ -33,6 +33,7 @@ export interface MandateToolViewProps {
   readonly phase?: string
   readonly block?: MandateBlock
   readonly useDisclosure?: (() => MandateDisclosure) | undefined
+  readonly accessory?: ReactNode
   readonly t?: ((key: DispatchLedgerLocaleKey) => string) | undefined
 }
 
@@ -189,7 +190,7 @@ export function MandateToolView(props: MandateToolViewProps): React.JSX.Element 
       data-tool={props.toolName ?? block.call?.name ?? 'subagent'}
       data-state={state}
     >
-      <div className="dshc-mandate-header">
+      <div className="dshc-mandate-header" data-has-accessory={props.accessory != null ? '' : undefined}>
         <div
           className="dshc-mandate-row"
           data-disclosure-row
@@ -206,6 +207,7 @@ export function MandateToolView(props: MandateToolViewProps): React.JSX.Element 
           {summary !== '' && <span className="dshc-mandate-summary">{summary}</span>}
           <span className="dshc-mandate-state" data-state={state}>{statusLabel}</span>
         </div>
+        {props.accessory != null && <span className="dshc-mandate-accessory" data-disclosure-accessory="">{props.accessory}</span>}
       </div>
 
       {expandable && expanded && (

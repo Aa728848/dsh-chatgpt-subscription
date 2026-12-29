@@ -101,7 +101,7 @@ describe('MinimaxVideoDocumentBody', () => {
    * 渲染一次。 `content` 就是宿主交下来的那段内容：定义声明 `loading: 'bytes-complete'`， 所以宿主替这个实现把整段文件读好，再从 keyed 槽的 `content` 交下来。
    * 正文**不再自己读**——自己读要把同一段字节在 RPC 上再传一次。
    */
-  async function render(content?: { readonly kind?: string, readonly data?: Uint8Array }) {
+  async function render(content?: { readonly kind?: string, readonly data?: Blob | Uint8Array }) {
     await act(async () => {
       root.render(createElement(MinimaxVideoDocumentBody, {
         resourceAddress: ADDRESS,
@@ -149,6 +149,15 @@ describe('MinimaxVideoDocumentBody', () => {
     const placeholder = container.querySelector('.dshm-video-placeholder')
     expect(placeholder?.getAttribute('data-tone')).toBe('danger')
     expect(placeholder?.textContent).toBe(zh.videoUnplayable)
+  })
+
+  it('renders Blob payloads from DSH 0.4.1-alpha.1 zero-copy and reports Blob size', async () => {
+    const blob = new Blob([new Uint8Array([0, 1, 2, 3, 4, 5])], { type: 'video/mp4' })
+    await render({ kind: 'bytes', data: blob })
+    expect(URL.createObjectURL).toHaveBeenCalledWith(blob)
+    expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:mock-preview')
+    expect(container.querySelector('.dshm-video-doc-name')?.textContent).toBe('out.mp4')
+    expect(container.querySelector('.dshm-video-doc-size')?.textContent).toBe('6 B')
   })
 
   it('revokes the object URL when the tab closes', async () => {

@@ -42,6 +42,11 @@
 - id: tool-jobs
   name: '@deepseek-ai/dsh-tool-jobs'
 
+- id: tool-cua
+  name: '@deepseek-ai/dsh-tool-cua'
+  config:
+    exposedTool: cua
+
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
   config:

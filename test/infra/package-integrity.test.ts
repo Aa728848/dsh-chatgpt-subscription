@@ -37,7 +37,7 @@ describe('Package Integrity & BOM Checks', () => {
 
   it('declares an engines.dsh range that covers every supported harness generation', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-    expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.4.1-0')
+    expect(pkg.engines?.dsh).toBe('>=0.2.1-alpha.5 <0.4.2-0')
   })
 
   it('keeps the DSH host row on the package root so the web client is discovered', () => {
@@ -128,7 +128,7 @@ describe('Package Integrity & BOM Checks', () => {
     }
   })
 
-  it('keeps 0.3.x and adds 0.4.0-alpha.1 through 0.4.0-rc.1 peers while advancing dev baseline to 0.4.0-rc.1', () => {
+  it('keeps 0.3.x and adds 0.4.0-alpha.1 through 0.4.1-alpha.1 peers while advancing dev baseline to 0.4.0-rc.2', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
     const peerDeps = pkg.peerDependencies || {}
     const devDeps = pkg.devDependencies || {}
@@ -141,9 +141,11 @@ describe('Package Integrity & BOM Checks', () => {
       expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-alpha.2`).toContain('^0.4.0-alpha.2')
       expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-alpha.3`).toContain('^0.4.0-alpha.3')
       expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-rc.1`).toContain('^0.4.0-rc.1')
+      expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.0-rc.2`).toContain('^0.4.0-rc.2')
+      expect(rangesOf(String(value)), `${key} must keep rc.4 and add 0.4.1-alpha.1`).toContain('^0.4.1-alpha.1')
       if (devDeps[key] !== undefined) {
         expect(rangesOf(String(value))).toContain('^0.3.0-rc.5')
-        expect(devDeps[key]).toBe('^0.4.0-rc.1')
+        expect(devDeps[key]).toBe('^0.4.0-rc.2')
       }
     }
 
@@ -151,7 +153,9 @@ describe('Package Integrity & BOM Checks', () => {
     expect(clientCommandRanges).toContain('^0.4.0-alpha.2')
     expect(clientCommandRanges).toContain('^0.4.0-alpha.3')
     expect(clientCommandRanges).toContain('^0.4.0-rc.1')
-    expect(devDeps['@deepseek-ai/dsh-client-commands']).toBe('^0.4.0-rc.1')
+    expect(clientCommandRanges).toContain('^0.4.0-rc.2')
+    expect(clientCommandRanges).toContain('^0.4.1-alpha.1')
+    expect(devDeps['@deepseek-ai/dsh-client-commands']).toBe('^0.4.0-rc.2')
 
     expect(peerDeps['@deepseek-ai/dsh-tool-executor-native']).toBe(
       '^0.2.2-alpha.3 || ^0.2.2-rc.1 || ^0.2.2-rc.2 || ^0.2.2-rc.3 || ^0.2.2-rc.5 || ^0.2.3-alpha.1 || ^0.2.3-alpha.2',
@@ -159,9 +163,9 @@ describe('Package Integrity & BOM Checks', () => {
     expect(devDeps['@deepseek-ai/dsh-tool-executor-native']).toBeUndefined()
 
     for (const [key, expectedRanges, stable] of [
-      ['@deepseek-ai/cordis', ['4.2.2-alpha.1', '^4.2.2-alpha.1', '4.2.2-alpha.4', '^4.2.2-alpha.4', '4.2.2', '^4.2.2', '4.3.0', '^4.3.0'], '4.3.0'],
-      ['@deepseek-ai/cordis-plugin-loader', ['1.2.2-alpha.1', '^1.2.2-alpha.1', '1.2.2-alpha.4', '^1.2.2-alpha.4', '1.2.2', '^1.2.2', '1.3.0', '^1.3.0'], '1.3.0'],
-      ['@deepseek-ai/schemastery', ['3.20.2-alpha.1', '^3.20.2-alpha.1', '3.20.2-alpha.4', '^3.20.2-alpha.4', '3.20.2', '^3.20.2', '3.21.0', '^3.21.0'], '3.21.0'],
+      ['@deepseek-ai/cordis', ['4.2.2-alpha.1', '^4.2.2-alpha.1', '4.2.2-alpha.4', '^4.2.2-alpha.4', '4.2.2', '^4.2.2', '4.3.0', '^4.3.0', '4.3.1-alpha.1', '^4.3.1-alpha.1'], '4.3.0'],
+      ['@deepseek-ai/cordis-plugin-loader', ['1.2.2-alpha.1', '^1.2.2-alpha.1', '1.2.2-alpha.4', '^1.2.2-alpha.4', '1.2.2', '^1.2.2', '1.3.0', '^1.3.0', '1.3.1-alpha.1', '^1.3.1-alpha.1'], '1.3.0'],
+      ['@deepseek-ai/schemastery', ['3.20.2-alpha.1', '^3.20.2-alpha.1', '3.20.2-alpha.4', '^3.20.2-alpha.4', '3.20.2', '^3.20.2', '3.21.0', '^3.21.0', '3.21.1-alpha.1', '^3.21.1-alpha.1'], '3.21.0'],
     ] as const) {
       const peerRanges = rangesOf(peerDeps[key])
       for (const expectedRange of expectedRanges) {

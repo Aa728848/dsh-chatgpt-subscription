@@ -56,26 +56,29 @@ function ModelRow(props: {
   candidate: SubagentSettingsState['candidates'][number]
   disabled: boolean
   isDefault: boolean
+  defaultLocked: boolean
   defaultLabel: string
+  defaultLockedLabel: string
   unavailableLabel: string
   onToggle: (key: string) => void
 }) {
   const { candidate } = props
+  const locked = props.isDefault && props.defaultLocked
   return (
-    <label className="dsh-subagent-model" data-dsh-part="subagent-model">
+    <label className="dsh-subagent-model" data-dsh-part="subagent-model" data-locked={locked ? 'true' : undefined}>
       <input
         type="checkbox"
-        checked={candidate.selected}
-        disabled={props.disabled}
+        checked={locked ? true : candidate.selected}
+        disabled={props.disabled || locked}
         aria-label={candidate.providerName + ' ' + candidate.modelName}
-        onChange={() => { props.onToggle(candidate.key) }}
+        onChange={() => { if (!locked) props.onToggle(candidate.key) }}
       />
       <span>
         <span className="dsh-subagent-model-name">{candidate.modelName}</span>
         <span className="dsh-subagent-model-route" title={candidate.provider + '/' + candidate.model}>{candidate.provider + '/' + candidate.model}</span>
       </span>
       <span className="dsh-subagent-model-tags">
-        {props.isDefault ? <span className="dsh-subagent-model-tag">{props.defaultLabel}</span> : null}
+        {props.isDefault ? <span className="dsh-subagent-model-tag">{locked ? props.defaultLockedLabel : props.defaultLabel}</span> : null}
         {candidate.available ? null : <span className="dsh-subagent-model-unavailable">{props.unavailableLabel}</span>}
       </span>
     </label>
@@ -165,6 +168,15 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
     props.store.getSnapshot,
   )
   const headingId = useId()
+  const [collapsedProviders, setCollapsedProviders] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleProviderCollapse = (provider: string): void => {
+    setCollapsedProviders((prev) => {
+      const next = new Set(prev)
+      if (next.has(provider)) next.delete(provider)
+      else next.add(provider)
+      return next
+    })
+  }
   const discardRef = useRef(props.discard)
   discardRef.current = props.discard
   useEffect(() => () => {
@@ -600,27 +612,75 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
 
                 {catalogFeedback}
 
+                {state.hasHostAllowParentModel
+                  ? (
+                    <div className="dsh-subagent-setting-row" data-dsh-part="subagent-allow-parent-model">
+                      <div className="dsh-subagent-setting-meta">
+                        <span className="dsh-subagent-label">{t('subagentAllowParentModelToggle')}</span>
+                        <p className="dsh-subagent-hint">{t('subagentAllowParentModelHint')}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={state.allowParentModel}
+                        aria-label={t('subagentAllowParentModelToggle')}
+                        className="dsh-subagent-switch"
+                        data-dsh-part="subagent-allow-parent-model-switch"
+                        disabled={disabled}
+                        onClick={() => { props.toggleAllowParentModel() }}
+                      >
+                        <span className="dsh-subagent-switch-thumb" />
+                      </button>
+                    </div>
+                  )
+                  : null}
+
                 {state.candidates.length > 0
                   ? (
                     <div className="dsh-subagent-models" role="group" aria-labelledby={spawnTitleId}>
-                      {[...groups].map(([provider, group]) => (
-                        <div key={provider} className="dsh-subagent-group">
-                          <div className="dsh-subagent-group-name">{group.providerName}</div>
-                          <div className="dsh-subagent-group-rows">
-                            {group.rows.map(candidate => (
-                              <ModelRow
-                                key={candidate.key}
-                                candidate={candidate}
+                      {[...groups].map(([provider, group]) => {
+                        const collapsed = collapsedProviders.has(provider)
+                        const allSelected = group.rows.every(row => row.selected || (row.key === state.defaultModelKey && state.defaultModelLocked))
+                        return (
+                          <div key={provider} className="dsh-subagent-group" data-collapsed={collapsed ? 'true' : undefined}>
+                            <div className="dsh-subagent-group-name" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                              <button
+                                type="button"
+                                className="dsh-subagent-group-toggle"
+                                aria-expanded={!collapsed}
+                                onClick={() => { toggleProviderCollapse(provider) }}
+                              >
+                                {collapsed ? '▸ ' : '▾ '}{group.providerName} ({group.rows.length})
+                              </button>
+                              <button
+                                type="button"
+                                className="dsh-subagent-reset-link"
                                 disabled={disabled}
-                                isDefault={candidate.key === state.defaultModelKey}
-                                defaultLabel={t('subagentDefaultTag')}
-                                unavailableLabel={t('subagentModelSelectionUnavailable')}
-                                onToggle={(key) => { props.toggleModel(key) }}
-                              />
-                            ))}
+                                onClick={() => { props.setProviderModelsSelected(provider, !allSelected) }}
+                              >
+                                {t(allSelected ? 'subagentGroupClearAll' : 'subagentGroupSelectAll')}
+                              </button>
+                            </div>
+                            {collapsed ? null : (
+                              <div className="dsh-subagent-group-rows">
+                                {group.rows.map(candidate => (
+                                  <ModelRow
+                                    key={candidate.key}
+                                    candidate={candidate}
+                                    disabled={disabled}
+                                    isDefault={candidate.key === state.defaultModelKey}
+                                    defaultLocked={state.defaultModelLocked}
+                                    defaultLabel={t('subagentDefaultTag')}
+                                    defaultLockedLabel={t('subagentDefaultLockedTag')}
+                                    unavailableLabel={t('subagentModelSelectionUnavailable')}
+                                    onToggle={(key) => { props.toggleModel(key) }}
+                                  />
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        )
+                      })}
                       {unavailable.length > 0
                         ? (
                           <div className="dsh-subagent-group">
@@ -632,7 +692,9 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
                                   candidate={candidate}
                                   disabled={disabled}
                                   isDefault={candidate.key === state.defaultModelKey}
+                                  defaultLocked={state.defaultModelLocked}
                                   defaultLabel={t('subagentDefaultTag')}
+                                  defaultLockedLabel={t('subagentDefaultLockedTag')}
                                   unavailableLabel={t('subagentModelSelectionUnavailable')}
                                   onToggle={(key) => { props.toggleModel(key) }}
                                 />

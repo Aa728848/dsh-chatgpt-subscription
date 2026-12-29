@@ -197,6 +197,50 @@ export function hasPendingInbox(agent: ResumeAgentLike | undefined): boolean {
   }
 }
 
+function admittingValueIsActive(value: unknown): boolean {
+  if (value === null || value === undefined || value === false) return false
+  if (value === true) return true
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    if (record['active'] === true || record['hasPending'] === true) return true
+    if (Array.isArray(record['items']) && record['items'].length > 0) return true
+    if (Array.isArray(record['pending']) && record['pending'].length > 0) return true
+    if (typeof record['count'] === 'number' && record['count'] > 0) return true
+    if (typeof record['submissionId'] === 'string' && record['submissionId'].length > 0) return true
+    if (typeof record['messageId'] === 'string' && record['messageId'].length > 0) return true
+    if (record['current'] !== null && record['current'] !== undefined) return true
+    if (record['turn'] !== null && record['turn'] !== undefined) return true
+    return false
+  }
+  return false
+}
+
+/**
+ * DSH >=0.4.1-alpha.1 splits step admission into the `admitting` session projection.
+ * When input is already being admitted, avoid manufacturing a redundant steer prompt.
+ */
+export function hasAdmittingInput(ctx: NoAnswerResumeContext, agent: ResumeAgentLike | undefined): boolean {
+  try {
+    const session = (agent as { readonly session?: { readonly projections?: { readonly faceOf?: (name: string) => { getSnapshot?: () => unknown } | undefined } } } | undefined)?.session
+    if (session === undefined || session === null) return false
+    const projections = typeof ctx.get === 'function'
+      ? (ctx.get('sessionProjections') as { getProjections?: (s: unknown, keys: readonly string[]) => Record<string, unknown> | undefined } | undefined)
+      : undefined
+    if (typeof projections?.getProjections === 'function') {
+      const views = projections.getProjections(session, ['admitting'])
+      if (views !== undefined && admittingValueIsActive(views['admitting'])) return true
+    }
+    const face = session.projections?.faceOf?.('admitting')
+    if (typeof face?.getSnapshot === 'function') {
+      if (admittingValueIsActive(face.getSnapshot())) return true
+    }
+  } catch {
+    // Missing projection service or older harness: fall back to inbox/steer checks.
+  }
+  return false
+}
+
 /**
  * Match the answerless-turn failure by code plus the reporting line's phrase, not the whole
  * message: the rest carries diagnostics that may change.
@@ -316,6 +360,12 @@ export function installNoAnswerResume(
         const queueOutcome = await tryResumeExistingQueue(agent, sessionId, attempt)
         if (disposed || sessions.get(key) !== state || queueOutcome !== 'not-applicable') return
         const target = resolveAgent(sessionId) ?? agent
+        if (hasAdmittingInput(ctx, target)) {
+          ctx.logger?.info?.(
+            `no-answer-resume: skipped steer because input is already admitting (session ${sessionId ?? 'unidentified'})`,
+          )
+          return
+        }
         if (typeof target.steer !== 'function') {
           ctx.logger?.warn(`no-answer-resume: no steer path to resume (session ${sessionId ?? 'unidentified'})`)
           return

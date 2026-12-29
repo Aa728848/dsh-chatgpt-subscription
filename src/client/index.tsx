@@ -132,6 +132,8 @@ import { installSwarmStyles } from './features/swarm/styles.ts'
 import { installSwarmChatCard, installSwarmSessionPanel } from './features/swarm/index.ts'
 import { dictionaries as swarmDicts, NS_SWARM, type SwarmLocaleKey } from './features/swarm/locales.ts'
 import { CodeRunToolView } from './features/codemode/CodeRunToolView.tsx'
+import { renderHostDisclosureAccessory } from './features/codemode/disclosure-accessory.tsx'
+import { BundleSettingsSection } from './features/bundle-settings/BundleSettingsSection.tsx'
 import { createUseCodeRunSubCalls, createUseProgramCallsOpen, type SessionsServiceLike } from './features/codemode/sub-call-activity.ts'
 import { installSessionIslandActivities } from './features/session-island/index.tsx'
 import { installCodemodeStyles } from './features/codemode/styles.ts'
@@ -382,6 +384,12 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     locale: NS,
   }, ProviderHubSectionWrapper))
 
+  ctx.slots.inject('plugins.bundle.settings', () => ctx.slots.register({
+    name: 'plugins.bundle.settings',
+    id: 'dsh-chatgpt-subscription-bundle-settings',
+    locale: NS,
+  }, BundleSettingsSection))
+
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'codex-subscription-quota', order: 35, locale: NS,
     inject: (sessionId) => {
@@ -562,6 +570,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     inject: (sessionId) => ({
       useSubCalls: createUseCodeRunSubCalls(sessionsService, sessionId),
       useProgramCallsOpen,
+      accessory: renderHostDisclosureAccessory(),
     }),
   }, CodeRunToolView))
   // DSH 0.2.3-alpha.4+ session island: running advisor reviews and long media tasks on the collapsed capsule.
@@ -573,6 +582,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       key,
       priority: -10,
       locale: NS_DISPATCH_LEDGER,
+      inject: () => ({ accessory: renderHostDisclosureAccessory() }),
     }, MandateToolView))
   }
   // Route discovery has its own grouped card; a lower priority shadows the host's flat text detail row.
@@ -581,6 +591,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     key: 'list_subagent_models',
     priority: -10,
     locale: NS_SUBAGENT,
+    inject: () => ({ accessory: renderHostDisclosureAccessory() }),
   }, SubagentModelsToolView))
   installVideoDocumentPreview(ctx)
 

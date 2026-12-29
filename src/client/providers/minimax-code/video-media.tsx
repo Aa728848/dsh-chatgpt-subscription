@@ -5,10 +5,12 @@
 
 import { useEffect, useState } from 'react'
 
-/** 把一段字节变成一个可播放的对象 URL，并在字节变化或组件卸载时撤销它。 失败（浏览器不支持 Blob URL、或构造抛错）时返回 `failed`，由调用方把占位块
+import type { VideoBytesPayload } from './video-contract.ts'
+
+/** 把一段字节或 `Blob` 变成一个可播放的对象 URL，并在字节变化或组件卸载时撤销它。 失败（浏览器不支持 Blob URL、或构造抛错）时返回 `failed`，由调用方把占位块
  * 的文字换成失败措辞——**不抛异常**：一块视频读不出来，不该把整段对话流带崩。
  */
-export function useObjectUrl(data: Uint8Array | undefined, mediaType: string): { url: string | null, failed: boolean } {
+export function useObjectUrl(data: VideoBytesPayload | undefined, mediaType: string): { url: string | null, failed: boolean } {
   const [source, setSource] = useState<{ url: string | null, failed: boolean }>({ url: null, failed: false })
   useEffect(() => {
     if (data === undefined) {
@@ -17,7 +19,13 @@ export function useObjectUrl(data: Uint8Array | undefined, mediaType: string): {
     }
     let url: string | undefined
     try {
-      url = URL.createObjectURL(new Blob([data], { type: mediaType }))
+      let blob: Blob
+      if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        blob = data.type === mediaType ? data : data.slice(0, data.size, mediaType)
+      } else {
+        blob = new Blob([data], { type: mediaType })
+      }
+      url = URL.createObjectURL(blob)
     } catch {
       setSource({ url: null, failed: true })
       return

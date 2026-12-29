@@ -8,7 +8,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-client-connection/client'
 import { zh, type MinimaxCodeLocaleKey } from './locales.ts'
 import {
   absoluteVideoPath, formatBytes, formatDuration, fileNameOf, readVideoMeta, videoReadFailureOf, videoReadLimitOf,
-  videoTooLargeText, type ReadVideoBytes, type VideoReadFailure,
+  videoTooLargeText, type ReadVideoBytes, type VideoBytesPayload, type VideoReadFailure,
 } from './video-contract.ts'
 import { useObjectUrl, VideoStage, type VideoStagePlaceholder } from './video-media.tsx'
 
@@ -106,7 +106,7 @@ export function MinimaxVideoToolView(props: MinimaxVideoToolViewProps): React.JS
 type VideoBytesState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready', readonly data: Uint8Array }
+  | { readonly kind: 'ready', readonly data: VideoBytesPayload }
   | { readonly kind: 'failed', readonly reason: VideoReadFailure, readonly limit: number | undefined }
 
 /** 取一次视频字节。 `enabled` 为假、或通道缺席时什么都不做——一张没有 meta 的卡片不该发出请求。 卸载或换文件时 abort：面板关掉之后不该还有字节在路上。

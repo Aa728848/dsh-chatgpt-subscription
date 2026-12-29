@@ -70,7 +70,10 @@ export interface SubagentSettingsState {
   swarmMaxDepth: SubagentLimitField
 
   enabled: boolean
+  allowParentModel: boolean
+  hasHostAllowParentModel: boolean
   defaultModelKey: string | undefined
+  defaultModelLocked: boolean
   defaultModelCandidates: readonly SubagentModelCandidate[]
   roleModels: Readonly<Partial<Record<SubagentRole, SubagentModelRoute>>>
   roleModelCandidates: readonly SubagentRoleModelCandidate[]
@@ -103,7 +106,9 @@ export interface SubagentSettingsActions {
   selectDefaultModel: (key: string | undefined) => void
   selectRoleModel: (role: SubagentRole, key: string | undefined) => void
   toggleEnabled: () => void
+  toggleAllowParentModel: () => void
   toggleModel: (key: string) => void
+  setProviderModelsSelected: (provider: string, selected: boolean) => void
   toggleAllowParentFork: () => void
   setActiveTarget: (target: string) => void
   resetActiveTarget: () => void
@@ -168,6 +173,7 @@ export interface SubagentLimitsSettings {
 export interface SubagentModelSelectionSettings {
   enabled?: boolean
   allowedModels?: SubagentModelRoute[]
+  allowParentModel?: boolean
   defaultModel?: SubagentModelRoute
 }
 
@@ -630,6 +636,7 @@ export class SubagentSettingsController {
   private draftSwarmActive: string | undefined
   private draftSwarmDepth: string | undefined
   private draftEnabled: boolean | undefined
+  private draftAllowParentModel: boolean | undefined
   private draftDefaultModel: SubagentModelRoute | undefined
   private draftDefault: SubagentModelRoute[] | undefined
   private draftOverrides: Record<string, SubagentModelRoute[]> | undefined
@@ -699,7 +706,9 @@ export class SubagentSettingsController {
       selectDefaultModel: (key) => { this.selectDefaultModel(key) },
       selectRoleModel: (role, key) => { this.selectRoleModel(role, key) },
       toggleEnabled: () => { this.toggleEnabled() },
+      toggleAllowParentModel: () => { this.toggleAllowParentModel() },
       toggleModel: (key) => { this.toggleModel(key) },
+      setProviderModelsSelected: (provider, selected) => { this.setProviderModelsSelected(provider, selected) },
       toggleAllowParentFork: () => { this.toggleAllowParentFork() },
       setActiveTarget: (target) => { this.setActiveTarget(target) },
       resetActiveTarget: () => { this.resetActiveTarget() },
@@ -749,6 +758,15 @@ private currentEnabled(): boolean {
     return this.modelSelection.getSnapshot().value?.enabled === true
   }
 
+  private hasHostAllowParentModel(): boolean {
+    const snapshot = this.modelSelection.getSnapshot()
+    return typeof snapshot.value?.allowParentModel === 'boolean' || userHas(snapshot.user, 'allowParentModel')
+  }
+
+  private currentAllowParentModel(): boolean {
+    return this.modelSelection.getSnapshot().value?.allowParentModel === true
+  }
+
   private currentDefaultModel(): SubagentModelRoute | undefined {
     const raw = this.modelSelection.getSnapshot().value?.defaultModel
     if (typeof raw?.provider !== 'string' || typeof raw?.model !== 'string') return undefined
@@ -758,16 +776,20 @@ private currentEnabled(): boolean {
     return { provider, model }
   }
 
-  /** Backward-compatible seed: when preferences have no global list yet, the host's `allowedModels` is the initial default. */
+  /** Backward-compatible seed: when preferences have no global list yet, the host's `allowedModels` is the initial default. On DSH >=0.4.1-alpha.1, merge a decoupled `defaultModel` when `allowParentModel` is active. */
   private currentDefault(): SubagentModelRoute[] {
     const stored = this.preferences?.subagentDefaultModels
     // New stores distinguish an explicit empty pool from legacy data with no role field.
     if (Array.isArray(stored) && (stored.length > 0 || this.preferences?.subagentRoleModels !== undefined)) {
       return cloneRoutes(stored)
     }
-    const allowed = this.modelSelection.getSnapshot().value?.allowedModels
-    if (Array.isArray(allowed) && allowed.length > 0) return cloneRoutes(allowed)
-    return []
+    const value = this.modelSelection.getSnapshot().value
+    const allowed = Array.isArray(value?.allowedModels) ? cloneRoutes(value.allowedModels) : []
+    const hostDefault = this.currentDefaultModel()
+    if (typeof value?.allowParentModel === 'boolean' && hostDefault !== undefined) {
+      return cloneRoutes([...allowed, hostDefault])
+    }
+    return allowed
   }
 
   private currentOverrides(): Record<string, SubagentModelRoute[]> {
@@ -797,6 +819,10 @@ private currentEnabled(): boolean {
 
 private enabled(): boolean {
     return this.draftEnabled ?? this.currentEnabled()
+  }
+
+  private allowParentModel(): boolean {
+    return this.draftAllowParentModel ?? this.currentAllowParentModel()
   }
 
   private desiredDefaultModel(): SubagentModelRoute | undefined {
@@ -857,6 +883,7 @@ private enabled(): boolean {
   private ensureDraft(): void {
     if (this.draftDefault !== undefined) return
     this.draftEnabled = this.currentEnabled()
+    this.draftAllowParentModel = this.currentAllowParentModel()
     this.draftDefaultModel = this.currentDefaultModel()
     this.draftDefault = this.currentDefault()
     this.draftOverrides = this.currentOverrides()
@@ -874,6 +901,7 @@ private enabled(): boolean {
     this.draftSwarmActive = undefined
     this.draftSwarmDepth = undefined
     this.draftEnabled = undefined
+    this.draftAllowParentModel = undefined
     this.draftDefaultModel = undefined
     this.draftDefault = undefined
     this.draftOverrides = undefined
@@ -1067,9 +1095,20 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     this.publish()
   }
 
+  private toggleAllowParentModel(): void {
+    const snapshot = this.modelSelection.getSnapshot()
+    if (this.saving || !this.enabled() || snapshot.status !== 'ready' || !snapshot.writable) return
+    this.ensureDraft()
+    this.draftAllowParentModel = !this.allowParentModel()
+    this.failed = false
+    this.publish()
+  }
+
   private toggleModel(key: string): void {
     if (this.saving || !this.enabled()) return
     if (this.modelSelection.getSnapshot().status !== 'ready') return
+    const lockedDefault = this.desiredDefaultModel()
+    if (lockedDefault !== undefined && routeKey(lockedDefault) === key) return
     const route = this.candidates().find(candidate => candidate.key === key)
     if (route === undefined) return
     if (!route.provider || !route.model || route.provider === 'undefined' || route.model === 'undefined') return
@@ -1085,6 +1124,35 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
       const next = new Map(base.map(item => [routeKey(item), item]))
       if (next.has(key)) next.delete(key)
       else next.set(key, { provider: route.provider, model: route.model })
+      overrides[this.activeTarget] = [...next.values()]
+      this.draftOverrides = overrides
+    }
+    this.failed = false
+    this.publish()
+  }
+
+  private setProviderModelsSelected(provider: string, selected: boolean): void {
+    if (this.saving || !this.enabled()) return
+    if (this.modelSelection.getSnapshot().status !== 'ready') return
+    const providerCandidates = this.candidates().filter(candidate => candidate.available && candidate.provider === provider)
+    if (providerCandidates.length === 0) return
+    const lockedKey = this.desiredDefaultModel() === undefined ? undefined : routeKey(this.desiredDefaultModel()!)
+    this.ensureDraft()
+    const current = this.activeTarget === GLOBAL_TARGET
+      ? (this.draftDefault ?? this.currentDefault())
+      : ((this.draftOverrides ?? this.currentOverrides())[this.activeTarget] ?? this.defaultRoutes())
+    const next = new Map(current.map(item => [routeKey(item), item]))
+    for (const candidate of providerCandidates) {
+      if (selected) {
+        next.set(candidate.key, { provider: candidate.provider, model: candidate.model })
+      } else if (candidate.key !== lockedKey) {
+        next.delete(candidate.key)
+      }
+    }
+    if (this.activeTarget === GLOBAL_TARGET) {
+      this.draftDefault = [...next.values()]
+    } else {
+      const overrides = this.draftOverrides ?? this.currentOverrides()
       overrides[this.activeTarget] = [...next.values()]
       this.draftOverrides = overrides
     }
@@ -1300,6 +1368,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     const state = this.store.getSnapshot()
     if (this.disposed || this.saving || !state.available || !state.writable || !state.dirty || state.invalid) return
     const desiredEnabled = this.enabled()
+    const desiredAllowParentModel = this.allowParentModel()
     const desiredDefaultModel = this.desiredDefaultModel()
     const desiredDefault = this.defaultRoutes()
     const desiredOverrides = this.overrides()
@@ -1364,18 +1433,25 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
       }
       this.preferencesStatus = 'ready'
 
-      // Host allowlist and default model: union the lists, dedupe in order, and write the default only when it changed.
+      // Host allowlist, default model, and optional allowParentModel (DSH >=0.4.1-alpha.1).
       const unionRoutes = nativeAllowedRoutes(desiredDefault, desiredOverrides, this.hostRoleModels(desiredRoleModels))
       const scope = this.modelSelection
       const modelSnapshot = scope.getSnapshot()
       const defaultModelDirty = !sameDefaultModel(this.currentDefaultModel(), desiredDefaultModel)
+      const hasAllowParentField = this.hasHostAllowParentModel()
+      const allowParentModelDirty = (hasAllowParentField && this.currentAllowParentModel() !== desiredAllowParentModel)
+        || (this.draftAllowParentModel !== undefined && desiredAllowParentModel !== this.currentAllowParentModel())
       const modelDirty = this.currentEnabled() !== desiredEnabled
         || !sameRouteSet(modelSnapshot.value?.allowedModels ?? [], unionRoutes)
         || defaultModelDirty
+        || allowParentModelDirty
       if (modelDirty && modelSnapshot.status === 'ready') {
         const ops: SubagentFormOp[] = [
           { op: 'set', path: ['enabled'], value: desiredEnabled },
           { op: 'set', path: ['allowedModels'], value: unionRoutes },
+          ...(allowParentModelDirty
+            ? [{ op: 'set' as const, path: ['allowParentModel'], value: desiredAllowParentModel }]
+            : []),
           ...(defaultModelDirty
             ? [desiredDefaultModel === undefined
                 ? { op: 'unset' as const, path: ['defaultModel'] }
@@ -1391,7 +1467,10 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
           const ok3 = defaultModelDirty
             ? await scope.set('defaultModel', desiredDefaultModel)
             : true
-          if (ok1 === false || ok2 === false || ok3 === false) {
+          const ok4 = allowParentModelDirty
+            ? await scope.set('allowParentModel', desiredAllowParentModel)
+            : true
+          if (ok1 === false || ok2 === false || ok3 === false || ok4 === false) {
             throw new Error('The deployment rejected the subagent model selection settings.')
           }
         }
@@ -1479,6 +1558,8 @@ private limitField(
     const desiredSwarmActive = this.desiredSwarmLimit('maxActiveMembers')
     const desiredSwarmDepth = this.desiredSwarmLimit('maxDepth')
     const enabled = this.enabled()
+    const allowParentModel = this.allowParentModel()
+    const hasHostAllowParentModel = this.hasHostAllowParentModel()
     const desiredDefaultModel = this.desiredDefaultModel()
     const currentDefaultModel = this.currentDefaultModel()
     const desiredDefault = this.defaultRoutes()
@@ -1497,7 +1578,10 @@ private limitField(
     const pendingRouteSync = modelsAvailable
       && (this.draftDefault !== undefined || (enabled && this.preferencesStatus === 'ready'))
       && !sameRouteSet(hostAllowed, nativeAllowedRoutes(desiredDefault, desiredOverrides, this.hostRoleModels(desiredRoleModels)))
+    const allowParentModelDirty = this.draftAllowParentModel !== undefined
+      && this.draftAllowParentModel !== this.currentAllowParentModel()
     const modelsDirty = this.currentEnabled() !== enabled
+      || allowParentModelDirty
       || !sameDefaultModel(currentDefaultModel, desiredDefaultModel)
       || !sameRouteSet(currentDefault, desiredDefault)
       || !sameOverrides(currentOverrides, desiredOverrides)
@@ -1519,10 +1603,10 @@ private limitField(
     const swarmDirty = (this.draftSwarmActive !== undefined && this.draftSwarmActive.trim() !== String(currentSwarm.maxActiveMembers))
       || (this.draftSwarmDepth !== undefined && this.draftSwarmDepth.trim() !== String(currentSwarm.maxDepth))
 
-    // Dispatch role models only serve Dispatch role subagents; other presets still need pool routes or fork.
-    const emptyDefault = desiredDefault.length === 0 && !desiredDefaultFork
+    // Dispatch role models only serve Dispatch role subagents; other presets still need pool routes, parent model, or fork.
+    const emptyDefault = desiredDefault.length === 0 && !desiredDefaultFork && !(hasHostAllowParentModel && allowParentModel)
     const emptyOverride = Object.entries(desiredOverrides).some(([target, list]) =>
-      list.length === 0 && !(desiredForkOverrides[target] ?? desiredDefaultFork))
+      list.length === 0 && !(desiredForkOverrides[target] ?? desiredDefaultFork) && !(hasHostAllowParentModel && allowParentModel))
     const invalid = maxDepth.invalid || maxActive.invalid || swarmMaxActiveMembers.invalid || swarmMaxDepth.invalid
       || (enabled && (emptyDefault || emptyOverride))
 
@@ -1550,7 +1634,10 @@ private limitField(
       swarmMaxActiveMembers,
       swarmMaxDepth,
       enabled,
+      allowParentModel,
+      hasHostAllowParentModel,
       defaultModelKey: desiredDefaultModel === undefined ? undefined : routeKey(desiredDefaultModel),
+      defaultModelLocked: desiredDefaultModel !== undefined,
       defaultModelCandidates: this.defaultModelCandidates(),
       roleModels: cloneRoleModels(desiredRoleModels),
       roleModelCandidates: this.roleModelCandidates(),

@@ -49,6 +49,7 @@ export const CODEMODE_PACKAGE = '@eddyskywalker/dsh-chatgpt-subscription/codemod
 export const AGENT_TOOL_PRESENTATION_PACKAGE = '@deepseek-ai/dsh-agent-tool-presentation'
 
 /** Optional rows aligned with the official `ptc` preset; time-context is deliberately excluded. */
+export const TOOL_CUA_PACKAGE = '@deepseek-ai/dsh-tool-cua'
 export const TOOL_SCHEDULE_PACKAGE = '@deepseek-ai/dsh-tool-schedule'
 export const TOOL_PRESENT_PACKAGE = '@deepseek-ai/dsh-tool-present'
 export const TOOL_DOCUMENT_PACKAGE = '@deepseek-ai/dsh-tool-document'
@@ -58,6 +59,7 @@ const WORKFLOW_PTC_PACKAGE = '@deepseek-ai/dsh-workflow-ptc'
 const LEGACY_WORKFLOW_PACKAGE = '@deepseek-ai/dsh-workflow-worker-thread'
 
 const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
+  TOOL_CUA_PACKAGE,
   TOOL_SCHEDULE_PACKAGE,
   TOOL_PRESENT_PACKAGE,
   TOOL_DOCUMENT_PACKAGE,
@@ -232,6 +234,7 @@ Task-scoped only (never carries into the next task). Outside planned direct exec
       config: { sampleOverCapGlobResults: false },
     },
     { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
+    { id: 'tool-cua', name: TOOL_CUA_PACKAGE, config: { exposedTool: 'cua' } },
     { id: 'tool-schedule', name: TOOL_SCHEDULE_PACKAGE },
     { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
     { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
@@ -409,6 +412,7 @@ const DIRECT_ROW_IDS: readonly string[] = [
   'tool-fs',
   'tool-fs-search',
   'tool-jobs',
+  'tool-cua',
   'skill-filesystem',
   'tool-skill',
   'compaction',
@@ -475,6 +479,7 @@ const REVERSE_ROW_IDS: readonly string[] = [
   'tool-fs',
   'tool-fs-search',
   'tool-jobs',
+  'tool-cua',
   'tool-schedule',
   'skill-filesystem',
   'tool-skill',
@@ -537,6 +542,7 @@ const SWARM_ROW_IDS: readonly string[] = [
   'tool-fs',
   'tool-fs-search',
   'tool-jobs',
+  'tool-cua',
   'tool-schedule',
   'skill-filesystem',
   'tool-skill',

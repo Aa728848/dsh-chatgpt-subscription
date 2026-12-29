@@ -3471,11 +3471,22 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       const target = sessions.get(sessionId)
       if (target === undefined) throw new Error(`Unknown session "${sessionId}".`)
       const agent = { session: target as unknown as PolicySession }
+      const targetHeader = (target as { requestHeader?: () => { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined }).requestHeader?.()
+      const targetOptions = (target as { readonly options?: { readonly provider?: unknown; readonly model?: unknown } }).options
+      const parentProvider = typeof targetHeader?.config?.provider === 'string' && targetHeader.config.provider.length > 0
+        ? targetHeader.config.provider
+        : (typeof targetOptions?.provider === 'string' && targetOptions.provider.length > 0 ? targetOptions.provider : undefined)
+      const parentModel = typeof targetHeader?.config?.model === 'string' && targetHeader.config.model.length > 0
+        ? targetHeader.config.model
+        : (typeof targetOptions?.model === 'string' && targetOptions.model.length > 0 ? targetOptions.model : undefined)
+      const parentRoute = parentProvider !== undefined && parentModel !== undefined
+        ? { provider: parentProvider, model: parentModel }
+        : undefined
       const preference = readSubagentRoutingPreference({
         settings: ctx.settings,
         modelSelection: () => (ctx as unknown as { get?(name: string): unknown }).get?.('subagentModelSelection'),
         routingOverrides: readSubagentRoutingOverrides,
-      })
+      }, parentRoute)
       const allowed = effectiveAllowedRoutes(agent, preference, sessions, pluginConfig.subagentModelScope)
       const allowParentFork = allowed !== undefined && effectiveAllowParentFork(agent, preference, sessions)
       return Promise.resolve({

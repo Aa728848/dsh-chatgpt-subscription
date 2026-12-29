@@ -5,7 +5,7 @@
 
 import { type ReactNode } from 'react'
 import { zh, type MinimaxCodeLocaleKey } from './locales.ts'
-import { formatBytes } from './video-contract.ts'
+import { formatBytes, type VideoBytesPayload } from './video-contract.ts'
 import { useObjectUrl, VideoStage, type VideoStagePlaceholder } from './video-media.tsx'
 
 /** 宿主下发的那份内容，这里只认 `bytes` 一支。 宿主的内容是一个三分支的并集（文本 / 字节 / 渲染器自管），但视频只可能落在 `bytes`
@@ -15,7 +15,7 @@ export interface DocumentContentLike {
 
   readonly kind?: string
 
-  readonly data?: Uint8Array
+  readonly data?: VideoBytesPayload
 }
 
 /** 本渲染器真正读到的 props（只声明用到的字段，理由同对话流卡片）。 */
@@ -60,7 +60,9 @@ export function MinimaxVideoDocumentBody(props: MinimaxVideoDocumentBodyProps): 
   const mediaType = mediaTypeOf(path)
   const source = useObjectUrl(data, mediaType)
   const placeholder = placeholderFor(data, source.failed, t)
-  const bytes = data?.byteLength
+  const bytes = data === undefined
+    ? undefined
+    : (data instanceof Uint8Array ? data.byteLength : data.size)
   const name = path === undefined ? undefined : fileName(path)
   return (
     <div className="dshm-video-document">
@@ -81,7 +83,7 @@ export function MinimaxVideoDocumentBody(props: MinimaxVideoDocumentBodyProps): 
  * 读不到文件这一支**不归这里说**：宿主读失败时根本不渲染正文，它自己那行失败 文案带着原因码（文件太大 / 不在工作区 / 不是普通文件）。
  */
 function placeholderFor(
-  data: Uint8Array | undefined,
+  data: VideoBytesPayload | undefined,
   failed: boolean,
   t: (key: MinimaxCodeLocaleKey) => string,
 ): VideoStagePlaceholder {

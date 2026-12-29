@@ -64,7 +64,7 @@ export function defaultSubagentRoute(agent: unknown): SwarmRoute | undefined {
 
 /** Pool routes win while non-empty; an empty/disabled pool falls back to the default subagent setting. */
 export function resolveSwarmRoutes(host: unknown, agent: unknown): SwarmRoute[] {
-  const preference = liveSubagentModelSelectionPreference(host)
+  const preference = liveSubagentModelSelectionPreference(host, defaultSubagentRoute(agent))
   let routes: readonly SwarmRoute[] | undefined
   if (preference !== undefined) {
     const sessions = safeGet(host, 'sessions')

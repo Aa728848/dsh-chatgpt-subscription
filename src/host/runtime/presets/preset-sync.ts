@@ -30,6 +30,7 @@ export const RENAMED_PACKAGES: ReadonlyMap<string, string> = new Map([
 const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-workflow-ptc',
   '@deepseek-ai/dsh-workflow-worker-thread',
+  '@deepseek-ai/dsh-tool-cua',
   '@deepseek-ai/dsh-tool-present',
   '@deepseek-ai/dsh-tool-schedule',
   '@deepseek-ai/dsh-tool-document',

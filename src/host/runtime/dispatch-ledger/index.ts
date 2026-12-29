@@ -80,12 +80,23 @@ export function installDispatchLedger(
     }
   }
   const dispatchTools = options.dispatchTools
-  const liveRoutes = () => {
-    const pref = liveSubagentModelSelectionPreference(ctx)
+  const liveRoutes = (session: DispatchLedgerSessionLike) => {
+    const options = (session as { readonly options?: { readonly provider?: unknown; readonly model?: unknown } }).options
+    const header = typeof (session as { requestHeader?: () => { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined }).requestHeader === 'function'
+      ? (session as { requestHeader: () => { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined }).requestHeader()
+      : undefined
+    const provider = typeof header?.config?.provider === 'string' && header.config.provider.length > 0
+      ? header.config.provider
+      : (typeof options?.provider === 'string' && options.provider.length > 0 ? options.provider : undefined)
+    const model = typeof header?.config?.model === 'string' && header.config.model.length > 0
+      ? header.config.model
+      : (typeof options?.model === 'string' && options.model.length > 0 ? options.model : undefined)
+    const parentRoute = provider !== undefined && model !== undefined ? { provider, model } : undefined
+    const pref = liveSubagentModelSelectionPreference(ctx, parentRoute)
     return pref?.enabled === true && pref.allowedModels.length > 0 ? pref.allowedModels : undefined
   }
   const policyFor = options.policyFor
-    ?? ((session: DispatchLedgerSessionLike) => policyForSession(session, sessions(), dispatchTools, liveRoutes()))
+    ?? ((session: DispatchLedgerSessionLike) => policyForSession(session, sessions(), dispatchTools, liveRoutes(session)))
 
   const tool = createDispatchLedgerTool({
     cache,

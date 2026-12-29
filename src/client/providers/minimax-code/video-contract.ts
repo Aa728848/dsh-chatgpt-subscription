@@ -70,22 +70,26 @@ export function absoluteVideoPath(cwd: string | undefined, videoPath: string): s
   return `${root}/${relative}`
 }
 
+/** 浏览器端可直接零拷贝构造对象 URL 的字节载荷（`0.4.1-alpha.1+` 传 `Blob`，旧宿主传 `Uint8Array`）。 */
+export type VideoBytesPayload = Blob | Uint8Array
+
 /** 取视频字节的通道。 与宿主 `ctx.remote.workspaceFiles.readBytes` 的**远端签名同形**：会话 id 决定
- * 相对路径解析到哪个工作区根。返回裸字节（`WorkspaceFileBytes.data`）， 生命周期归调用方。
+ * 相对路径解析到哪个工作区根。返回裸字节或 `Blob`（`WorkspaceFileBytes.data`）， 生命周期归调用方。
  */
-export type ReadVideoBytes = (sessionId: string, path: string, signal?: AbortSignal) => Promise<Uint8Array>
+export type ReadVideoBytes = (sessionId: string, path: string, signal?: AbortSignal) => Promise<VideoBytesPayload>
 
 /** 一次远端取字节的结果 → 字节。 远端调用**不抛异常**：它把结果装成 `{ ok: true, value }` 或 `{ ok: false, error }`（见
  * `@deepseek-ai/dsh-typert-protocol` 的 `RemoteResult`）。所以字节在 `value.data`，而不是结果对象的 `data`—— 直接读
  * `(await call()).data` 拿到的是 `undefined`，界面会把它显示成 「一直在读」。
  */
-export function unwrapVideoBytes(result: RemoteResult<{ readonly data: RemoteBytes }>): Uint8Array {
+export function unwrapVideoBytes(result: RemoteResult<{ readonly data: RemoteBytes }>): VideoBytesPayload {
   if (!result.ok) throw result.error
   return decodeVideoBytes(result.value.data)
 }
 
-/** 宿主字节载荷 → 浏览器字节。宿主可能给 `Uint8Array` 或 base64 字符串；两种输入都解码为字节。 */
-export function decodeVideoBytes(data: RemoteBytes): Uint8Array {
+/** 宿主字节载荷 → 浏览器载荷。宿主可能给 `Blob`、`Uint8Array` 或 base64 字符串；`Blob` 原样透传避免大视频二次拷贝。 */
+export function decodeVideoBytes(data: RemoteBytes): VideoBytesPayload {
+  if (typeof Blob !== 'undefined' && data instanceof Blob) return data
   if (data instanceof Uint8Array) return data
   if (typeof data === 'string') {
     try {

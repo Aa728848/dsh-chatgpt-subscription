@@ -183,6 +183,7 @@ export function subagentModelSelectionPreference(
 
 export function liveSubagentModelSelectionPreference(
   source: unknown,
+  parentRoute?: AllowedModelRoute,
 ): SubagentModelSelectionPreference | undefined {
   let candidate: unknown = source
   if (typeof candidate === 'function') {
@@ -224,7 +225,10 @@ export function liveSubagentModelSelectionPreference(
   if (typeof allowedRoutesFn !== 'function') return undefined
   let raw: unknown
   try {
-    raw = (allowedRoutesFn as () => unknown).call(candidate)
+    // DSH >=0.4.1-alpha.1 accepts an optional `parent` route for `allowParentModel`; older hosts ignore extra arguments.
+    raw = parentRoute === undefined
+      ? (allowedRoutesFn as () => unknown).call(candidate)
+      : (allowedRoutesFn as (parent?: AllowedModelRoute) => unknown).call(candidate, parentRoute)
   } catch {
     // INVALID_MODEL_SELECTION_SETTINGS (enabled with empty/malformed routes):
     // leave the native tool in charge of surfacing its configuration error.
@@ -1514,6 +1518,20 @@ export type DelegationGuard = (
   args: unknown,
 ) => string | undefined
 
+function parentRouteOf(agent: AuthorizationAgent | undefined): AllowedModelRoute | undefined {
+  if (agent === undefined) return undefined
+  let live: { readonly provider?: unknown; readonly model?: unknown } | undefined
+  try {
+    live = agent.model?.current?.()
+  } catch {
+    live = undefined
+  }
+  const options = (agent.session as { readonly options?: { readonly provider?: unknown; readonly model?: unknown } } | undefined)?.options
+  return routeOf(live?.provider, live?.model)
+    ?? headerRouteOf(agent.session)
+    ?? routeOf(options?.provider, options?.model)
+}
+
 export function createSubagentAuthorization(
   options: SubagentAuthorizationOptions,
 ): DelegationGuard {
@@ -1521,7 +1539,7 @@ export function createSubagentAuthorization(
     agent,
     toolName,
     args,
-    readSubagentRoutingPreference(options),
+    readSubagentRoutingPreference(options, parentRouteOf(agent)),
     options.sessions,
     options.toolNames,
     options.scope ?? 'session',
@@ -1536,6 +1554,7 @@ export function readSubagentRoutingPreference(
     readonly modelSelection?: unknown
     readonly routingOverrides?: () => SubagentRoutingOverrides | undefined
   },
+  parentRoute?: AllowedModelRoute,
 ): SubagentModelSelectionPreference | undefined {
   let overrides: SubagentRoutingOverrides | undefined
   try {
@@ -1545,7 +1564,7 @@ export function readSubagentRoutingPreference(
     overrides = undefined
   }
   const base = subagentModelSelectionPreference(options.settings)
-    ?? liveSubagentModelSelectionPreference(options.modelSelection)
+    ?? liveSubagentModelSelectionPreference(options.modelSelection, parentRoute)
   return mergePreferenceOverrides(base, overrides)
 }
 
@@ -1669,12 +1688,12 @@ export function installSubagentModelAuthorization(
     routingOverrides: config.routingOverrides,
   })
   // Discovery, prompt assembly and dispatch all resolve the same policy.
-  const currentPreference = (): SubagentModelSelectionPreference | undefined =>
+  const currentPreference = (agent?: AuthorizationAgent): SubagentModelSelectionPreference | undefined =>
     readSubagentRoutingPreference({
       settings,
       modelSelection: readModelSelection,
       routingOverrides: config.routingOverrides,
-    })
+    }, parentRouteOf(agent))
   const disposeGuard = ctx.tools.guard(exec => {
     const agent = exec.agent as AuthorizationAgent | undefined
     if (exec.name === 'list_subagent_models') {
@@ -1684,7 +1703,7 @@ export function installSubagentModelAuthorization(
       // Summary calls always reach the post-execute hook. Reject detail requests
       // outside the effective policy before the native tool consults its wider list.
       if (provider === undefined || provider.length === 0 || model === '') return undefined
-      const pref = currentPreference()
+      const pref = currentPreference(agent)
       const allowed = isDispatchRoleIsolationSession(agent)
         ? dispatchExplicitDiscoveryRoutesFor(agent, pref, sessions, scope)
         : discoveryAllowedRoutesFor(agent, pref, sessions, scope)
@@ -1724,15 +1743,15 @@ export function installSubagentModelAuthorization(
       if (exec.name !== 'list_subagent_models' || result.isError === true || decision?.kind !== 'accept') {
         return decision
       }
-      const pref = currentPreference()
+      const caller = exec.agent as AuthorizationAgent | undefined
+      const pref = currentPreference(caller)
       // Role availability is judged against the Host's raw upper bound, not the narrowed generic pool.
       const hostAllowed = hostRoutePolicyFor(
-        exec.agent as AuthorizationAgent | undefined,
+        caller,
         pref,
         sessions,
         scope,
       )?.routes
-      const caller = exec.agent as AuthorizationAgent | undefined
       const strictDispatch = isDispatchRoleIsolationSession(caller)
       const allowed = strictDispatch ? undefined : genericAllowedRoutes(caller, pref, sessions, scope, true)
       // Both postures are stated: a governed Session gets its routes, and one

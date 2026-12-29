@@ -9,12 +9,16 @@ import {
   CHILD_PRESET_SELECTION_SOURCE,
   DISPATCH_PRESET,
   DISPATCH_PRESET_ID,
+  DIRECT_PRESET,
   DIRECT_PRESET_ID,
   REVERSE_PRESET,
   REVERSE_PRESET_ID,
   SWARM_PRESET,
+  TOOL_CUA_PACKAGE,
   installReversePreset,
+  resolveDirectPreset,
   resolveReversePreset,
+  resolveSwarmPreset,
   PRESET_REGISTRY_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
   installDispatchPreset,
@@ -146,6 +150,7 @@ describe('the dispatch definition', () => {
       'tool-fs',
       'tool-fs-search',
       'tool-jobs',
+      'tool-cua',
       'tool-schedule',
       'skill-filesystem',
       'tool-skill',
@@ -175,6 +180,7 @@ describe('the dispatch definition', () => {
       '@deepseek-ai/dsh-tool-fs',
       '@deepseek-ai/dsh-tool-fs-search',
       '@deepseek-ai/dsh-tool-jobs',
+      '@deepseek-ai/dsh-tool-cua',
       '@deepseek-ai/dsh-tool-schedule',
       '@deepseek-ai/dsh-skill-filesystem',
       '@deepseek-ai/dsh-tool-skill',
@@ -322,6 +328,7 @@ describe('the dispatch definition', () => {
     expect(resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       || specifier === '@deepseek-ai/dsh-tool-executor-native'
       || specifier === '@deepseek-ai/dsh-tool-schedule'
+      || specifier === '@deepseek-ai/dsh-tool-cua'
       || specifier === '@deepseek-ai/dsh-tool-present'
       || specifier === '@deepseek-ai/dsh-tool-document'
       || specifier === '@deepseek-ai/dsh-plugin-manager/tools'
@@ -489,6 +496,7 @@ describe('declaring the preset to the running harness', () => {
       || specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       || specifier === '@deepseek-ai/dsh-tool-executor-native'
       || specifier === '@deepseek-ai/dsh-tool-schedule'
+      || specifier === '@deepseek-ai/dsh-tool-cua'
       || specifier === '@deepseek-ai/dsh-tool-present'
       || specifier === '@deepseek-ai/dsh-tool-document'
       || specifier === '@deepseek-ai/dsh-plugin-manager/tools'
@@ -895,6 +903,7 @@ describe('the reverse definition', () => {
       'tool-fs',
       'tool-fs-search',
       'tool-jobs',
+      'tool-cua',
       'tool-schedule',
       'skill-filesystem',
       'tool-skill',
@@ -994,5 +1003,31 @@ describe('the reverse definition', () => {
     expect(installReversePreset(host, () => true)).toBe('registered')
     expect(installReversePreset(fakeHost().host, () => false)).toBe('legacy')
     expect(resolveReversePreset(() => true).id).toBe('reverse')
+  })
+
+  it('mounts tool-cua with exposedTool: cua in all four presets when available and omits it on older hosts', () => {
+    for (const preset of [DISPATCH_PRESET, REVERSE_PRESET, DIRECT_PRESET, SWARM_PRESET]) {
+      expect(preset.plugins.some(row => row.id === 'tool-cua' && row.name === TOOL_CUA_PACKAGE)).toBe(true)
+    }
+    const withCua = [
+      resolveDispatchPreset(() => true),
+      resolveReversePreset(() => true),
+      resolveDirectPreset(() => true),
+      resolveSwarmPreset(() => true),
+    ]
+    for (const resolved of withCua) {
+      const row = resolved.plugins.find(item => item.id === 'tool-cua')
+      expect(row?.name).toBe(TOOL_CUA_PACKAGE)
+      expect((row?.config as { exposedTool?: string } | undefined)?.exposedTool).toBe('cua')
+    }
+    const withoutCua = [
+      resolveDispatchPreset(spec => spec !== TOOL_CUA_PACKAGE),
+      resolveReversePreset(spec => spec !== TOOL_CUA_PACKAGE),
+      resolveDirectPreset(spec => spec !== TOOL_CUA_PACKAGE),
+      resolveSwarmPreset(spec => spec !== TOOL_CUA_PACKAGE),
+    ]
+    for (const resolved of withoutCua) {
+      expect(resolved.plugins.some(item => item.id === 'tool-cua')).toBe(false)
+    }
   })
 })

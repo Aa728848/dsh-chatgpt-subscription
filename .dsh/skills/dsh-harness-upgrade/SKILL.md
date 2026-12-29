@@ -6,8 +6,8 @@ description: Use when the DSH harness this plugin supports moves to a new releas
 # Keeping this plugin working across DSH generations
 
 This plugin ships **one code base for every supported harness generation**
-(0.2.1-alpha.5 through 0.4.0-alpha.2 today; npm baseline `0.3.0-rc.5`, `0.4.0-alpha.2`
-verified via npm clean-room closure). Users are
+(0.2.1-alpha.5 through 0.4.1-alpha.1 today; npm baseline `0.4.0-rc.2`, `0.4.1-alpha.1`
+supported via peer union and structural probes). Users are
 spread across `latest` / `next` / `alpha`, so a new harness release never licenses
 dropping an old one: every breaking change gets bridged at a boundary, and both
 generations keep passing tests. This skill is the procedure, the seams, and the

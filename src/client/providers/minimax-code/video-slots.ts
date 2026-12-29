@@ -51,11 +51,10 @@ export type RemoteResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: RemoteFailure }
 
-/** 宿主交回来的字节载荷。 **两代形状**：≤0.1.6 的宿主把字节编成 base64 字符串（宿主 `readAll`/`readBytes` 返回 `data:
- * string`），≥0.1.7 的宿主直接给 `Uint8Array`（`packages/api/workspace-files/src/types.ts` 的
- * `WorkspaceFileBytes.data`）。本插件支持两代，所以两种都认。
+/** 宿主交回来的字节载荷。 **三代形状**：≤0.1.6 的宿主把字节编成 base64 字符串（宿主 `readAll`/`readBytes` 返回 `data:
+ * string`），0.1.7–0.4.0 宿主直接给 `Uint8Array`，≥0.4.1-alpha.1 浏览器端一元 Remote 二进制结果与文档预览改为 `Blob`。
  */
-export type RemoteBytes = Uint8Array | string
+export type RemoteBytes = Blob | Uint8Array | string
 
 import type { WorkspaceLocation } from './workspace-files-compat.ts'
 

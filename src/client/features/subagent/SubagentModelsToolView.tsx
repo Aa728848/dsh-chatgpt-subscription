@@ -1,6 +1,6 @@
 /** Structured row for `list_subagent_models`: route routes by purpose instead of one long raw block. */
 
-import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { SUBAGENT_ROLE_IDS, type SubagentRole } from '../../../shared/contracts.ts'
 import { zh, type SubagentLocaleKey } from './locales.ts'
 
@@ -30,6 +30,7 @@ export interface SubagentModelsToolViewProps {
   readonly phase?: string
   readonly block?: SubagentModelsBlock
   readonly useDisclosure?: (() => SubagentModelsDisclosure) | undefined
+  readonly accessory?: ReactNode
   readonly t?: ((key: SubagentLocaleKey) => string) | undefined
 }
 
@@ -212,20 +213,23 @@ export function SubagentModelsToolView(props: SubagentModelsToolViewProps): Reac
 
   return (
     <div className="dshc-subagent-models-root" data-tool={props.toolName ?? 'list_subagent_models'} data-state={isError ? 'error' : isDone ? 'ok' : 'running'}>
-      <div
-        className="dshc-subagent-models-row"
-        data-disclosure-row
-        data-expandable={expandable ? 'true' : undefined}
-        role={expandable ? 'button' : undefined}
-        tabIndex={expandable ? 0 : undefined}
-        aria-expanded={expandable ? expanded : undefined}
-        onClick={expandable ? toggle : undefined}
-        onKeyDown={expandable ? onRowKeyDown : undefined}
-      >
-        {expandable && <Chevron open={expanded} />}
-        <span className="dshc-subagent-models-title">{t('subagentModelsTitle')}</span>
-        {summary !== '' && <span className="dshc-subagent-models-summary">{summary}</span>}
-        <span className="dshc-subagent-models-state">{isError ? t('subagentModelsFailed') : isDone ? t('subagentModelsDone') : t('subagentModelsRunning')}</span>
+      <div className="dshc-subagent-models-header" data-has-accessory={props.accessory != null ? '' : undefined}>
+        <div
+          className="dshc-subagent-models-row"
+          data-disclosure-row
+          data-expandable={expandable ? 'true' : undefined}
+          role={expandable ? 'button' : undefined}
+          tabIndex={expandable ? 0 : undefined}
+          aria-expanded={expandable ? expanded : undefined}
+          onClick={expandable ? toggle : undefined}
+          onKeyDown={expandable ? onRowKeyDown : undefined}
+        >
+          {expandable && <Chevron open={expanded} />}
+          <span className="dshc-subagent-models-title">{t('subagentModelsTitle')}</span>
+          {summary !== '' && <span className="dshc-subagent-models-summary">{summary}</span>}
+          <span className="dshc-subagent-models-state">{isError ? t('subagentModelsFailed') : isDone ? t('subagentModelsDone') : t('subagentModelsRunning')}</span>
+        </div>
+        {props.accessory != null && <span className="dshc-subagent-models-accessory" data-disclosure-accessory="">{props.accessory}</span>}
       </div>
       {expandable && expanded && (
         <div className="dshc-subagent-models-body">

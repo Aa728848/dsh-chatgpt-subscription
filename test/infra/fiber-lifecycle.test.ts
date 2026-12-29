@@ -40,7 +40,7 @@ describe('fiber lifecycle helpers', () => {
     expect(await runFiberTask({}, async () => 'plain')).toBe('plain')
   })
 
-  it('在已中止或 INACTIVE_EFFECT 时返回 undefined，业务错误原样抛出', async () => {
+  it('在已中止、非存活或生命周期错误码时返回 undefined，业务错误原样抛出', async () => {
     const controller = new AbortController()
     controller.abort()
     let ran = false
@@ -54,10 +54,28 @@ describe('fiber lifecycle helpers', () => {
 
     expect(
       await tryRunFiberTask(
-        { fiber: { task: () => Promise.reject(Object.assign(new Error('inactive'), { code: 'INACTIVE_EFFECT' })) } },
-        async () => 1,
+        { fiber: { isLive: false, task: <T>(cb: () => Promise<T> | T) => Promise.resolve(cb()) } },
+        async () => { ran = true; return 1 },
       ),
     ).toBeUndefined()
+    expect(ran).toBe(false)
+
+    expect(
+      await tryRunFiberTask(
+        { fiber: { isDisposed: true, task: <T>(cb: () => Promise<T> | T) => Promise.resolve(cb()) } },
+        async () => { ran = true; return 1 },
+      ),
+    ).toBeUndefined()
+    expect(ran).toBe(false)
+
+    for (const code of ['INACTIVE_EFFECT', 'NOT_LIVE', 'DISPOSED']) {
+      expect(
+        await tryRunFiberTask(
+          { fiber: { task: () => Promise.reject(Object.assign(new Error(code), { code })) } },
+          async () => 1,
+        ),
+      ).toBeUndefined()
+    }
 
     await expect(
       tryRunFiberTask(

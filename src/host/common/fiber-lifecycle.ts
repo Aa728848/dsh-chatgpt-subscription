@@ -5,6 +5,9 @@
 
 interface FiberLike {
   readonly signal?: AbortSignal
+  readonly isLive?: boolean
+  readonly isReady?: boolean
+  readonly isDisposed?: boolean
   task?<T>(callback: () => Promise<T> | T): Promise<T>
 }
 
@@ -33,7 +36,8 @@ export function combineAbortSignals(...signals: ReadonlyArray<AbortSignal | unde
 
 function isInactiveEffectError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false
-  return (error as { readonly code?: unknown }).code === 'INACTIVE_EFFECT'
+  const code = (error as { readonly code?: unknown }).code
+  return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
 }
 
 /** 在支持 `fiber.task()` 的宿主上追踪异步任务，否则直接执行。 */
@@ -44,12 +48,13 @@ export function runFiberTask<T>(ctx: unknown, work: () => Promise<T>): Promise<T
 }
 
 /**
- * 尝试把后台任务挂到 `fiber.task()`；仅在 fiber 已中止或抛出 `INACTIVE_EFFECT`
- * 时静默返回 `undefined`，其余业务异常原样抛出。
+ * 尝试把后台任务挂到 `fiber.task()`；仅在 fiber 已中止、非存活或抛出
+ * `INACTIVE_EFFECT` / `NOT_LIVE` / `DISPOSED` 时静默返回 `undefined`，其余业务异常原样抛出。
  */
 export async function tryRunFiberTask<T>(ctx: unknown, work: () => Promise<T>): Promise<T | undefined> {
   if (fiberSignalOf(ctx)?.aborted === true) return undefined
   const fiber = fiberOf(ctx)
+  if (fiber?.isLive === false || fiber?.isDisposed === true) return undefined
   if (typeof fiber?.task !== 'function') return await work()
   try {
     return await fiber.task(work)

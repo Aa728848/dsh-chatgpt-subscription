@@ -325,6 +325,7 @@ describe('client registration', () => {
 
     expect(injectedSlots).toEqual([
       'settings.section',
+      'plugins.bundle.settings',
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',

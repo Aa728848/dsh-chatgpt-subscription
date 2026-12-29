@@ -571,7 +571,9 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     const identity = advisorIdentityOf(agent)
     if (!visibility.isVisible(agent) || unmasked.get(identity.id) === agent) return false
     try {
-      const state = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
+      const fiber = (agent as AdvisorAgent | undefined)?.ctx?.fiber as { readonly state?: unknown; readonly isReady?: unknown } | undefined
+      if (typeof fiber?.isReady === 'boolean') return fiber.isReady
+      const state = fiber?.state
       // Cordis FiberState.ACTIVE is 2 across the supported harness generations.
       return typeof state !== 'number' || state === 2
     } catch {
@@ -690,13 +692,16 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     }
     if (masked.has(identity.id)) return
     let fiberState: unknown
+    let fiberReady: unknown
     try {
       // A disposed scope throws on service access, so its fiber state is read first.
-      fiberState = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
+      const fiber = (agent as AdvisorAgent | undefined)?.ctx?.fiber as { readonly state?: unknown; readonly isReady?: unknown } | undefined
+      fiberReady = fiber?.isReady
+      fiberState = fiber?.state
     } catch {
       return
     }
-    if (typeof fiberState === 'number' && fiberState !== 2) {
+    if (typeof fiberReady === 'boolean' ? !fiberReady : (typeof fiberState === 'number' && fiberState !== 2)) {
       // A disposed scope cannot run a model step, so it needs no mask.
       return
     }

@@ -1,6 +1,6 @@
 /** `code_run` 语法高亮工具行：对齐宿主 `run_code` 的标题、源码、输出与三阶段呈现。子调用由外层 `ToolCallTree` 挂载；源码与结果分别渲染，不画空卡片。 */
 
-import { Fragment, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { zh, type LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
 import { SHIKI_TOKEN_COLORS, tokenizeCodeLines, type CodeLanguage } from './highlight.ts'
 import { formatCodeRunActivityTitle, type CodeRunSubCallActivity } from './sub-call-activity.ts'
@@ -48,6 +48,7 @@ export interface CodeRunToolViewProps {
   readonly useSubCalls?: ((callId: string | undefined) => readonly string[]) | undefined
   readonly useProgramCallsOpen?: (() => boolean) | undefined
   readonly inspect?: (() => void) | undefined
+  readonly accessory?: ReactNode
   readonly t?: ((key: LocaleKey) => string) | undefined
 }
 
@@ -298,7 +299,7 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
       data-subcall-count={activityHeader.count > 0 ? String(activityHeader.count) : undefined}
     >
       {a11yStatus !== null && <span className="dshc-code-visually-hidden">{a11yStatus}</span>}
-      <div className="dshc-code-header" data-disclosure-header>
+      <div className="dshc-code-header" data-disclosure-header data-has-accessory={props.accessory != null ? '' : undefined}>
         <div
           className="dshc-code-row"
           data-disclosure-row
@@ -334,6 +335,7 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
             )}
           </span>
         </div>
+        {props.accessory != null && <span className="dshc-code-accessory" data-disclosure-accessory="">{props.accessory}</span>}
       </div>
 
       {sourceOpen && (
