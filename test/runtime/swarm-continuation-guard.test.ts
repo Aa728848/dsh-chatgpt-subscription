@@ -88,8 +88,9 @@ describe('swarm continuation guard', () => {
     const runtimeContext = message('fresh PTC environment', { kind: 'runtime-context', form: 'snapshot' })
 
     expect(await step('lead', [lateNotice, runtimeContext], 1, [lateNotice])).toEqual({ kind: 'enter', messages: [] })
-    // A later step already owns an in-flight model/tool chain, so it keeps the context
-    // while still removing only the redundant notification.
-    expect(await step('lead', [lateNotice, runtimeContext], 2, [lateNotice])).toEqual({ kind: 'enter', messages: [runtimeContext] })
+    // The same holds after a tool step: removing both leaves the live turn with an empty
+    // input batch, which keeps its tool history without spending a model call on context
+    // that the next real step can project again.
+    expect(await step('lead', [lateNotice, runtimeContext], 2, [lateNotice])).toEqual({ kind: 'enter', messages: [] })
   })
 })

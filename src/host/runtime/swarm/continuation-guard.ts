@@ -91,7 +91,6 @@ interface PreStepDecisionLike {
 interface PreStepPayloadLike {
   readonly agent?: unknown
   readonly messages?: unknown
-  readonly step?: unknown
 }
 
 /** Installed on the host root so every nested lead and leaf shares the same notification taxonomy. */
@@ -109,15 +108,15 @@ export function installSwarmContinuationGuard(host: unknown, registry: SwarmRegi
         const ownerId = sessionIdOf(input?.agent)
         if (ownerId === '') return decision
         const claimed = Array.isArray(input?.messages) ? input.messages as unknown[] : []
-        const continuingTurn = typeof input?.step === 'number' && input.step > 1
-        if (!continuingTurn && claimed.length > 0) {
+        if (claimed.length > 0) {
           const allSuppressed = claimed.every((message) => {
             const record = recordOf(message)
             return record !== undefined && isSuppressed(ownerId, record, registry)
           })
           // Synthetic runtime context is appended after pre-step listeners run. It must not
-          // revive a turn whose only claimed input was a redundant swarm notification: the
-          // host would otherwise call the model even though no real input remains.
+          // revive a turn, or a completed tool-less step waiting to end, whose only claimed
+          // input was a redundant swarm notification. Dropping it is safe because runtime
+          // context is an uncommitted projection and is regenerated on the next real step.
           if (allSuppressed) return { kind: 'enter', messages: [] }
         }
         const messages = decision.messages as unknown[]
