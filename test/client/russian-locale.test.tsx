@@ -84,6 +84,8 @@ import { dictionaries as vercelTokenPassDicts, NS_VERCEL_TOKEN_PASS } from '../.
 import { dictionary as vercelTokenPassRu } from '../../src/client/locales-ru/vercel-token-pass.ts'
 import { dictionaries as composioDicts, NS_COMPOSIO } from '../../src/client/providers/composio/locales.ts'
 import { dictionary as composioRu } from '../../src/client/locales-ru/composio.ts'
+import { dictionaries as doubaoWorkDicts, NS_DOUBAO_WORK } from '../../src/client/providers/doubao-work/locales.ts'
+import { dictionary as doubaoWorkRu } from '../../src/client/locales-ru/doubao-work.ts'
 
 const NAMESPACES = [
   { ns: NS, zh: hubDicts.zh as Record<string, string>, en: hubDicts.en as Record<string, string>, ru: hubRu },
@@ -124,6 +126,7 @@ const NAMESPACES = [
   { ns: NS_CODEARTS, zh: codeartsDicts.zh as Record<string, string>, en: codeartsDicts.en as Record<string, string>, ru: codeartsRu },
   { ns: NS_VERCEL_TOKEN_PASS, zh: vercelTokenPassDicts.zh as Record<string, string>, en: vercelTokenPassDicts.en as Record<string, string>, ru: vercelTokenPassRu },
   { ns: NS_COMPOSIO, zh: composioDicts.zh as Record<string, string>, en: composioDicts.en as Record<string, string>, ru: composioRu },
+  { ns: NS_DOUBAO_WORK, zh: doubaoWorkDicts.zh as Record<string, string>, en: doubaoWorkDicts.en as Record<string, string>, ru: doubaoWorkRu },
 ]
 
 function placeholders(template: string): string[] {

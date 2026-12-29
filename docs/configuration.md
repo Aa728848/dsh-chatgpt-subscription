@@ -328,7 +328,7 @@ promptCacheOverrides:
 - **Linux 密钥环的选号记录**：只更新使用时间和当前账号时，在已提交的主条目上记录小范围变化，复用代际内不可变的凭据分片，不再每次选号重写并清理整个号池；添加或删除账号、凭据刷新、冷却与失效状态变化仍整份换代保存并回读校验；
 - **全局入口在「运行增强」**：在「设置 → 运行增强 → 凭据存储位置」切换后立刻写入 `<dshHome>/storages/dsh-chatgpt-subscription-pool-storage.json`，所选后端会即时生效，无需重启；各线路卡片不再重复提供这个全局选择器；
 - **不做跨存储自动搬迁**：原后端中的账号和密钥原封不动保留在原处，切回即可恢复；切换后只读取新后端，首次切到 `credentials` 需要在新的存储中重新登录或保存 API Key；
-- **Kimi Code 与其他平台凭据同样遵循选择**：Kimi Code、Claude 等通过平台凭据工厂保存的登录令牌与旧凭据回写共用同一个 `poolStorage`。选择 `credentials` 后，在 Linux 上即使未安装 `secret-tool`、没有 D-Bus 会话或密钥环未解锁，这些路径也只读写 DSH 凭据记录，不会尝试启动 `secret-tool`；宿主未提供凭据库服务时明确报错，不会静默回退到密钥环；
+- **Kimi Code 与其他平台凭据同样遵循选择**：Kimi Code、Claude、豆包工作等通过平台凭据工厂保存的登录令牌、Cookie 账号与旧凭据回写共用同一个 `poolStorage`。选择 `credentials` 后，在 Linux 上即使未安装 `secret-tool`、没有 D-Bus 会话或密钥环未解锁，这些路径也只读写 DSH 凭据记录，不会尝试启动 `secret-tool`；宿主未提供凭据库服务时明确报错，不会静默回退到密钥环；
 - **单 Key 线路同样显式选择**：千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub、阿里云百炼与 Vercel Token Pass 的 API Key 遵循同一个 `poolStorage`。选择 `credentials` 后写入上述 `single-key-` grant record；选择 `keyring` 时仍使用各平台密钥环，Secret Service 不可用会明确失败并提示切换，不会自动改用凭据库；
 - **单凭据文件清理位置**（若卸载前未点击注销需手工清理）：
   - Windows：`%DSH_HOME%\storages\`（默认 `%USERPROFILE%\.dsh\storages\`）下的 `dsh-chatgpt-subscription\oauth.dpapi` 及各线路 `*.dpapi`；
@@ -361,7 +361,7 @@ promptCacheOverrides:
 - **Antigravity（ACP）流空闲超时**：设置卡以毫秒配置，默认 `120000`，只接受不超过 Node 定时器上限的正整数；超时后重试接回原生回合，不取消仍在运行的 Agent。
 - **Antigravity（ACP）工具协作**：默认「工具权限 → 自动批准」「自带工具 → 允许，与 DSH 协作」。升级后第一次读取旧配置时，这两项和 Auto 会一次性改为新默认值，包括之前手动设为拒绝或关闭的选项。线路启停、模型、超时等不变。自带工具在 DSH 之外执行，不经 DSH 审批；需要限制时，请在升级后、发起任务前重新选择拒绝，后续会保留你的选择。
 - **Auto 模式**：默认开启，仅在两项工具设置都允许且官方支持时请求。仍需许可的操作（可能包括高风险命令）也按「工具权限」自动批准，不会转为 DSH 人工确认。可在「最近一轮工具活动」查看实际结果。
-- **从旧版本升级**：原来那份全局代理设置会**一次性复制到 `LINE_PROXY_PROVIDER_IDS` 中的全部线路**（31 条，不含 `aws-quick`），升级后行为不变；此后每条线路各自独立。
+- **从旧版本升级**：原来那份全局代理设置会**一次性复制到 `LINE_PROXY_PROVIDER_IDS` 中的全部线路**（32 条，不含 `aws-quick`），升级后行为不变；此后每条线路各自独立。
 
 ### 搜索后端与 `web_fetch` 抓取接管
 
@@ -388,7 +388,7 @@ promptCacheOverrides:
 $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queueTimeoutMs":120000}'
 ```
 
-- 支持键：`default`、`queueTimeoutMs`，以及全部 31 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`、`vercel-token-pass`。
+- 支持键：`default`、`queueTimeoutMs`，以及全部 33 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`、`vercel-token-pass`、`composio`、`doubao-work`。
 - `0` 或缺省表示不限制；非法 JSON 或未知字段会在启动时直接报错拒绝（fail-closed）。
 
 ### 脱敏请求诊断日志（`DSH_PROVIDER_DIAGNOSTICS`）
@@ -538,3 +538,9 @@ Codex 订阅的客户端版本默认是经官方 rust-v0.177.4 源码核验的 `
 ## Composio Arena（实验）
 
 `composio` 使用 Composio Dashboard 登录会话（`orgSlug` + `wos-session`）而非项目 API Key，支持多账号池与 JSON 批量导入；设置页可直接粘贴导出的 `/api/arena` 请求头、`wos-session`、旧会话 JSON，或账号数组 / `{accounts:[...]}`，仅保留 `wos-session` 与组织标识。组织 slug 允许 `.`、`+` 等正常符号。凭据由平台加密存储承载，号池逻辑路径为 `$DSH_HOME/storages/composio-pool.json`（设置位于 `$DSH_HOME/storages/composio-settings.json`），旧单 Key 槽位会自动迁移并跟随当前主账号回写。各模型使用真实上下文与安全的默认输出预算；本地估算按文本长度及每张图片 1,600 tokens 预留，覆盖上下文最小 4,416。12 个视觉模型可接收 PNG、JPEG、GIF 或 WebP 图片，DeepSeek V4 Pro 仅接受文本；Cookie 仅在主机侧发往 Dashboard，不能放进聊天、预设或客户端配置。详见 [Composio 实验线路](composio-line-plan.md)。
+
+## 豆包工作
+
+`doubao-work` 没有新增插件配置项或专用环境变量。Cookie 账号跟随全局 `poolStorage`，在平台加密凭据或 DSH 凭据库中保存；设置、目录快照和签到记录位于插件状态目录。Cookie 只在宿主设置卡导入或替换，原文、解析对、指纹及由其生成的头不下发给浏览器，也不进入日志、错误或 DTO。
+
+模型菜单刷新调用账号的 `POST /alice/slot/action_bar_v3/brief_list`，只读取已证实的菜单字段，不把普通窗口字段猜成 1M；刷新失败保留已有快照或 bundled 基线。账号池与模型上限、Cookie 导入限制、显式 1M 和本地输出预留见[供应线路指南](providers.md#34-豆包工作cookiedoubao-work)，不要把本地预算写成上游配额。

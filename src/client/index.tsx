@@ -147,6 +147,7 @@ import { installVercelTokenPassStyles } from './providers/vercel-token-pass/styl
 import { ComposioSection } from './providers/composio/ComposioSection.tsx'
 import { dictionaries as composioDicts, NS_COMPOSIO, type ComposioLocaleKey } from './providers/composio/locales.ts'
 import { installComposioStyles } from './providers/composio/styles.ts'
+import { dictionaries as doubaoWorkDicts, NS_DOUBAO_WORK, type DoubaoWorkLocaleKey } from './providers/doubao-work/locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   /** Every registered namespace, typed by its own dictionary, so a renamed key is a compile error instead of rendering the key name. */
@@ -191,6 +192,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-model-checklist': ModelChecklistLocaleKey
   'dsh-vercel-token-pass': VercelTokenPassLocaleKey
   'dsh-composio': ComposioLocaleKey
+  'dsh-doubao-work': DoubaoWorkLocaleKey
   }
 }
 
@@ -334,6 +336,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installVercelTokenPassStyles(); return () => {} }, 'dsh-vercel-token-pass: styles')
   ctx.effect(() => ctx.locale.register(NS_COMPOSIO, composioDicts), 'dsh-composio: dictionaries')
   ctx.effect(() => { installComposioStyles(); return () => {} }, 'dsh-composio: styles')
+  ctx.effect(() => ctx.locale.register(NS_DOUBAO_WORK, doubaoWorkDicts), 'dsh-doubao-work: dictionaries')
   // Subagent card: same id and lower priority shadow the host card; the plugin keeps its own global-plus-per-primary-model lists.
   ctx.effect(() => ctx.locale.register(NS_SUBAGENT, subagentDicts), 'dsh-subagent-settings: dictionaries')
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')

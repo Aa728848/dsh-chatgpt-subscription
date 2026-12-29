@@ -12,7 +12,7 @@
 
 ## 支持线路
 
-在 **设置 → 订阅服务** 中统一管理以下 **32 条**线路的启停、账号池、模型勾选与网络代理：
+在 **设置 → 订阅服务** 中统一管理以下 **33 条**线路的启停、账号池、模型勾选与网络代理：
 
 | 线路 | Provider ID | 登录方式 |
 | --- | --- | --- |
@@ -48,8 +48,9 @@
 | 华为云 CodeArts（码道） | `codearts` | 浏览器 OAuth（PKCE + DPoP）/ 多账号池；自动续期、积分模型目录与额度 |
 | Vercel Token Pass | `vercel-token-pass` | Vercel AI Gateway API Key；8 个精选模型、实时目录与缓存统计 |
 | Composio Arena（实验） | `composio` | Composio Dashboard 登录会话；13 个 Arena 模型可切换，逐模型显示真实上下文、输出上限与图片能力（DeepSeek V4 Pro 仅文本），支持各自的思考档位；同一会话自动续用远端会话，只发送新增消息；可经本地工具桥调用 DSH 工具；[设计与边界](docs/composio-line-plan.md) |
+| 豆包工作 | `doubao-work` | 导入 / 替换网页 Cookie；Host 加密账号池，无登录或自动续期流程；支持文本与文本桥接工具，不接收图片；模型通过账号菜单协议刷新，用量按账号显示缓存并支持手动刷新，签到需显式执行 |
 
-> 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
+> 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`、`doubao-work`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
 
 ## 主要能力
 
@@ -62,6 +63,7 @@
 - **滚动压缩**：支持的线路在缓存仍热时可保留部分早期原文。可在「运行增强」中关闭或按会话查看[本地压缩效果](docs/configuration.md#滚动压缩与效果统计)。
 - **压缩模型**：在本地压缩线路的详情页独立选择摘要模型，默认跟随会话模型。跨线路选择会将待压缩的历史发送给目标服务商并使用其额度。
 - **跨平台凭据存储**：默认使用系统加密密钥环（Windows DPAPI / macOS Keychain / Linux Secret Service），无桌面环境的服务器可切换为 DSH 凭据库。
+- **豆包工作 Cookie 线路**：可导入或替换网页 Cookie，在共享账号池中调度；通过账号菜单协议刷新模型与上下文档位，用量显示按账号缓存并支持手动刷新，自动签到默认关闭且可显式签到。支持文本和文本桥接工具，图片不上传。32,768 只是本地输出预留，1M 只在显式选择时声明；尚无真实账号在线验收。
 - **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `direct` 直通、`dispatch` 调度、`reverse` 逆向（图/前沿驱动）与 `swarm` 蜂窝（澄清后全员推进、主代理验收）四套预设。
 - **三语支持**：设置页与宿主提示完整支持简体中文、English、Русский。
 

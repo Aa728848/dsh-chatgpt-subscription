@@ -135,6 +135,7 @@ describe('compaction routing listener', () => {
   const native = ['codex-chatgpt', 'chatgpt-api', 'claude-api', 'relayone', 'sub2api']
   it('covers all registered local sources and excludes every native compaction line', () => {
     expect([...LOCAL_COMPACTION_PROVIDERS].sort()).toEqual(CONTROLLED_ROUTE_PROVIDERS.filter(id => !native.includes(id)).sort())
+    expect([...LOCAL_COMPACTION_PROVIDERS]).toContain('doubao-work')
   })
   it.each([...native, 'unknown', ''])('does not read any setting or send a second request for %s', async provider => {
     const reads: string[] = []

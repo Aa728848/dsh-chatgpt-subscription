@@ -329,6 +329,7 @@ export const dictionary: Record<LocaleKey, string> = {
   'cardName.codearts': 'Huawei Cloud CodeArts',
   'cardName.vercel-token-pass': 'Vercel Token Pass',
   'cardName.composio': 'Composio Sandbox (экспериментально)',
+  'cardName.doubao-work': 'Doubao Work',
   modelChecklistCount: 'Включено {count}/{total}',
   codeRunTitle: 'Вызов инструмента',
   codeRunOutput: 'Вывод',

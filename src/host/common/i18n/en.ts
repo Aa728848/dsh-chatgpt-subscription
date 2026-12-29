@@ -8,6 +8,7 @@ export const en: Record<HostLocaleKey, string> = {
   'provider.minimax-code': 'MiniMax Code (Coding Subscription)',
   'provider.qoder': 'Qoder Subscription',
   'provider.step-code': 'Step Code (Step Plan Subscription)',
+  'provider.doubao-work': 'Doubao Work (Cookie)',
 
   'pool.maxAccounts': 'The {provider} account pool holds at most {max} accounts; delete one that is no longer used first.',
   'pool.notSignedIn': 'No {provider} account is signed in; add one on the settings page first.',

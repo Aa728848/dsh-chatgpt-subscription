@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { modelTrialArm } from './host/common/model-trial.ts'
 import { installModelExperiment } from './host/runtime/model-experiment.ts'
@@ -571,6 +572,35 @@ import { ComposioAccountPool } from './host/providers/composio/account-pool.ts'
 import { COMPOSIO_MODEL_CATALOG, catalogModelOptions as composioCatalogModelOptions } from './host/providers/composio/model-catalog.ts'
 import { registerComposioRoutes } from './host/providers/composio/routes.ts'
 import { COMPOSIO_PROVIDER_ID, COMPOSIO_PROVIDER_NAME } from './shared/composio-contracts.ts'
+import { DoubaoWorkAdapter } from './host/providers/doubao-work/adapter.ts'
+import { DoubaoWorkClient } from './host/providers/doubao-work/client.ts'
+import { doubaoWorkText } from './host/providers/doubao-work/messages.ts'
+import { DoubaoWorkAccountPool } from './host/providers/doubao-work/account-pool.ts'
+import { CHECKIN_TICK_MS as DOUBAO_WORK_CHECKIN_TICK_MS, DoubaoWorkCheckinService } from './host/providers/doubao-work/checkin.ts'
+import {
+  DOUBAO_WORK_FALLBACK_MODELS,
+  doubaoWorkModelOptions,
+  parsePersistedDoubaoWorkModelEntries,
+  persistedDoubaoWorkModelRecord,
+  readDoubaoWorkModelMenu,
+  selectDoubaoWorkCatalog,
+  type DoubaoWorkModelEntry,
+} from './host/providers/doubao-work/model-catalog.ts'
+import { clearDoubaoWorkQuotaCache, DoubaoWorkQuotaService } from './host/providers/doubao-work/quota.ts'
+import { registerDoubaoWorkRoutes } from './host/providers/doubao-work/routes.ts'
+import { DoubaoWorkCredentialStore } from './host/providers/doubao-work/token-store.ts'
+import {
+  DOUBAO_WORK_PROVIDER_ID,
+  DOUBAO_WORK_PROVIDER_NAME,
+  isDoubaoWorkReasoningEffort,
+  type DoubaoWorkCatalogSource,
+  type DoubaoWorkSettingsDto,
+  type DoubaoWorkSettingsUpdateDto,
+  type DoubaoWorkStatusDto,
+} from './shared/doubao-work-contracts.ts'
+import { SingleKeySettingsStore } from './host/providers/_openai-chat/token-store.ts'
+import { readCatalogSnapshot, writeCatalogSnapshot } from './host/common/catalog-snapshot.ts'
+import { isRecord } from './host/common/json-utils.ts'
 
 interface Volatile<T> {
   get(): T
@@ -979,6 +1009,107 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('多账号池与单 Key 线路的凭据后端：keyring 使用系统密钥环，credentials 使用 DSH 凭据库（无桌面服务器推荐）。'),
 })
 
+type DoubaoWorkStoredSettings = DoubaoWorkSettingsDto & { selectionVersion: number }
+const DOUBAO_WORK_SETTINGS_VERSION = 1
+function doubaoWorkSettingsPath(): string { return join(dshHomeDir(), 'storages', 'doubao-work-settings.json') }
+const DOUBAO_WORK_CATALOG_SNAPSHOT = 'doubao-work'
+
+function defaultDoubaoWorkSettings(): DoubaoWorkStoredSettings {
+  return {
+    enabled: true,
+    enabledModelIds: null,
+    selectionVersion: DOUBAO_WORK_SETTINGS_VERSION,
+    contextWindowOverrides: {},
+    defaultReasoningEffort: null,
+    checkin: { enabled: false },
+  }
+}
+
+function parseDoubaoWorkSettings(value: unknown): DoubaoWorkStoredSettings {
+  const record = isRecord(value) ? value : {}
+  const enabledModelIds = Array.isArray(record.enabledModelIds)
+    ? [...new Set(record.enabledModelIds
+      .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+      .map(id => id.trim()))]
+    : null
+  const contextWindowOverrides: Record<string, number> = {}
+  if (isRecord(record.contextWindowOverrides)) {
+    for (const [id, raw] of Object.entries(record.contextWindowOverrides)) {
+      if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) contextWindowOverrides[id] = raw
+    }
+  }
+  return {
+    enabled: record.enabled !== false,
+    enabledModelIds,
+    selectionVersion: DOUBAO_WORK_SETTINGS_VERSION,
+    contextWindowOverrides,
+    defaultReasoningEffort: isDoubaoWorkReasoningEffort(record.defaultReasoningEffort) ? record.defaultReasoningEffort : null,
+    checkin: { enabled: isRecord(record.checkin) && record.checkin.enabled === true },
+  }
+}
+
+function mergeDoubaoWorkSettings(
+  current: DoubaoWorkStoredSettings,
+  patch: DoubaoWorkSettingsUpdateDto,
+): DoubaoWorkStoredSettings {
+  const contextWindowOverrides = { ...current.contextWindowOverrides }
+  if (patch.contextWindowOverrides !== undefined) {
+    for (const [id, raw] of Object.entries(patch.contextWindowOverrides)) {
+      if (raw === null) { delete contextWindowOverrides[id]; continue }
+      if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) contextWindowOverrides[id] = raw
+    }
+  }
+  return parseDoubaoWorkSettings({
+    ...current,
+    ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+    ...(patch.enabledModelIds === undefined ? {} : { enabledModelIds: patch.enabledModelIds }),
+    ...(patch.defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort: patch.defaultReasoningEffort }),
+    ...(patch.checkin === undefined ? {} : { checkin: { ...current.checkin, ...patch.checkin } }),
+    contextWindowOverrides,
+    selectionVersion: DOUBAO_WORK_SETTINGS_VERSION,
+  })
+}
+
+const DOUBAO_WORK_CHAT_PATH = '/chat/completion'
+const DOUBAO_WORK_SCOPED_CHAT_PATH = '/chat/completions'
+const DOUBAO_WORK_SCOPE_PREFIX = 'doubao-work-cookie:'
+
+/** Keep Doubao's Cookie-scoped generation gate local to its own line adapter. */
+function createDoubaoWorkFetch(diagnosticFetch: typeof fetch, limits: ReturnType<typeof readModelRequestLimits>): typeof fetch {
+  const restoreFetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = init ?? {}
+    if (!(typeof input === 'string' || input instanceof URL) || (request.method ?? 'GET').toUpperCase() !== 'POST') {
+      return diagnosticFetch(input, init)
+    }
+    const url = new URL(String(input))
+    const headers = new Headers(request.headers)
+    if (url.pathname !== DOUBAO_WORK_SCOPED_CHAT_PATH || !headers.get('x-api-key')?.startsWith(DOUBAO_WORK_SCOPE_PREFIX)) {
+      return diagnosticFetch(input, init)
+    }
+    url.pathname = DOUBAO_WORK_CHAT_PATH
+    headers.delete('x-api-key')
+    return diagnosticFetch(url.toString(), { ...request, headers })
+  }) as typeof fetch
+  const guardedFetch = createControlledModelFetch(restoreFetch, { provider: DOUBAO_WORK_PROVIDER_ID, limits })
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = init ?? {}
+    if (!(typeof input === 'string' || input instanceof URL) || (request.method ?? 'GET').toUpperCase() !== 'POST') {
+      return guardedFetch(input, init)
+    }
+    const url = new URL(String(input))
+    if (url.pathname !== DOUBAO_WORK_CHAT_PATH) return guardedFetch(input, init)
+    const headers = new Headers(request.headers)
+    const cookie = headers.get('cookie') ?? ''
+    // The transient scope is hashed and removed before diagnostics or the network see the request.
+    headers.set('x-api-key', DOUBAO_WORK_SCOPE_PREFIX + createHash('sha256').update(cookie).digest('hex'))
+    url.pathname = DOUBAO_WORK_SCOPED_CHAT_PATH
+    return guardedFetch(url.toString(), { ...request, headers })
+  }) as typeof fetch
+}
+
+function classifyDoubaoWorkEndpoint(_url: string, pathname: string): 'chat_completions' | null {
+  return pathname === '/chat/completion' || pathname === '/chat/async/chunk_stream' ? 'chat_completions' : null
+}
 export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', 'loader']
 
 export function apply(ctx: Context, pluginConfig: Config = {}): void {
@@ -2393,12 +2524,20 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ? (record: unknown): void => ctx.logger.info('[provider-timing] ' + JSON.stringify(record))
       : undefined
     const baseFetchFor = (provider: ControlledProvider) => proxyFetchFor(provider === 'claude' ? 'claude-subscription' : provider)
-    const modelFetch = Object.fromEntries(CONTROLLED_PROVIDERS.map(provider => [
-      provider, createControlledModelFetch(createDiagnosticFetch(baseFetchFor(provider), {
+    const modelFetch = Object.fromEntries(CONTROLLED_PROVIDERS.map(provider => {
+      const doubaoWork = provider === DOUBAO_WORK_PROVIDER_ID
+      const diagnosticFetch = createDiagnosticFetch(baseFetchFor(provider), {
         provider,
         onRecord: record => ctx.logger.info('[provider-diagnostics] ' + JSON.stringify(record)),
-      }), { provider, limits: providerLimits }),
-    ])) as Record<ControlledProvider, typeof fetch>
+        ...(doubaoWork ? { classifyEndpoint: classifyDoubaoWorkEndpoint } : {}),
+      })
+      return [
+        provider,
+        doubaoWork
+          ? createDoubaoWorkFetch(diagnosticFetch, providerLimits)
+          : createControlledModelFetch(diagnosticFetch, { provider, limits: providerLimits }),
+      ]
+    })) as Record<ControlledProvider, typeof fetch>
     const disposeCommandCodeRoutes = registerCommandCodeRoutes(
       ctx,
       commandCodeStore,
@@ -3321,6 +3460,201 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       conflict: () => composioClaim.conflict(),
     }, composioAccountPool)
 
+    // Doubao Work: Cookie-only account pool, JSON settings, persisted catalog snapshot,
+    // quota/check-in services and the text-only adapter. The line owns no native tools or cache claims.
+    const doubaoWorkStore = new DoubaoWorkCredentialStore()
+    const doubaoWorkAccountPool = new DoubaoWorkAccountPool({ store: doubaoWorkStore })
+    const doubaoWorkSettingsStore = new SingleKeySettingsStore<DoubaoWorkStoredSettings, DoubaoWorkSettingsUpdateDto>({
+      providerLabel: DOUBAO_WORK_PROVIDER_NAME,
+      selectionVersion: DOUBAO_WORK_SETTINGS_VERSION,
+      defaults: defaultDoubaoWorkSettings,
+      parse: parseDoubaoWorkSettings,
+      merge: mergeDoubaoWorkSettings,
+    }, doubaoWorkSettingsPath())
+    let doubaoWorkSettingsState = defaultDoubaoWorkSettings()
+    void doubaoWorkSettingsStore.read().then(value => { doubaoWorkSettingsState = value }).catch(() => undefined)
+    const doubaoWorkSettings = {
+      read: async (): Promise<DoubaoWorkStoredSettings> => {
+        const value = await doubaoWorkSettingsStore.read()
+        doubaoWorkSettingsState = value
+        return value
+      },
+      update: async (patch: DoubaoWorkSettingsUpdateDto): Promise<DoubaoWorkStoredSettings> => {
+        const value = await doubaoWorkSettingsStore.updateSettings(patch)
+        doubaoWorkSettingsState = value
+        return value
+      },
+    }
+    interface DoubaoWorkCatalogState {
+      readonly models: readonly DoubaoWorkModelEntry[]
+      readonly source: DoubaoWorkCatalogSource
+      readonly fetchedAt: number | null
+    }
+    const doubaoWorkClient = new DoubaoWorkClient({ fetchFn: modelFetch[DOUBAO_WORK_PROVIDER_ID] })
+    let doubaoWorkCatalogState: DoubaoWorkCatalogState | undefined
+    let doubaoWorkCatalogError: string | undefined
+    let doubaoWorkCatalogRefreshing = false
+    const readDoubaoWorkCatalog = async (): Promise<DoubaoWorkCatalogState> => {
+      if (doubaoWorkCatalogState !== undefined) return doubaoWorkCatalogState
+      const snapshot = await readCatalogSnapshot(DOUBAO_WORK_CATALOG_SNAPSHOT, parsePersistedDoubaoWorkModelEntries)
+      const selected = selectDoubaoWorkCatalog({
+        ...(snapshot === undefined ? {} : { snapshot: snapshot.models }),
+        bundled: DOUBAO_WORK_FALLBACK_MODELS,
+      })
+      doubaoWorkCatalogState = {
+        models: selected.models,
+        source: selected.source,
+        fetchedAt: snapshot?.fetchedAt ?? null,
+      }
+      return doubaoWorkCatalogState
+    }
+    const refreshDoubaoWorkCatalog = async (): Promise<DoubaoWorkCatalogState> => {
+      doubaoWorkCatalogRefreshing = true
+      try {
+        const selected = await doubaoWorkAccountPool.getCredentialAccount(doubaoWorkClient.fetchFn)
+        const live = await readDoubaoWorkModelMenu(selected.credentials, { client: doubaoWorkClient })
+        const snapshot = await readCatalogSnapshot(DOUBAO_WORK_CATALOG_SNAPSHOT, parsePersistedDoubaoWorkModelEntries)
+        const catalog = selectDoubaoWorkCatalog({
+          live,
+          ...(snapshot === undefined ? {} : { snapshot: snapshot.models }),
+          bundled: DOUBAO_WORK_FALLBACK_MODELS,
+        })
+        const fetchedAt = Date.now()
+        doubaoWorkCatalogState = { models: catalog.models, source: catalog.source, fetchedAt }
+        await writeCatalogSnapshot(
+          DOUBAO_WORK_CATALOG_SNAPSHOT,
+          catalog.models.map(persistedDoubaoWorkModelRecord),
+          fetchedAt,
+        )
+        doubaoWorkCatalogError = undefined
+        return doubaoWorkCatalogState
+      } catch (error) {
+        doubaoWorkCatalogError = error instanceof Error ? error.message : String(error)
+        throw error
+      } finally {
+        doubaoWorkCatalogRefreshing = false
+      }
+    }
+    const doubaoWorkQuota = new DoubaoWorkQuotaService({
+      pool: doubaoWorkAccountPool,
+      client: doubaoWorkClient,
+    })
+    let doubaoWorkQuotaFlight: Promise<void> | undefined
+    let doubaoWorkQuotaController: AbortController | undefined
+    let doubaoWorkQuotaRevision = 0
+    let doubaoWorkQuotaRefreshing = false
+    let doubaoWorkQuotaError: string | undefined
+    const doubaoWorkCheckin = new DoubaoWorkCheckinService(doubaoWorkStore, {
+      client: doubaoWorkClient,
+      settings: () => doubaoWorkSettingsState.checkin,
+      ready: async () => { doubaoWorkSettingsState = await doubaoWorkSettingsStore.read() },
+      logger: ctx.logger,
+    })
+    const doubaoWorkAdapter = new DoubaoWorkAdapter({
+      pool: doubaoWorkAccountPool,
+      readSettings: doubaoWorkSettings.read,
+      readCatalog: async () => (await readDoubaoWorkCatalog()).models,
+      client: doubaoWorkClient,
+      fetchFn: modelFetch[DOUBAO_WORK_PROVIDER_ID],
+    })
+    const doubaoWorkClaim = claimProviderRoute(ctx, {
+      providerId: DOUBAO_WORK_PROVIDER_ID, label: DOUBAO_WORK_PROVIDER_NAME, adapter: doubaoWorkAdapter,
+    })
+    const readDoubaoWorkStatus = async (): Promise<DoubaoWorkStatusDto> => {
+      const settings = await doubaoWorkSettings.read()
+      const [poolStatus, catalog, checkin] = await Promise.all([
+        doubaoWorkAccountPool.poolStatus(),
+        readDoubaoWorkCatalog(),
+        doubaoWorkCheckin.summary().catch(() => null),
+      ])
+      const quotaAccountId = [
+        poolStatus.activeAccountId,
+        poolStatus.accounts.find(account => account.isPrimary)?.id,
+        poolStatus.accounts[0]?.id,
+      ].find((id): id is string => id !== undefined && poolStatus.accounts.some(account => account.id === id))
+      const quota = doubaoWorkQuota.cached(quotaAccountId)
+      return {
+        providerId: DOUBAO_WORK_PROVIDER_ID,
+        enabled: settings.enabled,
+        authenticated: poolStatus.accounts.length > 0,
+        poolInstalled: poolStatus.poolInstalled,
+        serving: doubaoWorkClaim.serving(),
+        conflict: doubaoWorkClaim.conflict(),
+        accounts: poolStatus.accounts,
+        rotationStrategy: poolStatus.rotationStrategy,
+        ...(poolStatus.activeAccountId === undefined ? {} : { activeAccountId: poolStatus.activeAccountId }),
+        storagePath: doubaoWorkStore.path(),
+        models: doubaoWorkModelOptions(settings, catalog.models),
+        enabledModelIds: settings.enabledModelIds,
+        contextWindowOverrides: settings.contextWindowOverrides,
+        defaultReasoningEffort: settings.defaultReasoningEffort,
+        quotaSupported: true,
+        ...(quota === undefined ? {} : { quota }),
+        quotaRefreshing: doubaoWorkQuotaRefreshing,
+        ...(doubaoWorkQuotaError === undefined ? {} : { quotaError: doubaoWorkQuotaError }),
+        catalogSource: catalog.source,
+        catalogFetchedAt: catalog.fetchedAt,
+        catalogRefreshing: doubaoWorkCatalogRefreshing,
+        ...(doubaoWorkCatalogError === undefined ? {} : { catalogError: doubaoWorkCatalogError }),
+        checkin,
+      }
+    }
+    const disposeDoubaoWorkRoutes = registerDoubaoWorkRoutes(ctx, {
+      store: doubaoWorkStore,
+      pool: doubaoWorkAccountPool,
+      settings: doubaoWorkSettings,
+      getStatus: readDoubaoWorkStatus,
+      knownModelIds: async () => new Set((await readDoubaoWorkCatalog()).models.map(model => model.id)),
+      quotaRefresh: async () => {
+        if (doubaoWorkQuotaFlight !== undefined) return doubaoWorkQuotaFlight
+        const revision = ++doubaoWorkQuotaRevision
+        const controller = new AbortController()
+        doubaoWorkQuotaController = controller
+        doubaoWorkQuotaRefreshing = true
+        doubaoWorkQuotaError = undefined
+        const flight = (async () => {
+          let accountId: string | undefined
+          try {
+            const selected = await doubaoWorkAccountPool.getCredentialAccount(doubaoWorkClient.fetchFn)
+            accountId = selected.account.id
+            await doubaoWorkQuota.refresh(accountId, controller.signal)
+          } catch (error) {
+            if (revision === doubaoWorkQuotaRevision) {
+              doubaoWorkQuotaError = error instanceof Error ? error.message : String(error)
+            }
+          } finally {
+            if (revision === doubaoWorkQuotaRevision) {
+              doubaoWorkQuotaRefreshing = false
+            } else if (accountId !== undefined) {
+              // An account replacement can race an in-flight read; never let that old Cookie repopulate quota.
+              clearDoubaoWorkQuotaCache(accountId)
+            }
+            if (doubaoWorkQuotaController === controller) doubaoWorkQuotaController = undefined
+          }
+        })()
+        doubaoWorkQuotaFlight = flight
+        try { await flight } finally {
+          if (doubaoWorkQuotaFlight === flight) doubaoWorkQuotaFlight = undefined
+        }
+      },
+      checkinRun: async () => { await doubaoWorkCheckin.tick(true) },
+      catalogRefresh: refreshDoubaoWorkCatalog,
+      connectionTest: async () => ({ modelCount: (await refreshDoubaoWorkCatalog()).models.length }),
+      onAccountsChanged: () => {
+        doubaoWorkQuotaRevision += 1
+        doubaoWorkQuotaController?.abort()
+        doubaoWorkQuotaRefreshing = false
+        doubaoWorkQuotaError = undefined
+      },
+    })
+    const doubaoWorkCheckinTick = (): void => {
+      void doubaoWorkCheckin.tick().catch((error) => {
+        ctx.logger.warn(`[dsh-chatgpt-subscription] Doubao Work check-in tick failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
+    const doubaoWorkCheckinTimer = setInterval(doubaoWorkCheckinTick, DOUBAO_WORK_CHECKIN_TICK_MS)
+    doubaoWorkCheckinTick()
+
     // ChatGPT pool mirrors into the platform store, so a pre-pool sign-in is projected as
     // primary without an import step.
     // sign-in is the primary account with no migration.
@@ -3887,6 +4221,21 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         return vercelTokenPassModelOptions(snapshot.entries, current)
       }, VERCEL_TOKEN_PASS_MODEL_CATALOG.length),
       planLineSource('composio', COMPOSIO_PROVIDER_ID, composioSettings, composioStore, composioCatalogModelOptions, COMPOSIO_MODEL_CATALOG.length),
+      {
+        id: 'doubao-work', providerId: DOUBAO_WORK_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const status = await readDoubaoWorkStatus()
+          const enabledModels = status.models.filter(model => model.enabled)
+          return {
+            enabled: status.enabled,
+            accountCount: status.accounts.length,
+            authenticated: status.accounts.length > 0,
+            enabledModelCount: enabledModels.length,
+            totalModelCount: catalogTotal(status.models.length),
+            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
+          }
+        },
+      },
     ]
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
     // Update check/apply belongs to the page, not a line. Host proxy fetch is required
@@ -4157,6 +4506,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       vercelTokenPassClaim.dispose()
       disposeComposioRoutes()
       composioClaim.dispose()
+      disposeDoubaoWorkRoutes()
+      doubaoWorkClaim.dispose()
+      clearInterval(doubaoWorkCheckinTimer)
     }
   }, 'dsh-chatgpt-subscription: adapter, routes, and lifecycle')
 }
@@ -5207,3 +5559,19 @@ export { COMPOSIO_MODEL_CATALOG, catalogModelOptions as composioCatalogModelOpti
 export { registerComposioRoutes, getComposioWebStatus } from './host/providers/composio/routes.ts'
 export * from './shared/composio-contracts.ts'
 export * from './shared/vercel-token-pass-contracts.ts'
+export { DoubaoWorkAdapter } from './host/providers/doubao-work/adapter.ts'
+export { DoubaoWorkAccountPool } from './host/providers/doubao-work/account-pool.ts'
+export { DoubaoWorkCheckinService, runDoubaoWorkCheckin } from './host/providers/doubao-work/checkin.ts'
+export { DoubaoWorkClient, doubaoWorkRetryAfterMs } from './host/providers/doubao-work/client.ts'
+export {
+  DOUBAO_WORK_FALLBACK_MODELS,
+  DOUBAO_WORK_KNOWN_MODELS,
+  doubaoWorkModelOptions,
+  parsePersistedDoubaoWorkModelEntries,
+  resolveDoubaoWorkModel,
+  selectDoubaoWorkCatalog,
+} from './host/providers/doubao-work/model-catalog.ts'
+export { DoubaoWorkQuotaService, readDoubaoWorkQuota } from './host/providers/doubao-work/quota.ts'
+export { registerDoubaoWorkRoutes } from './host/providers/doubao-work/routes.ts'
+export { DoubaoWorkCredentialStore, parseDoubaoWorkCredentialBatch } from './host/providers/doubao-work/token-store.ts'
+export * from './shared/doubao-work-contracts.ts'

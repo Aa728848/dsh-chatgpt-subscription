@@ -365,6 +365,23 @@ export const PROVIDER_SCOPED_TIERS: Readonly<Record<string, Readonly<Record<stri
   'tencent-tokenhub': Object.freeze({
     'deepseek-flash': 'standard',
   }),
+  'doubao-work': Object.freeze({
+    'seed-lite-7b': 'lightweight',
+    'deepseek-v4-1-flash': 'standard',
+    'kimi-k3-1-pro': 'standard',
+    'kimi-k3-1-pro-highspeed': 'standard',
+    'kimi-k3': 'standard',
+    'glm-5-3': 'standard',
+    'glm-5-3-flash': 'lightweight',
+    'deepseek-v4-pro-ga': 'standard',
+    'doubao-2-1-pro': 'standard',
+    'glm-5-4': 'standard',
+    'qwen4-max': 'standard',
+    'qwen3-8-max': 'standard',
+    'mimo-v2-6-flash': 'lightweight',
+    'mimo-v2-6-pro': 'standard',
+    'minimax-m4': 'standard',
+  }),
 })
 
 /**

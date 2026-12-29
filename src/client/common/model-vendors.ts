@@ -33,6 +33,7 @@ const IBM = vendor('ibm', 'IBM')
 const COHERE = vendor('cohere', 'Cohere')
 const HUAWEI = vendor('huawei', 'Huawei')
 const AMAZON = vendor('amazon', 'Amazon')
+const DOUBAO = vendor('doubao', 'Doubao')
 
 const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   anthropic: ANTHROPIC,
@@ -80,6 +81,8 @@ const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   reflection: vendor('reflection', 'Reflection'),
   poolside: vendor('poolside', 'Poolside'),
   amazon: AMAZON,
+  doubao: DOUBAO,
+  seed: DOUBAO,
 }
 
 /** Families are matched at the start, so a fine-tune named `foo-llama` does not steal the vendor. */
@@ -105,6 +108,7 @@ const FAMILY_RULES: ReadonlyArray<{ re: RegExp; vendor: VendorSpec }> = [
   { re: /^granite/, vendor: IBM },
   { re: /^(command-r|command-a|aya)/, vendor: COHERE },
   { re: /^(openpangu|pangu)/, vendor: HUAWEI },
+  { re: /^(doubao|seed)(?:[-_.]|$)/, vendor: DOUBAO },
 ]
 
 function titleCasePrefix(raw: string): string {

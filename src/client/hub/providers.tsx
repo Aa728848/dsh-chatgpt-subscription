@@ -65,6 +65,8 @@ import { VercelTokenPassSection } from '../providers/vercel-token-pass/VercelTok
 import { ComposioSection } from '../providers/composio/ComposioSection.tsx'
 import { COMPOSIO_PROVIDER_NAME, COMPOSIO_ROUTE_PREFIX } from '../../shared/composio-contracts.ts'
 import { VERCEL_TOKEN_PASS_PROVIDER_NAME, VERCEL_TOKEN_PASS_ROUTE_PREFIX } from '../../shared/vercel-token-pass-contracts.ts'
+import { DoubaoWorkSection } from '../providers/doubao-work/DoubaoWorkSection.tsx'
+import { DOUBAO_WORK_PROVIDER_NAME, DOUBAO_WORK_ROUTE_PREFIX } from '../../shared/doubao-work-contracts.ts'
 import type { HubProviderId } from './brand-icons.tsx'
 
 export interface HubDetailRenderProps {
@@ -375,6 +377,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(COMPOSIO_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <ComposioSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'doubao-work',
+    proxyLine: 'doubao-work',
+    name: DOUBAO_WORK_PROVIDER_NAME,
+    category: 'subscription',
+    setEnabled: (enabled) => postLineSettings(DOUBAO_WORK_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <DoubaoWorkSection onModelChange={onModelChange} />,
   },
 ]
 

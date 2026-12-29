@@ -9,6 +9,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'provider.minimax-code': 'MiniMax Code (подписка для кода)',
   'provider.qoder': 'Qoder (подписка)',
   'provider.step-code': 'Step Code (подписка Step Plan)',
+  'provider.doubao-work': 'Doubao Work (Cookie)',
 
   'pool.maxAccounts': 'Пул аккаунтов {provider} вмещает не больше {max}; сначала удалите неиспользуемый аккаунт.',
   'pool.notSignedIn': 'Вход в аккаунт {provider} не выполнен; сначала добавьте его на странице настроек.',

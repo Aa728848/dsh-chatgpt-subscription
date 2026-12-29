@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { auditModelRegistries } from '../../scripts/check-model-registries.ts'
 import { MODEL_FACT_RECORDS } from '../../src/host/common/model-facts-data.ts'
 import { modelVendorGroup } from '../../src/client/common/model-vendors.ts'
+import { resolveModelCapabilityTier } from '../../src/host/common/model-capability-tier.ts'
+import { CONTROLLED_PROVIDERS } from '../../src/host/common/model-request-control.ts'
+import { DIAGNOSTIC_PROVIDERS } from '../../src/host/common/request-diagnostics.ts'
+import { PROMPT_CACHE_POLICIES } from '../../src/host/common/prompt-cache-policy.ts'
 
 describe('model registry cross-synchronization gate', () => {
   it('keeps model facts, capability tiers, open-model profiles, cache policies, and pruner guards in sync', () => {
@@ -26,6 +30,62 @@ describe('model registry cross-synchronization gate', () => {
       }
     }
     expect(ungrouped, 'Add missing vendor rules to src/client/common/model-vendors.ts').toEqual([])
+  })
+
+  it('route-scopes every Doubao Work capability tier and never binds dynamic or similar ids', () => {
+    const expected = [
+      ['seed-lite-7b', 'lightweight'],
+      ['deepseek-v4-1-flash', 'standard'],
+      ['kimi-k3-1-pro', 'standard'],
+      ['kimi-k3-1-pro-highspeed', 'standard'],
+      ['kimi-k3', 'standard'],
+      ['glm-5-3', 'standard'],
+      ['glm-5-3-flash', 'lightweight'],
+      ['deepseek-v4-pro-ga', 'standard'],
+      ['doubao-2-1-pro', 'standard'],
+      ['glm-5-4', 'standard'],
+      ['qwen4-max', 'standard'],
+      ['qwen3-8-max', 'standard'],
+      ['mimo-v2-6-flash', 'lightweight'],
+      ['mimo-v2-6-pro', 'standard'],
+      ['minimax-m4', 'standard'],
+    ] as const
+    for (const [model, tier] of expected) {
+      expect(resolveModelCapabilityTier(model, 'doubao-work'), model).toBe(tier)
+    }
+    for (const model of ['auto', 'deepseek-v4-1-flash-high', 'seed-lite-7b-x', 'kimi-k3-1-pro-max']) {
+      expect(resolveModelCapabilityTier(model, 'doubao-work'), model).toBeUndefined()
+    }
+    expect(resolveModelCapabilityTier('seed-lite-7b', 'kimi-code')).toBeUndefined()
+    expect(resolveModelCapabilityTier('glm-5-4', 'relayone')).toBeUndefined()
+  })
+
+  it('groups Doubao and Seed ids under the explicit Doubao vendor and leaves sibling vendors intact', () => {
+    const expected = [
+      ['seed-lite-7b', 'doubao'],
+      ['doubao-2-1-pro', 'doubao'],
+      ['deepseek-v4-1-flash', 'deepseek'],
+      ['kimi-k3-1-pro', 'moonshot'],
+      ['glm-5-3', 'zai'],
+      ['qwen4-max', 'qwen'],
+      ['mimo-v2-6-flash', 'xiaomi'],
+      ['minimax-m4', 'minimax'],
+    ] as const
+    for (const [model, vendor] of expected) {
+      expect(modelVendorGroup(model, 'Other'), model).toMatchObject({ key: vendor })
+    }
+    expect(modelVendorGroup('seed-lite-7b', 'Other').label).toBe('Doubao')
+    expect(modelVendorGroup('doubao-2-1-pro', 'Other').label).toBe('Doubao')
+  })
+
+  it('registers Doubao Work for request control and diagnostics while keeping prompt caching disabled', () => {
+    expect(CONTROLLED_PROVIDERS).toContain('doubao-work')
+    expect(DIAGNOSTIC_PROVIDERS).toContain('doubao-work')
+    expect(PROMPT_CACHE_POLICIES['doubao-work']).toMatchObject({
+      mode: 'none', scope: 'unknown', staticPrefix: false, coldStart: 'off', stickyImages: false,
+      affinity: false, waitWarmup: false, hint: false, waitJobs: false,
+    })
+    expect(PROMPT_CACHE_POLICIES['doubao-work']?.ttlMs).toBeUndefined()
   })
 
   it('fails loudly when a newly added model forgets to sync capability tier, open-model profile, or cache policy', () => {

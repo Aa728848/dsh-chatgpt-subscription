@@ -40,6 +40,7 @@ export const DIAGNOSTIC_PROVIDERS = [
   'codearts',
   'vercel-token-pass',
   'composio',
+  'doubao-work',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

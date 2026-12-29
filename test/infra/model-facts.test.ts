@@ -396,4 +396,105 @@ describe('model fact records', () => {
     expect(resolveModelFacts('opendesign', 'mistral/mistral-large-4')).toBeUndefined()
   })
 
+  it('records every Doubao Work concrete row with route-scoped evidence and honest undisclosed fields', () => {
+    const concrete = [
+      ['seed-lite-7b', 'seed-lite-7b', 'Doubao 2.1 Lite'],
+      ['deepseek-v4-1-flash', 'person-deepseek-v4-1-flash-261017', 'DeepSeek V4.1 Flash'],
+      ['kimi-k3-1-pro', 'person-kimi-k3-1-pro-261111', 'Kimi K3.1 Pro'],
+      ['kimi-k3-1-pro-highspeed', 'person-kimi-k3-1-pro-highspeed-261111', 'Kimi K3.1 Pro Highspeed'],
+      ['kimi-k3', 'person-kimi-k3-261111', 'Kimi K3'],
+      ['glm-5-3', 'person-glm-5-3-261111', 'GLM 5.3'],
+      ['glm-5-3-flash', 'person-glm-5-3-flash-261111', 'GLM 5.3 Flash'],
+      ['deepseek-v4-pro-ga', 'person-deepseek-v4-pro-ga-260813', 'DeepSeek V4 Pro'],
+      ['doubao-2-1-pro', '5', 'Doubao 2.1 Pro'],
+      ['glm-5-4', 'person-glm-5-4', 'GLM 5.4'],
+      ['qwen4-max', 'person-qwen4-max', 'Qwen 4 Max'],
+      ['qwen3-8-max', 'person-qwen3-8-max', 'Qwen 3.8 Max'],
+      ['mimo-v2-6-flash', 'person-mimo-v2-6-flash', 'MiMo V2.6 Flash'],
+      ['mimo-v2-6-pro', 'person-mimo-v2-6-pro', 'MiMo V2.6 Pro'],
+      ['minimax-m4', 'person-minimax-m4', 'MiniMax M4'],
+    ] as const
+    expect(MODEL_FACT_RECORDS.filter(record => record.provider === 'doubao-work' && record.identity === 'exact')).toHaveLength(concrete.length)
+    for (const [id, wireId, name] of concrete) {
+      const record = requireRecord('doubao-work', id)
+      expect(record.identity, id).toBe('exact')
+      expect(record.wireId, id).toBe(id)
+      expect(requireRecord('doubao-work', wireId).canonicalId, wireId).toBe(id)
+      expect(record.canonicalId, id).toBe(id)
+      expect(record.resolvedVersion, id).toBe(name)
+      expect(record.asOf, id).toBe('2026-12-29')
+      if (id === 'minimax-m4') expect(record.fields.contextWindowTokens?.status, id).toBe('not-disclosed')
+      else expect(confirmedValue(record.fields.contextWindowTokens), id).toBe(256_000)
+      expect(record.fields.maxOutputTokens?.status, id).toBe('not-disclosed')
+      expect(record.fields.defaultMaxOutputTokens?.status, id).toBe('not-disclosed')
+      expect(record.fields.inputModalities?.status, id).toBe('not-disclosed')
+      expect(record.fields.inputModalities?.value, id).toBeNull()
+      expect(record.fields.structuredOutput?.status, id).toBe('not-disclosed')
+      expect(record.fields.automaticPromptCaching?.status, id).toBe('not-disclosed')
+      expect(record.fields.explicitCacheControl?.status, id).toBe('not-disclosed')
+      expect(record.fields.openWeights, id).toBeUndefined()
+    }
+
+    const flash = requireRecord('doubao-work', 'deepseek-v4-1-flash')
+    expect(flash.fields.contextWindowTokens?.notes).toContain('requires the explicit 1m profile')
+    expect(confirmedValue(flash.fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(flash.fields.defaultReasoningEffort)).toBe('high')
+    expect(flash.fields.contextWindowTokens?.source).toContain('lib/models.mjs')
+    const doubaoPro = requireRecord('doubao-work', 'doubao-2-1-pro')
+    expect(doubaoPro.fields.reasoningEfforts?.source).toContain('doubao.com/work/docs')
+  })
+
+  it('maps every Doubao Work upstream wire id to its exact facts without creating a new capability row', () => {
+    const aliases = [
+      ['deepseek-v4-1-flash', 'person-deepseek-v4-1-flash-261017'],
+      ['kimi-k3-1-pro', 'person-kimi-k3-1-pro-261111'],
+      ['kimi-k3-1-pro-highspeed', 'person-kimi-k3-1-pro-highspeed-261111'],
+      ['kimi-k3', 'person-kimi-k3-261111'],
+      ['glm-5-3', 'person-glm-5-3-261111'],
+      ['glm-5-3-flash', 'person-glm-5-3-flash-261111'],
+      ['deepseek-v4-pro-ga', 'person-deepseek-v4-pro-ga-260813'],
+      ['doubao-2-1-pro', '5'],
+      ['glm-5-4', 'person-glm-5-4'],
+      ['qwen4-max', 'person-qwen4-max'],
+      ['qwen3-8-max', 'person-qwen3-8-max'],
+      ['mimo-v2-6-flash', 'person-mimo-v2-6-flash'],
+      ['mimo-v2-6-pro', 'person-mimo-v2-6-pro'],
+      ['minimax-m4', 'person-minimax-m4'],
+    ] as const
+    for (const [id, wireId] of aliases) {
+      const exact = requireRecord('doubao-work', id)
+      const alias = requireRecord('doubao-work', wireId)
+      expect(alias.identity, wireId).toBe('provider-alias')
+      expect(alias.id, wireId).toBe(id)
+      expect(alias.canonicalId, wireId).toBe(id)
+      expect(alias.fields, wireId).toEqual(exact.fields)
+    }
+  })
+
+  it('keeps Doubao Work dynamic and unknown ids free of confirmed facts, images, and aliases from other routes', () => {
+    for (const wireId of ['auto', '9']) {
+      const record = requireRecord('doubao-work', wireId)
+      expect(record.identity, wireId).toBe('dynamic-route')
+      expect(record.canonicalId, wireId).toBeNull()
+      expect(record.fields.contextWindowTokens?.status, wireId).toBe('not-disclosed')
+      expect(record.fields.reasoningEfforts?.status, wireId).toBe('not-disclosed')
+      expect(record.fields.inputModalities?.status, wireId).toBe('not-disclosed')
+      expect(allFacts(record).every(fact => fact.status === 'not-disclosed'), wireId).toBe(true)
+    }
+    for (const id of [
+      'deepseek-v4-1-flash-high',
+      'deepseek-v4-1-flash-261017',
+      'person-deepseek-v4-1-flash-261017-extra',
+      'kimi-k3-1-pro-max',
+      'GLM-5.3',
+      'deepseek-v4.1-flash',
+      'person-qwen3-8-max-extra',
+    ]) {
+      expect(resolveModelFacts('doubao-work', id), id).toBeUndefined()
+    }
+    expect(resolveModelFacts('relayone', 'deepseek-v4-1-flash')).toBeUndefined()
+    expect(resolveModelFacts('command-code', 'glm-5-4')).toBeUndefined()
+    expect(resolveModelFacts('doubao-work', 'person-deepseek-v4-1-flash-261017')?.id).toBe('deepseek-v4-1-flash')
+  })
+
 })

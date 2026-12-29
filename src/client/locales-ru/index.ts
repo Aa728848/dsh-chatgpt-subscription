@@ -38,6 +38,7 @@ import { NS_ATP } from '../providers/alibaba-token-plan/locales.ts'
 import { NS_ZEN } from '../providers/opencode-zen/locales.ts'
 import { NS_VERCEL_TOKEN_PASS } from '../providers/vercel-token-pass/locales.ts'
 import { NS_COMPOSIO } from '../providers/composio/locales.ts'
+import { NS_DOUBAO_WORK } from '../providers/doubao-work/locales.ts'
 import { NS_ADVISOR } from '../features/advisor/locales.ts'
 import { dictionary as claude } from './claude.ts'
 import { dictionary as clinePass } from './cline-pass.ts'
@@ -77,6 +78,7 @@ import { dictionary as alibabaTokenPlan } from './alibaba-token-plan.ts'
 import { dictionary as openCodeZen } from './opencode-zen.ts'
 import { dictionary as vercelTokenPass } from './vercel-token-pass.ts'
 import { dictionary as composio } from './composio.ts'
+import { dictionary as doubaoWork } from './doubao-work.ts'
 
 export const RU_LOCALE = 'ru'
 
@@ -137,6 +139,7 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_CODEARTS, codearts],
     [NS_VERCEL_TOKEN_PASS, vercelTokenPass],
     [NS_COMPOSIO, composio],
+    [NS_DOUBAO_WORK, doubaoWork],
   ]
 
   for (const [ns, dictionary] of dictionaries) {

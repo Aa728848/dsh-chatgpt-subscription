@@ -42,6 +42,8 @@ import { mergeRelayOneCatalog } from '../../src/host/providers/relayone/model-ca
 import { defaultRelayOneSettings } from '../../src/host/providers/relayone/token-store.ts'
 import { buildClinePassBody } from '../../src/host/providers/cline-pass/mapper.ts'
 import { buildOpenDesignBody } from '../../src/host/providers/opendesign/mapper.ts'
+import { buildDoubaoWorkRequest } from '../../src/host/providers/doubao-work/mapper.ts'
+import { resolveDoubaoWorkModel } from '../../src/host/providers/doubao-work/model-catalog.ts'
 import {
   PLAN_POLICY_SECTION,
   PLAN_STATE_VERSION,
@@ -401,6 +403,24 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect(odBody.messages.some((m) => m.role === 'system' && m.content === 'Delta 1: plan active\n\nDelta 2: escape </system-reminder> safely')).toBe(true)
 
     expect(JSON.stringify(stepAfter['messages'])).toContain(JSON.stringify(expectEscapedDelta))
+  })
+
+  it('Doubao Work flattens DSH incremental system blocks into its single prompt without dropping the mid-conversation delta', () => {
+    const model = resolveDoubaoWorkModel('deepseek-v4-1-flash')
+    const before = buildDoubaoWorkRequest({
+      provider: 'doubao-work', model: model.id, messages: incrementalConversation(false),
+    }, model)
+    const after = buildDoubaoWorkRequest({
+      provider: 'doubao-work', model: model.id, messages: incrementalConversation(true),
+    }, model)
+    expect(before.promptText).toContain('Section A: Persona')
+    expect(before.promptText).not.toContain('Delta 1: plan active')
+    expect(after.promptText).toContain('Section A: Persona')
+    expect(after.promptText).toContain('Section B: Tools')
+    expect(after.promptText).toContain('Delta 1: plan active')
+    expect(after.promptText).toContain('Delta 2: escape')
+    expect(after.body.messages).toHaveLength(1)
+    expect(JSON.stringify(after.body)).not.toContain('reasoning_content')
   })
 })
 
