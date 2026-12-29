@@ -183,7 +183,7 @@ function hasResumeQueue(ctx: NoAnswerResumeContext): boolean {
  * `resumeQueue` only wakes input already waiting in `inbox` and never inserts a message.
  * Without provably pending inbox work it is a no-op, so callers must check first.
  */
-function hasPendingInbox(agent: ResumeAgentLike | undefined): boolean {
+export function hasPendingInbox(agent: ResumeAgentLike | undefined): boolean {
   try {
     const inbox = agent?.inbox
     if (inbox === null || typeof inbox !== 'object') return false

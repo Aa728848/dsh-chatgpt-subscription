@@ -1,6 +1,6 @@
 /**
- * 无进展治理内核（默认绑定 V4.1 Flash，原参数与行为保持不变）：识别没有新证据、修改或任务完成的长程空转并分级纠偏。
- * 它只看行动是否推进，与看文本重复的推理坍塌守卫互补；最后一级要求就具体阻塞点提问。
+ * 长推理本身不是停滞。只有不同步骤重复相同证据，才可加速升级或中断下一次纯推理。
+ * 独立的推理坍塌守卫负责处理流内复读。
  * enableStreamCut 为 false 时只被动累计推理长度并发送尾部软提醒，不取消请求、不截断流式输出。
  */
 import { allowsModelGuidance, type ModelScaffoldingOptions } from '../scaffolding-policy.ts'
@@ -66,6 +66,9 @@ interface GovernorState {
   readonly routeKey: string
   stepsSinceProgress: number
   reasoningSinceProgress: number
+  repeatedSteps: number
+  repeatedThisStep: boolean
+  advancedThisStep: boolean
   level: Level
   deliveredLevel: Level
   noticesThisRequest: number
@@ -84,6 +87,8 @@ interface StreamRequestLike {
 interface StreamChunkLike {
   readonly type?: string
   readonly text?: string | undefined
+  readonly blockType?: string
+  readonly block?: { readonly type?: string }
 }
 
 interface HostLike extends ReasoningCollapseContext {
@@ -109,6 +114,9 @@ function createState(routeKey: string): GovernorState {
     routeKey,
     stepsSinceProgress: 0,
     reasoningSinceProgress: 0,
+    repeatedSteps: 0,
+    repeatedThisStep: false,
+    advancedThisStep: false,
     level: 0,
     deliveredLevel: 0,
     noticesThisRequest: 0,
@@ -121,6 +129,9 @@ function createState(routeKey: string): GovernorState {
 function markProgress(state: GovernorState): void {
   state.stepsSinceProgress = 0
   state.reasoningSinceProgress = 0
+  state.repeatedSteps = 0
+  state.repeatedThisStep = false
+  state.advancedThisStep = true
   state.level = 0
   state.deliveredLevel = 0
 }
@@ -213,12 +224,12 @@ export function renderProgressNotice(input: {
   const header = `${input.prefix ?? DEEPSEEK_V41_FLASH_PROGRESS_PREFIX} | level=${input.level} | steps=${input.steps}${input.interrupted ? ' | interrupted' : ''}]`
   const lead = input.interrupted
     ? 'Your previous reasoning was stopped because the task has made no progress since the last check. '
-    : 'No new evidence, edit, or completed task since the recent steps. '
+    : 'Check the current evidence before continuing. '
   const body = input.level === 1
-    ? 'Before reasoning further, make one minimal tool call that tests your current hypothesis, then act on its result.'
+    ? 'If a fact is uncertain, make one minimal tool call to test it. Keep useful progress; do not repeat passed checks.'
     : input.level === 2
-      ? 'Stop extending the analysis. In a few lines state the confirmed facts, the suspected root cause, what is still unknown, and the single next action; then take that action.'
-      : 'Do not continue analysing. Identify the specific information you are missing and ask the user for it: call ask_user_question once if that tool is available, otherwise end this turn with one concise question. Do not claim the task is complete.'
+      ? 'Identify the first unresolved fact. Change the hypothesis or choose a single next action that distinguishes alternatives.'
+      : 'Try a different safe approach or report the concrete blocker. Use ask_user_question only for a missing user decision, credential or required approval. Do not claim the task is complete without verification.'
   return `${header}\n${lead}${body}`
 }
 
@@ -279,7 +290,8 @@ export function installDeepSeekV41FlashProgressGovernor(
   const levelFor = (state: GovernorState): Level => {
     let level: Level = 0
     for (let i = 0; i < 3; i += 1) {
-      if (state.stepsSinceProgress >= stepThresholds[i]! || state.reasoningSinceProgress >= charThresholds[i]!) level = (i + 1) as Level
+      const longStall = state.reasoningSinceProgress >= charThresholds[i]! && (i === 0 || state.repeatedSteps >= 2)
+      if (state.stepsSinceProgress >= stepThresholds[i]! || longStall) level = (i + 1) as Level
     }
     return level
   }
@@ -306,6 +318,7 @@ export function installDeepSeekV41FlashProgressGovernor(
     // 新的真实用户输入就是新信息：清零停滞计量，并重开本次请求的干预预算。
     if (incoming.some(isRealUserMessage)) {
       markProgress(state)
+      state.advancedThisStep = false
       state.evidence.clear()
       state.todoStatuses.clear()
       state.noticesThisRequest = 0
@@ -313,6 +326,10 @@ export function installDeepSeekV41FlashProgressGovernor(
       return decision
     }
 
+    // Child calls and their wrapper form one observation. New evidence wins in either order.
+    state.repeatedSteps = state.repeatedThisStep && !state.advancedThisStep ? state.repeatedSteps + 1 : 0
+    state.repeatedThisStep = false
+    state.advancedThisStep = false
     state.stepsSinceProgress += 1
     const target = levelFor(state)
     if (target > state.level) state.level = target
@@ -341,12 +358,19 @@ export function installDeepSeekV41FlashProgressGovernor(
     if (route.sessionId === undefined || !matchModel(route.model, route.provider)) return decision
     if (!allowsModelGuidance(options, exec?.agent, route)) return decision
     const name = typeof exec?.name === 'string' ? exec.name : ''
-    const failed = (isRecord(result) && result['isError'] === true) || (isRecord(decision) && decision['kind'] === 'block')
-    if (failed || name.length === 0 || IGNORED_TOOLS.has(name)) return decision
+    if (!name || IGNORED_TOOLS.has(name) || (isRecord(decision) && decision['kind'] === 'block')) return decision
+    const failed = isRecord(result) && result['isError'] === true
     const state = stateFor(route.sessionId, route.model, route.provider)
     const wrapper = (name === 'code_run' || name === 'run_code')
       && options.programOutputEvidence?.(route.model, route.provider) !== false
-    if (classifyProgress(state, name, wrapper ? undefined : exec?.arguments, result)) markProgress(state)
+    const args = wrapper ? undefined : exec?.arguments
+    if (failed) {
+      if (!rememberToolEvidence(state.evidence, `error:${name}`, args, result)) state.repeatedThisStep = true
+    } else if (classifyProgress(state, name, args, result)) {
+      markProgress(state)
+    } else if (name !== 'todo_write') {
+      state.repeatedThisStep = true
+    }
     return decision
   }
 
@@ -360,6 +384,7 @@ export function installDeepSeekV41FlashProgressGovernor(
     warn(`${logLabel} progress governor stopped no-progress reasoning at level ${level} (cut ${state.cutsThisRequest}/${maxCuts}, session ${sessionId})`)
     agent.cancel?.({ kind: 'hook', reason: cancelReason }, { keepInbox: true })
     queueMicrotask(() => {
+      if (!enabled() || states.get(sessionId) !== state || state.deliveredLevel !== level) return
       try {
         agent.steer?.(createNotice(text, noticeSummary))
       } catch (error) {
@@ -386,14 +411,22 @@ export function installDeepSeekV41FlashProgressGovernor(
 
     return (async function* guarded(): AsyncIterable<StreamChunkLike> {
       let attempt = 0
+      let pureReasoning = true
       for await (const chunk of next()) {
+        if (chunk.type === 'text-delta' || chunk.type === 'tool-call-delta'
+          || (chunk.type === 'block-start' && chunk.blockType !== 'reasoning')
+          || (chunk.type === 'block-end' && chunk.block?.type !== 'reasoning')) pureReasoning = false
         if (chunk?.type === 'reasoning-delta' && typeof chunk.text === 'string') {
           attempt += chunk.text.length
           state.reasoningSinceProgress += chunk.text.length
           if (
             canCut
             && enabled()
+            && pureReasoning
+            && states.get(sessionId) === state
             && state.deliveredLevel >= 1
+            && state.repeatedSteps >= 2 && state.stepsSinceProgress >= stepThresholds[0]
+            && state.noticesThisRequest < maxNotices
             && attempt >= cutChars
             && state.cutsThisRequest < maxCuts
             && allowsModelGuidance(options, agent, streamRoute)

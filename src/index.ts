@@ -331,6 +331,7 @@ import {
 } from './host/runtime/guards/subagent-model-authorization.ts'
 import { installCompactionPrompt, type PromptContext as CompactionPromptContext } from './host/infra/hub/compaction-prompt.ts'
 import { installTurnSettlement } from './host/runtime/turn-settlement/index.ts'
+import { observeShortFlashPrompts } from './host/runtime/deepseek-v41-flash/auxiliary-prompt.ts'
 import { installToolResultPrunerGuard } from './host/runtime/guards/tool-result-pruner-guard.ts'
 import { installPlanModeCacheGuard } from './host/runtime/guards/plan-mode-cache-guard.ts'
 import { installPtcSdkCacheGuard } from './host/runtime/guards/ptc-sdk-cache-guard.ts'
@@ -644,9 +645,9 @@ export interface Config {
   dispatchExecutionGuard?: Volatile<boolean>
   /** 工具失控治理：对同参重复、同族报错、不变轮询分级提醒；仅 Kimi 保留第 12 次强停。 */
   toolRunawayGuard?: Volatile<boolean>
-  /** 记录 waiting/open-todos/asked/done 收尾原因与统计，默认开启。 */
+  /** 记录回合收尾原因、输出上限和实际用量，默认开启。 */
   completionObservation?: Volatile<boolean>
-  /** 有未完成待办或显式交付条件时做完成度检查，默认关闭。 */
+  /** 检查待办与交付条件，必要时提醒补交缺失的答复；默认关闭。 */
   completionCheck?: Volatile<boolean>
   /** 询问式结尾检查（低风险可逆操作提醒直接执行，高风险或长汇报提醒使用正式提问工具），默认关闭。 */
   completionQuestionCheck?: Volatile<boolean>
@@ -900,9 +901,9 @@ export const Config: z<ConfigInput, Config> = z.object({
   toolRunawayGuard: z.boolean().default(true).volatile()
     .description('检测到重复调用、连续同类错误或无变化轮询时提醒模型中止失控循环。'),
   completionObservation: z.boolean().default(true).volatile()
-    .description('记录等待、未完成任务、用户提问或正常完成的收尾原因与提醒统计。'),
+    .description('记录收尾原因、输出受限、用量与提醒统计，不主动续跑。'),
   completionCheck: z.boolean().default(false).volatile()
-    .description('有未完成待办或显式交付条件时提醒继续或说明阻塞（对所有模型生效）；开启时建议关闭 auto-continue 自治循环。'),
+    .description('有未完成待办、交付条件或明确漏答证据时提醒补交，可能增加请求；开启时关闭 auto-continue 自治循环。'),
   completionQuestionCheck: z.boolean().default(false).volatile()
     .description('以文字反问收尾时进行提醒：低风险可逆工作提醒直接执行，高风险或长汇报仅提醒改用正式提问工具（对所有模型生效）；开启时建议关闭 auto-continue 自治循环。'),
   completionBlockerMarkers: z.boolean().default(false).volatile()
@@ -2458,6 +2459,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   ctx.effect(() => installTurnSettlement(ctx, {
     enabled: () => pluginConfig.completionObservation?.get() !== false,
+    observeAuxiliary: observeShortFlashPrompts(flashGeneration, purpose => {
+      if (deepSeekV41FlashEnabled()) ctx.logger.info?.(`DeepSeek Flash 1214: near-empty system prompt on ${purpose}; check for opening anomalies.`)
+    }),
     completionCheck: () => pluginConfig.completionCheck?.get() === true,
     questionCheck: () => pluginConfig.completionQuestionCheck?.get() === true,
     markersEnabled: () => pluginConfig.completionBlockerMarkers?.get() === true,

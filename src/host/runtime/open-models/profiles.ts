@@ -167,9 +167,10 @@ const KIMI_RULE_LINE = 'RULE: Reference exact file paths/symbols; resume at the 
 const KIMI_K32_FLASH_DISCIPLINE = [
   '## Kimi K3.2 Flash Execution & Output Guidance',
   CHECKPOINT_GUIDANCE,
-  'Stay strictly within the files, directories, and topics the task needs. Do not explore unrelated paths or modules; respect sandbox, permission, and approval denials instead of looking for ways around them.',
-  'Verify facts with tools. At high or max effort, use small checks to distinguish hypotheses. For authorized fixes, move from a reproducible failure to a reversible change and rerun that case. If two attempts add no evidence, change the hypothesis or report the blocker. New evidence is not a reason to stop.',
-  'Batch independent reads. Check affected callers. Verify the full requested behavior, including hidden states or alternate views when relevant, not just a polished first frame.',
+  'Stay within task scope. Avoid unrelated paths; respect sandbox, permission and approval denials. Check downstream effects before risky actions.',
+  'Verify facts with tools. At high or max effort, use small checks to distinguish hypotheses. For authorized fixes, reproduce, make a reversible change and rerun. Follow new evidence; if two attempts add none, change tack or report the blocker.',
+  'Batch independent reads. Check affected callers and real interactions, including alternate states. At a speed plateau, isolate another bottleneck and compare equivalent workloads and outputs.',
+  'Verify each requested deliverable. Do not substitute placeholders or assume truncation; check the actual result.',
   'In code_run/run_code, filter logs and files before inspect; aim for ~6,000 chars of relevant output. Retrieve missing evidence from ref:// via cache_warmup_result with query and a small limit/maxBytes.',
   'Match the requested length and format. For a one-sentence answer, return one sentence without extra headings or lists.',
 ].join('\n')
@@ -253,7 +254,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   'kimi-k32-flash': defineProfile('kimi-k32-flash', 'Kimi-K3.2-Flash', 'unknown', 1_048_576, {
     executionPolicy: {
       evidenceReads: true,
-      repeatedCheck: 'Test the leading cause with a small reproduction. If a repair is authorized and supported by the evidence, make the smallest reversible change and rerun the failing case.',
+      repeatedCheck: 'Test the leading cause with a small reproduction. If authorized, make a reversible fix and rerun the failing case. Follow changed diagnostics; verify the affected workflow before stopping.',
     },
     // Long reasoning alone is not evidence of a stall. Keep recovery-only anchors and soft checks.
     stateAnchorMode: 'recovery',
@@ -372,7 +373,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Act on the next decision instead of re-listing unchanged files. Trace a real input through state changes and verify outputs, units and edge cases against the request.',
       '',
-      'For optimization, establish a baseline and compare equivalent workloads after checking correctness. Keep paths and symbols explicit.',
+      'For optimization, establish a baseline, check correctness, and compare equivalent workloads. At a plateau test a distinct alternative before stopping. Keep paths and symbols explicit.',
     ].join('\n'),
   }),
 

@@ -953,6 +953,29 @@ describe('逐型号执行策略与真实工具回执', () => {
     dispose()
   })
 
+  it('K3.2 新的调用方证据允许继续诊断，重复读取或新错误不会误判为同一停滞', async () => {
+    const { host, agent, result, step, dispose } = mount('k3.2-flash', 'kimi-code')
+    const read = () => {
+      for (const listener of host.listeners.get('tools/result') ?? []) {
+        listener({ agent, name: 'read', arguments: { file_path: 'caller.ts', offset: 5 } }, { value: { lines: [{ text: 'calls foo()' }] } })
+      }
+    }
+    await step([user])
+    result()
+    expect(await step()).toEqual([])
+    read()
+    result()
+    expect(await step()).toEqual([])
+    const next = { ...failure, stderr: 'new failure' }
+    result(next)
+    expect(await step()).toEqual([])
+    result(next)
+    read()
+    expect(await step()).toHaveLength(1)
+    dispose()
+  })
+
+
   it.each([
     'k3.2-flash', 'kimi-k3.2-flash-latest', 'qwen4-max-preview', 'step-5-preview', 'mimo-v2.6',
     'glm-5.3', 'hy4-preview', 'hy4.1-flash-paid', 'deepseek-v4.1-flash-1214', 'claude-opus-5-6', 'auto',

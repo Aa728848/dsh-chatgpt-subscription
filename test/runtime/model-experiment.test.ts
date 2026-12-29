@@ -45,3 +45,23 @@ it('counts actual children and explicit exit status, not wrapper success or text
   expect(meter.totals()).toMatchObject({ rootCalls: 3, childCalls: 6, toolErrors: 1, reads: 3, repeatedReads: 1,
     edits: 1, firstEditMs: 50, checks: 2, checkFailures: 1, recoveredChecks: 1 })
 })
+
+it('separates first exit, repeated diagnostic and repair from capped or incomplete messages', () => {
+  const meter = createTrialToolMeter()
+  const check = { name: 'win_bash', arguments: { command: 'npm test' } }
+  for (const stderr of ['first', 'changed', 'changed', '']) {
+    meter.observe(check, { value: { exitCode: stderr ? 1 : 0, stderr } })
+  }
+  const message = (finish: string, text = '') => meter.observeMessage({
+    message: { content: [{ type: 'reasoning', text: 'private' }, { type: 'text', text }] },
+    stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: finish } } }],
+  })
+  message('max-tokens')
+  message('max-tokens', 'partial')
+  message('stop')
+  message('stop', '```ts\n// truncated due to token limit')
+  message('stop', 'success')
+  expect(meter.totals()).toMatchObject({ firstCheckPassed: false, repeatedFailures: 1, recoveredChecks: 1,
+    outputLimits: 2, emptyLimits: 1, emptyStops: 1, truncatedClaims: 1 })
+  expect(JSON.stringify(meter.totals())).not.toMatch(/private|npm test|changed/)
+})

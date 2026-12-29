@@ -297,6 +297,24 @@ describe('Kimi K3.2 Flash advisory-only progress governor and bundle isolation',
     handle.dispose()
   })
 
+  it('limits a single long Max step plus a failed read to advisory verification', async () => {
+    const host = createFakeHost()
+    const handle = mountBundle(host)
+    const agent = makeAgent('kimi-code', 'k3.2-flash', 'one-max', 'max')
+    host.agents.set('one-max', agent)
+    const { step, tool, progressNotices } = driver(host, agent)
+    await step([user('Repair the failing build')])
+    const req = { provider: 'kimi-code', model: 'k3.2-flash', sessionId: 'one-max' }
+    await host.runStream(req, reasoning(90_000))
+    await tool('read', { file_path: 'a' }, 'missing', true)
+    expect(progressNotices(await step())).toEqual([expect.stringContaining('level=1 | steps=1')])
+    await host.runStream(req, reasoning(90_000))
+    await tool('read', { file_path: 'b' }, 'new result')
+    expect(progressNotices(await step())).toEqual([])
+    expect(agent.cancel).not.toHaveBeenCalled()
+    handle.dispose()
+  })
+
   it('escalates soft notices on max-effort stalls without ever cutting streams, cancelling, or steering', async () => {
     const host = createFakeHost()
     const handle = mountBundle(host)

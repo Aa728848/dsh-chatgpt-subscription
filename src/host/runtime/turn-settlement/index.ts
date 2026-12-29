@@ -1,6 +1,8 @@
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { appendSessionRecord } from '../session-records.ts'
+import { hasPendingInbox } from '../no-answer-resume/index.ts'
+import { accumulateUsage, assistantOutput, recoveryText, type DeliveryIssue, type ReportedUsage, type RecoveryKind } from './delivery.ts'
 import { asRuntimeEventHost, subscribeRuntimeEvent } from '../event-host.ts'
 import { readSessionTaskLine, renderDoneWhenBlock } from '../deepseek-v41-flash/state-anchor.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
@@ -32,7 +34,7 @@ const TRAILING_EN_QUESTION = /\b(?:shall I|should I|would you like me to|do you 
 
 export type TrailingQuestionKind = 'low-risk' | 'high-risk'
 
-export type TurnSettlementCategory = 'waiting' | 'open-todos' | 'asked' | 'done'
+export type TurnSettlementCategory = 'waiting' | 'open-todos' | 'asked' | 'done' | 'output-limit'
 export type { TurnBlocker }
 
 export type WaitReference =
@@ -45,6 +47,8 @@ export interface TurnRequestDiagnostics {
   readonly model?: string
   readonly reasoningEffort?: string
   readonly finishReason?: string
+  readonly reportedUsage?: ReportedUsage
+  readonly deliveryIssue?: DeliveryIssue
   readonly pluginVersion: string
 }
 
@@ -62,7 +66,7 @@ export interface TurnReminderRecordData {
   readonly version: 1
   readonly turn: number
   readonly sender: 'turn-settlement'
-  readonly kind: 'open-todos' | 'delivery-gate' | 'question'
+  readonly kind: 'open-todos' | 'delivery-gate' | 'question' | RecoveryKind
   readonly status: 'steered' | 'failed'
   readonly noticeMessageId: string
 }
@@ -94,6 +98,7 @@ declare module '@deepseek-ai/dsh-session/types' {
 export interface TurnSettlementOptions {
   readonly enabled?: () => boolean
   readonly completionCheck?: () => boolean
+  readonly observeAuxiliary?: (request: unknown) => void
   readonly questionCheck?: () => boolean
   readonly markersEnabled?: () => boolean
   readonly allowSteering?: (session: unknown) => boolean
@@ -112,6 +117,8 @@ interface SettlementState {
   pendingReminderTurn?: number
   blocker?: TurnBlocker
   currentTurn: number
+  recovery: 'unarmed' | 'available' | 'spent'
+  revision: number
   readonly reminderKeys: Set<string>
   readonly deliveryGateKeys: Set<string>
   readonly activeSubagents: Map<string, { runId: string; childSessionId: string }>
@@ -152,7 +159,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function createState(): SettlementState {
-  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, currentTurn: 0, reminderKeys: new Set(), deliveryGateKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
+  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, currentTurn: 0, revision: 0, recovery: 'unarmed', reminderKeys: new Set(), deliveryGateKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
 }
 
 function eventsOf(session: SessionLike): readonly EventLike[] {
@@ -227,11 +234,13 @@ export function isLowRiskQuestion(text: string): boolean {
 const subscribe = (host: unknown, event: string, listener: (...args: never[]) => unknown) =>
   subscribeRuntimeEvent(asRuntimeEventHost(host), event, listener)
 
-function finalFacts(events: readonly EventLike[], turn: number): { step: number; hasTools: boolean; asked: boolean; text: string; openJobIds: string[] } {
+function finalFacts(events: readonly EventLike[], turn: number, capped: boolean) {
   let step = 0
   let hasTools = false
   let asked = false
-  let text = ''
+  let toolError = false
+  let last: Record<string, unknown> | undefined
+  let usage: ReportedUsage | undefined
   const jobs = new Map<string, boolean>()
   for (const event of events) {
     if (!isRecord(event.data)) continue
@@ -239,35 +248,32 @@ function finalFacts(events: readonly EventLike[], turn: number): { step: number;
     if (event.type === 'job/registered' && typeof data['jobId'] === 'string') jobs.set(data['jobId'], true)
     if (event.type === 'job/settled' && typeof data['jobId'] === 'string') jobs.set(data['jobId'], false)
     if (data['turn'] !== turn) continue
-    if (event.type === 'step/start' && typeof data['step'] === 'number') step = Math.max(step, data['step'])
+    if (event.type === 'step/start' && typeof data['step'] === 'number' && data['step'] > step) {
+      step = data['step']
+      last = undefined
+    }
     if (event.type === 'tool/call') {
       if (data['step'] === step) hasTools = true
       if (typeof data['name'] === 'string' && ASK_TOOLS.has(data['name'])) asked = true
     }
-    if (event.type === 'assistant/message' && typeof data['step'] === 'number' && data['step'] >= step && isRecord(data['message'])) {
-      const content = data['message']['content']
-      if (Array.isArray(content)) text = content.map(block => isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string' ? block['text'] : '').join('\n')
+    if (event.type === 'tool/result' && isRecord(data['message']) && data['message']['isError'] === true) toolError = true
+    if (event.type === 'assistant/message') {
+      usage = accumulateUsage(usage, data['usage'])
+      if (typeof data['step'] === 'number' && data['step'] >= step) {
+        step = data['step']
+        last = data
+      }
     }
   }
-  return { step, hasTools, asked, text, openJobIds: [...jobs].filter(([, open]) => open).map(([jobId]) => jobId) }
+  const { text, finishReason, issue } = assistantOutput(last, capped)
+  return { hasTools, asked, toolError, text, finishReason, issue, usage, openJobIds: [...jobs].filter(([, open]) => open).map(([jobId]) => jobId) }
 }
 
-function streamFinishKind(value: unknown): string | undefined {
-  if (!Array.isArray(value)) return undefined
-  for (let index = value.length - 1; index >= 0; index -= 1) {
-    const record = value[index]
-    if (!isRecord(record) || record['type'] !== 'chunk' || !isRecord(record['chunk'])) continue
-    const chunk = record['chunk']
-    if (chunk['type'] === 'finish' && isRecord(chunk['reason']) && typeof chunk['reason']['kind'] === 'string') return chunk['reason']['kind']
-  }
-  return undefined
-}
-
-function requestDiagnostics(events: readonly EventLike[], turn: number): TurnRequestDiagnostics {
+function requestDiagnostics(events: readonly EventLike[], turn: number, facts: ReturnType<typeof finalFacts>): TurnRequestDiagnostics {
   let provider: string | undefined
   let model: string | undefined
   let reasoningEffort: string | undefined
-  let finishReason: string | undefined
+  const { finishReason } = facts
   for (const event of events) {
     if (!isRecord(event.data)) continue
     const data = event.data
@@ -280,7 +286,6 @@ function requestDiagnostics(events: readonly EventLike[], turn: number): TurnReq
       provider ??= typeof data['provider'] === 'string' ? data['provider'] : undefined
       model ??= typeof data['model'] === 'string' ? data['model'] : undefined
     }
-    if (event.type === 'assistant/message' && data['turn'] === turn) finishReason = streamFinishKind(data['stream'])
     if (event.type === 'turn/end' && data['turn'] === turn) break
   }
   return {
@@ -288,11 +293,17 @@ function requestDiagnostics(events: readonly EventLike[], turn: number): TurnReq
     ...(model === undefined ? {} : { model }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     ...(finishReason === undefined ? {} : { finishReason }),
+    ...(facts.usage && Object.keys(facts.usage).length ? { reportedUsage: facts.usage } : {}),
+    ...(facts.issue === undefined ? {} : { deliveryIssue: facts.issue }),
     pluginVersion: PLUGIN_VERSION,
   }
 }
 
-function turnNotice(taskLine: string, questionKind: TrailingQuestionKind | undefined, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean): unknown {
+function turnNotice(taskLine: string, questionKind: TrailingQuestionKind | undefined, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean, recovery?: RecoveryKind): unknown {
+  if (recovery) return createUserMessage({
+    content: [{ type: 'text', text: recoveryText(recovery) }],
+    source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: boundContextSummary('Delivery check') },
+  })
   const contract = renderDoneWhenBlock(conditions).join('\n')
   const blockerHint = markersEnabled
     ? 'state the blocking category using a standalone [DSH-BLOCK: <category>] line.'
@@ -437,18 +448,22 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const state = stateFor(id)
     const data = isRecord(event.data) ? event.data : {}
     if (event.type === 'turn/start' && typeof data['turn'] === 'number') {
+      state.revision += 1
       state.currentTurn = data['turn']
       return
     }
+    if (event.type === 'job/registered') state.revision += 1
     if (event.type === 'job/settled' && typeof data['jobId'] === 'string') {
       state.settledJobs.add(data['jobId'])
       return
     }
     if (event.type === 'user/message') {
+      state.revision += 1
       const intake = classifyGoalIntake(data)
       absorbGoalMessages(state.goals, [data], typeof data['turn'] === 'number' ? data['turn'] : undefined)
       observeWake(session, state, data, intake.kind)
       if (intake.kind === 'instruction' || intake.kind === 'reply' || intake.kind === 'continue') {
+        state.recovery = 'available'
         state.goal = currentContractKey(state.goals)
         state.remindersForGoal = 0
         state.pendingReminderTurn = undefined
@@ -462,12 +477,19 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       }
       return
     }
-    if (event.type !== 'turn/end' || !isRecord(data['reason']) || data['reason']['kind'] !== 'completed' || typeof data['turn'] !== 'number') return
+    if (event.type !== 'turn/end' || !isRecord(data['reason']) || typeof data['turn'] !== 'number') return
     const turn = data['turn']
     if (state.turns.has(turn)) return
     state.turns.add(turn)
+    const capped = data['reason']['kind'] === 'max-tokens'
+    if (!capped && data['reason']['kind'] !== 'completed') {
+      state.revision += 1
+      state.blocker = undefined
+      state.recovery = 'unarmed'
+      return
+    }
     const events = eventsOf(session)
-    const facts = finalFacts(events, turn)
+    const facts = finalFacts(events, turn, capped)
     const handedBack = HANDOFF_STATUS.test(facts.text)
     const delegatedSession = isSubagentSession(session)
     const acceptanceItems = observeAcceptanceConditions(state.goals, events)
@@ -488,7 +510,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         if (state.waits.length > 20) state.waits.splice(0, state.waits.length - 20)
       }
     }
-    const category = classifyTurnSettlement({ waiting, openTodos, asked: facts.asked })
+    const category = capped ? 'output-limit' : classifyTurnSettlement({ waiting, openTodos, asked: facts.asked })
     if (category === 'open-todos') state.openTodoSettlements += 1
     const blocker = state.blocker
     state.blocker = undefined
@@ -497,7 +519,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         version: 2, turn, category, taskLine, asked: facts.asked,
         ...(blocker === undefined ? {} : { blocker }),
         openTodoSettlements: state.openTodoSettlements, reminders: state.reminders, remindersWithTools: state.remindersWithTools,
-        acceptanceStatus, acceptanceItems, waitingOn, diagnostics: requestDiagnostics(events, turn),
+        acceptanceStatus, acceptanceItems, waitingOn, diagnostics: requestDiagnostics(events, turn, facts),
       }
       scheduleRecord(session, TURN_SETTLEMENT_RECORD, record, `turn-settlement: could not append session record for ${id}`)
       options.logger?.info?.(`turn-settlement: session ${id} turn ${turn} ${category}${blocker === undefined ? '' : ` blocker=${blocker}`}`)
@@ -515,15 +537,21 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         return
       }
     }
+    const checking = enabled(options.completionCheck, false)
+    const recovery = facts.issue === 'partial-limit' ? undefined : facts.issue
+    // A sticky cap may belong to an earlier step. Never auto-continue partial text or tool calls.
+    if (capped && !recovery) return
+    if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined || acceptanceItems.some(item => item.status === 'blocked')) return
+    if (state.recovery === 'spent') return
+    if (recovery && (!checking || state.recovery !== 'available' || facts.toolError || facts.hasTools)) return
     const conditions = currentDoneWhen(state.goals)
-    const questionKind = enabled(options.questionCheck, false) ? classifyTrailingQuestion(facts.text) : undefined
+    const questionKind = !recovery && enabled(options.questionCheck, false) ? classifyTrailingQuestion(facts.text) : undefined
     const question = questionKind !== undefined
-    const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
-    const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0 && acceptanceStatus !== 'verified'
-    if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined) return
+    const incomplete = checking && category === 'open-todos'
+    const deliveryGate = !recovery && checking && category === 'done' && conditions.length > 0 && acceptanceStatus !== 'verified'
     // 普通待办提醒尊重“本回合已用工具”；交付门禁必须继续核对显式契约。
     if (facts.hasTools && !deliveryGate) return
-    if (!question && !incomplete && !deliveryGate) return
+    if (!recovery && !question && !incomplete && !deliveryGate) return
     const agent = agentFor(id)
     if (!isRecord(agent) || typeof agent['steer'] !== 'function') return
     if (deliveryGate) {
@@ -534,19 +562,27 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     if (state.reminderKeys.has(reminderKey)) return
     state.reminderKeys.add(reminderKey)
     state.remindersForGoal += 1
-    state.reminders += 1
-    state.pendingReminderTurn = turn
-    const notice = turnNotice(taskLine, questionKind, conditions, deliveryGate, enabled(options.markersEnabled, false))
+    if (recovery) state.recovery = 'spent'
+    const notice = turnNotice(taskLine, questionKind, conditions, deliveryGate, enabled(options.markersEnabled, false), recovery)
     const noticeMessageId = isRecord(notice) && typeof notice['id'] === 'string' ? notice['id'] : ''
-    const kind: TurnReminderRecordData['kind'] = question ? 'question' : deliveryGate ? 'delivery-gate' : 'open-todos'
+    const kind: TurnReminderRecordData['kind'] = recovery ?? (question ? 'question' : deliveryGate ? 'delivery-gate' : 'open-todos')
     const recordReminder = (status: TurnReminderRecordData['status']): void => {
-      if (!enabled(options.enabled, true)) return
+      if (disposed || states.get(id) !== state || !enabled(options.enabled, true)) return
       appendSessionRecord(session, TURN_REMINDER_RECORD, { version: 1, turn, sender: 'turn-settlement', kind, status, noticeMessageId } satisfies TurnReminderRecordData)
     }
+    const revision = state.revision
+    const origin = readScopeRoute(agent)
     const steer = () => {
-      if (disposed) return
+      if (disposed || states.get(id) !== state || state.revision !== revision) return
       try {
+        const current = readScopeRoute(agent)
+        if (origin.provider !== current.provider || origin.model !== current.model || hasPendingInbox(agent)) return
+        if (options.allowSteering && !options.allowSteering(session)) return
+        if (!enabled(question ? options.questionCheck : options.completionCheck, false)) return
+        if (state.activeSubagents.size || options.pendingWork?.(id)) return
         (agent['steer'] as (message: unknown) => void)(notice)
+        state.reminders += 1
+        state.pendingReminderTurn = turn
         recordReminder('steered')
       } catch (error) {
         if (deliveryGate) state.deliveryGateKeys.delete(contractKey)
@@ -554,11 +590,16 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         options.logger?.warn(`turn-settlement: steer failed for ${id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    if (typeof agent['whenIdle'] === 'function') Promise.resolve((agent['whenIdle'] as () => unknown)()).then(steer, steer)
-    else queueMicrotask(steer)
+    try {
+      if (typeof agent['whenIdle'] === 'function') Promise.resolve((agent['whenIdle'] as () => unknown)()).then(steer, () => recordReminder('failed'))
+      else queueMicrotask(steer)
+    } catch { queueMicrotask(() => recordReminder('failed')) }
   }
 
   const onStream = (request: { sessionId?: string; purpose?: string }, next: () => AsyncIterable<{ type: string; text?: string; index?: number; block?: unknown }>): AsyncIterable<{ type: string; text?: string; index?: number; block?: unknown }> => (async function* () {
+    if (request.purpose !== undefined && enabled(options.enabled, true)) {
+      try { options.observeAuxiliary?.(request) } catch { /* Diagnostics must not prevent the request. */ }
+    }
     const id = request.sessionId
     if (id === undefined || request.purpose !== undefined || !enabled(options.markersEnabled, false)) {
       for await (const chunk of next()) yield chunk

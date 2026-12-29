@@ -172,6 +172,25 @@ describe('DeepSeek V4.1 Flash progress governor', () => {
     dispose()
   })
 
+  it('does not promote one long thought or one batch of failed reads into a blocker or cut', async () => {
+    const host = createHost()
+    const agent = makeAgent('deepseek-official', 'deepseek-flash', 'first-error')
+    host.agents.set(agent.id, agent)
+    const { step, tool, notices } = driver(host, agent)
+    const request = { ...agent.options, sessionId: agent.id }
+    const dispose = installDeepSeekV41FlashProgressGovernor(host.ctx)
+    await step([user('Investigate')])
+    await host.stream(request, reasoning(80_000, 1000))
+    for (let i = 0; i < 5; i++) await tool('read', { file_path: 'a' }, 'no such file', true)
+    expect(notices(await step())).toEqual([expect.stringContaining('level=1 | steps=1')])
+    expect(await host.stream(request, reasoning(36_000, 1000))).toHaveLength(36)
+    await tool('read', { file_path: 'b' }, 'fresh evidence')
+    expect(notices(await step())).toEqual([])
+    expect(agent.cancel).not.toHaveBeenCalled()
+    expect(agent.steer).not.toHaveBeenCalled()
+    dispose()
+  })
+
   it('never cuts fresh reasoning, but cuts an already-stalled attempt and resumes one level higher', async () => {
     const host = createHost()
     const dispose = installDeepSeekV41FlashProgressGovernor(host.ctx, {
@@ -181,7 +200,7 @@ describe('DeepSeek V4.1 Flash progress governor', () => {
     })
     const agent = makeAgent(...FLASH, 'cutter')
     host.agents.set('cutter', agent)
-    const { step, notices } = driver(host, agent)
+    const { step, tool, notices } = driver(host, agent)
     const request = { provider: FLASH[0], model: FLASH[1], sessionId: 'cutter' }
     await step([user('Investigate the deadlock')])
 
@@ -191,6 +210,14 @@ describe('DeepSeek V4.1 Flash progress governor', () => {
     await step()
     expect(notices(await step())[0]).toContain('level=1')
 
+    // Time and empty steps alone are insufficient. Two separate repeats confirm the stall.
+    expect(await host.stream(request, reasoning(1000))).toHaveLength(20)
+    for (let i = 0; i < 3; i++) {
+      await tool('read', { file_path: 'src/a.ts' })
+      await step()
+    }
+    const started = [{ type: 'text-delta', text: 'answer' }, ...reasoning(1000)]
+    expect(await host.stream(request, started)).toEqual(started)
     const cut = await host.stream(request, reasoning(1000))
     expect(cut.length).toBeLessThan(20)
     expect(agent.cancel).toHaveBeenCalledWith({ kind: 'hook', reason: 'deepseek-v41-flash-progress-governor' }, { keepInbox: true })

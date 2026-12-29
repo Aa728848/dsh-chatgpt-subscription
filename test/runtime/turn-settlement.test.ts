@@ -4,6 +4,9 @@ import { BlockAssembler, createAssistantMessage, createToolResultMessage, create
 import { classifyTrailingQuestion, installTurnSettlement, isLowRiskQuestion, TURN_REMINDER_RECORD, TURN_SETTLEMENT_RECORD, TURN_WAIT_LINK_RECORD, type TurnSettlementOptions } from '../../src/host/runtime/turn-settlement/index.ts'
 import { appendAcceptanceEvidence } from '../../src/host/runtime/turn-settlement/acceptance-evidence.ts'
 import { absorbGoalMessages, createGoalLedger, currentDoneWhenEntries } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
+import { accumulateUsage } from '../../src/host/runtime/turn-settlement/delivery.ts'
+import { observeShortFlashPrompts } from '../../src/host/runtime/deepseek-v41-flash/auxiliary-prompt.ts'
+import { resolveDeepSeekFlashGeneration } from '../../src/host/runtime/deepseek-v41-flash/match.ts'
 
 type Listener = (...args: unknown[]) => unknown
 
@@ -512,5 +515,137 @@ describe('#164 结构化收尾观测', () => {
     const lastSettle = h.records().at(-1)?.data as { category?: string; waitingOn?: unknown[] } | undefined
     expect(lastSettle?.waitingOn?.filter(item => (item as { kind?: string }).kind === 'subagent')).toEqual([])
     h.dispose()
+  })
+})
+
+describe('evidence-based output recovery', () => {
+  const enable = { completionCheck: () => true }
+  const user = (h: ReturnType<typeof setup>) => h.emit('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'Implement the requested view.' }], source: { kind: 'user' },
+  }))
+  const issue = (h: ReturnType<typeof setup>, turn: number, finish = 'max-tokens', text = '', end = finish === 'max-tokens' ? finish : 'completed') => {
+    h.emit('step/start', { turn, step: turn })
+    h.emit('assistant/message', { turn, step: turn, usage: { totalTokens: 17, outputTokens: 11, reasoningTokens: 9 },
+      message: createAssistantMessage({ content: [{ type: 'reasoning', text: 'private reasoning' }, { type: 'text', text }], source: h.agent.model.current() }),
+      stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: finish } } }] })
+    h.emit('step/end', { turn, step: turn })
+    h.emit('turn/end', { turn, reason: { kind: end } })
+  }
+
+  it('records the actual cap and disjoint usage without logging content or retrying by default', async () => {
+    const h = setup()
+    user(h)
+    issue(h, 1)
+    issue(h, 2, 'max-tokens', 'partial output')
+    await h.flush()
+    expect(h.records()[0]?.data).toMatchObject({ category: 'output-limit', diagnostics: { finishReason: 'max-tokens', deliveryIssue: 'empty-limit',
+      reportedUsage: { totalTokens: 17, outputTokens: 11, reasoningTokens: 9 } } })
+    expect(h.records()[1]?.data).toMatchObject({ diagnostics: { deliveryIssue: 'partial-limit' } })
+    expect(JSON.stringify(h.records())).not.toMatch(/private reasoning|partial output/)
+    expect(h.agent.steer).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('uses one shared recovery budget per real request and never repeats the model output', async () => {
+    const h = setup(enable)
+    user(h)
+    issue(h, 1)
+    h.emit('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+    await h.flush()
+    expect(h.reminders()[0]?.data).toMatchObject({ kind: 'empty-limit', status: 'steered' })
+    h.emit('user/message', h.agent.steer.mock.calls[0]![0])
+    issue(h, 2, 'stop')
+    h.emit('todo/write', { todos: [{ content: 'unfinished', status: 'pending' }] })
+    h.final(3, 'some result', 'stop')
+    await h.flush()
+    expect(h.agent.steer).toHaveBeenCalledTimes(1)
+    user(h)
+    issue(h, 4, 'stop')
+    await h.flush()
+    expect(h.reminders()[1]?.data).toMatchObject({ kind: 'empty-stop' })
+    expect(JSON.stringify(h.agent.steer.mock.calls)).not.toContain('private reasoning')
+    h.dispose()
+  })
+
+  it('requires a stop plus an unfinished artifact, not a TODO, a quoted example or a partial limit', async () => {
+    const h = setup(enable, { provider: 'kimi-code', model: 'k3.2-flash' })
+    user(h)
+    const broken = '```ts\nfunction build() {\n// [Code truncated by system due to length]'
+    h.final(1, 'The model said its output was truncated by the system.', 'stop')
+    h.final(2, broken + '\n```', 'stop')
+    h.final(3, '```ts\n// TODO', 'stop')
+    h.final(4, broken)
+    issue(h, 5, 'max-tokens', broken)
+    issue(h, 6, 'stop', broken, 'max-tokens')
+    await h.flush()
+    expect(h.agent.steer).not.toHaveBeenCalled()
+    h.final(7, broken, 'stop')
+    await h.flush()
+    expect(h.reminders()[0]?.data).toMatchObject({ kind: 'truncated-claim', status: 'steered' })
+    expect(h.agent.steer).toHaveBeenCalledTimes(1)
+    user(h)
+    h.final(8, '<!doctype html>\n<script>\n// [Code truncated by system due to length. Remaining code omitted.]', 'stop')
+    await h.flush()
+    expect(h.reminders()[1]?.data).toMatchObject({ kind: 'truncated-claim' })
+    h.dispose()
+  })
+
+  it('refuses stale, suppressed, cancelled, ambiguous or delegated follow-ups', async () => {
+    for (const reason of ['late job', 'new input', 'pending', 'new turn', 'disabled', 'route', 'job', 'cancelled', 'disposed', 'subagent', 'asked', 'tool error', 'blocked', 'tool block', 'idle error']) {
+      let active = true
+      const h = setup({ ...enable, allowSteering: () => active }, undefined, reason === 'subagent' ? { origin: 'subagent' } : undefined)
+      user(h)
+      if (reason === 'job') h.emit('job/registered', { jobId: 'job' })
+      if (reason === 'asked') h.emit('tool/call', { turn: 1, step: 1, name: 'ask_user_question' })
+      if (reason === 'tool error') h.emit('tool/result', { turn: 1, step: 0, message: { isError: true } })
+      if (reason === 'pending') Object.assign(h.agent, { inbox: { hasPending: true } })
+      if (reason === 'blocked') active = false
+      if (reason === 'idle error') h.agent.whenIdle.mockRejectedValueOnce(new Error('closed'))
+      if (reason === 'tool block') {
+        h.emit('assistant/message', { turn: 1, step: 1, message: { content: [{ type: 'tool-call' }] }, stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'max-tokens' } } }] })
+        h.emit('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+      } else issue(h, 1, 'max-tokens', '', reason === 'cancelled' ? 'aborted' : 'max-tokens')
+      if (reason === 'late job') h.emit('job/registered', { jobId: 'late' })
+      if (reason === 'new input') user(h)
+      if (reason === 'disabled') active = false
+      if (reason === 'disposed') h.dispose()
+      if (reason === 'new turn') h.emit('turn/start', { turn: 2 })
+      if (reason === 'route') h.agent.model.current().model = 'changed'
+      await h.flush()
+      expect(h.agent.steer, reason).not.toHaveBeenCalled()
+      h.dispose()
+    }
+  })
+
+  it('observes only near-empty 1214 auxiliary prompts, without changing or disclosing their contents', async () => {
+    const report = vi.fn()
+    const observeAuxiliary = observeShortFlashPrompts(resolveDeepSeekFlashGeneration, report)
+    const h = setup({ observeAuxiliary })
+    const listener = h.listeners.get('llm/stream')![0]!
+    const run = async (overrides: Record<string, unknown>) => {
+      const request = Object.freeze({ provider: 'deepseek-official', model: 'deepseek-flash', messages: [], ...overrides })
+      const chunk = { type: 'text-delta', text: 'preserved' }
+      const result = listener(request, async function * () { yield chunk }) as AsyncIterable<unknown>
+      const received: unknown[] = []
+      for await (const item of result) received.push(item)
+      expect(received).toEqual([chunk])
+    }
+    await run({})
+    await run({ purpose: 'advisor', system: 'x'.repeat(256) })
+    await run({ purpose: 'compaction', messages: [{ role: 'system', content: [{ type: 'text', text: 'x'.repeat(180) }] }] })
+    await run({ purpose: 'session-title', model: 'deepseek-v4.1-flash-1017' })
+    await run({ purpose: 'session-title', model: 'deepseek-v4.1-flash', provider: 'codearts' })
+    expect(report).not.toHaveBeenCalled()
+    await run({ purpose: 'advisor', system: 'private prompt' })
+    await run({ purpose: 'advisor' })
+    expect(report.mock.calls).toEqual([['advisor']])
+    h.dispose()
+  })
+
+  it('sums only complete usage columns, discarding overflow and unreported counters', () => {
+    const a = accumulateUsage(undefined, { totalTokens: 12, outputTokens: 7, reasoningTokens: 4 })
+    const b = accumulateUsage(a, { totalTokens: 10, outputTokens: 8 })
+    expect(b).toEqual({ totalTokens: 22, outputTokens: 15 })
+    expect(accumulateUsage(b, { totalTokens: Number.MAX_SAFE_INTEGER, outputTokens: -1, reasoningTokens: 8 })).toEqual({})
   })
 })

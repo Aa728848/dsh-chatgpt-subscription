@@ -244,6 +244,8 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(await assemble(makeAgent('qoder', 'dfmodel'))).toBe(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT)
     expect(DEEPSEEK_FLASH_1214_DISCIPLINE.length).toBeLessThan(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT.length * 0.4)
     expect(DEEPSEEK_FLASH_1214_DISCIPLINE).toContain('Promise.allSettled')
+    expect(DEEPSEEK_FLASH_1214_DISCIPLINE).toMatch(/irreversible.*downstream.*reversible/)
+    expect(DEEPSEEK_FLASH_1214_DISCIPLINE).toMatch(/plateau.*distinct/)
     expect(DEEPSEEK_FLASH_1214_DISCIPLINE).not.toMatch(/free or cheap|budget is ample/)
     dispose()
   })

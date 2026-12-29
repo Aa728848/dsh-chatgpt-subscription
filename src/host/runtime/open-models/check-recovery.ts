@@ -4,6 +4,7 @@ import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { isRecord } from '../../common/json-utils.ts'
 import { runtimeModelId } from '../../common/runtime-model-id.ts'
 import { directCheckName } from '../compaction/task-evidence.ts'
+import { rememberToolEvidence } from '../deepseek-v41-flash/progress-governor.ts'
 import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { asRuntimeEventHost, disposeRuntimeSubscriptions, isRuntimeHookEnabled, subscribeRuntimeEvent } from '../event-host.ts'
@@ -24,6 +25,7 @@ interface Checks {
   readonly route: string
   readonly last: Map<string, string>
   readonly batch: Map<string, string | null>
+  readonly reads?: Map<string, true>
   reminded: boolean
 }
 
@@ -38,7 +40,7 @@ function streamText(stream: unknown): string | undefined {
 }
 
 /** Only compare complete, structured foreground exits. A timeout or an error message is not a test verdict. */
-function failureSignature(result: unknown): string | null {
+export function failureSignature(result: unknown): string | null {
   if (!isRecord(result) || result.isError || !isRecord(result.value)) return null
   const value = result.value
   if (typeof value.exitCode !== 'number' || !Number.isSafeInteger(value.exitCode) || value.exitCode <= 0
@@ -88,7 +90,9 @@ export function installCheckRecovery(ctx: unknown, options: RecoveryOptions): ()
     const state = checks.get(agent)
     const messages = Array.isArray(decision.messages) ? decision.messages : Array.isArray(payload.messages) ? payload.messages : []
     if (state?.route !== route || messages.some(isRealUserMessage)) {
-      checks.set(agent, { route, last: new Map(), batch: new Map(), reminded: false })
+      checks.set(agent, { route, last: new Map(), batch: new Map(), reminded: false,
+        ...(matched.profile.family === 'kimi-k32-flash' ? { reads: new Map<string, true>() } : {}),
+      })
       return decision
     }
     if (state.reminded || !finishBatch(state)) return decision
@@ -105,7 +109,7 @@ export function installCheckRecovery(ctx: unknown, options: RecoveryOptions): ()
 
   // Observe final subcall results, not user-controlled descriptions, code strings or a wrapper’s success flag.
   const onResult = (exec: { agent?: object; name: string; arguments?: unknown }, result: unknown) => {
-    if (!exec?.agent || !SHELLS.has(exec.name)) return
+    if (!exec?.agent || (exec.name !== 'read' && !SHELLS.has(exec.name))) return
     const state = checks.get(exec.agent)
     if (!state || state.reminded) return
     const { sessionId, provider, model } = readScopeRoute(exec.agent)
@@ -114,6 +118,14 @@ export function installCheckRecovery(ctx: unknown, options: RecoveryOptions): ()
       return
     }
     const args = exec.arguments
+    // A newly inspected caller invalidates the previous diagnosis, even in a parallel batch.
+    if (exec.name === 'read') {
+      if (state.reads && isRecord(args) && typeof (args.file_path ?? args.path) === 'string' && isRecord(result) && !result.isError
+        && rememberToolEvidence(state.reads, 'read', { path: args.file_path ?? args.path, offset: args.offset, limit: args.limit }, result)) {
+        state.last.clear()
+      }
+      return
+    }
     if (!isRecord(args) || typeof args.command !== 'string' || args.command.length > 4096
       || args.run_in_background || !directCheckName(args.command)) return
     const dir = isRecord(result) && isRecord(result.value) ? result.value.cwd ?? args.workdir : args.workdir

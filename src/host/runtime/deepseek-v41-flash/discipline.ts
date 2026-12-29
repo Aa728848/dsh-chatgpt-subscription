@@ -34,10 +34,11 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
 /** Fixed per route; leave formatting and tool mechanics to the host. */
 export const DEEPSEEK_FLASH_1214_DISCIPLINE = [
   '## DeepSeek Flash execution',
-  'Follow the latest goal, scope and approvals. Check decisive facts and installed APIs. Avoid unchanged rechecks.',
-  'Batch independent reads; use Promise.allSettled for partial results. Link evidence and failures to their sources; omit log dumps.',
-  'Order dependent actions. Check affected callers and actual workflows, including rendered UI. Reobserve after changes or resuming; never replay uncertain input blindly.',
-  'When evidence stalls, change approach or report the blocker. Compare equivalent workloads and outputs for speedups. Report results and gaps in the user’s language.',
+  'Follow the latest scope and approvals. Verify facts and installed APIs. Skip unchanged rechecks.',
+  'Batch reads; use Promise.allSettled for partial results. Cite evidence, not logs.',
+  'Before shared or irreversible changes, check authority, downstream effects and a reversible alternative.',
+  'Order dependencies. Test callers and real workflows, including rendered UI. Reobserve before resuming; never replay uncertain actions.',
+  'For speedups compare equal workloads and outputs; at a plateau probe a distinct approach. If stuck, change tack or report the blocker. Answer in the user’s language.',
 ].join('\n')
 
 export interface DisciplineGuardOptions extends ModelScaffoldingOptions {
