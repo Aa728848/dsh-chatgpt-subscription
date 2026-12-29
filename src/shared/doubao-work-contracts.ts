@@ -38,6 +38,17 @@ export const DOUBAO_WORK_ROUTES = {
   connectionTest: 'connection/test',
 } as const
 
+/** Explicit local-browser scan/confirm endpoints, kept outside the frozen manual route table. */
+export const DOUBAO_WORK_BROWSER_COOKIE_ROUTES = {
+  candidates: 'accounts/browser/candidates',
+  import: 'accounts/browser/import',
+} as const
+
+/** Absolute control-plane path for one local-browser route suffix. */
+export function doubaoWorkBrowserCookieApiPath(route: keyof typeof DOUBAO_WORK_BROWSER_COOKIE_ROUTES): string {
+  return DOUBAO_WORK_ROUTE_PREFIX + '/' + DOUBAO_WORK_BROWSER_COOKIE_ROUTES[route]
+}
+
 /** Absolute control-plane path for one frozen route suffix. */
 export function doubaoWorkApiPath(route: keyof typeof DOUBAO_WORK_ROUTES): string {
   return DOUBAO_WORK_ROUTE_PREFIX + '/' + DOUBAO_WORK_ROUTES[route]
@@ -78,6 +89,12 @@ export type DoubaoWorkCatalogSource = 'live' | 'snapshot' | 'bundled'
 export type DoubaoWorkModelIdentity = 'exact' | 'dynamic-route' | 'unknown'
 export type DoubaoWorkModelAvailability = 'bundled' | 'upgrade-required' | 'live-discovered' | 'unknown'
 export type DoubaoWorkContextEvidence = 'menu-snapshot' | 'local-budget'
+/** Per-row provenance; never infer this from the whole catalog source. */
+export type DoubaoWorkContextWindowSource =
+  | 'official-live-menu'
+  | 'saved-account-menu'
+  | 'third-party-menu-snapshot'
+  | 'local-budget'
 export type DoubaoWorkReasoningEvidence = 'menu-snapshot' | 'official-help' | 'not-disclosed'
 
 /** Non-secret model facts shared by the catalog, adapter, routes and settings UI. */
@@ -109,6 +126,8 @@ export interface DoubaoWorkModelFactsDto {
    */
   modelExtraParams: Readonly<Record<string, unknown>>
   contextWindowEvidence: DoubaoWorkContextEvidence
+  /** Exact provenance of this row's context values, preserved through snapshots. */
+  contextWindowSource: DoubaoWorkContextWindowSource
   /** Local output reservation / request budget. Never an upstream hard cap. */
   defaultMaxTokens: number
   maxOutputTokens: number
@@ -209,6 +228,64 @@ export interface DoubaoWorkSettingsDto {
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: DoubaoWorkReasoningEffort | null
   checkin: DoubaoWorkCheckinSettings
+}
+
+export type DoubaoWorkLocalBrowser = 'chrome' | 'edge'
+
+/** How the selected browser profile stores the Cookie values this line needs. */
+export type DoubaoWorkBrowserCookieEncryption =
+  | 'plaintext'
+  | 'v10'
+  | 'v11'
+  | 'mixed'
+  | 'v20-app-bound'
+  | 'unknown'
+
+export type DoubaoWorkBrowserCookieCandidateReason =
+  | 'ready'
+  | 'session-missing'
+  | 'app-bound'
+  | 'unknown-encryption'
+  | 'local-state-unavailable'
+  | 'key-unavailable'
+  | 'decryption-failed'
+  | 'invalid-cookie'
+  | 'database-locked'
+  | 'database-unavailable'
+
+/**
+ * Safe metadata for one host-enumerated browser profile. The id is a selection
+ * token derived by the Host, never a filesystem path.
+ */
+export interface DoubaoWorkBrowserCookieCandidateDto {
+  id: string
+  browser: DoubaoWorkLocalBrowser
+  profile: string
+  /** Relevant, unexpired doubao.com Cookies; null when the database cannot be read. */
+  cookieCount: number | null
+  /** Whether a sessionid/sessionid_ss name is present; its value is checked only after confirmation. */
+  hasSessionCookie: boolean
+  encryption: DoubaoWorkBrowserCookieEncryption
+  locked: boolean
+  importable: boolean
+  reason: DoubaoWorkBrowserCookieCandidateReason
+  /** Localised, value-free explanation of the importable state. */
+  message: string
+}
+
+/** Explicit scan result; importing requires a second, confirmed request. */
+export interface DoubaoWorkBrowserCookieCandidatesDto {
+  supported: boolean
+  candidates: DoubaoWorkBrowserCookieCandidateDto[]
+}
+
+/**
+ * The credential is durable once `imported` is true. `status` may be null when
+ * post-commit synchronization failed; callers must not report that as an import failure.
+ */
+export interface DoubaoWorkBrowserCookieImportResultDto {
+  imported: true
+  status: DoubaoWorkStatusDto | null
 }
 
 export interface DoubaoWorkSettingsUpdateDto {

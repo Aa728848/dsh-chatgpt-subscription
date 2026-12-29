@@ -4,8 +4,17 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { doubaoWorkModelOptions, DOUBAO_WORK_KNOWN_MODELS } from '../../../src/host/providers/doubao-work/model-catalog.ts'
-import type { DoubaoWorkModelOptionDto, DoubaoWorkStatusDto } from '../../../src/shared/doubao-work-contracts.ts'
-import { DoubaoWorkSection, doubaoWorkModelHint, doubaoWorkModelMeta } from '../../../src/client/providers/doubao-work/DoubaoWorkSection.tsx'
+import type {
+  DoubaoWorkBrowserCookieCandidateDto,
+  DoubaoWorkModelOptionDto,
+  DoubaoWorkStatusDto,
+} from '../../../src/shared/doubao-work-contracts.ts'
+import {
+  DoubaoWorkSection,
+  doubaoWorkContextSource,
+  doubaoWorkModelHint,
+  doubaoWorkModelMeta,
+} from '../../../src/client/providers/doubao-work/DoubaoWorkSection.tsx'
 import { DoubaoWorkQuotaCheckin } from '../../../src/client/providers/doubao-work/DoubaoWorkQuotaCheckin.tsx'
 import {
   availableDoubaoWorkReasoningEfforts,
@@ -21,6 +30,16 @@ import { zh as sessionQuotaZh } from '../../../src/client/features/session-quota
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const MODELS: DoubaoWorkModelOptionDto[] = doubaoWorkModelOptions({ enabledModelIds: null }, DOUBAO_WORK_KNOWN_MODELS)
+
+function browserCandidate(
+  overrides: Partial<DoubaoWorkBrowserCookieCandidateDto> = {},
+): DoubaoWorkBrowserCookieCandidateDto {
+  return {
+    id: 'opaque-ready', browser: 'chrome', profile: 'Default', cookieCount: 5, hasSessionCookie: true,
+    encryption: 'v10', locked: false, importable: true, reason: 'ready', message: 'Ready on the Host.',
+    ...overrides,
+  }
+}
 
 function status(): DoubaoWorkStatusDto {
   return {
@@ -81,6 +100,7 @@ describe('Doubao Work card composition', () => {
     expect(container.textContent).toContain('今日已签 1/1')
     expect(container.textContent).toContain('连续 2 天')
     expect(container.textContent).toContain(doubaoWorkModelMeta(MODELS[0]!, zh))
+    expect(container.textContent).toContain(zh.contextSourceThirdParty)
     const modelSection = [...container.querySelectorAll('section.dsha-group')][1]!
     expect(modelSection.querySelectorAll('p.dsha-muted')).toHaveLength(1)
     expect(modelSection.querySelector('p.dsha-muted')?.textContent).toBe(zh.modelsIntro)
@@ -121,6 +141,227 @@ describe('Doubao Work card composition', () => {
     expect(JSON.parse(String(requests[1]!.init.body))).toEqual({ input: secret })
     expect(container.querySelector('[data-testid="doubao-work-cookie-import"]')).toBeNull()
     expect(container.textContent).not.toContain(secret)
+  })
+
+  it('scans local browser candidates only on request and offers confirmation only for importable profiles', async () => {
+    const candidates = [
+      browserCandidate(),
+      browserCandidate({
+        id: 'opaque-missing', browser: 'edge', profile: 'Profile 1', cookieCount: 0,
+        hasSessionCookie: false, importable: false, reason: 'session-missing',
+        message: 'HOST_MESSAGE_SHOULD_NOT_LEAK',
+      }),
+      browserCandidate({
+        id: 'opaque-app-bound', browser: 'edge', profile: 'Profile 2', cookieCount: null,
+        encryption: 'v20-app-bound', importable: false, reason: 'app-bound',
+      }),
+      browserCandidate({
+        id: 'opaque-unknown', profile: 'Profile 3', cookieCount: 2, encryption: 'unknown',
+        importable: false, reason: 'unknown-encryption',
+      }),
+      browserCandidate({
+        id: 'opaque-locked', profile: 'Profile 4', cookieCount: null, locked: true,
+        importable: false, reason: 'database-locked',
+      }),
+    ]
+    const requests: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input)
+      requests.push(url)
+      if (url === '/doubao-work/api/status') return Response.json({ ok: true, value: status() })
+      if (url === '/doubao-work/api/accounts/browser/candidates') {
+        return Response.json({ ok: true, value: { supported: true, candidates } })
+      }
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await act(async () => { root.render(React.createElement(DoubaoWorkSection)) })
+    await flush()
+    expect(requests).toEqual(['/doubao-work/api/status'])
+
+    const open = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.importFromBrowser)!
+    await act(async () => { open.click() })
+    await flush()
+    await flush()
+
+    expect(requests).toEqual([
+      '/doubao-work/api/status',
+      '/doubao-work/api/accounts/browser/candidates',
+    ])
+    const panel = container.querySelector('[data-testid="doubao-work-local-browser-import"]')!
+    const rows = [...panel.querySelectorAll('[data-testid="doubao-work-browser-candidate"]')]
+    expect(rows).toHaveLength(5)
+    expect(rows[0]!.textContent).toContain('Chrome')
+    expect(rows[0]!.textContent).toContain(zh.browserProfile.replace('{profile}', 'Default'))
+    expect(rows[0]!.textContent).toContain(zh.browserCookieCount.replace('{count}', '5'))
+    expect(rows[0]!.textContent).toContain(zh.browserStatusReady)
+    expect(rows[0]!.querySelectorAll('button')).toHaveLength(1)
+    expect(rows[0]!.querySelector('button')?.textContent).toBe(zh.browserImportConfirm)
+    for (const row of rows.slice(1)) expect(row.querySelectorAll('button')).toHaveLength(0)
+    expect(panel.textContent).toContain(zh.browserStatusSessionMissing)
+    expect(panel.textContent).toContain(zh.browserStatusAppBound)
+    expect(panel.textContent).toContain(zh.browserStatusUnknownEncryption)
+    expect(panel.textContent).toContain(zh.browserStatusDatabaseLocked)
+    expect(panel.textContent).toContain(zh.browserCookieCountUnknown)
+    expect(panel.textContent).not.toContain('HOST_MESSAGE_SHOULD_NOT_LEAK')
+    expect(panel.textContent).not.toContain('C:\\Users')
+    expect(panel.textContent).not.toContain('sessionid=')
+    expect(panel.textContent).not.toContain('opaque-')
+  })
+
+  it('confirms one candidate, closes the panel and then refreshes the account menu catalog', async () => {
+    const imported: DoubaoWorkStatusDto = {
+      ...status(),
+      accounts: [...status().accounts, {
+        id: 'imported-browser-account', alias: 'Imported browser account', isPrimary: false,
+        source: 'cookie', createdAt: 3, updatedAt: 4,
+      }],
+    }
+    const refreshed: DoubaoWorkStatusDto = {
+      ...imported,
+      catalogSource: 'live',
+      models: imported.models.map(model => ({ ...model, contextWindowSource: 'official-live-menu' })),
+    }
+    let committed = false
+    const requests: Array<{ url: string; init: RequestInit }> = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input)
+      requests.push({ url, init: init ?? {} })
+      if (url === '/doubao-work/api/status') return Response.json({ ok: true, value: committed ? imported : status() })
+      if (url === '/doubao-work/api/accounts/browser/candidates') {
+        return Response.json({ ok: true, value: { supported: true, candidates: [browserCandidate()] } })
+      }
+      if (url === '/doubao-work/api/accounts/browser/import') {
+        committed = true
+        return Response.json({ ok: true, value: { imported: true, status: imported } })
+      }
+      if (url === '/doubao-work/api/catalog/refresh') return Response.json({ ok: true, value: refreshed })
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await act(async () => { root.render(React.createElement(DoubaoWorkSection)) })
+    await flush()
+    const open = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.importFromBrowser)!
+    await act(async () => { open.click() })
+    await flush()
+    await flush()
+    const confirm = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="doubao-work-browser-candidate"] button')]
+      .find(button => button.textContent === zh.browserImportConfirm)!
+    await act(async () => { confirm.click() })
+    await flush()
+    await flush()
+
+    expect(requests.map(request => request.url)).toEqual([
+      '/doubao-work/api/status',
+      '/doubao-work/api/accounts/browser/candidates',
+      '/doubao-work/api/accounts/browser/import',
+      '/doubao-work/api/status',
+      '/doubao-work/api/catalog/refresh',
+    ])
+    expect(requests[2]!.init.method).toBe('POST')
+    expect(JSON.parse(String(requests[2]!.init.body))).toEqual({ candidateId: 'opaque-ready' })
+    expect(requests[4]!.init.method).toBe('POST')
+    expect(container.querySelector('[data-testid="doubao-work-local-browser-import"]')).toBeNull()
+    expect(container.textContent).toContain('Imported browser account')
+    expect(container.textContent).toContain(zh.contextSourceLive)
+    expect(container.querySelector('[data-testid="doubao-work-catalog-refresh-error"]')).toBeNull()
+  })
+
+  it('retries one lost import response without duplicating the account', async () => {
+    const imported: DoubaoWorkStatusDto = {
+      ...status(),
+      accounts: [...status().accounts, {
+        id: 'imported-browser-account', alias: 'Imported browser account', isPrimary: false,
+        source: 'cookie', createdAt: 3, updatedAt: 4,
+      }],
+    }
+    let committed = false
+    let importCalls = 0
+    const requests: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input)
+      requests.push(url)
+      if (url === '/doubao-work/api/status') return Response.json({ ok: true, value: committed ? imported : status() })
+      if (url === '/doubao-work/api/accounts/browser/candidates') {
+        return Response.json({ ok: true, value: { supported: true, candidates: [browserCandidate()] } })
+      }
+      if (url === '/doubao-work/api/accounts/browser/import') {
+        importCalls += 1
+        if (importCalls === 1) {
+          committed = true
+          throw new Error('synthetic lost response')
+        }
+        return Response.json({ ok: true, value: { imported: true, status: imported } })
+      }
+      if (url === '/doubao-work/api/catalog/refresh') return Response.json({ ok: true, value: imported })
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await act(async () => { root.render(React.createElement(DoubaoWorkSection)) })
+    await flush()
+    const open = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.importFromBrowser)!
+    await act(async () => { open.click() })
+    await flush()
+    await flush()
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="doubao-work-browser-candidate"] button')!
+    await act(async () => { confirm.click() })
+    await flush()
+    await flush()
+    expect(importCalls).toBe(2)
+    expect(requests.filter(url => url === '/doubao-work/api/accounts/browser/import')).toHaveLength(2)
+    expect(container.querySelector('[data-testid="doubao-work-local-browser-import"]')).toBeNull()
+    expect(container.textContent).toContain('Imported browser account')
+    expect(container.textContent).not.toContain(zh.browserImportFailed)
+  })
+
+  it('keeps the imported account when the follow-up catalog refresh fails and shows a separate error', async () => {
+    const imported: DoubaoWorkStatusDto = {
+      ...status(),
+      accounts: [...status().accounts, {
+        id: 'imported-browser-account', alias: 'Imported browser account', isPrimary: false,
+        source: 'cookie', createdAt: 3, updatedAt: 4,
+      }],
+    }
+    let committed = false
+    const requests: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input)
+      requests.push(url)
+      if (url === '/doubao-work/api/status') return Response.json({ ok: true, value: committed ? imported : status() })
+      if (url === '/doubao-work/api/accounts/browser/candidates') {
+        return Response.json({ ok: true, value: { supported: true, candidates: [browserCandidate()] } })
+      }
+      if (url === '/doubao-work/api/accounts/browser/import') {
+        committed = true
+        return Response.json({ ok: true, value: { imported: true, status: null } })
+      }
+      if (url === '/doubao-work/api/catalog/refresh') {
+        return Response.json({ ok: false, error: 'synthetic catalog outage' }, { status: 503 })
+      }
+      throw new Error(`unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await act(async () => { root.render(React.createElement(DoubaoWorkSection)) })
+    await flush()
+    const open = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.importFromBrowser)!
+    await act(async () => { open.click() })
+    await flush()
+    await flush()
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="doubao-work-browser-candidate"] button')!
+    await act(async () => { confirm.click() })
+    await flush()
+    await flush()
+
+    expect(requests.at(-1)).toBe('/doubao-work/api/catalog/refresh')
+    expect(container.querySelector('[data-testid="doubao-work-local-browser-import"]')).toBeNull()
+    expect(container.textContent).toContain('Imported browser account')
+    expect(container.querySelector('[data-testid="doubao-work-catalog-refresh-error"]')?.textContent)
+      .toBe(zh.browserImportRefreshFailed)
+    expect(container.textContent).not.toContain('synthetic catalog outage')
   })
 
   it('turns the check-in switch into the frozen settings patch without starting a check-in', async () => {
@@ -173,13 +414,38 @@ describe('Doubao Work card composition', () => {
 })
 
 describe('Doubao Work UI facts and copy', () => {
-  it('derives model hints only from frozen DTO facts and labels the output reservation as local', () => {
+  it('derives model hints only from frozen DTO facts and labels each context source without promotion', () => {
     const flash = MODELS.find(model => model.id === 'deepseek-v4-1-flash')!
-    expect(doubaoWorkModelHint(flash, zh)).toBe('上下文 256K–1M · 推理 low/medium/high/xhigh/max')
+    expect(doubaoWorkModelHint(flash, zh)).toBe(
+      '上下文 256K–1M · 推理 low/medium/high/xhigh/max · ' + zh.contextSourceThirdParty,
+    )
+    const saved = { ...flash, contextWindowSource: 'saved-account-menu' as const }
+    const live = { ...flash, contextWindowSource: 'official-live-menu' as const }
+    expect(doubaoWorkModelHint(saved, zh)).toBe(
+      '上下文 256K–1M · 推理 low/medium/high/xhigh/max · ' + zh.contextSourceSnapshot,
+    )
+    expect(doubaoWorkModelHint(live, zh)).toBe(
+      '上下文 256K–1M · 推理 low/medium/high/xhigh/max · ' + zh.contextSourceLive,
+    )
+    expect(doubaoWorkContextSource(flash)).toBe('third-party-snapshot')
+    expect(doubaoWorkContextSource(saved)).toBe('saved-menu')
+    expect(doubaoWorkContextSource(live)).toBe('official-menu')
+    const localBudget = MODELS.find(model => model.contextWindowEvidence === 'local-budget')!
+    expect(doubaoWorkContextSource(localBudget)).toBe('local-budget')
+    expect(doubaoWorkModelHint(localBudget, zh)).toContain(zh.contextSourceLocalBudget)
+    expect(doubaoWorkModelHint(localBudget, zh)).not.toContain(zh.contextSourceLive)
+    // A live catalog can retain bundled rows; the global source must not promote them.
+    expect(doubaoWorkContextSource({ ...flash, contextWindowSource: 'third-party-menu-snapshot' })).toBe('third-party-snapshot')
+    expect(zh.contextSourceLive).toBe('官方菜单')
+    expect(zh.contextSourceSnapshot).toBe('已保存菜单')
+    expect(zh.contextSourceThirdParty).toBe('第三方菜单快照，未在本账号确认')
+    expect(zh.contextSourceLocalBudget).toBe('本地保守值')
     expect(doubaoWorkModelMeta(flash, zh)).toBe('本地输出 33k')
     const unknown = { ...flash, id: 'unknown', identity: 'unknown' as const, automaticRouting: false,
       reasoningEfforts: [] as const, supportsImages: false as const }
-    expect(doubaoWorkModelHint(unknown, zh)).toBe('本地上下文 256K · 推理未披露')
+    expect(doubaoWorkModelHint(unknown, zh)).toBe(
+      '本地上下文 256K · 推理未披露 · ' + zh.contextSourceThirdParty,
+    )
     expect(doubaoWorkModelMeta(unknown, zh)).toBe('本地输出 33k')
   })
 

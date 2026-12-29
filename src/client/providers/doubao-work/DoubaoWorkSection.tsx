@@ -12,6 +12,7 @@ import { ModelChecklist } from '../../common/ModelChecklist.tsx'
 import { formatCapacity, formatTokenCount } from '../../common/format.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { DoubaoWorkCookieImport } from './DoubaoWorkCookieImport.tsx'
+import { DoubaoWorkLocalBrowserImport } from './DoubaoWorkLocalBrowserImport.tsx'
 import { DoubaoWorkQuotaCheckin } from './DoubaoWorkQuotaCheckin.tsx'
 import { NS_DOUBAO_WORK, zh } from './locales.ts'
 import { useDoubaoWorkSection, type DoubaoWorkSectionProps } from './useDoubaoWorkSection.ts'
@@ -24,8 +25,30 @@ const EFFORT_LABEL_KEYS: Record<DoubaoWorkReasoningEffort, keyof typeof zh> = {
   max: 'effortMax',
 }
 
+export type DoubaoWorkContextSource = 'official-menu' | 'saved-menu' | 'third-party-snapshot' | 'local-budget'
+
+const CONTEXT_SOURCE_KEYS: Record<DoubaoWorkContextSource, keyof typeof zh> = {
+  'official-menu': 'contextSourceLive',
+  'saved-menu': 'contextSourceSnapshot',
+  'third-party-snapshot': 'contextSourceThirdParty',
+  'local-budget': 'contextSourceLocalBudget',
+}
+
+/** Map the row-level provenance; the whole-catalog source never promotes a row. */
+export function doubaoWorkContextSource(model: DoubaoWorkModelOptionDto): DoubaoWorkContextSource {
+  switch (model.contextWindowSource) {
+    case 'official-live-menu': return 'official-menu'
+    case 'saved-account-menu': return 'saved-menu'
+    case 'local-budget': return 'local-budget'
+    default: return 'third-party-snapshot'
+  }
+}
+
 /** Localised model facts that do not imply an unverified image capability. */
-export function doubaoWorkModelHint(model: DoubaoWorkModelOptionDto, labels: typeof zh): string {
+export function doubaoWorkModelHint(
+  model: DoubaoWorkModelOptionDto,
+  labels: typeof zh,
+): string {
   const context = model.identity === 'exact'
     ? model.maxContextWindow > model.defaultContextWindow
       ? labels.contextRange
@@ -41,6 +64,7 @@ export function doubaoWorkModelHint(model: DoubaoWorkModelOptionDto, labels: typ
   return [
     context,
     reasoning,
+    labels[CONTEXT_SOURCE_KEYS[doubaoWorkContextSource(model)]],
   ].join(' · ')
 }
 
@@ -64,6 +88,12 @@ export function DoubaoWorkSection(props: DoubaoWorkSectionProps): React.ReactEle
     overrideCount,
     importOpen,
     importTargetId,
+    browserImportOpen,
+    browserCandidates,
+    browserScanning,
+    browserImportingId,
+    browserError,
+    catalogRefreshError,
   } = state
   const { allModels, reasoningEfforts, poolLabels } = derived
   const {
@@ -71,6 +101,10 @@ export function DoubaoWorkSection(props: DoubaoWorkSectionProps): React.ReactEle
     openReplaceCookies,
     closeImport,
     importCookies,
+    openLocalBrowserImport,
+    closeLocalBrowserImport,
+    scanBrowserCandidates,
+    importBrowserCookie,
     accountAction,
     deleteAccount,
     setStrategy,
@@ -126,14 +160,24 @@ export function DoubaoWorkSection(props: DoubaoWorkSectionProps): React.ReactEle
           <span data-testid="doubao-work-status">{statusLine}</span>
         )}
         renderLoginActions={() => (
-          <button
-            type="button"
-            className="dsha-btn dsha-btn-primary"
-            disabled={busy !== null}
-            onClick={openImport}
-          >
-            {t.importCookies}
-          </button>
+          <>
+            <button
+              type="button"
+              className="dsha-btn dsha-btn-primary"
+              disabled={busy !== null || browserScanning}
+              onClick={openImport}
+            >
+              {t.importCookies}
+            </button>
+            <button
+              type="button"
+              className="dsha-btn"
+              disabled={busy !== null}
+              onClick={openLocalBrowserImport}
+            >
+              {t.importFromBrowser}
+            </button>
+          </>
         )}
         onLogin={openImport}
         renderAccountActions={(account) => (
@@ -173,6 +217,20 @@ export function DoubaoWorkSection(props: DoubaoWorkSectionProps): React.ReactEle
             onCancel={closeImport}
           />
         ) : null}
+        {browserImportOpen ? (
+          <DoubaoWorkLocalBrowserImport
+            labels={t}
+            supported={browserCandidates?.supported ?? null}
+            candidates={browserCandidates?.candidates ?? null}
+            scanning={browserScanning}
+            importingId={browserImportingId}
+            busy={busy !== null}
+            error={browserError}
+            onScan={scanBrowserCandidates}
+            onImport={importBrowserCookie}
+            onCancel={closeLocalBrowserImport}
+          />
+        ) : null}
       </AccountPoolSection>
 
       <section className="dsha-group">
@@ -209,6 +267,11 @@ export function DoubaoWorkSection(props: DoubaoWorkSectionProps): React.ReactEle
         )}
         {status?.catalogError !== undefined && status.catalogError !== '' ? (
           <p className="dsha-notice" role="alert">{status.catalogError}</p>
+        ) : null}
+        {catalogRefreshError !== null ? (
+          <p className="dsha-notice" role="alert" data-testid="doubao-work-catalog-refresh-error">
+            {catalogRefreshError}
+          </p>
         ) : null}
         <div className="dsha-pref-row">
           <span className="dsha-label">{t.defaultReasoningEffort}</span>

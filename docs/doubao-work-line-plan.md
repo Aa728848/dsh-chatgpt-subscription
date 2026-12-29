@@ -99,6 +99,7 @@
 
 - **不把 CDP 当传输层。** 运行时只走原始 HTTP + Cookie；不启动/连接桌面应用，不依赖浏览器自动化。CDP 能证明的是页面请求形状，而不是可以长期使用的接口承诺。
 - **没有发现公开的登录、刷新 Token 或签名服务协议。** 所以只支持用户导入、更新 Cookie；过期后要求重新导入，不构造 refresh 循环。Cookie 原文、解析对、指纹和由其生成的头只留在宿主侧，不进入 DTO、日志或错误消息。
+- **本机浏览器导入是显式、受控的凭据入口。** 只支持 Windows 的 Chrome 与 Edge，宿主只枚举其固定根目录下的 `Default` 与 `Profile N`，并生成不编码路径的候选 ID；HTTP 扫描只返回候选元数据，确认时只接收该 ID 并重新扫描。候选扫描只读查询域名、Cookie 名称和有效期，并检查 Local State 路径；不读取 Cookie 明文、完整密文或 DPAPI 密钥。确认后才读取完整行。SQLite 始终只读，只筛选 `doubao.com`、`.doubao.com`、`www.doubao.com` 中 `path='/'` 且未过期的 Cookie（`expires_utc=0` 的会话 Cookie 保留），并要求存在非空 `sessionid` 或 `sessionid_ss`。只支持明文及 AES-256-GCM 的 v10/v11；数据库 v24 及以上严格验证并移除 `SHA256(host_key)` 前缀，域名哈希不匹配即拒绝。v20 App-Bound、未知前缀、缺少密钥、解密失败、数据库锁定或不可读都会明确返回不可导入，不绕过浏览器保护，也不尝试降级解密。当前用户通过 DPAPI CurrentUser 解密 Local State：密文只从 stdin 交给固定 `SystemRoot` 下的 PowerShell，明文只从 stdout 返回；响应和错误不含路径、Cookie 值、密钥或底层解密内容。数据库锁定时提示关闭浏览器后重试。账号持久化是确认路由的提交点；其后的号池同步或状态读取失败仍返回 `imported=true`，不得误报导入失败。设置页在确认成功后重载状态并自动请求一次官方账号菜单刷新，失败时保留账号并显示独立错误，不回滚导入。手动粘贴导入仍需再显式刷新。
 - **导入与替换分开。** 导入接受裸 Cookie、`Cookie:` 请求头、单个 JSON 账号、数组或 `{accounts:[...]}`；每批最多 100 个账号。Cookie 必须含非空 `sessionid` 或 `sessionid_ss`，并保留全部合法 Cookie 对。重复导入同一 Cookie 只刷新元数据并保留账号 UUID；“替换 Cookie”只更新所选账号的凭据，不换账号 id；新 Cookie 变化时会清除该账号的失效标记与冷却，让它重新参与调度。
 - **复用共享 `AccountPoolCore` 和平台/DSH 加密凭据存储。** 冻结的导入上限是每账号 512 个 Cookie 项、64 KiB Cookie 头、512 KiB 导入输入、单批 100 项、最多 200 账号；这些是本线路的本地安全边界，不是已证实的上游配额。
 - **账号 id 是不可变 UUID。** 首次导入后 Cookie 轮换只更新凭据，不换账号 id；去重只使用瞬时指纹，不把 Cookie 哈希当账号身份。每个账号保留稳定 `device_id/web_id`，`web_tab_id` 每请求新生成。
@@ -143,39 +144,48 @@
 
 ### 4.1 官方事实与目录边界
 
-O 只列出“自动、豆包 2.1 Lite、豆包 2.1 Pro”，说明“自动”按任务匹配模型与推理强度，推理强度为低/中/高三档，并允许企业配置更多模型。O **没有**给出任何模型的上下文长度、最大输出、原生工具调用、输入模态或缓存上限。因此这些字段只能是公开实现的观察、本仓库的保守预算，或未知。
+O 只列出“自动、豆包 2.1 Lite、豆包 2.1 Pro”，说明“自动”按任务匹配模型与推理强度，推理强度为低/中/高三档，并允许企业配置更多模型。O **没有**给出任何模型的上下文长度、最大输出、原生工具调用、输入模态或缓存上限；截至 2026-12-29 直接核对时，`上下文长度`、`上下文窗口`、`256K`、`300K`、`1m` 均未出现在该页。方舟或其他厂商 API 的 1024K 等规格是其他产品的参数，没有证据表明工作菜单标签精确映射到那些 API 型号，不能拿来补成豆包工作的默认值或上限。因此这些字段只能是公开实现的观察、第三方菜单快照、本仓库的保守预算，或未知。
 
-M/S 的菜单与测试样本还表明：9 条免费基线只是某一菜单快照；账号类型不同，菜单会变化。冻结目录采用“在线菜单 ∪ 基线”的按精确 `wireId` 合并，避免短菜单把基线从设置页抹掉；这不是宣称每个账号都一定有资格使用所有基线。
+M/S 的菜单与测试样本还表明：菜单随账号类型和配置变化。当前随包的 9 条非自动具体型号基线来自 S 仓库 [models.mjs](https://github.com/miaocell/magpie-doubao-work-auth/blob/c48678acb256d1e6f7db332eb5d713a15a0bed87/lib/models.mjs) 的离线兜底表；该项目说明这些值来自其账号观察，并不是豆包官方清单。`auto` 的 128,000 和没有窗口值的未知行是本仓库的本地保守预算。冻结目录采用“在线菜单 ∪ 基线”的按精确 `wireId` 合并，避免短菜单把基线从设置页抹掉；这不是宣称每个账号都一定有资格使用所有基线，也不能把保留的第三方基线随合并结果改称官方值。
+
+本仓库要求逐行区分四类上下文来源，不能只靠目录级来源推断：
+
+- **官方实时菜单**：当前账号在本次成功刷新中由 `brief_list` 响应给出的值；协议来自公开实现，不是官方公开稳定 API。
+- **已保存菜单**：上次成功刷新后持久化的账号菜单值，不代表本次实时结果。
+- **第三方菜单快照**：随包冷启动基线和在线合并时保留的第三方公开项目观测，例如上述 S 的离线兜底表；非官方。
+- **本地保守预算**：自动路由、未知型号或菜单没有提供窗口值的行使用；128,000 是本地非官方值，也不是上游上限。
+
+**当前实现缺口：**共享契约的 `DoubaoWorkContextEvidence` 仍只有 `menu-snapshot | local-budget`，无法区分实时菜单、保存菜单与第三方基线；目录只有全局 `source: live | snapshot | bundled`，只要有一条实时菜单就把并集整体标成 `live`，并把合并结果整体写回快照。设置页虽然已有四个来源标签，但仍由全局目录来源加两值证据推导：全局为 `live` 时，未出现在本次菜单中而保留下来的第三方 bundled 行也会被显示为“官方菜单”，因此标签还不能替代逐行来源存储。现状不能完成上面的四类口径；在合同、快照和界面逐行保留来源之前，不得把整个目录或保留的基线称为“官方实时值”。
 
 ### 4.2 冻结目录
 
 下表前 9 项是 bundled 基线；后 7 项是已知但依赖菜单/账号的可选行，不会仅因写在本表就出现在设置页。`L3` 表示 low/medium/high 默认 high，`STD5` 表示 low/medium/high/xhigh/max 默认 high，`GLM3` 表示 low/high/max 默认 high。
 
-| 目录 ID | `wireId` | 默认上下文 → 最大上下文 | 推理档位 | 建议能力三档 |
-| --- | --- | --- | --- | --- |
-| `auto` | `9` | 128,000 本地保守值 | 无固定档位；动态路由 | 无，走通用路径 |
-| `seed-lite-7b` | `seed-lite-7b` | 256,000 | L3 | lightweight |
-| `deepseek-v4-1-flash` | `person-deepseek-v4-1-flash-261017` | 256,000 → 1,000,000* | STD5 | standard |
-| `kimi-k3-1-pro` | `person-kimi-k3-1-pro-261111` | 256,000 → 1,000,000* | STD5 | standard |
-| `kimi-k3-1-pro-highspeed` | `person-kimi-k3-1-pro-highspeed-261111` | 256,000 → 1,000,000* | STD5 | standard |
-| `kimi-k3` | `person-kimi-k3-261111` | 256,000 → 1,000,000* | STD5 | standard |
-| `glm-5-3` | `person-glm-5-3-261111` | 256,000 → 1,000,000* | GLM3 | standard |
-| `glm-5-3-flash` | `person-glm-5-3-flash-261111` | 256,000 → 1,000,000* | GLM3 | lightweight |
-| `deepseek-v4-pro-ga` | `person-deepseek-v4-pro-ga-260813` | 256,000 → 1,000,000* | STD5 | standard |
-
-| 可选目录 ID | `wireId` | 默认上下文 → 最大上下文 | 推理档位 | 可见条件 | 建议能力三档 |
+| 目录 ID | `wireId` | 默认上下文 → 最大上下文 | 推理档位 | 建议能力三档 | 冷启动上下文来源 |
 | --- | --- | --- | --- | --- | --- |
-| `doubao-2-1-pro` | `5` | 256,000 | L3（官方确认三档） | 菜单要求升级时跳过（`subscribe_config.need_upgrade`） | standard |
-| `glm-5-4` | `person-glm-5-4` | 256,000 → 1,000,000* | 未知 | live/snapshot 发现 | standard |
-| `qwen4-max` | `person-qwen4-max` | 256,000 → 1,000,000* | 未知 | live/snapshot 发现 | standard |
-| `qwen3-8-max` | `person-qwen3-8-max` | 256,000 → 300,000 | 未知 | live/snapshot 发现 | standard |
-| `mimo-v2-6-flash` | `person-mimo-v2-6-flash` | 256,000 → 1,000,000* | 未知 | live/snapshot 发现 | lightweight |
-| `mimo-v2-6-pro` | `person-mimo-v2-6-pro` | 256,000 → 300,000 | 未知 | live/snapshot 发现 | standard |
-| `minimax-m4` | `person-minimax-m4` | 128,000 本地保守值 | 未知 | live/snapshot 发现 | standard |
+| `auto` | `9` | 128,000，本地保守值 | 无固定档位；动态路由 | 无，走通用路径 | 本地保守预算 |
+| `seed-lite-7b` | `seed-lite-7b` | 256,000 | L3 | lightweight | 第三方菜单快照 |
+| `deepseek-v4-1-flash` | `person-deepseek-v4-1-flash-261017` | 256,000 → 1,000,000* | STD5 | standard | 第三方菜单快照 |
+| `kimi-k3-1-pro` | `person-kimi-k3-1-pro-261111` | 256,000 → 1,000,000* | STD5 | standard | 第三方菜单快照 |
+| `kimi-k3-1-pro-highspeed` | `person-kimi-k3-1-pro-highspeed-261111` | 256,000 → 1,000,000* | STD5 | standard | 第三方菜单快照 |
+| `kimi-k3` | `person-kimi-k3-261111` | 256,000 → 1,000,000* | STD5 | standard | 第三方菜单快照 |
+| `glm-5-3` | `person-glm-5-3-261111` | 256,000 → 1,000,000* | GLM3 | standard | 第三方菜单快照 |
+| `glm-5-3-flash` | `person-glm-5-3-flash-261111` | 256,000 → 1,000,000* | GLM3 | lightweight | 第三方菜单快照 |
+| `deepseek-v4-pro-ga` | `person-deepseek-v4-pro-ga-260813` | 256,000 → 1,000,000* | STD5 | standard | 第三方菜单快照 |
 
-`*` 这些行在菜单快照中列出 `256k/300k/1m`，但默认键仍是 `256k`。只有有效上下文超过 300,000 时，请求才带 `model_config.memory_profile_key: "1m"`；设置为 256,000 或 300,000 不发送该 profile，也不声明 1M。冻结目录对 1M 行的默认值仍是 256,000。`model_config.memory_profile_key` 与 `model_extra_params.total_window_size` 是不同字段；PR #35 的样本在菜单默认 `256k` 时仍看到 `total_window_size=300000`，因此该数值不能单独证明 1M。PR #35 只对同名 WorkBuddy 路由做过端到端验证，对豆包工作只有菜单声明和参数构造证据。上下文证据见 S 的 [模型菜单](https://github.com/miaocell/magpie-doubao-work-auth/blob/c48678acb256d1e6f7db332eb5d713a15a0bed87/lib/models.mjs#L125-L140)、[1M 表](https://github.com/miaocell/magpie-doubao-work-auth/blob/c48678acb256d1e6f7db332eb5d713a15a0bed87/lib/models.mjs#L101-L119) 与 [PR #35](https://github.com/miaocell/magpie-doubao-work-auth/pull/35)。
+| 可选目录 ID | `wireId` | 默认上下文 → 最大上下文 | 推理档位 | 可见条件 | 建议能力三档 | 冷启动上下文来源 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `doubao-2-1-pro` | `5` | 256,000 | L3（官方确认三档） | 菜单要求升级时跳过（`subscribe_config.need_upgrade`） | standard | 第三方菜单快照（官方只确认名称与定位） |
+| `glm-5-4` | `person-glm-5-4` | 256,000 → 1,000,000* | 未知 | live/snapshot 发现 | standard | 第三方菜单快照 |
+| `qwen4-max` | `person-qwen4-max` | 256,000 → 1,000,000* | 未知 | live/snapshot 发现 | standard | 第三方菜单快照 |
+| `qwen3-8-max` | `person-qwen3-8-max` | 256,000 → 300,000 | 未知 | live/snapshot 发现 | standard | 第三方菜单快照 |
+| `mimo-v2-6-flash` | `person-mimo-v2-6-flash` | 256,000 → 1,000,000* | 未知 | live/snapshot 发现 | lightweight | 第三方菜单快照 |
+| `mimo-v2-6-pro` | `person-mimo-v2-6-pro` | 256,000 → 300,000 | 未知 | live/snapshot 发现 | standard | 第三方菜单快照 |
+| `minimax-m4` | `person-minimax-m4` | 128,000 本地保守值 | 未知 | live/snapshot 发现 | standard | 本地保守预算 |
 
-在线菜单通过已证实的 `POST /alice/slot/action_bar_v3/brief_list` 控制协议读取，只解析 `data.entry_list` → `deep-thinking` → `active_switch_conf.menu_conf_v2` → office 模式中的显式字段，并只从 `context_length_config` 解析 `256k`、`300k`、`1m` 选项与默认键；普通表单窗口字段不会被猜成 1M。菜单给出的 `model_extra_params` 原样保留并随请求发送，本地预算不会伪造该字段。刷新失败保留已缓存快照或 bundled 目录，不把失败结果写成空目录。
+`*` 这些行在第三方菜单快照中列出 `256k/300k/1m`，但默认键仍是 `256k`；这里的数值来源是公开项目观察，不是豆包工作官方规格。只有有效上下文超过 300,000 时，请求才带 `model_config.memory_profile_key: "1m"`；设置为 256,000 或 300,000 不发送该 profile，也不声明 1M。冻结目录对 1M 行的默认值仍是 256,000。`model_config.memory_profile_key` 与 `model_extra_params.total_window_size` 是不同字段；PR #35 的样本在菜单默认 `256k` 时仍看到 `total_window_size=300000`，因此该数值不能单独证明 1M。PR #35 只对同名 WorkBuddy 路由做过端到端验证，对豆包工作只有菜单声明和参数构造证据。第三方上下文观察见 S 的 [模型菜单](https://github.com/miaocell/magpie-doubao-work-auth/blob/c48678acb256d1e6f7db332eb5d713a15a0bed87/lib/models.mjs#L125-L140)、[1M 表](https://github.com/miaocell/magpie-doubao-work-auth/blob/c48678acb256d1e6f7db332eb5d713a15a0bed87/lib/models.mjs#L101-L119) 与 [PR #35](https://github.com/miaocell/magpie-doubao-work-auth/pull/35)。
+
+在线菜单通过已证实的 `POST /alice/slot/action_bar_v3/brief_list` 控制协议读取，只解析 `data.entry_list` → `deep-thinking` → `active_switch_conf.menu_conf_v2` → office 模式中的显式字段，并只从 `context_length_config` 解析 `256k`、`300k`、`1m` 选项与默认键；普通表单窗口字段不会被猜成 1M。菜单给出的 `model_extra_params` 原样保留并随请求发送，本地预算不会伪造该字段。刷新失败保留已缓存快照或 bundled 目录，不把失败结果写成空目录。成功刷新得到的是该账号当下的官方实时菜单；保存后只能作为已保存菜单展示。合并时未出现在本次菜单中的 bundled 行仍是第三方菜单快照，未知或没有窗口值的行仍是本地预算，不能让一个目录级 `live` 标记覆盖所有行。持久化格式必须逐行保留这层来源，否则重启读取时无法判断某行来自账号菜单还是第三方基线。
 
 持久化快照使用同一版本的 `persistedDoubaoWorkModelRecord` / `parsePersistedDoubaoWorkModelEntries` 生产-读取对；任一形状漂移或重复 wireId 都会使整份快照失效，目录先回退 bundled 基线并等待下一次刷新，不把旧记录猜成当前能力。
 
@@ -194,7 +204,7 @@ M/S 的菜单与测试样本还表明：9 条免费基线只是某一菜单快�
 
 ## 5. 离线验收与协议测试矩阵（已接入）
 
-下表是当前实现应保持的断言。豆包专项离线测试位于 `test/providers/doubao-work/`；共享模型注册、事实、能力档位和画像测试仍由仓库门禁负责。测试证明本地协议形状，不证明当前线上行为。
+下表是本线路应保持的验收断言。豆包专项离线测试位于 `test/providers/doubao-work/`；本机浏览器导入的专项文件是 `local-browser-cookies.test.ts`，只使用临时 SQLite 与假 DPAPI 注入；共享模型注册、事实、能力档位和画像测试仍由仓库门禁负责。测试证明本地协议形状，不证明当前线上行为。其中“逐行区分四类上下文来源”仍是验收目标：现有合同、合并与展示缺口见 §4.1，不得把它记为已通过测试。
 
 文档收口时复跑 `npx vitest run test/providers/doubao-work test/infra/model-registry-sync.test.ts test/infra/model-facts.test.ts test/runtime/open-models-optimizations.test.ts --reporter=dot`，专项与共享模型测试应全部通过；`npm run check:models`：通过（97 条结论事实、242+57 个能力档位、149+39 个开源 ID → 37 个画像、33 条受控线路同步）。
 
@@ -202,12 +212,13 @@ M/S 的菜单与测试样本还表明：9 条免费基线只是某一菜单快�
 
 | 范围 | 必须覆盖的离线断言 |
 | --- | --- |
-| 凭据 | 裸 Cookie/`Cookie:` 头/JSON 导入；保留全部对；`sessionid` 必需；非法和超限错误不回显秘密；轮换保留稳定 UUID；重复只做瞬时去重 |
+| 凭据（手动） | 裸 Cookie/`Cookie:` 头/JSON 导入；保留全部对；`sessionid` 必需；非法和超限错误不回显秘密；轮换保留稳定 UUID；重复只做瞬时去重 |
+| 凭据（本机浏览器） | 仅 Windows 的 Chrome/Edge 和固定 `Default`/`Profile N`；扫描只给宿主生成的候选 ID 与必要元数据，确认后重新扫描；只读 SQLite，只取 `doubao.com`/`.doubao.com`/`www.doubao.com`、`path='/'`、未过期或零过期会话 Cookie；只支持明文与 v10/v11 AES-256-GCM；v20 App-Bound 和未知格式拒绝且不触碰解密；缺少会话、Local State/DPAPI 失败、数据库锁定或不可读都不可导入；响应与错误不含路径、Cookie 值、密钥或底层细节；路由只接收候选 ID，不接收路径；扫描不清空手动导入 |
 | 账号与会话 | 并发/冷却/轮换走共享池；每轮都新建远端会话；换账号、模型、工具、投影或压缩后不携带旧会话；响应流打开/已输出后绝不换号重放；聊天首个响应打开前最多换号一次，图片阶段只有 prepare/Apply 的认证/限流进入同一次换号，整个请求至多一次 |
 | 请求映射 | 单条消息和一个文本块；system/历史/工具结果按标签压平；新会话与续会话二选一；`conversation_init_option` 对象/JSON 字符串、effort 整数/字符串类型正确 |
 | 查询/错误 | 默认 query + 每账号 device/fp/web/tea 字段；不把固定版本值当永久事实；401/403/200+`710012001` 与 `710010702`/`710010202` 分开；HTTP 200 拒单可识别 |
-| 上下文预算 | 各型号默认/最大/选项；1M 仅在显式 profile 下声明；解析后的历史+system+工具包装同时受 token 预算和字符保险限制；超限压平不丢最近轮 |
-| 输出与目录 | 所有默认/最大输出预算是 32,768 且不写成上游字段；live > snapshot > bundled；未知 id 不继承；`auto` 无固定档位；300k-only 行没有 1M |
+| 上下文预算 | 各型号默认/最大/选项；1M 仅在显式 profile 下声明；解析后的历史+system+工具包装同时受 token 预算和字符保险限制；超限压平不丢最近轮；每行区分官方实时菜单、已保存菜单、第三方菜单快照与本地保守预算，刷新合并和落盘后来源不串行；官方未披露上下文，不套用方舟 1024K |
+| 输出与目录 | 所有默认/最大输出预算是 32,768 且不写成上游字段；账号菜单与 bundled 按精确 ID 合并且逐行保留来源，未知 id 不继承；`auto` 无固定档位；300k-only 行没有 1M |
 | 流式块 | 四类事件、三种 patch、父子思考归属、交错流和续流任务；只有 `end_type=3` 且正文非空算成功；提前结束、空正文、仅思考、错误事件和网关错误均失败 |
 | 用量 | 上游提示侧计数与本地输出估算分开；缺失是未知不是 0；不得生成上游缓存命中率 |
 | 思考/编码 | 历史思考在压平和工具循环中都不回传，但本轮思考仍可流式显示；工具正文与调用不因流式分块丢失；不存在 gzip/zstd 自定义解码或能力声明，宿主透明解压不写成线路契约 |
@@ -221,7 +232,7 @@ M/S 的菜单与测试样本还表明：9 条免费基线只是某一菜单快�
 1. **没有当前生产的 live 证据。** 本仓库没有用真实 Cookie 调用聊天、额度、菜单或签到；`a_bogus` 可省略、SSE 事件组合、`brief_list` 菜单、控制面返回形状都可能随部署/时间变化。任何“已验证”只能指离线公开来源。
 2. **查询参数会漂移，且没有页面抓取来源。** D/M/A 的 aid、版本和 runtime 值互相不同，缺 `runtime_version` 会被 M 报告为缩水结果；本实现若只带冻结默认 query，活动和菜单结果可能是降级的。不得把未确认的结果显示为“账号没有签到/没有额度”。
 3. **首轮字符上限未由本仓库实测。** S 的约 262,144 字符和 240,000 安全线来自公开项目；D 却使用更低的 24,000 rune。两者并不冲突（一个是协议边界，一个是实现保守值），但最佳生产安全线不知道。必须在当前账号上单独做长度探针后才能调整。
-4. **模型上下文不是官方数据。** 256k/300k/1m 是菜单和测试样本；300k-only 行的默认/选项、`1m` profile 在豆包工作上的真实效果、模型切换/推理档位切换后能否续会话均未验证。PR #35 的 1M 端到端只覆盖 WorkBuddy。
+4. **模型上下文没有官方公布值。** 官方帮助只点名模型和自动路由，不披露默认或最大上下文；256k/300k/1m 是第三方公开项目的账号菜单观察，`auto` 与未知行是本地的保守预算。300k-only 行的默认/选项、`1m` profile 在豆包工作上的真实效果、模型切换/推理档位切换后能否续会话均未验证。方舟 1024K 等属于其他产品或 API 的规格，不能套用到豆包工作。PR #35 的 1M 端到端只覆盖 WorkBuddy。
 5. **输出上限未知。** 没有上游 max output 合同；本地 32,768 不能保证服务端会接受或遵守，也不能从公开项目的字符估算反推出 token 上限。原生 tools、结构化输出和原生图像/视频/音频/PDF 模态同样未披露；图片上传仅是内部 opt-in，尚未 live 验证。
 6. **流式实现边界仍有未知。** 事件名和 patch 顺序来自逆向测试夹具；异步续流失败、多任务交错、`SSE_ACK` 与拒单竞态、仅思考结束等需要真实样本验证。gzip/zstd 依赖或响应头行为没有证据，保持不支持声明。
 7. **历史思考回放明确未证实。** 只观察到公开项目丢弃 `reasoning_content`；没有证据证明上游接受、拒绝或签名校验历史思考。保持关闭，不能把“能流式读思考”写成“能回放思考”。
@@ -231,10 +242,11 @@ M/S 的菜单与测试样本还表明：9 条免费基线只是某一菜单快�
 11. **模型清单不完整。** `qwen3-8-flash` 与 MiniMax M4 Highspeed 只见到名称，没有可引用的完整上游 `person-...` wireId，未写入目录；在线菜单随账号变化，不能把当前快照当全局固定名单。bundled 9 项只是冷启动基线，7 个可选行只有在线菜单或有效快照点名后才提供。
 12. **CDP 只佐证、不是产品依赖。** 若未来页面版本/反自动化让纯 HTTP 失效，应报告为未验证边界并单独设计，不悄悄引入桌面依赖或抓取用户机器状态。
 13. **图片上传与聊天附件未 live 验证。** 当前 `/chat/completion` 与官方网页抓取 `/samantha/chat/completion` 不是同一入口；`scene_id=4` 与网页观察的 `5` 冲突；`10000` 后接 `10052` 的顺序也只在离线断言中成立。必须由专用账号显式运行随机四色探针并取得全部门槛结果；严格四象限匹配、附件 URI 与聊天正常结束缺一不可，mock 测试或任一局部门槛通过都不能替代完整 live 记录，也不能据此把图片能力开放为生产默认。
+14. **本机浏览器导入尚未在真实 Windows Chrome/Edge 上端到端验证。** 当前只用临时 SQLite 测试数据与假 DPAPI 注入证明候选筛选、确认、拒绝和脱敏形状，没有读取真实浏览器数据库或 Local State。v10/v11 只实现 AES-256-GCM；若该 Chrome/Edge 数据实际是旧 AES-CBC，会明确返回不可导入而不会降级。v20 App-Bound 始终拒绝，不能用关闭保护、注入浏览器或第三方解密工具绕过后声称导入可用。
 
 ## 7. 维护与在线验收清单
 
-1. 保持 provider id `doubao-work` 和 route 前缀 `/doubao-work/api`；`status`、`settings`、`accounts`、`accounts/import`、`accounts/action`、`quota/refresh`、`checkin/run`、`catalog/refresh`、`connection/test` 均已挂载，写操作执行同源校验，错误响应不含 Cookie。
+1. 保持 provider id `doubao-work` 和 route 前缀 `/doubao-work/api`；`status`、`settings`、`accounts`、`accounts/import`、`accounts/browser/candidates`、`accounts/browser/import`、`accounts/action`、`quota/refresh`、`checkin/run`、`catalog/refresh`、`connection/test` 均已挂载，写操作执行同源校验，错误响应不含 Cookie。宿主导入路由只保存账号；设置页在本机候选确认成功后会自动请求一次官方账号菜单刷新，失败不回滚账号，其它导入仍需显式刷新。
 2. 共享账号池、冷却、加密凭据、设置、目录快照、线路本地 Cookie 作用域并发门控、诊断、Hub 卡片、共享账号/模型/上下文组件、额度缓存与胶囊、中英俄文案均已接入。
 3. 模型事实、15 个具体型号的线路作用域能力档位、精确画像映射、厂商分组与禁用缓存策略均已登记；`auto` 和未知 id 不继承能力。
 4. 后续改动必须重跑模型门禁、typecheck、构建和离线测试；涉及流式、预算、Cookie 或签到时还要复核第 5 节对应断言。

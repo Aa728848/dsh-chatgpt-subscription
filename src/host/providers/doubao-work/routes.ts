@@ -15,6 +15,7 @@ import {
 import {
   DOUBAO_WORK_ROUTE_PREFIX,
   DOUBAO_WORK_ROUTES,
+  DOUBAO_WORK_BROWSER_COOKIE_ROUTES,
   isDoubaoWorkReasoningEffort,
   type DoubaoWorkReasoningEffort,
   type DoubaoWorkSettingsDto,
@@ -31,6 +32,10 @@ import {
 import type { DoubaoWorkAccountPool } from './account-pool.ts'
 import { clearDoubaoWorkQuotaCache } from './quota.ts'
 import { doubaoWorkText } from './messages.ts'
+import {
+  createDoubaoWorkBrowserCookieImporter,
+  type DoubaoWorkBrowserCookieImporter,
+} from './local-browser-cookies.ts'
 
 export const DOUBAO_WORK_CONTROL_ROUTES = DOUBAO_WORK_ROUTES
 
@@ -51,6 +56,8 @@ export interface DoubaoWorkRouteOptions {
   readonly checkinRun?: () => Promise<unknown>
   readonly catalogRefresh?: () => Promise<unknown>
   readonly connectionTest?: () => Promise<unknown>
+  /** Host-only browser scanner; tests may inject one. HTTP never supplies filesystem paths. */
+  readonly browserCookies?: DoubaoWorkBrowserCookieImporter
   readonly onAccountsChanged?: () => Promise<void> | void
 }
 
@@ -142,6 +149,7 @@ function actionFrom(body: Record<string, unknown>): string {
 /** Register the complete frozen route table under `/doubao-work/api`. */
 export function registerDoubaoWorkRoutes(ctx: Context, options: DoubaoWorkRouteOptions): () => void {
   const { store, pool, settings } = options
+  const browserCookies = options.browserCookies ?? createDoubaoWorkBrowserCookieImporter()
   const status = () => options.getStatus()
   const knownIds = async (): Promise<ReadonlySet<string>> => {
     if (options.knownModelIds === undefined) return new Set()
@@ -188,6 +196,31 @@ export function registerDoubaoWorkRoutes(ctx: Context, options: DoubaoWorkRouteO
           emitAdaptersUpdated(ctx)
           await accountsChanged()
           return sendJson(response, 200, { ok: true, value: await status() })
+        }
+        if (subpath === DOUBAO_WORK_BROWSER_COOKIE_ROUTES.candidates) {
+          if (method !== 'GET') return sendMethodNotAllowed(response)
+          return sendJson(response, 200, { ok: true, value: await browserCookies.candidates() })
+        }
+        if (subpath === DOUBAO_WORK_BROWSER_COOKIE_ROUTES.import) {
+          if (method !== 'POST') return sendMethodNotAllowed(response)
+          if (!requireSameOrigin(request, response)) return
+          const body = wrapped(await readRequestJson(request, { maxBytes: 16 * 1024 }))
+          if (typeof body.candidateId !== 'string' || body.candidateId.trim() === '') {
+            throw new Error(doubaoWorkText('browser.candidateIdRequired'))
+          }
+          const input = await browserCookies.readCredential(body.candidateId.trim())
+          await store.addMany([input])
+          // Persistence is the commit point. A later synchronization or status
+          // failure must not turn an already-saved credential into a false import
+          // failure; the settings card can reload and refresh the catalog separately.
+          try {
+            await pool.ensureSynced()
+            emitAdaptersUpdated(ctx)
+            await accountsChanged()
+          } catch { /* durable credential remains; status refresh is best effort */ }
+          let currentStatus: Awaited<ReturnType<typeof status>> | null = null
+          try { currentStatus = await status() } catch { /* imported result stays successful */ }
+          return sendJson(response, 200, { ok: true, value: { imported: true, status: currentStatus } })
         }
         if (subpath === DOUBAO_WORK_ROUTES.accountsAction) {
           if (method !== 'POST') return sendMethodNotAllowed(response)

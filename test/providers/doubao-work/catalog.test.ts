@@ -11,6 +11,7 @@ import {
   DOUBAO_WORK_CONTEXT_1M_TOKENS,
   DOUBAO_WORK_FALLBACK_MODELS,
   DOUBAO_WORK_KNOWN_MODELS,
+  DOUBAO_WORK_SNAPSHOT_VERSION,
   effectiveDoubaoWorkContextWindow,
   doubaoWorkModelFromLive,
   doubaoWorkModelOptions,
@@ -319,7 +320,7 @@ describe('Doubao Work snapshot codec and precedence', () => {
     const valid = DOUBAO_WORK_FALLBACK_MODELS.slice(0, 2).map(persistedDoubaoWorkModelRecord)
     expect(parsePersistedDoubaoWorkModelEntries(valid)).toHaveLength(2)
     const mutations: Array<(rows: typeof valid) => unknown> = [
-      rows => rows.map((row, index) => index === 0 ? { ...row, version: 3 } : row),
+      rows => rows.map((row, index) => index === 0 ? { ...row, version: DOUBAO_WORK_SNAPSHOT_VERSION + 1 } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, version: 1 } : row),
       rows => rows.map((row, index) => index === 1 ? { ...row, wireId: rows[0]!.wireId } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, maxContextWindow: 1 } : row),
@@ -327,6 +328,8 @@ describe('Doubao Work snapshot codec and precedence', () => {
       rows => rows.map((row, index) => index === 0 ? { ...row, contextWindowDefaultKey: 'missing' } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, reasoningEfforts: ['low', 'invalid'] } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, name: '   ' } : row),
+      rows => rows.map((row, index) => index === 0 ? { ...row, contextWindowSource: 'official-live-menu' } : row),
+      rows => rows.map((row, index) => index === 0 ? { ...row, contextWindowSource: 'unknown' } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, contextWindowEvidence: 'guessed' } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, reasoningEvidence: 'guessed' } : row),
       rows => rows.map((row, index) => index === 0 ? { ...row, modelExtraParams: { bad: Number.NaN } } : row),
@@ -359,16 +362,20 @@ describe('Doubao Work snapshot codec and precedence', () => {
     expect(liveChoice.source).toBe('live')
     expect(liveChoice.models.find(model => model.wireId === flash.wireId)).toMatchObject({
       name: 'Live Flash', defaultContextWindow: 900_000, maxContextWindow: 900_000,
+      contextWindowSource: 'official-live-menu',
     })
     expect(liveChoice.models.find(model => model.wireId === 'seed-lite-7b')).toMatchObject({
-      name: 'Snapshot Lite', defaultContextWindow: 200_000,
+      name: 'Snapshot Lite', defaultContextWindow: 200_000, contextWindowSource: 'saved-account-menu',
     })
-    expect(liveChoice.models.find(model => model.id === 'glm-5-3')).toMatchObject({ defaultContextWindow: 256_000 })
+    expect(liveChoice.models.find(model => model.id === 'glm-5-3')).toMatchObject({
+      defaultContextWindow: 256_000, contextWindowSource: 'third-party-menu-snapshot',
+    })
+    expect(liveChoice.models.find(model => model.id === 'auto')).toMatchObject({ contextWindowSource: 'local-budget' })
 
     const snapshotChoice = selectDoubaoWorkCatalog({ live: [], snapshot, bundled: DOUBAO_WORK_FALLBACK_MODELS })
     expect(snapshotChoice.source).toBe('snapshot')
     expect(snapshotChoice.models.find(model => model.wireId === flash.wireId)).toMatchObject({
-      name: 'Snapshot Flash', maxContextWindow: 300_000,
+      name: 'Snapshot Flash', maxContextWindow: 300_000, contextWindowSource: 'saved-account-menu',
     })
 
     const bundledChoice = selectDoubaoWorkCatalog({ live: [], snapshot: [], bundled: DOUBAO_WORK_FALLBACK_MODELS })
@@ -383,6 +390,7 @@ describe('Doubao Work snapshot codec and precedence', () => {
     expect(selection.models).toHaveLength(DOUBAO_WORK_FALLBACK_MODELS.length + 1)
     expect(selection.models.find(model => model.wireId === unknown.wireId)).toMatchObject({
       identity: 'unknown', defaultContextWindow: 128_000, maxContextWindow: 128_000,
+      contextWindowSource: 'local-budget',
       reasoningEfforts: [], supportsImages: false, historicalReasoningReplay: 'disabled-unverified',
     })
     expect(mergeDoubaoWorkCatalogs(DOUBAO_WORK_FALLBACK_MODELS, [{ ...flash, name: 'Replacement' }])

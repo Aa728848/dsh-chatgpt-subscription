@@ -14,6 +14,7 @@ import {
   isDoubaoWorkReasoningEffort,
   type DoubaoWorkCatalogSource,
   type DoubaoWorkContextEvidence,
+  type DoubaoWorkContextWindowSource,
   type DoubaoWorkModelAvailability,
   type DoubaoWorkModelFactsDto,
   type DoubaoWorkModelIdentity,
@@ -61,7 +62,7 @@ interface DoubaoWorkModelSeed {
 function contextFacts(spec: ContextSpec): Pick<
   DoubaoWorkModelFactsDto,
   'defaultContextWindow' | 'maxContextWindow' | 'contextWindowOptionKeys' | 'contextWindowDefaultKey' |
-  'contextMemoryProfileKey' | 'contextWindowEvidence'
+  'contextMemoryProfileKey' | 'contextWindowEvidence' | 'contextWindowSource'
 > {
   switch (spec) {
     case 'local':
@@ -72,6 +73,7 @@ function contextFacts(spec: ContextSpec): Pick<
         contextWindowDefaultKey: null,
         contextMemoryProfileKey: null,
         contextWindowEvidence: 'local-budget',
+        contextWindowSource: 'local-budget',
       }
     case '256k':
       return {
@@ -81,6 +83,7 @@ function contextFacts(spec: ContextSpec): Pick<
         contextWindowDefaultKey: '256k',
         contextMemoryProfileKey: null,
         contextWindowEvidence: 'menu-snapshot',
+        contextWindowSource: 'third-party-menu-snapshot',
       }
     case '256k-300k':
       return {
@@ -90,6 +93,7 @@ function contextFacts(spec: ContextSpec): Pick<
         contextWindowDefaultKey: '256k',
         contextMemoryProfileKey: null,
         contextWindowEvidence: 'menu-snapshot',
+        contextWindowSource: 'third-party-menu-snapshot',
       }
     case '256k-1m':
       return {
@@ -99,6 +103,7 @@ function contextFacts(spec: ContextSpec): Pick<
         contextWindowDefaultKey: '256k',
         contextMemoryProfileKey: '1m',
         contextWindowEvidence: 'menu-snapshot',
+        contextWindowSource: 'third-party-menu-snapshot',
       }
   }
 }
@@ -381,6 +386,8 @@ export interface DoubaoWorkModelObservation {
   /** Raw menu-item extra alias; persisted and sent unchanged as model_extra_params. */
   extra?: Readonly<Record<string, unknown>>
   contextWindowEvidence?: DoubaoWorkContextEvidence
+  /** Persisted rows carry their own provenance; live observations omit it. */
+  contextWindowSource?: DoubaoWorkContextWindowSource
   reasoningEfforts?: readonly string[]
   defaultReasoningEffort?: string | null
   reasoningEvidence?: DoubaoWorkReasoningEvidence
@@ -427,6 +434,8 @@ export function doubaoWorkModelFromLive(observation: DoubaoWorkModelObservation)
   if (modelExtraParams === undefined) throw new Error(doubaoWorkText('model.extraInvalid'))
   const contextWindowEvidence = observation.contextWindowEvidence
     ?? (seenContext ? 'menu-snapshot' : known?.contextWindowEvidence ?? 'local-budget')
+  const contextWindowSource = observation.contextWindowSource
+    ?? (seenContext ? 'official-live-menu' : known?.contextWindowSource ?? 'local-budget')
   const reasoningEvidence = observation.reasoningEvidence
     ?? (seenReasoning ? 'menu-snapshot' : known?.reasoningEvidence ?? 'not-disclosed')
   return freezeEntry({
@@ -443,6 +452,7 @@ export function doubaoWorkModelFromLive(observation: DoubaoWorkModelObservation)
     contextMemoryProfileKey,
     modelExtraParams,
     contextWindowEvidence,
+    contextWindowSource,
     defaultMaxTokens: DOUBAO_WORK_CONSERVATIVE_OUTPUT_TOKENS,
     maxOutputTokens: DOUBAO_WORK_CONSERVATIVE_OUTPUT_TOKENS,
     upstreamMaxOutputTokens: null,
@@ -797,7 +807,7 @@ export function doubaoWorkModelOptions(
   }))
 }
 
-export const DOUBAO_WORK_SNAPSHOT_VERSION = 2
+export const DOUBAO_WORK_SNAPSHOT_VERSION = 3
 
 /** Compact persisted observation: source facts are re-applied from this module. */
 export interface DoubaoWorkPersistedModelRecord {
@@ -812,6 +822,7 @@ export interface DoubaoWorkPersistedModelRecord {
   /** Captured request extras; none are synthesized from local context budgets. */
   modelExtraParams: Readonly<Record<string, unknown>>
   contextWindowEvidence: DoubaoWorkContextEvidence
+  contextWindowSource: DoubaoWorkContextWindowSource
   reasoningEfforts: readonly DoubaoWorkReasoningEffort[]
   defaultReasoningEffort: DoubaoWorkReasoningEffort | null
   reasoningEvidence: DoubaoWorkReasoningEvidence
@@ -830,6 +841,10 @@ export function persistedDoubaoWorkModelRecord(entry: DoubaoWorkModelEntry): Dou
     contextMemoryProfileKey: entry.contextMemoryProfileKey,
     modelExtraParams: cleanDoubaoWorkModelExtra(entry.modelExtraParams) ?? {},
     contextWindowEvidence: entry.contextWindowEvidence,
+    // A successful account menu becomes saved evidence once it leaves memory.
+    contextWindowSource: entry.contextWindowSource === 'official-live-menu'
+      ? 'saved-account-menu'
+      : entry.contextWindowSource,
     reasoningEfforts: [...entry.reasoningEfforts],
     defaultReasoningEffort: entry.defaultReasoningEffort,
     reasoningEvidence: entry.reasoningEvidence,
@@ -879,6 +894,8 @@ export function parsePersistedDoubaoWorkModelEntries(value: unknown): DoubaoWork
     if (defaultReasoningEffort !== null && !isDoubaoWorkReasoningEffort(defaultReasoningEffort)) return undefined
     if (defaultReasoningEffort !== null && !reasoningEfforts.includes(defaultReasoningEffort)) return undefined
     if (raw.contextWindowEvidence !== 'menu-snapshot' && raw.contextWindowEvidence !== 'local-budget') return undefined
+    if (raw.contextWindowSource !== 'saved-account-menu'
+      && raw.contextWindowSource !== 'third-party-menu-snapshot' && raw.contextWindowSource !== 'local-budget') return undefined
     if (raw.reasoningEvidence !== 'menu-snapshot' && raw.reasoningEvidence !== 'official-help'
       && raw.reasoningEvidence !== 'not-disclosed') return undefined
     if (!isRecord(raw.modelExtraParams)) return undefined
@@ -889,6 +906,7 @@ export function parsePersistedDoubaoWorkModelEntries(value: unknown): DoubaoWork
       wireId, name, defaultContextWindow, maxContextWindow, contextWindowOptionKeys,
       contextWindowDefaultKey, contextMemoryProfileKey, modelExtraParams,
       contextWindowEvidence: raw.contextWindowEvidence,
+      contextWindowSource: raw.contextWindowSource,
       reasoningEfforts, defaultReasoningEffort,
       reasoningEvidence: raw.reasoningEvidence,
     }))
