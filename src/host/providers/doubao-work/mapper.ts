@@ -41,6 +41,7 @@ import {
 } from './model-catalog.ts'
 import { classifyDoubaoWorkFailure } from './client.ts'
 import { doubaoWorkText } from './messages.ts'
+import type { DoubaoWorkImageAttachment } from './image-upload.ts'
 
 export const DOUBAO_WORK_PROMPT_PREAMBLE =
   '你在一次 API 调用中扮演 assistant，只生成下一条回复。下面是对话与指令。' +
@@ -55,6 +56,8 @@ export const DOUBAO_WORK_TOOL_INSTRUCTION =
 export interface DoubaoWorkRequestConfig {
   readonly contextWindowOverrides?: Readonly<Record<string, number>>
   readonly defaultReasoningEffort?: DoubaoWorkReasoningEffort | null
+  readonly allowImages?: boolean
+  readonly attachments?: readonly DoubaoWorkImageAttachment[]
 }
 
 export interface DoubaoWorkBuiltRequest {
@@ -145,28 +148,39 @@ function renderToolCall(block: Record<string, unknown>): string {
   return '[外部工具调用] name=' + name + ' arguments=' + String(args)
 }
 
-function projectMessage(message: Message): Record<string, unknown> | undefined {
+function projectMessage(message: Message, allowImages: boolean): Record<string, unknown> | undefined {
   const toolResult = message.content.find(block => isRecord(block) && block.type === 'tool-result')
   if (toolResult !== undefined && isRecord(toolResult)) {
     const callId = typeof toolResult.toolCallId === 'string'
       ? toolResult.toolCallId
       : typeof message.source?.callId === 'string' ? message.source.callId : ''
-    return { role: 'tool', content: contentText(toolResult.content), tool_call_id: callId }
+    const text = contentText(toolResult.content)
+    const content = allowImages && text.trim() === '' && collectRequestImageBlocks(toolResult.content).length > 0
+      ? DOUBAO_WORK_IMAGE_PLACEHOLDER : text
+    return { role: 'tool', content, tool_call_id: callId }
   }
   if (message.role === 'assistant') {
     const text = contentText(message.content)
     const calls = message.content
       .filter(block => isRecord(block) && block.type === 'tool-call')
       .map(block => renderToolCall(block as unknown as Record<string, unknown>))
-    const content = [text, ...calls].filter(part => part !== '').join('\n')
+    let content = [text, ...calls].filter(part => part !== '').join('\n')
+    if (content.trim() === '' && allowImages && collectRequestImageBlocks(message.content).length > 0) {
+      content = DOUBAO_WORK_IMAGE_PLACEHOLDER
+    }
     return content === '' ? undefined : { role: 'assistant', content }
   }
   const content = contentText(message.content)
+  if (content.trim() === '' && allowImages && collectRequestImageBlocks(message.content).length > 0) {
+    return { role: message.role, content: DOUBAO_WORK_IMAGE_PLACEHOLDER }
+  }
   if (content === '') return undefined
   return { role: message.role, content }
 }
 
 const DOUBAO_WORK_MAX_PROMPT_CHARS = 240_000
+const DOUBAO_WORK_IMAGE_PLACEHOLDER = '[图片]'
+const DOUBAO_WORK_ATTACHMENT_BLOCK_TYPE = 10052
 
 function assertDoubaoWorkPromptBudget(prompt: string, contextWindow: number, maxTokens: number): void {
   if (prompt.length > DOUBAO_WORK_MAX_PROMPT_CHARS) {
@@ -184,10 +198,12 @@ function assertDoubaoWorkPromptBudget(prompt: string, contextWindow: number, max
   }
 }
 
-function buildPrompt(options: GenerateOptions, contextWindow: number, maxTokens: number): string {
-  for (const message of options.messages) {
-    if (collectRequestImageBlocks(message.content).length > 0) {
-      throw new LlmError(doubaoWorkText('mapper.imagesUnsupported'), 'INVALID_REQUEST')
+function buildPrompt(options: GenerateOptions, contextWindow: number, maxTokens: number, allowImages: boolean): string {
+  if (!allowImages) {
+    for (const message of options.messages) {
+      if (collectRequestImageBlocks(message.content).length > 0) {
+        throw new LlmError(doubaoWorkText('mapper.imagesUnsupported'), 'INVALID_REQUEST')
+      }
     }
   }
   const instructions: Record<string, unknown>[] = []
@@ -201,7 +217,7 @@ function buildPrompt(options: GenerateOptions, contextWindow: number, maxTokens:
       if (content !== '') instructions.push({ role: message.role, content })
       continue
     }
-    const projected = projectMessage(message)
+    const projected = projectMessage(message, allowImages)
     if (projected !== undefined) messages.push(projected)
   }
   const tools = (options.tools ?? []).map(tool => ({
@@ -254,6 +270,17 @@ function textBlock(text: string): Record<string, unknown> {
   }
 }
 
+function attachmentBlock(attachments: readonly DoubaoWorkImageAttachment[]): Record<string, unknown> {
+  return {
+    block_type: DOUBAO_WORK_ATTACHMENT_BLOCK_TYPE,
+    content: { attachment_block: { attachments } },
+    block_id: requestUuid(),
+    parent_id: '',
+    meta_info: [],
+    append_fields: [],
+  }
+}
+
 /** Build a fresh upstream body for one account attempt. Never reuses a remote id. */
 export function buildDoubaoWorkRequest(
   options: GenerateOptions,
@@ -269,7 +296,11 @@ export function buildDoubaoWorkRequest(
   const reasoningEffort = resolveEffort(model, options.reasoningEffort, config.defaultReasoningEffort)
   const memoryProfileKey = doubaoWorkRequiresContextProfile(model, contextWindow)
     && model.contextMemoryProfileKey === '1m' ? '1m' : null
-  const promptText = buildPrompt(options, contextWindow, maxTokens)
+  const allowImages = config.allowImages === true
+  const attachments = allowImages ? [...(config.attachments ?? [])] : []
+  const promptText = buildPrompt(options, contextWindow, maxTokens, allowImages)
+  const contentBlocks = [textBlock(promptText)]
+  if (attachments.length > 0) contentBlocks.push(attachmentBlock(attachments))
   const needDeepThink = /^[0-9]+$/.test(model.wireId) ? Number(model.wireId) : DEEP_THINK_MODE
   const level = reasoningEffort === undefined ? undefined : DOUBAO_WORK_REASONING_EFFORT_LEVELS[reasoningEffort]
   const timestamp = nowMs
@@ -308,7 +339,7 @@ export function buildDoubaoWorkRequest(
     messages: [{
       local_message_id: messageId,
       message_status: 0,
-      content_block: [textBlock(promptText)],
+      content_block: contentBlocks,
     }],
     option: {
       create_time_ms: timestamp,

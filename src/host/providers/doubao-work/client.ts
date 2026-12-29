@@ -34,6 +34,11 @@ import {
 } from './types.ts'
 import type { DoubaoWorkCredentials } from './token-store.ts'
 import { doubaoWorkText } from './messages.ts'
+import {
+  uploadDoubaoWorkImage,
+  type DoubaoWorkImageAttachment,
+  type DoubaoWorkImageInput,
+} from './image-upload.ts'
 
 export type DoubaoWorkFetch = typeof fetch
 export type DoubaoWorkRequestKind = 'chat' | 'control'
@@ -43,7 +48,13 @@ export const DOUBAO_WORK_RATE_LIMIT_COOLDOWN_MS = 60_000
 const MAX_CONTROL_BODY_CHARS = 8 * 1024 * 1024
 
 export interface DoubaoWorkClientOptions {
+  /** Fixed-origin fetch override; dynamic upload nodes do not use this pool. */
   fetchFn?: DoubaoWorkFetch
+  /**
+   * Test seam for dynamic upload nodes. Production leaves this unset so the
+   * uploader connects directly to addresses validated before the request.
+   */
+  dynamicFetchFn?: DoubaoWorkFetch
   now?: () => number
   randomUUID?: () => string
   /** Captured app query overrides; volatile fields replace the fallback values. */
@@ -320,6 +331,7 @@ function abortError(signal: AbortSignal | undefined, timedOut: boolean): LlmErro
 /** One account-scoped client over the fixed public origin. */
 export class DoubaoWorkClient {
   readonly fetchFn: DoubaoWorkFetch
+  readonly dynamicFetchFn: DoubaoWorkFetch | undefined
   private readonly now: () => number
   private readonly uuid: () => string
   private readonly queryOverrides: Readonly<Record<string, string>>
@@ -328,6 +340,7 @@ export class DoubaoWorkClient {
 
   constructor(options: DoubaoWorkClientOptions = {}) {
     this.fetchFn = options.fetchFn ?? fetch
+    this.dynamicFetchFn = options.dynamicFetchFn
     this.now = options.now ?? (() => Date.now())
     this.uuid = options.randomUUID ?? (() => crypto.randomUUID())
     this.queryOverrides = { ...(options.queryOverrides ?? {}) }
@@ -340,6 +353,9 @@ export class DoubaoWorkClient {
 
   /** Wall clock used for request ids; exposed so tests and composition share one clock. */
   clock(): number { return this.now() }
+
+  /** Allocate a fresh local image-block identifier with this client's UUID seam. */
+  nextImageIdentifier(): string { return `image_${this.uuid()}` }
 
   private async fetchWithDeadline(
     credentials: DoubaoWorkCredentials,
@@ -417,6 +433,30 @@ export class DoubaoWorkClient {
       append_scene: task.appendScene ?? 0,
       ext: {},
     }, signal)
+  }
+
+  /**
+   * Open the Cookie-authenticated image prepare request. The uploader bounds and
+   * validates its response, and never sends this Cookie to the dynamic hosts.
+   */
+  prepareImageUpload(credentials: DoubaoWorkCredentials, signal?: AbortSignal): Promise<Response> {
+    return this.fetchWithDeadline(
+      credentials,
+      '/alice/resource/prepare_upload',
+      { tenant_id: '5', scene_id: '4', resource_type: 2 },
+      'control',
+      CONTROL_TIMEOUT_MS,
+      signal,
+    )
+  }
+
+  /** Upload one opt-in image and return its injectable chat attachment block. */
+  uploadImage(
+    credentials: DoubaoWorkCredentials,
+    input: DoubaoWorkImageInput,
+    signal?: AbortSignal,
+  ): Promise<DoubaoWorkImageAttachment> {
+    return uploadDoubaoWorkImage(this, credentials, input, signal)
   }
 
   /** POST a Cookie-authenticated `/alice/*` JSON endpoint and enforce its business envelope. */
