@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   HubOverview,
   cardAnnotation,
+  HUB_HIDDEN_PROVIDERS_STORAGE_KEY,
   HUB_PROVIDER_ORDER_STORAGE_KEY,
 } from '../../src/client/hub/HubOverview.tsx'
 import { ProviderHubSection } from '../../src/client/hub/ProviderHubSection.tsx'
@@ -281,17 +282,34 @@ describe('HubOverview (Magpie-style)', () => {
     expect(cards('[data-group="disabled"] .dsh-hub-card').map((c) => c.dataset.id)).toEqual(['command-code', 'glm-coding-plan'])
   })
 
-  it('hides enabled and configured lines across reloads and restores them without changing their settings', async () => {
-    const calls = mockFetch({ providers: [
-      summary('chatgpt', { accountCount: 2, authenticated: true }),
-      summary('kimi-code'),
-      summary('command-code', { enabled: false, accountCount: 1 }),
-    ] })
+  it('turns enabled selections off before hiding them across reloads', async () => {
+    const enabled = new Map([['chatgpt', true], ['kimi-code', true], ['command-code', false]])
+    const calls: Array<{ url: string; body?: unknown }> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const body = init?.body === undefined ? undefined : JSON.parse(String(init.body)) as { enabled?: boolean }
+      calls.push({ url, ...(body === undefined ? {} : { body }) })
+      if (url.includes('/hub/overview')) {
+        return Response.json({ ok: true, value: { providers: [
+          summary('chatgpt', { enabled: enabled.get('chatgpt')!, accountCount: 2, authenticated: true }),
+          summary('kimi-code', { enabled: enabled.get('kimi-code')! }),
+          summary('command-code', { enabled: enabled.get('command-code')!, accountCount: 1 }),
+        ] } })
+      }
+      if (url.includes('/preferences/update') && typeof body?.enabled === 'boolean') enabled.set('chatgpt', body.enabled)
+      if (url.includes('/kimi-code/api/settings') && typeof body?.enabled === 'boolean') enabled.set('kimi-code', body.enabled)
+      if (url.includes('/proxy')) {
+        return Response.json({ ok: true, value: { lineProxies: {}, noProxy: null, detectedProxy: null, activeProxies: {} } })
+      }
+      return Response.json({ ok: true, value: {} })
+    }) as typeof fetch
     await render()
     const clickTool = async (label: string) => {
-      const button = [...container.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')]
-        .find((btn) => btn.textContent === label)!
-      await act(async () => button.click())
+      const button = [...container.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')].find((btn) => btn.textContent === label)!
+      await act(async () => {
+        button.click()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
     }
     await act(async () => container.querySelector<HTMLButtonElement>('.dsh-hub-fold')!.click())
     await clickTool(zh.hubSelectMode)
@@ -299,6 +317,10 @@ describe('HubOverview (Magpie-style)', () => {
     await clickTool(zh.hubBatchHide)
     expect(cards()).toHaveLength(0)
     expect(container.querySelector('.dsh-hub-fold')).toBeNull()
+    const writes = calls.filter((call) => call.body !== undefined)
+    expect(writes.map((call) => call.body)).toEqual([{ enabled: false }, { enabled: false }])
+    expect(writes[0]!.url).toContain('/preferences/update')
+    expect(writes[1]!.url).toContain('/kimi-code/api/settings')
 
     await act(async () => root.render(null))
     await render()
@@ -306,8 +328,60 @@ describe('HubOverview (Magpie-style)', () => {
     expect(container.querySelector('.dsh-hub-fold')).toBeNull()
     await act(async () => container.querySelector<HTMLButtonElement>('[data-pick="chatgpt"]')!.click())
     expect(cards().map((card) => card.dataset.id)).toEqual(['chatgpt'])
-    expect(cards()[0]!.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
-    expect(calls.filter((call) => call.body !== undefined)).toEqual([])
+    expect(cards()[0]!.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
+    expect(cards()[0]!.textContent).toContain(zh.hubBadgeOff)
+  })
+
+  it('keeps a line visible and reports the error when it cannot be turned off before hiding', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/hub/overview')) {
+        return Response.json({ ok: true, value: { providers: [
+          summary('chatgpt', { enabled: false, accountCount: 2, authenticated: true }),
+          summary('kimi-code'),
+        ] } })
+      }
+      if (url.includes('/kimi-code/api/settings')) {
+        return Response.json({ ok: false, error: { message: 'write denied' } }, { status: 500 })
+      }
+      if (url.includes('/proxy')) {
+        return Response.json({ ok: true, value: { lineProxies: {}, noProxy: null, detectedProxy: null, activeProxies: {} } })
+      }
+      return Response.json({ ok: true, value: {} })
+    }) as typeof fetch
+    await render()
+    const clickTool = async (label: string) => {
+      const button = [...container.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')].find((btn) => btn.textContent === label)!
+      await act(async () => {
+        button.click()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+    await clickTool(zh.hubSelectMode)
+    await act(async () => cards().find((card) => card.dataset.id === 'kimi-code')!.click())
+    await clickTool(zh.hubBatchHide)
+
+    expect(cards().map((card) => card.dataset.id)).toEqual(['kimi-code'])
+    expect(cards()[0]!.querySelector('.dsh-hub-card-note')?.textContent).toContain('write denied')
+    expect(container.querySelector('.dsh-hub-sel-bar')).not.toBeNull()
+  })
+
+  it('turns off providers that older versions left hidden while still enabled', async () => {
+    localStorage.setItem(HUB_HIDDEN_PROVIDERS_STORAGE_KEY, JSON.stringify(['kimi-code']))
+    const calls = mockFetch({ providers: [
+      summary('chatgpt', { accountCount: 2, authenticated: true }),
+      summary('kimi-code'),
+      summary('command-code', { enabled: false, accountCount: 1 }),
+    ] })
+    await render()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+
+    expect(cards().map((card) => card.dataset.id)).toEqual(['chatgpt'])
+    const writes = calls.filter((call) => call.body !== undefined)
+    expect(writes).toHaveLength(1)
+    expect(writes[0]!.url).toContain('/kimi-code/api/settings')
+    expect(writes[0]!.body).toEqual({ enabled: false })
+    expect(localStorage.getItem(HUB_HIDDEN_PROVIDERS_STORAGE_KEY)).toBe(JSON.stringify(['kimi-code']))
   })
 
   it('auto-opens the add sheet when no providers are enabled or configured yet', async () => {

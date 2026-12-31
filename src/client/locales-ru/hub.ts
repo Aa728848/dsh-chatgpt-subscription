@@ -221,7 +221,7 @@ export const dictionary: Record<LocaleKey, string> = {
   hubSelectAll: 'Выбрать все',
   hubBatchEnable: 'Включить',
   hubBatchDisable: 'Выключить',
-  hubBatchHide: 'Скрыть из списка',
+  hubBatchHide: 'Скрыть и отключить',
   hubUpdateCheck: 'Проверить обновления',
   hubUpdateChecking: 'Проверяем…',
   hubUpdateApply: 'Скачать и проверить v{version}',

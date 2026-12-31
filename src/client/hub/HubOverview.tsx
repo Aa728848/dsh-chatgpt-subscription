@@ -87,7 +87,9 @@ export function HubOverview({
 
   const [offFolded, setOffFolded] = useState(true)
   const [addedIds, setAddedIds] = useState<Set<string>>(() => readIdSet(HUB_ADDED_PROVIDERS_STORAGE_KEY))
-  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => readIdSet(HUB_HIDDEN_PROVIDERS_STORAGE_KEY))
+  const hiddenMigrationIds = useRef<ReadonlySet<string>>(readIdSet(HUB_HIDDEN_PROVIDERS_STORAGE_KEY))
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set(hiddenMigrationIds.current))
+  const attemptedHiddenMigrations = useRef(new Set<string>())
 
   const [addSheetOpen, setAddSheetOpen] = useState(false)
   const [justAddedId, setJustAddedId] = useState<string | null>(null)
@@ -135,6 +137,46 @@ export function HubOverview({
     void load()
     void loadProxy()
   }, [load, loadProxy])
+
+  useEffect(() => {
+    if (summaries === null) return
+    const stale = providers.filter((descriptor) => {
+      const summary = summaries.get(descriptor.id)
+      return summary !== undefined
+        && hiddenMigrationIds.current.has(descriptor.id)
+        && hiddenIds.has(descriptor.id)
+        && descriptor.setEnabled !== null
+        && summary.canToggle
+        && summary.enabled
+        && !attemptedHiddenMigrations.current.has(descriptor.id)
+    })
+    if (stale.length === 0) return
+    for (const descriptor of stale) attemptedHiddenMigrations.current.add(descriptor.id)
+    void (async () => {
+      const failures = new Map<string, string>()
+      await Promise.all(stale.map(async (descriptor) => {
+        try {
+          await descriptor.setEnabled!(false)
+        } catch (error) {
+          failures.set(descriptor.id, error instanceof Error ? error.message : String(error))
+        }
+      }))
+      if (failures.size > 0) {
+        setCardErrors((current) => {
+          const next = new Map(current)
+          for (const [id, message] of failures) next.set(id, message)
+          return next
+        })
+        setHiddenIds((prev) => {
+          const next = new Set(prev)
+          for (const id of failures.keys()) next.delete(id)
+          saveIdSet(HUB_HIDDEN_PROVIDERS_STORAGE_KEY, next)
+          return next
+        })
+      }
+      await load()
+    })()
+  }, [providers, hiddenIds, summaries, load])
 
   useEffect(() => {
     if (menu === null) return
@@ -338,22 +380,53 @@ export function HubOverview({
     }
   }, [providers, summaries, selectedIds, load, endSelecting])
 
-  const applyBatchHide = useCallback((): void => {
+  const applyBatchHide = useCallback(async (): Promise<void> => {
     if (selectedIds.size === 0) return
-    setHiddenIds((prev) => {
-      const next = new Set(prev)
-      for (const id of selectedIds) next.add(id)
-      saveIdSet(HUB_HIDDEN_PROVIDERS_STORAGE_KEY, next)
-      return next
-    })
-    setAddedIds((prev) => {
-      const next = new Set(prev)
-      for (const id of selectedIds) next.delete(id)
-      saveIdSet(HUB_ADDED_PROVIDERS_STORAGE_KEY, next)
-      return next
-    })
-    endSelecting()
-  }, [selectedIds, endSelecting])
+    setBatchBusy(true)
+    try {
+      const pending = providers.filter((descriptor) => {
+        const summary = summaries?.get(descriptor.id)
+        return summary !== undefined && descriptor.setEnabled !== null && summary.canToggle && summary.enabled
+      })
+      const failures = new Map<string, string>()
+      await Promise.all(pending.map(async (descriptor) => {
+        try {
+          await descriptor.setEnabled!(false)
+        } catch (error) {
+          failures.set(descriptor.id, error instanceof Error ? error.message : String(error))
+        }
+      }))
+
+      const hiddenNow = new Set([...selectedIds].filter((id) => !failures.has(id)))
+      if (hiddenNow.size > 0) {
+        setHiddenIds((prev) => {
+          const next = new Set(prev)
+          for (const id of hiddenNow) next.add(id)
+          saveIdSet(HUB_HIDDEN_PROVIDERS_STORAGE_KEY, next)
+          return next
+        })
+        setAddedIds((prev) => {
+          const next = new Set(prev)
+          for (const id of hiddenNow) next.delete(id)
+          saveIdSet(HUB_ADDED_PROVIDERS_STORAGE_KEY, next)
+          return next
+        })
+      }
+      if (failures.size > 0) {
+        setCardErrors((current) => {
+          const next = new Map(current)
+          for (const [id, message] of failures) next.set(id, message)
+          return next
+        })
+        setSelectedIds(new Set(failures.keys()))
+      } else {
+        endSelecting()
+      }
+    } finally {
+      setBatchBusy(false)
+      await load()
+    }
+  }, [providers, selectedIds, summaries, load, endSelecting])
 
   const handleSelectFromAddSheet = useCallback((descriptor: HubProviderDescriptor): void => {
     setAddedIds((prev) => {
@@ -534,7 +607,7 @@ export function HubOverview({
               type="button"
               className="dsh-hub-tool-btn"
               disabled={batchBusy || selectedIds.size === 0}
-              onClick={applyBatchHide}
+              onClick={() => void applyBatchHide()}
             >
               {t('hubBatchHide')}
             </button>

@@ -220,7 +220,7 @@ export const zh = {
   hubSelectAll: '全选',
   hubBatchEnable: '批量启用',
   hubBatchDisable: '批量关闭',
-  hubBatchHide: '移出列表',
+  hubBatchHide: '移出并关闭',
   // The overview's update control, at the right end of the hint line. The button
   // says what it will do next; the small line under it says what the last answer
   // meant. {version} is the published version and {current} the one running.
@@ -587,7 +587,7 @@ export const en: Record<keyof typeof zh, string> = {
   hubSelectAll: 'Select all',
   hubBatchEnable: 'Enable',
   hubBatchDisable: 'Turn off',
-  hubBatchHide: 'Hide from list',
+  hubBatchHide: 'Hide and turn off',
   // The overview's update control, at the right end of the hint line. The button
   // says what it will do next; the small line under it says what the last answer
   // meant. {version} is the published version and {current} the one running.
