@@ -205,7 +205,9 @@ export class OpenCodeGoAccountPool extends AccountPoolCore<OpenCodeGoCredentials
   async recordModel(accountId: string, model: string): Promise<void> {
     await this.updatePool(data => {
       const account = data.accounts.find(entry => entry.id === accountId)
-      if (account !== undefined) { account.lastModelId = model; account.lastUsedAt = Date.now() }
+      // Usage time belongs to the throttled selection bookkeeping; recording the model
+      // name must not turn every finished request into a credential-store write.
+      if (account !== undefined) account.lastModelId = model
     }).catch(() => undefined)
   }
   async recordPlan(accountId: string, planName: string): Promise<void> {

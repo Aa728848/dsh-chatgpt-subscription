@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RelayOneAccountPool, parseRelayOnePoolData, relayOneAccountKey } from '../../../src/host/providers/relayone/account-pool.ts'
 import type { CredentialStore } from '../../../src/host/infra/storage/token-store.ts'
-import type { PoolData } from '../../../src/host/common/account-pool.ts'
+import { LAST_USED_PERSIST_INTERVAL_MS, type PoolData } from '../../../src/host/common/account-pool.ts'
 import type { RelayOnePoolAccount } from '../../../src/host/providers/relayone/account-pool.ts'
 import type { RelayOneCredentials } from '../../../src/host/providers/relayone/token-store.ts'
 
@@ -67,6 +67,39 @@ describe('RelayOne account pool', () => {
     // Switching back is the same operation, not a cycle.
     await accounts.switchTo(first.id)
     expect((await accounts.getEffectiveCredential())?.credentials.apiKey).toBe('sk-alpha')
+  })
+
+  it('throttles last-used writes for manually selected keys', async () => {
+    let stored: PoolData<RelayOnePoolAccount> | null = null
+    let writes = 0
+    const backend: CredentialStore<PoolData<RelayOnePoolAccount>> = {
+      load: async () => (stored === null ? null : structuredClone(stored)),
+      save: async (value) => { writes += 1; stored = structuredClone(value) },
+      clear: async () => { stored = null },
+    }
+    let clock = 1_800_000_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const accounts = pool(backend)
+      const first = await accounts.addAccount(key('sk-alpha'))
+      await accounts.addAccount(key('sk-beta'))
+      writes = 0
+
+      for (let index = 0; index < 4; index += 1) {
+        clock += 100
+        expect((await accounts.getEffectiveCredential()).credentials.apiKey).toBe('sk-alpha')
+      }
+      expect(writes).toBe(1)
+      expect((await backend.load())?.accounts.find((account) => account.id === first.id)?.lastUsedAt)
+        .toBe(1_800_000_000_100)
+
+      clock = 1_800_000_000_100 + LAST_USED_PERSIST_INTERVAL_MS
+      await accounts.getEffectiveCredential()
+      expect(writes).toBe(2)
+      expect((await backend.load())?.accounts.find((account) => account.id === first.id)?.lastUsedAt).toBe(clock)
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('remembers the selection across a fresh pool instance', async () => {

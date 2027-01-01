@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest'
 import {
   AccountPoolCore,
   DEFAULT_MAX_POOL_ACCOUNTS,
+  LAST_USED_PERSIST_INTERVAL_MS,
   POOL_REFRESH_MARGIN_MS,
   type AccountPoolHooks,
 } from '../../src/host/common/account-pool.ts'
@@ -35,6 +36,20 @@ class MemoryBackend {
   async load() { return this.data === null ? null : JSON.parse(JSON.stringify(this.data)) }
   async save(data: unknown) { this.data = JSON.parse(JSON.stringify(data)) }
   async clear() { this.data = null }
+}
+
+class CountingBackend extends MemoryBackend {
+  fullWrites = 0
+  bookkeepingWrites = 0
+  override async save(data: unknown) {
+    this.fullWrites += 1
+    await super.save(data)
+  }
+  async saveBookkeeping(data: unknown) {
+    this.bookkeepingWrites += 1
+    await super.save(data)
+    return true
+  }
 }
 
 function parseCredentials(value: unknown): ToyCredentials {
@@ -450,6 +465,126 @@ describe('AccountPoolCore', () => {
     const stored = await backendWithFallback.load() as { accounts: ToyAccount[] }
     expect(stored.accounts[0]!.id).toBe(account.id)
     expect(stored.accounts[0]!.lastUsedAt).toBeTypeOf('number')
+  })
+
+  it('throttles informational last-used writes while routing stays unchanged', async () => {
+    let clock = 1_800_000_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const backend = new CountingBackend()
+      const pool = build({ backend: backend as never })
+      const account = await pool.addAccount(makeCredential(1))
+      backend.fullWrites = 0
+      backend.bookkeepingWrites = 0
+
+      for (let index = 0; index < 4; index += 1) {
+        clock += 100
+        expect((await pool.getEffectiveAccount()).account.id).toBe(account.id)
+      }
+      expect(backend.bookkeepingWrites).toBe(1)
+      expect(backend.fullWrites).toBe(0)
+      const stored = await backend.load() as { accounts: ToyAccount[] }
+      expect(stored.accounts[0]!.lastUsedAt).toBe(1_800_000_000_100)
+
+      clock = stored.accounts[0]!.lastUsedAt! + LAST_USED_PERSIST_INTERVAL_MS
+      await pool.getEffectiveAccount()
+      expect(backend.bookkeepingWrites).toBe(2)
+      expect((await pool.read()).accounts[0]!.lastUsedAt).toBe(clock)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('keeps a single-account pool on the throttled path when round-robin is selected', async () => {
+    let clock = 1_800_000_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const backend = new CountingBackend()
+      const pool = build({ backend: backend as never })
+      await pool.addAccount(makeCredential(1))
+      await pool.setStrategy('round-robin')
+      backend.fullWrites = 0
+      backend.bookkeepingWrites = 0
+
+      clock += 100
+      await pool.getEffectiveAccount()
+      clock += 100
+      await pool.getEffectiveAccount()
+
+      expect(backend.bookkeepingWrites).toBe(1)
+      expect(backend.fullWrites).toBe(0)
+      expect((await pool.read()).rotationStrategy).toBe('round-robin')
+      expect((await pool.read()).accounts[0]!.lastUsedAt).toBe(1_800_000_000_100)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('records every round-robin pick so the next request rotates', async () => {
+    let clock = 1_800_000_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const backend = new CountingBackend()
+      const pool = build({ backend: backend as never })
+      const first = await pool.addAccount(makeCredential(1))
+      const second = await pool.addAccount(makeCredential(2))
+      await pool.setStrategy('round-robin')
+      backend.fullWrites = 0
+      backend.bookkeepingWrites = 0
+
+      const picked: string[] = []
+      for (let index = 0; index < 3; index += 1) {
+        clock += 100
+        picked.push((await pool.getEffectiveAccount()).account.id)
+      }
+      expect(picked).toEqual([first.id, second.id, first.id])
+      expect(backend.bookkeepingWrites).toBe(3)
+      expect(backend.fullWrites).toBe(0)
+      const stored = await backend.load() as { accounts: ToyAccount[] }
+      expect(stored.accounts.find((entry) => entry.id === first.id)?.lastUsedAt).toBe(1_800_000_000_300)
+      expect(stored.accounts.find((entry) => entry.id === second.id)?.lastUsedAt).toBe(1_800_000_000_200)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('commits an active-account change immediately inside the usage interval', async () => {
+    let clock = 1_800_000_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const backend = new CountingBackend()
+      const pool = build({ backend: backend as never })
+      const first = await pool.addAccount(makeCredential(1))
+      const second = await pool.addAccount(makeCredential(2))
+      await pool.write({
+        version: 1,
+        rotationStrategy: 'sequential',
+        activeAccountId: second.id,
+        accounts: [
+          {
+            id: first.id, alias: first.alias, credentials: first.credentials, addedAt: first.addedAt,
+            isPrimary: true, lastUsedAt: clock - 1_000,
+          },
+          {
+            id: second.id, alias: second.alias, credentials: second.credentials, addedAt: second.addedAt,
+            lastUsedAt: clock - 1_000,
+          },
+        ],
+      })
+      backend.fullWrites = 0
+      backend.bookkeepingWrites = 0
+
+      clock += 100
+      expect((await pool.getEffectiveAccount()).account.id).toBe(first.id)
+      expect(backend.bookkeepingWrites).toBe(1)
+      expect(backend.fullWrites).toBe(0)
+      const stored = await backend.load() as { activeAccountId?: string; accounts: ToyAccount[] }
+      expect(stored.activeAccountId).toBe(first.id)
+      expect(stored.accounts.find((entry) => entry.id === first.id)?.lastUsedAt).toBe(clock - 1_100)
+      expect(stored.accounts.find((entry) => entry.id === second.id)?.lastUsedAt).toBe(clock - 1_100)
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('reports a provider description of where credentials live', () => {

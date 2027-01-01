@@ -4,6 +4,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import { dshHomeDir } from '../../common/home.ts'
 import {
   AccountPoolCore,
+  lastUsedPersistDue,
   normalizeRotationStrategy,
   type AccountPoolHooks,
   type PoolAccountShape,
@@ -184,11 +185,15 @@ export class RelayOneAccountPool extends AccountPoolCore<
     const selected = data.accounts.find((account) => account.id === data.activeAccountId)
       ?? data.accounts.find((account) => account.isPrimary)
       ?? data.accounts[0]!
-    // Bookkeeping only: remembering the last use must never fail a request.
-    await this.updatePool((current) => {
-      const latest = current.accounts.find((entry) => entry.id === selected.id)
-      if (latest !== undefined) latest.lastUsedAt = Date.now()
-    }).catch(() => undefined)
+    // Bookkeeping only: remembering the last use must never fail a request. Manual
+    // selection never rotates on this timestamp, so one bounded refresh is enough.
+    const now = Date.now()
+    if (lastUsedPersistDue(selected.lastUsedAt, now)) {
+      await this.updatePool((current) => {
+        const latest = current.accounts.find((entry) => entry.id === selected.id)
+        if (latest !== undefined && lastUsedPersistDue(latest.lastUsedAt, now)) latest.lastUsedAt = now
+      }).catch(() => undefined)
+    }
     return { account: selected, credentials: await this.freshKey(selected, fetchFn) }
   }
 
