@@ -801,6 +801,24 @@ describe('advisor tool visibility', () => {
     expect(catalog.get?.('consult_advisor', healthy)).toBeDefined()
     expect(catalog.get?.('consult_advisor')).toBeDefined()
     expect(isToolNameVisible('consult_advisor', destroyed)).toBe(false)
+
+    // Cordis 4.3.1 snapshot state and FiberError('NOT_LIVE') during concurrent teardown must not poison unmasked.
+    const tearing = await mint('session-tearing')
+    const brand = Symbol.for('FiberError')
+    const notLive = Object.assign(new Error('not live'), { code: 'NOT_LIVE', [brand]: true })
+    tearing.ctx = {
+      fiber: { snapshot: { state: 2 } },
+      tools: { restrict: () => { throw notLive } },
+    } as unknown as Context
+    await setState('session-tearing', false)
+    // Disabled by session state, yet NOT recorded in unmasked (guard does not return isError denial).
+    const guardedCall = await callAdvisor(tearing)
+    expect(guardedCall.isError).toBe(false)
+    expect(isToolNameVisible('consult_advisor', tearing)).toBe(false)
+    await setState('session-tearing', true)
+    expect(isToolNameVisible('consult_advisor', tearing)).toBe(true)
+    tearing.ctx = { fiber: { snapshot: { state: 5 } } } as unknown as Context
+    expect(isToolNameVisible('consult_advisor', tearing)).toBe(false)
     dispose()
     await ctx.fiber.dispose()
   })

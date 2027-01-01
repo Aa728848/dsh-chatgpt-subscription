@@ -3,36 +3,10 @@ import { CODEX_FETCH_PROVIDER_ID, CODEX_SEARCH_PROVIDER_ID } from '../../../comp
 import { SEARCH_PROVIDER_CODEX } from '../../../shared/preferences.ts'
 import type { SearchProviderPreference } from '../../../shared/contracts.ts'
 
+import { FIBER_STATE, fiberStateOf, isFiberReady, settleFiber } from '../../common/fiber-lifecycle.ts'
+
 interface LoaderLike {
   entries(): Iterable<Entry>
-}
-
-/**
- * Cordis `FiberState` values mirrored locally: the const enum would inline them
- * anyway, and this keeps the module free of a type-only import. A test asserts
- * they match the installed cordis.
- */
-const FIBER_LOADING = 1
-const FIBER_ACTIVE = 2
-const FIBER_FAILED = 3
-const FIBER_UNLOADING = 5
-
-interface SettleableFiber {
-  readonly state?: number
-  readonly isReady?: boolean
-  readonly isLive?: boolean
-  settle?(): Promise<{ readonly state: number; readonly reason?: unknown }>
-  await?(): Promise<unknown>
-}
-
-async function settleFiber(fiber: SettleableFiber | undefined): Promise<void> {
-  if (fiber === undefined) return
-  if (typeof fiber.settle === 'function') {
-    const settled = await fiber.settle()
-    if (settled.state === FIBER_FAILED) throw settled.reason
-    return
-  }
-  await fiber.await?.()
 }
 
 /** Restart wait budget. */
@@ -96,7 +70,7 @@ export class SearchProviderSwitcher {
       return
     }
     // Do not update a service while its initial mount is still settling.
-    await settleFiber(entry.fiber as SettleableFiber | undefined)
+    await settleFiber(entry.fiber)
     if (this.disposed) return
     const config = currentConfig(entry)
     const running = entry.fiber?.config as Record<string, unknown> | undefined
@@ -158,14 +132,12 @@ export class SearchProviderSwitcher {
     const deadline = Date.now() + RESTART_TIMEOUT_MS
     let sawRestart = false
     while (Date.now() < deadline) {
-      const candidate = fiber as SettleableFiber
-      const state = candidate.state
-      const ready = typeof candidate.isReady === 'boolean' ? candidate.isReady : state === FIBER_ACTIVE
-      if (state === FIBER_LOADING || state === FIBER_UNLOADING) sawRestart = true
+      const state = fiberStateOf(fiber)
+      const ready = isFiberReady(fiber) === true
+      if (state === FIBER_STATE.LOADING || state === FIBER_STATE.UNLOADING) sawRestart = true
       if (sawRestart && ready) return
-      await settleFiber(candidate)
-      const afterReady = typeof candidate.isReady === 'boolean' ? candidate.isReady : fiber.state === FIBER_ACTIVE
-      if (afterReady) return
+      await settleFiber(fiber)
+      if (isFiberReady(fiber) === true) return
       await delay(RESTART_POLL_MS)
     }
   }

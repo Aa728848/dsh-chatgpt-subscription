@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FIBER_STATE,
   combineAbortSignals,
   fiberSignalOf,
+  fiberSnapshotOf,
+  fiberStateOf,
+  isFiberError,
+  isFiberLive,
+  isFiberReady,
+  isInactiveEffectError,
   runFiberTask,
+  settleFiber,
+  settleFiberSnapshot,
   tryRunFiberTask,
 } from '../../src/host/common/fiber-lifecycle.ts'
 
@@ -83,5 +92,73 @@ describe('fiber lifecycle helpers', () => {
         async () => { throw new Error('boom') },
       ),
     ).rejects.toThrow('boom')
+  })
+
+  it('通过 Symbol.for("FiberError") 识别跨副本 FiberError，并保留 PENDING 不吞', async () => {
+    const brand = Symbol.for('FiberError')
+    const makeFiberError = (code: string) => Object.assign(new Error(code), { code, [brand]: true })
+
+    expect(isFiberError(makeFiberError('NOT_LIVE'))).toBe(true)
+    expect(isFiberError(makeFiberError('PENDING'))).toBe(true)
+    expect(isFiberError(new Error('plain'))).toBe(false)
+
+    expect(isInactiveEffectError(makeFiberError('NOT_LIVE'))).toBe(true)
+    expect(isInactiveEffectError(makeFiberError('DISPOSED'))).toBe(true)
+    expect(isInactiveEffectError(makeFiberError('PENDING'))).toBe(false)
+
+    expect(
+      await tryRunFiberTask(
+        { fiber: { task: () => Promise.reject(makeFiberError('NOT_LIVE')) } },
+        async () => 1,
+      ),
+    ).toBeUndefined()
+    await expect(
+      tryRunFiberTask(
+        { fiber: { task: () => Promise.reject(makeFiberError('PENDING')) } },
+        async () => 1,
+      ),
+    ).rejects.toThrow('PENDING')
+  })
+
+  it('读取 fiber.snapshot 六态并在 settleFiber 中优先使用 settle() 后回退 await()', async () => {
+    expect(FIBER_STATE).toEqual({
+      PENDING: 0,
+      LOADING: 1,
+      ACTIVE: 2,
+      FAILED: 3,
+      DISPOSED: 4,
+      UNLOADING: 5,
+    })
+
+    for (const [state, ready, live] of [
+      [FIBER_STATE.PENDING, false, false],
+      [FIBER_STATE.LOADING, false, true],
+      [FIBER_STATE.ACTIVE, true, true],
+      [FIBER_STATE.FAILED, false, false],
+      [FIBER_STATE.DISPOSED, false, false],
+      [FIBER_STATE.UNLOADING, false, false],
+    ] as const) {
+      const fiber = { snapshot: { state } }
+      expect(fiberSnapshotOf(fiber)).toEqual({ state })
+      expect(fiberStateOf(fiber)).toBe(state)
+      expect(isFiberReady(fiber)).toBe(ready)
+      expect(isFiberLive(fiber)).toBe(live)
+    }
+
+    expect(isFiberReady({ uid: null })).toBe(false)
+    expect(isFiberReady({})).toBeUndefined()
+
+    const failure = new Error('mount failed')
+    await expect(settleFiberSnapshot({ settle: async () => ({ state: FIBER_STATE.PENDING, inject: ['web'] }) }))
+      .resolves.toEqual({ state: FIBER_STATE.PENDING, inject: ['web'] })
+    await expect(settleFiber({ settle: async () => ({ state: FIBER_STATE.ACTIVE }) })).resolves.toBeUndefined()
+    await expect(settleFiber({ settle: async () => ({ state: FIBER_STATE.PENDING }) })).resolves.toBeUndefined()
+    await expect(settleFiber({ settle: async () => ({ state: FIBER_STATE.DISPOSED }) })).resolves.toBeUndefined()
+    await expect(settleFiber({ settle: async () => ({ state: FIBER_STATE.FAILED, reason: failure }) }))
+      .rejects.toBe(failure)
+
+    let awaited = 0
+    await settleFiber({ await: async () => { awaited += 1 } })
+    expect(awaited).toBe(1)
   })
 })

@@ -23,6 +23,7 @@ import { requestAdvisor, type AdvisorAttemptAccounting, type AdvisorLlm } from '
 import { advisorJobs } from './jobs.ts'
 import { listImages, pinImages } from './images.ts'
 import type { AttachmentImageSource } from '../../common/request-images.ts'
+import { isFiberReady, isInactiveEffectError } from '../../common/fiber-lifecycle.ts'
 import { AdvisorUsageLedger } from './usage-ledger.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 
@@ -60,7 +61,7 @@ interface AdvisorTools {
 
 interface AdvisorAgent {
   id?: unknown
-  ctx?: { tools?: AdvisorTools; fiber?: { readonly state?: unknown } }
+  ctx?: { tools?: AdvisorTools; fiber?: unknown }
   model?: { current?: () => { provider?: unknown; model?: unknown } | undefined }
   options?: { provider?: unknown; model?: unknown }
   session?: {
@@ -571,11 +572,8 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     const identity = advisorIdentityOf(agent)
     if (!visibility.isVisible(agent) || unmasked.get(identity.id) === agent) return false
     try {
-      const fiber = (agent as AdvisorAgent | undefined)?.ctx?.fiber as { readonly state?: unknown; readonly isReady?: unknown } | undefined
-      if (typeof fiber?.isReady === 'boolean') return fiber.isReady
-      const state = fiber?.state
-      // Cordis FiberState.ACTIVE is 2 across the supported harness generations.
-      return typeof state !== 'number' || state === 2
+      const fiber = (agent as AdvisorAgent | undefined)?.ctx?.fiber
+      return isFiberReady(fiber) !== false
     } catch {
       return false
     }
@@ -691,17 +689,14 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       return
     }
     if (masked.has(identity.id)) return
-    let fiberState: unknown
-    let fiberReady: unknown
+    let fiberReady: boolean | undefined
     try {
       // A disposed scope throws on service access, so its fiber state is read first.
-      const fiber = (agent as AdvisorAgent | undefined)?.ctx?.fiber as { readonly state?: unknown; readonly isReady?: unknown } | undefined
-      fiberReady = fiber?.isReady
-      fiberState = fiber?.state
+      fiberReady = isFiberReady((agent as AdvisorAgent | undefined)?.ctx?.fiber)
     } catch {
       return
     }
-    if (typeof fiberReady === 'boolean' ? !fiberReady : (typeof fiberState === 'number' && fiberState !== 2)) {
+    if (fiberReady === false) {
       // A disposed scope cannot run a model step, so it needs no mask.
       return
     }
@@ -723,10 +718,11 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
         agent: agent as AdvisorAgent,
         release: restrict.call(tools, { deny: [CONSULT_ADVISOR_TOOL_NAME] }),
       })
-    } catch {
+    } catch (error) {
+      masked.delete(identity.id)
+      if (isInactiveEffectError(error)) return
       // A scope that refused the mask is hidden by the predicate; the global tool stays
       // registered so healthy conversations keep it.
-      masked.delete(identity.id)
       unmasked.set(identity.id, agent as AdvisorAgent)
       return
     }

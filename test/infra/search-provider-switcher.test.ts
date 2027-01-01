@@ -34,7 +34,9 @@ async function mountSwitcher() {
    * await its restart, so assertions must read a live runtime.
    */
   const settled = async (): Promise<void> => {
-    await ctx.loader.resolve('web').fiber?.await()
+    const fiber = ctx.loader.resolve('web').fiber as { settle?: () => Promise<unknown>; await?: () => Promise<unknown> } | undefined
+    if (typeof fiber?.settle === 'function') await fiber.settle()
+    else await fiber?.await?.()
   }
   return { ctx, switcher: new SearchProviderSwitcher(ctx.loader), settled }
 }
@@ -48,8 +50,11 @@ describe('SearchProviderSwitcher', () => {
   it('mirrors the real cordis fiber state numbers', () => {
     const { FiberState } = require('@deepseek-ai/cordis') as { FiberState?: Record<string, number> }
     if (FiberState === undefined) return
-    expect(FiberState.ACTIVE).toBe(2)
+    expect(FiberState.PENDING).toBe(0)
     expect(FiberState.LOADING).toBe(1)
+    expect(FiberState.ACTIVE).toBe(2)
+    expect(FiberState.FAILED).toBe(3)
+    expect(FiberState.DISPOSED).toBe(4)
     expect(FiberState.UNLOADING).toBe(5)
   })
 
@@ -249,5 +254,48 @@ describe('SearchProviderSwitcher', () => {
         configuredFetchProvider: CODEX_FETCH_PROVIDER_ID,
       })
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('supports Cordis 4.3.1 settle() + snapshot without await() and fails immediately on FAILED', async () => {
+    let currentState = 2
+    let currentConfig: Record<string, unknown> = { searchProvider: 'deepseek-official', fetchProvider: 'http' }
+    const reason = new Error('mount rejected')
+    let nextSettle: { state: number; reason?: unknown } = { state: 2 }
+    let failOnRestart = false
+
+    const fakeFiber = {
+      get snapshot() { return { state: currentState } },
+      get config() { return currentConfig },
+      settle: async () => {
+        currentState = nextSettle.state
+        return nextSettle
+      },
+      update: () => undefined,
+    }
+    const fakeEntry = {
+      options: { id: 'web', name: '@deepseek-ai/dsh-web', config: { ...currentConfig } },
+      fiber: fakeFiber,
+      update: async (patch: { config: Record<string, unknown> }) => {
+        fakeEntry.options.config = patch.config
+        currentConfig = patch.config
+        currentState = 5
+        if (failOnRestart) nextSettle = { state: 3, reason }
+      },
+    }
+    const switcher = new SearchProviderSwitcher({ entries: () => [fakeEntry as never] })
+    await switcher.select('codex')
+    expect(switcher.status()).toEqual({
+      state: 'applied',
+      configuredSearchProvider: CODEX_SEARCH_PROVIDER_ID,
+      configuredFetchProvider: CODEX_FETCH_PROVIDER_ID,
+    })
+
+    failOnRestart = true
+    await expect(switcher.select('dsh')).rejects.toBe(reason)
+    expect(switcher.status()).toEqual({
+      state: 'failed',
+      configuredSearchProvider: 'deepseek-official',
+      configuredFetchProvider: 'http',
+    })
   })
 })
