@@ -85,4 +85,18 @@ describe('OpenCode Go account pool', () => {
     expect(restored.accounts[0]?.credentials.apiKey).toBe('oc_sk_test')
     expect(parseOpenCodeGoPoolData({ accounts: [{ id: 'bad', credentials: { apiKey: '' } }] }).accounts).toEqual([])
   })
+
+  it('records the model without moving usage time on every finished request', async () => {
+    const pool = new OpenCodeGoAccountPool({ backend: memoryBackend() })
+    const account = await pool.addAccount(credential())
+    await pool.getEffectiveCredential()
+    const usedAt = (await pool.read()).accounts[0]?.lastUsedAt
+    await pool.recordModel(account.id, modelEntry().id)
+    const recorded = (await pool.read()).accounts[0]!
+    expect(recorded.lastModelId).toBe(modelEntry().id)
+    expect(recorded.lastUsedAt).toBe(usedAt)
+    await pool.recordModel(account.id, 'another-model')
+    expect((await pool.read()).accounts[0]?.lastModelId).toBe('another-model')
+    expect((await pool.read()).accounts[0]?.lastUsedAt).toBe(usedAt)
+  })
 })

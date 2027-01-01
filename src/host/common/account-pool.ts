@@ -24,6 +24,17 @@ import type { PoolStorageDto, PoolStorageMode } from '../../shared/contracts.ts'
 /** Refresh this many ms before token expiry. */
 export const POOL_REFRESH_MARGIN_MS = 60_000
 
+/**
+ * Usage timestamps only steer round-robin selection; elsewhere they are informational.
+ * Persisting every request would turn each model call into a keyring write, so keep
+ * informational updates bounded while routing and credential changes still commit at once.
+ */
+export const LAST_USED_PERSIST_INTERVAL_MS = 5 * 60_000
+
+export function lastUsedPersistDue(lastUsedAt: number | undefined, now: number): boolean {
+  return lastUsedAt === undefined || now - lastUsedAt >= LAST_USED_PERSIST_INTERVAL_MS
+}
+
 /** Minimum 429 cooldown; smaller requests are clamped. */
 const MIN_COOLDOWN_MS = 10_000
 /** Maximum 429 cooldown (30 days); prevents Infinity or malformed Retry-After from locking an account forever. */
@@ -958,9 +969,16 @@ export class AccountPoolCore<
     const account = await this.updatePool((current) => {
       const latest = current.accounts.find((entry) => entry.id === refreshed.id)
       if (latest === undefined || !isDeepStrictEqual(latest.credentials, refreshed.credentials)) return latest
-      latest.lastUsedAt = now
+      // Round-robin reads lastUsedAt for the next pick, so it stays exact; everything
+      // else only needs the informational timestamp refreshed at the bounded interval.
+      const usageDrivesRotation = current.rotationStrategy === 'round-robin' && current.accounts.length > 1
+      const usageDue = lastUsedPersistDue(latest.lastUsedAt, now)
+      const activeChanges = current.activeAccountId === data.activeAccountId
+        && current.activeAccountId !== latest.id
+      if (!usageDrivesRotation && !usageDue && !activeChanges) return latest
+      if (usageDrivesRotation || usageDue) latest.lastUsedAt = now
       // Do not undo a deliberate setPrimary while this request was refreshing.
-      if (current.activeAccountId === data.activeAccountId) current.activeAccountId = latest.id
+      if (activeChanges) current.activeAccountId = latest.id
       return latest
     }).catch(() => refreshed)
     try {

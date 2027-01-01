@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { t } from '../../../src/host/common/i18n/index.ts'
-import { AccountPoolCore } from '../../../src/host/common/account-pool.ts'
+import { AccountPoolCore, LAST_USED_PERSIST_INTERVAL_MS } from '../../../src/host/common/account-pool.ts'
 import type { PoolAccountSummaryDto } from '../../../src/shared/account-pool-contracts.ts'
 import {
   SecretServiceCredentialStore,
@@ -15,6 +15,7 @@ vi.mock('node:child_process', () => ({ spawn }))
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.resetAllMocks()
 })
 
@@ -63,6 +64,61 @@ async function saveChunked(instance: ReturnType<typeof store>, value: unknown) {
   inputs.push(commandResult(0)) // envelope commit
   await instance.save(value)
   return inputs.map((read) => read())
+}
+
+interface SecretServicePoolAccount {
+  id: string
+  alias: string
+  credentials: { access: string }
+  addedAt: number
+  lastUsedAt?: number
+  isPrimary?: boolean
+}
+
+interface SecretServicePool {
+  version: 1
+  activeAccountId?: string
+  rotationStrategy: 'sequential' | 'round-robin'
+  accounts: SecretServicePoolAccount[]
+}
+
+/** A real AccountPoolCore talking to the mocked secret-tool process. */
+function secretServicePoolFixture() {
+  const keyring = new Map<string, string>()
+  const calls: Array<{ op: string; args: string[] }> = []
+  spawn.mockImplementation((_command: string, args: string[]) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+    })
+    let input = ''
+    const op = args[0]!
+    calls.push({ op, args })
+    child.stdin.on('data', (chunk) => { input += chunk.toString() })
+    child.stdin.on('end', () => {
+      const key = JSON.stringify(args.slice(-4))
+      const missing = !keyring.has(key)
+      if (op === 'store') keyring.set(key, input)
+      else if (op === 'clear') keyring.delete(key)
+      setImmediate(() => {
+        child.stdout.end(op === 'lookup' ? keyring.get(key) ?? '' : '')
+        child.stderr.end('')
+        child.emit('close', op === 'lookup' && missing ? 1 : 0)
+      })
+    })
+    return child
+  })
+  const poolStore = new SecretServiceCredentialStore('dsh-kimi-code', 'test-account', value => value as SecretServicePool)
+  const pool = new AccountPoolCore<{ access: string }, SecretServicePoolAccount, PoolAccountSummaryDto>({
+    providerId: 'toy', displayName: 'Toy', poolFile: '/tmp/toy.json', keychainService: 'dsh-kimi-code',
+    parsePoolData: value => value as SecretServicePool,
+    createAccount: ({ id, alias, credentials, addedAt, isPrimary }) => ({ id, alias, credentials, addedAt, isPrimary }),
+    defaultAlias: () => 'mock',
+    backend: poolStore,
+  })
+  const load = () => new SecretServiceCredentialStore(
+    'dsh-kimi-code', 'test-account', value => value as SecretServicePool,
+  ).load()
+  return { pool, calls, load }
 }
 
 describe('Linux Secret Service credential backend', () => {
@@ -402,52 +458,10 @@ describe('Linux Secret Service credential backend', () => {
     expect(peak).toBeLessThanOrEqual(SECRET_TOOL_MAX_CONCURRENCY)
   })
 
-  it('keeps last-used updates out of credential shards in a real account-pool transaction sequence', async () => {
-    interface Credentials { access: string }
-    interface Account {
-      id: string
-      alias: string
-      credentials: Credentials
-      addedAt: number
-      lastUsedAt?: number
-      isPrimary?: boolean
-    }
-    interface Pool { version: 1; activeAccountId?: string; rotationStrategy: 'sequential'; accounts: Account[] }
-
-    const keyring = new Map<string, string>()
-    const calls: Array<{ op: string; args: string[] }> = []
-    spawn.mockImplementation((_command: string, args: string[]) => {
-      const child = Object.assign(new EventEmitter(), {
-        stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
-      })
-      let input = ''
-      const op = args[0]!
-      calls.push({ op, args })
-      child.stdin.on('data', (chunk) => { input += chunk.toString() })
-      child.stdin.on('end', () => {
-        const key = JSON.stringify(args.slice(-4))
-        const missing = !keyring.has(key)
-        if (op === 'store') keyring.set(key, input)
-        else if (op === 'clear') keyring.delete(key)
-        setImmediate(() => {
-          child.stdout.end(op === 'lookup' ? keyring.get(key) ?? '' : '')
-          child.stderr.end('')
-          child.emit('close', op === 'lookup' && missing ? 1 : 0)
-        })
-      })
-      return child
-    })
-
-    const poolStore = new SecretServiceCredentialStore('dsh-kimi-code', 'test-account', value => value as Pool)
-    const pool = new AccountPoolCore<Credentials, Account, PoolAccountSummaryDto>({
-      providerId: 'toy', displayName: 'Toy', poolFile: '/tmp/toy.json', keychainService: 'dsh-kimi-code',
-      parsePoolData: value => value as Pool,
-      createAccount: ({ id, alias, credentials, addedAt, isPrimary }) => ({ id, alias, credentials, addedAt, isPrimary }),
-      defaultAlias: () => 'mock',
-      backend: poolStore,
-    })
-    const fixture: Pool = {
-      version: 1, rotationStrategy: 'sequential', activeAccountId: 'row0',
+  it('keeps last-used updates out of credential shards for each round-robin selection', async () => {
+    const { pool, calls, load } = secretServicePoolFixture()
+    const fixture: SecretServicePool = {
+      version: 1, rotationStrategy: 'round-robin', activeAccountId: 'row0',
       accounts: Array.from({ length: 7 }, (_, index) => ({
         id: `row${index}`, alias: `mock${index}`, addedAt: index + 1, isPrimary: index === 0,
         credentials: { access: 'x'.repeat(4850) },
@@ -457,24 +471,65 @@ describe('Linux Secret Service credential backend', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => clock)
     await pool.write(fixture)
     calls.length = 0
+    const picked: string[] = []
     for (let index = 0; index < 3; index += 1) {
       clock += 100
-      const picked = await pool.getEffectiveAccount()
-      expect(picked.account.id).toBe('row0')
+      picked.push((await pool.getEffectiveAccount()).account.id)
     }
 
+    expect(picked).toEqual(['row0', 'row1', 'row2'])
     expect(calls.filter((call) => call.op === 'store')).toHaveLength(3)
     expect(calls.filter((call) => call.op === 'clear')).toHaveLength(0)
     expect(calls.filter((call) => call.op === 'lookup')).toHaveLength(6)
     expect(calls.filter((call) => call.op === 'store').every((call) => call.args[call.args.length - 1] === 'test-account'))
       .toBe(true)
-    const snapshot = await new SecretServiceCredentialStore('dsh-kimi-code', 'test-account', value => value as Pool).load()
-    expect(snapshot?.accounts[0]!.lastUsedAt).toBe(clock)
+    const snapshot = await load()
+    expect(snapshot?.accounts[0]!.lastUsedAt).toBe(1_800_000_000_100)
+    expect(snapshot?.accounts[1]!.lastUsedAt).toBe(1_800_000_000_200)
+    expect(snapshot?.accounts[2]!.lastUsedAt).toBe(1_800_000_000_300)
+    expect(snapshot?.activeAccountId).toBe('row2')
+    const withoutUsage = snapshot === null ? null : {
+      ...snapshot,
+      accounts: snapshot.accounts.map(({ lastUsedAt: _lastUsedAt, ...account }) => account),
+    }
+    expect(withoutUsage).toEqual({ ...fixture, activeAccountId: 'row2' })
+  })
+
+  it('skips repeated sequential usage writes at the Secret Service backend', async () => {
+    const { pool, calls, load } = secretServicePoolFixture()
+    const fixture: SecretServicePool = {
+      version: 1, rotationStrategy: 'sequential', activeAccountId: 'row0',
+      accounts: Array.from({ length: 2 }, (_, index) => ({
+        id: `row${index}`, alias: `mock${index}`, addedAt: index + 1, isPrimary: index === 0,
+        credentials: { access: 'x'.repeat(4850) },
+      })),
+    }
+    let clock = 1_800_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    await pool.write(fixture)
+    calls.length = 0
+    for (let index = 0; index < 4; index += 1) {
+      clock += 100
+      expect((await pool.getEffectiveAccount()).account.id).toBe('row0')
+    }
+
+    expect(calls.filter((call) => call.op === 'store')).toHaveLength(1)
+    expect(calls.filter((call) => call.op === 'clear')).toHaveLength(0)
+    expect(calls.filter((call) => call.op === 'store').every((call) => call.args[call.args.length - 1] === 'test-account'))
+      .toBe(true)
+    const snapshot = await load()
+    expect(snapshot?.accounts[0]!.lastUsedAt).toBe(1_800_000_000_100)
     expect(snapshot?.activeAccountId).toBe('row0')
     const withoutUsage = snapshot === null ? null : {
       ...snapshot,
       accounts: snapshot.accounts.map(({ lastUsedAt: _lastUsedAt, ...account }) => account),
     }
     expect(withoutUsage).toEqual(fixture)
+
+    clock = 1_800_000_000_100 + LAST_USED_PERSIST_INTERVAL_MS
+    calls.length = 0
+    await pool.getEffectiveAccount()
+    expect(calls.filter((call) => call.op === 'store')).toHaveLength(1)
+    expect((await load())?.accounts[0]!.lastUsedAt).toBe(clock)
   })
 })
