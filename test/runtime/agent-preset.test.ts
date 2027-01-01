@@ -13,12 +13,10 @@ import {
   DIRECT_PRESET_ID,
   REVERSE_PRESET,
   REVERSE_PRESET_ID,
-  SWARM_PRESET,
   TOOL_CUA_PACKAGE,
   installReversePreset,
   resolveDirectPreset,
   resolveReversePreset,
-  resolveSwarmPreset,
   PRESET_REGISTRY_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
   installDispatchPreset,
@@ -113,7 +111,7 @@ afterEach(() => {
 })
 
 describe('编排预设的紧凑代码说明', () => {
-  it.each([DISPATCH_PRESET, REVERSE_PRESET, SWARM_PRESET])('$id 保留必要的取证、顺序和失败语义', preset => {
+  it.each([DISPATCH_PRESET, REVERSE_PRESET])('$id 保留必要的取证、顺序和失败语义', preset => {
     const config = preset.plugins.find(row => row.id === 'code-mode')!.config as Parameters<typeof createRules>[0]
     const { options } = createRules(config)
     const args = { ...options, language: 'typescript', programFormat: 'scoped-repl' }
@@ -140,7 +138,7 @@ describe('the dispatch definition', () => {
     expect(DISPATCH_PRESET.description).toContain('跨模块改动')
   })
 
-  it('keeps the twenty-two rows of agent.cordis.yml, in order, and omits time-context', () => {
+  it('keeps the ordered Dispatch rows including the managed swarm engine, in order, and omits time-context', () => {
     const ids = DISPATCH_PRESET.plugins.map(row => row.id)
     expect(ids).toEqual([
       'persona',
@@ -166,6 +164,7 @@ describe('the dispatch definition', () => {
       'present',
       'tool-document',
       'tool-plugin-manager',
+      'swarm-board',
     ])
     expect(ids).not.toContain('time-context')
   })
@@ -196,6 +195,7 @@ describe('the dispatch definition', () => {
       '@deepseek-ai/dsh-tool-present',
       '@deepseek-ai/dsh-tool-document',
       '@deepseek-ai/dsh-plugin-manager/tools',
+      '@eddyskywalker/dsh-chatgpt-subscription/swarm-board',
     ])
     expect(names).not.toContain('@deepseek-ai/dsh-time-context')
   })
@@ -1005,15 +1005,14 @@ describe('the reverse definition', () => {
     expect(resolveReversePreset(() => true).id).toBe('reverse')
   })
 
-  it('mounts tool-cua with exposedTool: cua in all four presets when available and omits it on older hosts', () => {
-    for (const preset of [DISPATCH_PRESET, REVERSE_PRESET, DIRECT_PRESET, SWARM_PRESET]) {
+  it('mounts tool-cua with exposedTool: cua in all three presets when available and omits it on older hosts', () => {
+    for (const preset of [DISPATCH_PRESET, REVERSE_PRESET, DIRECT_PRESET]) {
       expect(preset.plugins.some(row => row.id === 'tool-cua' && row.name === TOOL_CUA_PACKAGE)).toBe(true)
     }
     const withCua = [
       resolveDispatchPreset(() => true),
       resolveReversePreset(() => true),
       resolveDirectPreset(() => true),
-      resolveSwarmPreset(() => true),
     ]
     for (const resolved of withCua) {
       const row = resolved.plugins.find(item => item.id === 'tool-cua')
@@ -1024,7 +1023,6 @@ describe('the reverse definition', () => {
       resolveDispatchPreset(spec => spec !== TOOL_CUA_PACKAGE),
       resolveReversePreset(spec => spec !== TOOL_CUA_PACKAGE),
       resolveDirectPreset(spec => spec !== TOOL_CUA_PACKAGE),
-      resolveSwarmPreset(spec => spec !== TOOL_CUA_PACKAGE),
     ]
     for (const resolved of withoutCua) {
       expect(resolved.plugins.some(item => item.id === 'tool-cua')).toBe(false)

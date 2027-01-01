@@ -69,6 +69,7 @@ export interface ParsedSubagentModelsOutput {
 const ROLE_LABEL_KEYS: Record<SubagentRole, SubagentLocaleKey> = {
   executor: 'subagentRoleExecutor',
   uiux: 'subagentRoleUiux',
+  architect: 'subagentRoleArchitect',
   optimizer: 'subagentRoleOptimizer',
   reviewer: 'subagentRoleReviewer',
 }

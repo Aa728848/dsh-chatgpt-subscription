@@ -380,7 +380,7 @@ describe('honeycomb subagent settings controller', () => {
     second.dispose()
     expect(face.store.getSnapshot().maxDepth.value).toBe('1')
   })
-  it('autosaves valid honeycomb limits on their own and keeps invalid input as a draft', async () => {
+  it('keeps valid swarm limits as a draft until the shared save action and validates them there', async () => {
     const route = { provider: 'pool-a', model: 'worker' }
     const scope = <T,>(value: T) => ({ getSnapshot: () => ({ status: 'ready' as const, value, base: value, user: undefined, revision: 1, writable: true }), subscribe: () => () => undefined, mutate: async () => true })
     const savePreferences = vi.fn(async (_patch: unknown) => undefined)
@@ -393,19 +393,24 @@ describe('honeycomb subagent settings controller', () => {
     const face = controller.inject()
     face.editSwarmLimit('maxActiveMembers', '9')
     face.editSwarmLimit('maxDepth', '3')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(savePreferences).not.toHaveBeenCalled()
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: true, invalid: false, swarmMaxActiveMembers: { value: '9' }, swarmMaxDepth: { value: '3' } })
     face.discard()
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(savePreferences).toHaveBeenCalledTimes(1)
-    expect(savePreferences).toHaveBeenCalledWith({ swarmMaxActiveMembers: 9, swarmMaxDepth: 3 })
-    expect(face.store.getSnapshot()).toMatchObject({ dirty: false, failed: false, swarmMaxActiveMembers: { value: '9', invalid: false }, swarmMaxDepth: { value: '3', invalid: false } })
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: false, swarmMaxActiveMembers: { value: '4' }, swarmMaxDepth: { value: '2' } })
     face.editSwarmLimit('maxActiveMembers', '33')
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: true, invalid: true, swarmMaxActiveMembers: { value: '33' } })
+    face.editSwarmLimit('maxActiveMembers', '9')
+    face.editSwarmLimit('maxDepth', '3')
+    face.save()
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(savePreferences).toHaveBeenCalledTimes(1)
-    expect(face.store.getSnapshot()).toMatchObject({ dirty: true, invalid: true, swarmMaxActiveMembers: { value: '33' } })
+    expect(savePreferences).toHaveBeenCalledWith(expect.objectContaining({ swarmMaxActiveMembers: 9, swarmMaxDepth: 3 }))
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: false, failed: false, swarmMaxActiveMembers: { value: '9', invalid: false }, swarmMaxDepth: { value: '3', invalid: false } })
     controller.dispose()
   })
 
-  it('reloads autosaved honeycomb limits from the host and keeps them in the offline backup', async () => {
+  it('reloads saved swarm limits from the host and keeps them in the offline backup', async () => {
     localStorage.clear()
     let server: SubagentModelPreferences = { subagentDefaultModels: [], subagentModelsByMainModel: {}, subagentRoleModels: {}, subagentDefaultAllowParentFork: false, subagentAllowParentForkByMainModel: {}, swarmMaxActiveMembers: 6, swarmMaxDepth: 2 }
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -427,7 +432,10 @@ describe('honeycomb subagent settings controller', () => {
     const face = first.inject()
     face.editSwarmLimit('maxActiveMembers', '12')
     face.editSwarmLimit('maxDepth', '4')
-    face.discard()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(server.swarmMaxActiveMembers).toBe(6)
+    expect(face.store.getSnapshot().dirty).toBe(true)
+    face.save()
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(server.swarmMaxActiveMembers).toBe(12)
     expect(server.swarmMaxDepth).toBe(4)

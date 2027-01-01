@@ -1,5 +1,6 @@
 import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 import type { CompactionRoutes, CompactionRoutesPatch, CompactionRouteTarget } from './compaction-route.ts'
+import type { OrchestrationSettings } from './orchestration.ts'
 
 export interface SanitizedAccountDto {
   email: string | null
@@ -202,7 +203,7 @@ export interface SubagentModelRouteDto {
   model: string
 }
 
-export const SUBAGENT_ROLE_IDS = ['executor', 'uiux', 'optimizer', 'reviewer'] as const
+export const SUBAGENT_ROLE_IDS = ['executor', 'uiux', 'architect', 'optimizer', 'reviewer'] as const
 export type SubagentRole = typeof SUBAGENT_ROLE_IDS[number]
 export type SubagentRoleModelsDto = Partial<Record<SubagentRole, SubagentModelRouteDto>>
 export type SubagentRoleModelsUpdateDto = Partial<Record<SubagentRole, SubagentModelRouteDto | null>>
@@ -256,6 +257,7 @@ export interface SubscriptionPreferencesDto {
   subagentDefaultModels?: SubagentModelRouteDto[]
   subagentModelsByMainModel?: SubagentModelsByMainModelDto
   subagentRoleModels?: SubagentRoleModelsDto
+  orchestration?: OrchestrationSettings
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: SubagentAllowParentForkByMainModelDto
   /** Swarm/honeycomb limits; independent of the host-wide subagent limits. */
@@ -298,6 +300,7 @@ export interface SubscriptionPreferencesUpdateDto {
   subagentModelsByMainModel?: SubagentModelsByMainModelUpdateDto
   /** Patch one role; null restores the normal dispatch-time model choice. */
   subagentRoleModels?: SubagentRoleModelsUpdateDto
+  orchestration?: OrchestrationSettings
   subagentDefaultAllowParentFork?: boolean
   subagentAllowParentForkByMainModel?: SubagentAllowParentForkByMainModelUpdateDto
   swarmMaxActiveMembers?: number

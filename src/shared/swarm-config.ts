@@ -1,5 +1,4 @@
 /** Swarm/honeycomb limits are plugin-owned and never read the host-wide subagent limits. */
-export const SWARM_MODE_ID = 'swarm' as const
 export const SWARM_BOARD_TOOL_NAME = 'swarm_board' as const
 export const SWARM_DEFAULT_MAX_ACTIVE_MEMBERS = 6
 export const SWARM_DEFAULT_MAX_DEPTH = 2

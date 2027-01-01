@@ -1,6 +1,8 @@
 // 只读工具，描述与参数表是编译期常量；self 尾部附协议，ledger 查折叠结果，均不追加会话事件。
 
 import { isRecord } from '../../common/json-utils.ts'
+import { swarmRegistry } from '../swarm/registry.ts'
+import { defaultOrchestration } from '../../../shared/orchestration.ts'
 import { SUBAGENT_ROLE_IDS } from '../../../shared/contracts.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -86,7 +88,7 @@ export type DispatchLedgerMandateValue = {
   mandate_version: number
   prompt_ref: string
   policy: { id: string; version: string; sha256: string }
-  role?: 'executor' | 'uiux' | 'optimizer' | 'reviewer'
+  role?: 'executor' | 'uiux' | 'architect' | 'optimizer' | 'reviewer'
   task: string[]
   boundary: string[]
   followup: string[]
@@ -324,12 +326,12 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
         enum: ['self', 'ledger', 'guide'],
         description: 'self: your own dispatch context and the v2 mandate protocol. '
           + 'ledger: the bookings recorded for this session or its delegation tree. '
-          + 'guide: on-demand detailed workflow checklist (interview, review, wayfinding, retro, or plan).',
+          + 'guide: on-demand detailed workflow checklist (roles, collaboration, interview, review, wayfinding, retro, or plan).',
       },
       topic: {
         type: 'string',
         enum: [...DISPATCH_GUIDE_TOPICS],
-        description: 'guide only: workflow guide topic (interview, review, wayfinding, retro, or plan).',
+        description: 'guide only: workflow guide topic (roles, collaboration, interview, review, wayfinding, retro, or plan).',
       },
       scope: {
         type: 'string',
@@ -484,11 +486,14 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
       const sessionId = session === undefined ? '' : (sessionIdOf(session) ?? '')
       if (args.action === 'guide') {
         const topic: DispatchGuideTopic = resolveDispatchGuideTopic(args.topic) ?? 'interview'
+        const policy = topic === 'collaboration' ? swarmRegistry().orchestrationSource?.() ?? defaultOrchestration() : undefined
         return {
           action: 'guide',
           sessionId,
           topic,
-          guide: DISPATCH_GUIDES[topic],
+          guide: policy ? [DISPATCH_GUIDES[topic],
+            `Preferences: execution=${policy.execution}; competition=${policy.competition}; candidateLimit=${policy.candidateLimit}; swarm=${policy.strategy}; routing=${policy.routing}.`,
+          ].join('\n') : DISPATCH_GUIDES[topic],
         }
       }
       const action = args.action === 'ledger' ? 'ledger' : 'self'

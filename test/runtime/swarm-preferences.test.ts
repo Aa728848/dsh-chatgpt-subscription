@@ -2,6 +2,7 @@ import z from '@deepseek-ai/schemastery'
 import { describe, expect, it } from 'vitest'
 import { registerPreferenceStore } from '../../src/host/providers/codex-chatgpt/preferences.ts'
 import type { SubscriptionPreferencesDto } from '../../src/shared/contracts.ts'
+import { defaultOrchestration } from '../../src/shared/orchestration.ts'
 
 type Settings = Omit<SubscriptionPreferencesDto, 'writable'>
 function store(initial: unknown = {}) {
@@ -12,6 +13,16 @@ function store(initial: unknown = {}) {
 }
 
 describe('swarm preferences', () => {
+  it('round trips an explicit role pool and rejects invalid candidate budgets', async () => {
+    const s = store()
+    const orchestration = defaultOrchestration()
+    orchestration.candidates.builder = [{ provider: 'kimi-code', model: 'k3.2-flash' }]
+    await s.update({ orchestration })
+    expect(s.status().orchestration).toEqual(orchestration)
+    await expect(s.update({ orchestration: { ...orchestration, candidateLimit: 9 as 2 } })).rejects.toThrow(/orchestration/)
+    expect(s.status().orchestration).toEqual(orchestration)
+  })
+
   it('ships independent defaults and persists only explicit honeycomb limits', async () => {
     const s = store()
     expect(s.status().swarmMaxActiveMembers).toBe(6)

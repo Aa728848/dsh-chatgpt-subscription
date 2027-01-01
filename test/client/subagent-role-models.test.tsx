@@ -168,18 +168,21 @@ describe('subagent role model selectors', () => {
     const labels: Record<SubagentRole, string> = {
       executor: zh.subagentRoleExecutor,
       uiux: zh.subagentRoleUiux,
+      architect: zh.subagentRoleArchitect,
       optimizer: zh.subagentRoleOptimizer,
       reviewer: zh.subagentRoleReviewer,
     }
     const values: Record<SubagentRole, string> = {
       executor: routeKey(ROUTES[0]!),
       uiux: '',
+      architect: '',
       optimizer: routeKey(ROUTES[2]!),
       reviewer: '',
     }
     const descriptions: Record<SubagentRole, string> = {
       executor: zh.subagentRoleExecutorHint,
       uiux: zh.subagentRoleUiuxHint,
+      architect: zh.subagentRoleArchitectHint,
       optimizer: zh.subagentRoleOptimizerHint,
       reviewer: zh.subagentRoleReviewerHint,
     }
@@ -203,6 +206,50 @@ describe('subagent role model selectors', () => {
     }
     expect(face.store.getSnapshot().dirty).toBe(false)
     expect(saveButton().disabled).toBe(true)
+    controller.dispose()
+  })
+
+  it('shows only model assignment and saves model changes without strategy controls', async () => {
+    const savePreferences = vi.fn(async (_patch: SubagentModelPreferencesPatch) => {})
+    const { controller, face } = await renderCard({ roles: { executor: ROUTES[0]! }, savePreferences })
+    expect(container.querySelector('[data-dsh-part="orchestration"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="swarm-model-settings"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="subagent-limits"]')).toBeNull()
+    expect(container.querySelectorAll('[role=tab]')).toHaveLength(0)
+    const group = container.querySelector<HTMLElement>('[data-dsh-part="subagent-role-models"]')!
+    expect(group.tagName).toBe('DIV')
+    expect(group.querySelectorAll('select')).toHaveLength(5)
+    expect(group.querySelector('.dsh-subagent-hint')?.textContent).toBe(zh.subagentRoleModelsHint)
+    const uiux = roleSelect('uiux')
+    expect(uiux.closest('details')).toBeNull()
+    await changeRole('uiux', routeKey(ROUTES[2]!))
+    expect(face.store.getSnapshot().dirty).toBe(true)
+    expect(container.querySelector('[data-dsh-part="subagent-footer"]')?.textContent).toContain(zh.unsavedChanges)
+    await clickSave()
+    const patch = savePreferences.mock.calls[0]?.[0] as SubagentModelPreferencesPatch | undefined
+    expect(patch?.subagentRoleModels).toMatchObject({ uiux: ROUTES[2] })
+    expect(patch).not.toHaveProperty('orchestration')
+    expect(face.store.getSnapshot().roleModels.executor).toEqual(ROUTES[0])
+    controller.dispose()
+  })
+
+  it('shows the ordinary model pool expanded by default while UIUX remains directly editable', async () => {
+    const savePreferences = vi.fn(async (_patch: SubagentModelPreferencesPatch) => {})
+    const { controller, face } = await renderCard({ defaultModels: [ROUTES[1]!], savePreferences })
+    const pool = container.querySelector<HTMLDetailsElement>('[data-dsh-part="subagent-pool"]')!
+    expect(pool.open).toBe(true)
+    const picker = roleSelect('uiux')
+    expect(picker.closest('details')).toBeNull()
+    await act(async () => { pool.querySelector('summary')!.click() })
+    expect(pool.open).toBe(false)
+    await changeRole('uiux', routeKey(ROUTES[0]!))
+    expect(pool.open).toBe(false)
+    expect(face.store.getSnapshot().dirty).toBe(true)
+    await clickSave()
+    const patch = savePreferences.mock.calls[0]?.[0] as SubagentModelPreferencesPatch | undefined
+    expect(patch?.subagentRoleModels).toMatchObject({ uiux: ROUTES[0] })
+    expect(patch).not.toHaveProperty('orchestration')
+    expect(face.store.getSnapshot().dirty).toBe(false)
     controller.dispose()
   })
 
@@ -275,12 +322,13 @@ describe('subagent role model selectors', () => {
     expect(ru.subagentRoleModelInherit).toBe('Модель субагента по умолчанию')
     expect(en.subagentRoleExecutor).toBe('Execution Subagent')
     expect(en.subagentRoleUiux).toBe('UI/UX Subagent')
-    expect(en.subagentRoleOptimizer).toBe('Optimization Subagent')
+    expect(en.subagentRoleArchitect).toBe('Architect Subagent')
+    expect(en.subagentRoleOptimizer).toBe('Research and planning Subagent')
     expect(en.subagentRoleReviewer).toBe('Review Subagent')
     for (const key of [
       'subagentRoleModelsTitle', 'subagentRoleModelsHint',
-      'subagentRoleExecutor', 'subagentRoleUiux', 'subagentRoleOptimizer', 'subagentRoleReviewer',
-      'subagentRoleExecutorHint', 'subagentRoleUiuxHint', 'subagentRoleOptimizerHint', 'subagentRoleReviewerHint',
+      'subagentRoleExecutor', 'subagentRoleUiux', 'subagentRoleArchitect', 'subagentRoleOptimizer', 'subagentRoleReviewer',
+      'subagentRoleExecutorHint', 'subagentRoleUiuxHint', 'subagentRoleArchitectHint', 'subagentRoleOptimizerHint', 'subagentRoleReviewerHint',
       'subagentRoleModelInherit',
     ] as const) {
       expect(ru[key], key).toMatch(/[А-Яа-яЁё]/)

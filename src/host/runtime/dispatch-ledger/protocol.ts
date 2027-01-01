@@ -32,7 +32,7 @@ export const DISPATCH_MANDATE_PROTOCOL: string = [
   '2. KIND. Do not mix fields.',
   '- dispatch: v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, role,',
   '  task, boundary, followup, parent_mandate. Only reviewer may add review fields.',
-  '- role: executor|uiux|optimizer|reviewer; body starts exactly "Role: <role>".',
+  '- role: executor|uiux|architect|optimizer|reviewer; body starts exactly "Role: <role>".',
   '- reviewer: review_chain, review_target (immutable ID or two full 40/64-hex Git hashes',
   '  joined by .. or ...); review_axis standards|spec only for bidirectional review.',
   '- limits: task <=4 refs (<=160 chars), boundary <=16 (<=120), followup <=8 (<=120).',

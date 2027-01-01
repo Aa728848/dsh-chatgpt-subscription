@@ -368,12 +368,12 @@ import {
   installDirectPreset,
   installDispatchPreset,
   installReversePreset,
-  installSwarmPreset,
 } from './host/runtime/presets/agent-preset.ts'
 import { makeSwarmActionRoute, makeSwarmBoardRoute } from './host/runtime/swarm/routes.ts'
 import { attachSwarmBoardPersistence } from './host/runtime/swarm/store.ts'
 import { installSwarmContinuationGuard, installSwarmReadOnlyGuard } from './host/runtime/swarm/index.ts'
-import { setSwarmLimitsSource, setSwarmRoleModelsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
+import { defaultOrchestration } from './shared/orchestration.ts'
+import { setOrchestrationSource, setSwarmLimitsSource, setSwarmRoleModelsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
 import { normalizeSwarmLimits } from './shared/swarm-config.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
 import {
@@ -1076,7 +1076,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           installDispatchPreset(ctx),
           installReversePreset(ctx),
           installDirectPreset(ctx),
-          installSwarmPreset(ctx),
         ]
         const install = installs.every(result => result === 'registered') ? 'registered' : 'legacy'
         return installBundledPresets(ctx, install)
@@ -1110,8 +1109,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   const store = createPlatformTokenStore()
   const preferences = registerPreferenceStore(ctx.settings)
-  ctx.effect(() => setSwarmLimitsSource(() => normalizeSwarmLimits(preferences.status())), 'dsh-chatgpt-subscription: swarm limits')
+  // Non-model controls are intentionally not exposed; use safe built-in budgets.
+  ctx.effect(() => setSwarmLimitsSource(() => normalizeSwarmLimits({})), 'dsh-chatgpt-subscription: swarm limits')
   ctx.effect(() => setSwarmRoleModelsSource(() => preferences.status().subagentRoleModels), 'dsh-chatgpt-subscription: swarm role models')
+  // Collaboration is automatic by product design; stored mode/strategy fields are legacy and ignored.
+  ctx.effect(() => setOrchestrationSource(() => defaultOrchestration()), 'dsh-chatgpt-subscription: orchestration')
   ctx.effect(() => ctx.webServer.register(makeSwarmBoardRoute()), 'dsh-chatgpt-subscription: swarm board route')
   ctx.effect(() => ctx.webServer.register(makeSwarmActionRoute()), 'dsh-chatgpt-subscription: swarm action route')
   ctx.effect(() => attachSwarmBoardPersistence(swarmRegistry()).dispose, 'dsh-chatgpt-subscription: swarm board persistence')

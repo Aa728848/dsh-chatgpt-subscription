@@ -4,7 +4,7 @@
  * byte-stable when requested at the tail of a session.
  */
 
-export type DispatchGuideTopic = 'roles' | 'interview' | 'review' | 'wayfinding' | 'retro' | 'plan'
+export type DispatchGuideTopic = 'roles' | 'interview' | 'review' | 'wayfinding' | 'retro' | 'plan' | 'collaboration'
 
 export const DISPATCH_GUIDE_TOPICS: readonly DispatchGuideTopic[] = Object.freeze([
   'roles',
@@ -13,19 +13,28 @@ export const DISPATCH_GUIDE_TOPICS: readonly DispatchGuideTopic[] = Object.freez
   'wayfinding',
   'retro',
   'plan',
+  'collaboration',
 ])
 
 export const DISPATCH_GUIDES: Readonly<Record<DispatchGuideTopic, string>> = Object.freeze({
+  collaboration: [
+    '## R-C · Lead orchestration',
+    'Choose execution automatically by coupling and cost: direct for coherent work, ordinary roles for bounded slices, managed graphs for wide DAGs or gated alternatives. L0/L1 never spawn competitors automatically. Stay with one engine per phase. User decisions, R-G/R9 and final R6 still apply.',
+    'Compare approaches automatically only for material alternatives, costly rollbacks or unresolved competing causes. For a read-only comparison before approval use permitted fresh executor briefs under R2/R5, never reviewers. Same sources, goal and constraints; different approaches, no sibling answers. Require source, cost, risk, counterexample and smallest discriminating check. Label observed, measured, derived, inherited and unverified claims. Challenge assumptions once; choose by evidence, not votes. One model suffices. No construction in Plan Mode.',
+    'After approval use code_run tools.swarm_board({action:"guide",topic:"collaboration"}) for wide DAGs, independent investigation or gated competition. Open with goal, criteria:[{id,text}], tasks:[{id,title,brief,role,dependsOn,writeScope}], options:{strategy}. Roles are scout, builder, uiux, architect and critic. Architect is read-only system design; for tournament use distinct root scouts plus gated writable tasks (builder or uiux). For adversarial use a focused counterexample critic, never bypass R6 review limits. Freeze shared seams, separate writes. Managed workers use the board, not ordinary Mandates. If unavailable, use ordinary R1.',
+    'Dispatch once and yield. On wake read status. Resolve holds with decide/revalidate + taskId + evidence, or repair only invalid tasks (retry). Dispatch only newly ready work. Personally inspect each artifact; verify with criterionId + evidence, then accept with summary. Board acceptance covers this phase only. Finish R6 on the integrated result.',
+  ].join('\n'),
   roles: [
     '## On-Demand Guide · Dispatch Roles & Routes',
     '- [Header] In code_run spread (await tools.dispatch_ledger({action:"self"})).dispatch_base per new brief; add role, task, boundary, followup and any reviewer fields before JSON.stringify. Never reuse one base for siblings. Preserve valid IDs on preflight repair.',
-    '- [Role Contract] Every Dispatch subagent Mandate must carry executor, uiux, optimizer, or reviewer and start the body with the identical `Role: <role>` line; generic unroled subagents belong to other presets (never use reviewer for exploration because reviewer requires review budget). Keep one role per child; a new role needs a fresh child.',
+    '- [Role Contract] Every Dispatch subagent Mandate must carry executor, uiux, architect, optimizer, or reviewer and start the body with the identical `Role: <role>` line; generic unroled subagents belong to other presets (never use reviewer for exploration because reviewer requires review budget). Keep one role per child; a new role needs a fresh child.',
     '- [Role Routes] Role preferences are Dispatch-only additions to the Host upper bound, never generic-pool additions. When the role\'s configured route is available, pass its exact provider/model. When the role model is unset or unavailable, omit provider, model, and reasoning_effort so the configured default subagent model runs (parent inheritance when no default subagent model is set) — never fall back to the generic pool or another role\'s model. subagent_fork keeps the parent route and is accepted only when that route matches the role\'s effective route and fork is enabled. Other presets use only the generic pool and never role-only preferences.',
+    '- [Architect] Read-only system design: inspect the real code, define module boundaries, interfaces, data flow, invariants, trade-offs, risks and falsifiable validation steps. Do not write code or make final product decisions; hand an actionable design to Lead.',
     '- [Executor] Implement one bounded slice and its tests inside Boundary; report real diffs and verification. Parallelize only disjoint slices.',
     '- [UIUX] Own UI/UX design and implementation for a bounded visual slice: preserve the existing design system, keep copy concise, cover responsive and accessible states, and provide Before/After evidence for visual regressions. Do not share write ownership with another role on the same files.',
-    '- [Optimizer] Optional, only after a correct green baseline. Freeze a measurable objective and the same or narrower Boundary; never change requirements, external contracts, tests, or thresholds to hide a defect. Report before/after measurements and hand_back when no defensible improvement exists.',
+    '- [Optimizer] Research and planning, plus optional measurable optimization. Investigate requirements, dependencies and prior evidence, then consolidate a bounded plan without inventing unsupported architecture. For optimization, act only after a correct green baseline; freeze a measurable objective and the same or narrower Boundary, never hide defects by changing requirements/contracts/tests/thresholds, and report before/after measurements or hand_back when no defensible improvement exists.',
     '- [Reviewer] Use a fresh spawn after all Executor/Optimizer mutations finish. Review one immutable final diff, stay read-only, and report findings with evidence; never edit deliverables or accept the work. Any later mutation invalidates the review.',
-    '- [Lead Acceptance] Use Executor or UIUX → optional Optimizer → Reviewer only when each stage earns its cost; this is not a fixed pipeline. Return defects to the responsible role and keep final integration and R6 acceptance with Lead.',
+    '- [Lead Acceptance] Use Architect or Research/Planning when design or scope is genuinely open; then Executor or UIUX → optional Optimizer → Reviewer only when each stage earns its cost. This is not a fixed pipeline. Return defects to the responsible role and keep final integration and R6 acceptance with Lead.',
   ].join('\n'),
   interview: [
     '## On-Demand Guide · R-G Clarification Interview (L2-Governed)',
@@ -78,6 +87,7 @@ export function resolveDispatchGuideTopic(raw: unknown): DispatchGuideTopic | un
     || normalized === 'wayfinding'
     || normalized === 'retro'
     || normalized === 'plan'
+    || normalized === 'collaboration'
   ) {
     return normalized
   }

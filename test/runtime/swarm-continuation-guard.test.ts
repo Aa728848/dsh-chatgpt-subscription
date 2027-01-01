@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { installSwarmContinuationGuard } from '../../src/host/runtime/swarm/continuation-guard.ts'
 import { rememberSwarmWorker, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
+import { defaultOrchestration } from '../../src/shared/orchestration.ts'
+import { isRealUserMessage } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 
 function freshRegistry(): SwarmRegistry { return { boards: new Map(), controllers: new Map() } }
 function message(text: string, source: Record<string, unknown>): Record<string, unknown> {
@@ -9,19 +11,35 @@ function message(text: string, source: Record<string, unknown>): Record<string, 
 function digest(lines: readonly string[]): string {
   return ['[Thread digest: grouped by who must act.]', '', `Completed (${String(lines.length)}):`, ...lines.map(line => `- ${line}`)].join('\n')
 }
-function harness(registry: SwarmRegistry) {
+function harness(registry: SwarmRegistry, presetId?: string) {
   let listener: ((payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
   const dispose = vi.fn()
   const host = { on: (name: string, value: typeof listener) => { expect(name).toBe('agent/pre-step'); listener = value; return dispose } }
   const stop = installSwarmContinuationGuard(host, registry)
   const step = (sessionId: string, messages: readonly unknown[], stepNumber = 1, claimed = messages) => listener!(
-    { agent: { session: { id: sessionId } }, messages: claimed, turn: 1, step: stepNumber },
+    { agent: { presetId, session: { id: sessionId } }, messages: claimed, turn: 1, step: stepNumber },
     async () => ({ kind: 'enter', messages }),
   )
   return { step, stop, dispose }
 }
 
 describe('swarm continuation guard', () => {
+  it('notifies the Dispatch lead on real requests only, never treats the policy as user input', async () => {
+    const registry = freshRegistry()
+    const prefs = defaultOrchestration()
+    prefs.execution = 'strict'
+    registry.orchestrationSource = () => prefs
+    const { step, stop } = harness(registry, 'dispatch')
+    const human = message('Implement a change', { kind: 'user' })
+    const result = await step('main', [human]) as { messages: unknown[] }
+    expect(result.messages).toHaveLength(2)
+    expect(isRealUserMessage(result.messages[1])).toBe(false)
+    expect(await step('main', [])).toEqual({ kind: 'enter', messages: [] })
+    prefs.execution = 'auto'
+    expect(await step('main', [human])).toEqual({ kind: 'enter', messages: [human] })
+    stop()
+  })
+
   it('drops host settlement notices for swarm workers without rejecting the step and preserves human input', async () => {
     const registry = freshRegistry()
     rememberSwarmWorker(registry, 'worker-12345678', 'lead', 'a')

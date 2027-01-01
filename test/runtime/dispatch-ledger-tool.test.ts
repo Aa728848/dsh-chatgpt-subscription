@@ -402,7 +402,7 @@ describe('dispatch_ledger 工具：环境 prompt_ref', () => {
     }
     expect(schema.properties['mandate']?.properties['role']).toEqual({
       type: 'string',
-      enum: ['executor', 'uiux', 'optimizer', 'reviewer'],
+      enum: ['executor', 'uiux', 'architect', 'optimizer', 'reviewer'],
     })
 
     const prompt = withHeader(dispatchFields({ role: 'executor' }))

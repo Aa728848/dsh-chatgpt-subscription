@@ -135,6 +135,20 @@ describe('syncPresetTrees', () => {
     expect(existsSync(join(target, 'keepme'))).toBe(true)
   })
 
+  it('retires only recognizable swarm copies, never a user preset sharing the id', () => {
+    const target = tempDir()
+    const folder = join(target, 'swarm')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'preset.yml'), 'name: 蜂窝模式\n')
+    const composition = join(folder, 'agent.cordis.yml')
+    writeFileSync(composition, 'name: local\n')
+    expect(syncPresetTrees(bundledPresetsRoot(), target, ['swarm']).retired).toEqual([])
+    expect(readFileSync(composition, 'utf8')).toContain('local')
+    writeFileSync(composition, "name: '@eddyskywalker/dsh-chatgpt-subscription/swarm-board'\n")
+    expect(syncPresetTrees(bundledPresetsRoot(), target, ['swarm']).retired).toEqual(['swarm'])
+    expect(existsSync(folder)).toBe(false)
+  })
+
   it('retires the legacy explore copy without touching other presets', () => {
     const source = sourceTree({ 'dispatch/agent.cordis.yml': 'name: dispatch\n' })
     const target = join(tempDir(), '.agent-presets')

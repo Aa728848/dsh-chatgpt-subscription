@@ -126,13 +126,14 @@ describe('dispatch role routing', () => {
     const GENERIC: AllowedModelRoute = { provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' }
     const UIUX: AllowedModelRoute = { provider: 'claude-api', model: 'claude-opus-5-5' }
     const REVIEWER: AllowedModelRoute = { provider: 'sub2api', model: 'gpt-6.3-astra' }
-    const roleModels = { executor: GENERIC, uiux: UIUX, optimizer: GENERIC, reviewer: REVIEWER }
+    const ARCHITECT: AllowedModelRoute = { provider: 'kimi-code', model: 'k3.1-pro' }
+    const roleModels = { executor: GENERIC, uiux: UIUX, architect: ARCHITECT, optimizer: GENERIC, reviewer: REVIEWER }
     const listeners = new Map<string, (...args: unknown[]) => unknown>()
     let guard: ((execution: unknown) => string | undefined) | undefined
     const ctx = {
       tools: { guard: (handler: (execution: unknown) => string | undefined) => { guard = handler; return () => undefined } },
       get: (name: string) => name === 'subagentModelSelection'
-        ? { allowedRoutes: () => [GENERIC, UIUX, REVIEWER], defaultRoute: () => GENERIC }
+        ? { allowedRoutes: () => [GENERIC, UIUX, ARCHITECT, REVIEWER], defaultRoute: () => GENERIC }
         : undefined,
       on: (event: string, fn: (...args: unknown[]) => unknown) => {
         listeners.set(event, fn)
@@ -148,7 +149,7 @@ describe('dispatch role routing', () => {
       session: { header: { agentPreset: 'dispatch' }, eventAt: () => undefined },
     }
     const pref: SubagentModelSelectionPreference = {
-      enabled: true, allowedModels: [GENERIC, UIUX, REVIEWER], defaultAllowedModels: [GENERIC], roleModels,
+      enabled: true, allowedModels: [GENERIC, UIUX, ARCHITECT, REVIEWER], defaultAllowedModels: [GENERIC], roleModels,
       defaultAllowParentFork: true, liveService: true,
     }
     expect(effectiveAllowedRoutes(roleAgent, pref, NO_SESSIONS)).toEqual([GENERIC])
@@ -163,6 +164,7 @@ describe('dispatch role routing', () => {
     expect(decision.kind).toBe('accept')
     expect(decision.value).toContain('- uiux -> provider: "claude-api", model: "claude-opus-5-5"')
     expect(decision.value).toContain('- reviewer -> provider: "sub2api", model: "gpt-6.3-astra"')
+    expect(decision.value).toContain('- architect -> provider: "kimi-code", model: "k3.1-pro"')
     expect(decision.value).not.toContain('(unavailable; use the generic pool or fork)')
 
     const denied = guard?.({ name: 'subagent', agent: roleAgent, arguments: { prompt: mandatePrompt('uiux'), ...GENERIC } })
@@ -170,6 +172,9 @@ describe('dispatch role routing', () => {
     expect(denied).toContain('configured to use claude-api/claude-opus-5-5')
     expect(denied).toContain('Pass provider "claude-api" and model "claude-opus-5-5"')
 
+    const architectDenied = guard?.({ name: 'subagent', agent: roleAgent, arguments: { prompt: mandatePrompt('architect'), ...GENERIC } })
+    expect(architectDenied).toContain('Dispatch role "architect"')
+    expect(architectDenied).toContain('configured to use kimi-code/k3.1-pro')
     expect(guard?.({ name: 'list_subagent_models', agent: roleAgent, arguments: { provider: 'claude-api' } })).toBeUndefined()
     expect(guard?.({ name: 'list_subagent_models', agent: roleAgent, arguments: { provider: 'claude-api', model: 'claude-opus-5-5' } })).toBeUndefined()
     expect(guard?.({ name: 'list_subagent_models', agent: roleAgent, arguments: { provider: 'claude-api', model: 'missing-model' } })).toContain('not on the Session allowlist')
@@ -178,6 +183,7 @@ describe('dispatch role routing', () => {
   it('parses optional dispatch roles without changing legacy headers or allowing report roles', () => {
     expect(parseMandateHeader(mandatePrompt('reviewer')).header?.role).toBe('reviewer')
     expect(parseMandateHeader(mandatePrompt('uiux')).header?.role).toBe('uiux')
+    expect(parseMandateHeader(mandatePrompt('architect')).header?.role).toBe('architect')
     expect(parseMandateHeader(mandatePrompt()).header?.role).toBeUndefined()
     const report = {
       v: 2, kind: 'report', brief_id: 'b-role', run_id: 'r-role', idem: 'i-role',

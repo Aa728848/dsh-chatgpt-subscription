@@ -2,6 +2,7 @@
 import { createSwarmBoardTool, SWARM_BOARD_TOOL } from './tool.ts'
 import { matchesSwarmWriteScope } from './model.ts'
 import { swarmRegistry, type SwarmRegistry } from './registry.ts'
+import { strictSwarmLead } from './continuation-guard.ts'
 
 export { installSwarmContinuationGuard } from './continuation-guard.ts'
 
@@ -79,22 +80,31 @@ function extractWritePaths(name: string, exec: { args?: unknown; arguments?: unk
   return paths
 }
 
-/** Host-level read-only and write-scope gate for swarm workers; leads pass through. */
+/** Enforce coordinator/worker separation across preset scopes, including the direct leaf preset. */
 export function createSwarmReadOnlyGuard(
   registry: SwarmRegistry,
 ): (exec: { name?: unknown; agent?: unknown; args?: unknown; arguments?: unknown; input?: unknown }) => { reason: string } | undefined {
   return (exec) => {
     try {
-      const roles = registry.workerRoles
-      if (roles === undefined) return undefined
       const agent = recordOf(exec.agent)
       const session = recordOf(agent?.session)
       const sessionId = typeof session?.id === 'string' ? session.id : typeof agent?.id === 'string' ? agent.id : ''
       if (sessionId === '') return undefined
-      const rec = roles.get(sessionId)
-      if (rec === undefined) return undefined
       const name = typeof exec.name === 'string' ? exec.name : ''
-      if (rec.role === 'scout' || rec.role === 'critic') {
+      const workerAction = WRITE_TOOL_NAMES.has(name) || ['subagent', 'subagent_fork', 'spawn_teammate'].includes(name)
+        || (SHELL_TOOL_NAMES.has(name) && isMutatingShellCommand(commandTextOf(exec)))
+      if (registry.workerRoles?.has(sessionId) && ['subagent', 'subagent_fork', 'spawn_teammate'].includes(name)) {
+        return { reason: 'Managed worker. Next: only an implementation member (builder or uiux) with remaining depth may delegate, via tools.swarm_board.' }
+      }
+      if (workerAction && !registry.workerRoles?.has(sessionId) && strictSwarmLead(agent, registry)) {
+        return { reason: 'Strict swarm: the lead only coordinates and checks results. Next: use tools.swarm_board via code_run; assign writes to a scoped builder or uiux.' }
+      }
+      if (registry.controllers.has(sessionId) && (workerAction || name === 'enter_plan_mode')) {
+        return { reason: 'A managed swarm owns this phase. Next: end your turn; wait for its settlement before writing or launching ordinary children.' }
+      }
+      const rec = registry.workerRoles?.get(sessionId)
+      if (rec === undefined) return undefined
+      if (rec.role !== 'builder' && rec.role !== 'uiux') {
         if (rec.enforceReadOnly === false) return undefined
         if (WRITE_TOOL_NAMES.has(name)) {
           return { reason: `Swarm ${rec.role} task ${rec.taskId} is read-only by policy: tool "${name}" is blocked. Return your findings in your final message instead.` }
@@ -104,11 +114,15 @@ export function createSwarmReadOnlyGuard(
         }
         return undefined
       }
-      if (rec.role === 'builder' && rec.enforceReadOnly !== false && rec.writeScope !== undefined && rec.writeScope.length > 0 && WRITE_TOOL_NAMES.has(name)) {
+      if ((rec.role === 'builder' || rec.role === 'uiux') && WRITE_TOOL_NAMES.has(name)) {
+        const scopes = rec.ancestorScopes ?? []
+        const local = rec.enforceReadOnly !== false && rec.writeScope?.length ? [rec.writeScope] : []
         const targets = extractWritePaths(name, exec)
-        const outside = targets.find(target => !matchesSwarmWriteScope(target, rec.writeScope!, rec.cwd))
-        if (outside !== undefined) {
-          return { reason: `Swarm builder task ${rec.taskId} writeScope blocks "${outside}" via "${name}". Allowed writeScope: ${rec.writeScope.join(', ')}.` }
+        for (const scope of [...scopes, ...local]) {
+          const outside = targets.find(target => !matchesSwarmWriteScope(target, scope, rec.cwd))
+          if (outside !== undefined) {
+            return { reason: `Swarm ${rec.role} task ${rec.taskId} writeScope blocks "${outside}" via "${name}". Allowed writeScope: ${scope.join(', ')}.` }
+          }
         }
       }
       return undefined
@@ -155,7 +169,7 @@ export function installSwarmBoard(host: SwarmHost): () => void {
   if ((registry.rootGuardCount ?? 0) === 0 && typeof tools.guard === 'function') {
     try { disposeGuard = tools.guard(createSwarmReadOnlyGuard(registry)) } catch { disposeGuard = undefined }
   }
-  host.logger?.info?.(`[dsh-chatgpt-subscription] ${SWARM_BOARD_TOOL} mounted by the swarm preset`)
+  host.logger?.info?.(`[dsh-chatgpt-subscription] ${SWARM_BOARD_TOOL} mounted by the dispatch preset`)
   return () => {
     if (typeof disposeGuard === 'function') (disposeGuard as () => void)()
     if (typeof dispose === 'function') (dispose as () => void)()

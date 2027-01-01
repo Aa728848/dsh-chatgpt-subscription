@@ -8,7 +8,6 @@ import {
   DISPATCH_PRESET,
   DIRECT_PRESET,
   REVERSE_PRESET,
-  SWARM_PRESET,
   TOOL_CUA_PACKAGE,
 } from '../../src/host/runtime/presets/agent-preset.ts'
 import { hasAdmittingInput } from '../../src/host/runtime/no-answer-resume/index.ts'
@@ -40,8 +39,8 @@ describe('DSH 0.4.0-rc.2 / 0.4.1-alpha.1 compatibility', () => {
     expect(decodeVideoBytes(btoa('ok'))).toEqual(new Uint8Array([111, 107]))
   })
 
-  it('declares tool-cua with exposedTool: cua in all four preset templates', () => {
-    for (const preset of [DISPATCH_PRESET, REVERSE_PRESET, DIRECT_PRESET, SWARM_PRESET]) {
+  it('declares tool-cua with exposedTool: cua in all three preset templates', () => {
+    for (const preset of [DISPATCH_PRESET, REVERSE_PRESET, DIRECT_PRESET]) {
       const row = preset.plugins.find(item => item.id === 'tool-cua')
       expect(row?.name).toBe(TOOL_CUA_PACKAGE)
       expect((row?.config as { exposedTool?: string } | undefined)?.exposedTool).toBe('cua')

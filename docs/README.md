@@ -5,12 +5,12 @@
 | 文档 | 说明 |
 | --- | --- |
 | [README](../README.md) | 项目概览、全部 32 条支持线路、安装与快速开始 |
-| [上手指南与场景速查](user-guide.md) | 面向用户的快速上手、四套预设怎么选与常见需求推荐搭配 |
+| [上手指南与场景速查](user-guide.md) | 面向用户的快速上手、三套预设怎么选与常见需求推荐搭配 |
 | [各项设置白话手册](settings-guide.md) | 按界面菜单逐项用大白话解释「运行增强」「订阅服务」「子智能体」各项设置 |
 | [供应线路指南](providers.md) | 全部 32 条供应线路的登录、模型能力、额度机制与合规说明 |
 | [配置与安全参考](configuration.md) | `cordis.patch.yml` 配置项、存储模式、代理、环境变量与安全不变量 |
 | [模型执行优化与验收](open-model-execution.md) | 实战评测与论文依据、各型号的执行侧重点、重复校验反馈及验证方案 |
-| [模型与预设执行优化矩阵](model-preset-audit.md) | 四套预设与主子角色的实发提示、逐模型覆盖、额外请求风险与改进顺序 |
+| [模型与预设执行优化矩阵](model-preset-audit.md) | 合并前的四套预设与主子角色实发提示、逐模型覆盖、额外请求风险与改进顺序（历史测评） |
 | [架构与开发指南](architecture.md) | 目录分层、共享抽象层、多入口导出、跨版本兼容与开发验证 |
 | [贡献者开发与文案约定](contributor-conventions.md) | 按需查阅：代码注释、文档归属、更新日志、UI 文案、三语同步、测试与提交约定 |
 | [运行时与防御性实现清单](runtime-invariants.md) | 按需查阅：流式热路径、有界遍历、数值边界、幂等状态机、尝试归因与可测时钟 |
@@ -20,8 +20,8 @@
 | [逆向模式说明](../presets/reverse/README.md) | 随包 `reverse` 图/前沿逆向预设的初始化与工作循环 |
 | [逆向预设实现说明](reverse-preset-plan.md) | `reverse` 已实现的图协议、显式路线、验收覆盖、正式停止与 Steward 心跳说明 |
 | [直通模式说明](../presets/direct/README.md) | 随包 `direct` 极简轻装预设（面向前沿旗舰模型的最小静态前缀与精简 Code Mode 白名单） |
-| [蜂窝模式说明](../presets/swarm/README.md) | 随包 `swarm` 预设：先澄清，再由蜂窝成员调查执行，主代理验收并实时展示进度 |
-| [蜂窝模式实现与 Kimi 逆向对照](swarm-preset-plan.md) | `AgentSwarm`/Tower 的只读研究结论、蜂窝队列、独立配额、主验收与双皮肤看板的设计边界 |
+| [蜂窝模式说明](../presets/dispatch/README.md#蜂窝执行) | 调度中的蜂窝执行：先澄清，再由蜂窝成员调查执行，主代理验收并实时展示进度 |
+| [蜂窝执行实现与 Kimi 逆向对照](swarm-preset-plan.md) | `AgentSwarm`/Tower 的只读研究结论、蜂窝队列、独立配额、主验收与双皮肤看板的设计边界 |
 | [更新日志](CHANGELOG.md) | 面向用户的版本变更与影响 |
 | [提示词注入](prompt-injection.md) | 主插件内置的系统提示词注入、预设勾选排除与升级兼容说明 |
 | [Composio 实验线路设计与证据](composio-line-plan.md) | 云端沙箱原始调用链、模型事实与本地预算、工具/流限制、来源与未验证边界 |

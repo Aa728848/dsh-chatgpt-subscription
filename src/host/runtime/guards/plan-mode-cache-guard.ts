@@ -243,7 +243,7 @@ function planActiveOf(ctx: unknown, session: unknown): boolean | undefined {
   }
 }
 
-function planActiveOfAgent(ctx: unknown, agent: unknown): boolean | undefined {
+export function planActiveOfAgent(ctx: unknown, agent: unknown): boolean | undefined {
   const session = (agent as { session?: unknown } | undefined)?.session
   // 优先读取跨 realm 进程级登记册，避免 isolated sub-realm 下 `ctx.get('planMode')` 恒为 undefined。
   const registered = registeredPlanControllerActive(session)

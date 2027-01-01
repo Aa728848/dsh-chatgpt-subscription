@@ -169,7 +169,7 @@ describe('production worker adapter', () => {
     expect(captured?.['maxDepth']).toBe(3)
     expect(captured?.['agentOptions']).toEqual({ provider: 'default', model: 'chosen' })
     const prompt = (captured?.['prompt'] as Array<{ text: string }>)[0]!.text
-    expect(captured?.['agentPreset']).toBe('swarm')
+    expect(captured?.['agentPreset']).toBe('dispatch')
     expect(prompt).toContain('may call swarm_board inside your own session')
     expect(prompt).toContain('never mutate or accept the parent swarm')
     expect(prompt).toContain('Write scope: src')
@@ -196,6 +196,8 @@ describe('production worker adapter', () => {
       executor: { provider: 'exec', model: 'strong' },
       optimizer: { provider: 'fast', model: 'mini' },
       reviewer: { provider: 'review', model: 'strict' },
+      uiux: { provider: 'design', model: 'vision' },
+      architect: { provider: 'architect', model: 'systems' },
     })
     expect(resolveSwarmRoleRoutes(host, agent, 'builder', undefined, roleSource)).toEqual([
       { provider: 'exec', model: 'strong' },
@@ -203,6 +205,8 @@ describe('production worker adapter', () => {
     ])
     expect(resolveSwarmRoleRoutes(host, agent, 'scout', undefined, roleSource)[0]).toEqual({ provider: 'fast', model: 'mini' })
     expect(resolveSwarmRoleRoutes(host, agent, 'critic', undefined, roleSource)[0]).toEqual({ provider: 'review', model: 'strict' })
+    expect(resolveSwarmRoleRoutes(host, agent, 'uiux', undefined, roleSource)[0]).toEqual({ provider: 'design', model: 'vision' })
+    expect(resolveSwarmRoleRoutes(host, agent, 'architect', undefined, roleSource)[0]).toEqual({ provider: 'architect', model: 'systems' })
     // Unbound role falls back directly to the default subagent model, never the cold-spawn pool.
     expect(resolveSwarmRoleRoutes(host, agent, 'scout', undefined, () => ({}))).toEqual([
       { provider: 'default', model: 'base' },

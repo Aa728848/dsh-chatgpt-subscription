@@ -1,8 +1,11 @@
 /** Managed worker adapter: shared Dispatch/Swarm role routes first, then the default model; read-only roles never nest. */
+import { directEvidence } from '../../../shared/swarm-handoffs.ts'
+import type { OrchestrationSettings } from '../../../shared/orchestration.ts'
 import { liveSubagentModelSelectionPreference } from '../guards/subagent-model-authorization.ts'
 import type { SubagentRole, SubagentRoleModelsDto } from '../../../shared/contracts.ts'
 import { swarmRegistry } from './registry.ts'
 import { resolveSwarmOptions, sliceBound } from './model.ts'
+import { EVIDENCE_GUIDE } from './handoff.ts'
 import type { SwarmRole, SwarmState, SwarmTask, SwarmRoute, SwarmRunOptions } from './model.ts'
 
 export interface SwarmWorkerHooks {
@@ -23,11 +26,13 @@ export interface SwarmWorkerRequest {
 export interface SwarmWorkerOutcome { memberId?: string; summary: string; stopReason?: string; error?: string; partial?: boolean; summaryEmpty?: boolean }
 export type SwarmWorkerRunner = (request: SwarmWorkerRequest) => Promise<SwarmWorkerOutcome>
 
-/** Shared with Dispatch role settings: builder->executor, scout->optimizer, critic->reviewer. */
+/** Shared with Dispatch role settings: builder->executor, scout->optimizer, critic->reviewer, uiux->uiux, architect->architect. */
 export const SWARM_ROLE_TO_SUBAGENT_ROLE: Record<SwarmRole, SubagentRole> = {
   builder: 'executor',
   scout: 'optimizer',
   critic: 'reviewer',
+  uiux: 'uiux',
+  architect: 'architect',
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -86,8 +91,12 @@ export function resolveSwarmRoleRoutes(
   role: SwarmRole,
   options?: SwarmRunOptions,
   roleModelsSource?: () => Readonly<SubagentRoleModelsDto> | undefined,
+  settings?: OrchestrationSettings,
 ): SwarmRoute[] {
   const parentRoute = defaultSubagentRoute(agent)
+  if (settings?.routing === 'parent') return parentRoute ? [parentRoute] : []
+  const pool = settings?.candidates[role]
+  if (pool?.length) return dedupeRoutes(pool)
   const preference = liveSubagentModelSelectionPreference(host, parentRoute)
   const defaultModel = normalizedRoute(preference?.defaultModel)
   const fallback = defaultModel ?? parentRoute
@@ -109,7 +118,7 @@ export function resolveSwarmRoleRoutes(
 
   const preferred: SwarmRoute[] = []
   const override = normalizedRoute(options?.roleRoutes?.[role])
-  if (override !== undefined && (authorized.has(routeKey(override)) || preference === undefined)) {
+  if (override !== undefined && authorized.has(routeKey(override))) {
     preferred.push(override)
   }
   if (boundRoleRoute !== undefined) {
@@ -138,10 +147,10 @@ export function delegationDepthOf(agent: unknown): number {
   return Math.max(integerDepth(header?.delegationDepth), integerDepth(options?.subagentDepth))
 }
 
-/** Only builder workers with remaining depth may open nested swarms; read-only roles always run direct. */
-export function workerPreset(childDepth: number, state: SwarmState, role: SwarmRole = 'builder'): { agentPreset: 'swarm' | 'direct'; nestedAllowed: boolean } {
-  const nestedAllowed = role === 'builder' && childDepth < state.limits.maxDepth
-  return { agentPreset: nestedAllowed ? 'swarm' : 'direct', nestedAllowed }
+/** Only implementation workers with remaining depth may open nested swarms; read-only roles always run direct. */
+export function workerPreset(childDepth: number, state: SwarmState, role: SwarmRole = 'builder'): { agentPreset: 'dispatch' | 'direct'; nestedAllowed: boolean } {
+  const nestedAllowed = (role === 'builder' || role === 'uiux') && childDepth < state.limits.maxDepth
+  return { agentPreset: nestedAllowed ? 'dispatch' : 'direct', nestedAllowed }
 }
 
 function roleBoundaryOf(role: SwarmTask['role'], enforceReadOnly: boolean): string {
@@ -150,20 +159,25 @@ function roleBoundaryOf(role: SwarmTask['role'], enforceReadOnly: boolean): stri
       ? 'Role boundary (SCOUT, read-only): Do not create, edit, move, or delete files (write tools and mutating shell commands are blocked by policy). Put all findings in your final message — downstream tasks receive that text, not report files.'
       : 'Role boundary (SCOUT, read-only intent): Prefer not to modify project files. Put all findings in your final message — downstream tasks receive that text.'
   }
+  if (role === 'architect') {
+    return enforceReadOnly
+      ? 'Role boundary (ARCHITECT, read-only): Do not modify any project files or run mutating commands. Return module boundaries, interfaces, invariants, trade-offs, risks and falsifiable validation steps as your final message. Do not decide product questions reserved for the user or Lead.'
+      : 'Role boundary (ARCHITECT, read-only intent): Do not modify project files. Return module boundaries, interfaces, invariants, trade-offs, risks and falsifiable validation steps; do not make final product decisions.'
+  }
   if (role === 'critic') {
     return enforceReadOnly
       ? 'Role boundary (CRITIC, read-only review): Do not modify implementation files or apply fixes yourself (write tools and mutating shell commands are blocked by policy). Return prioritized findings in your final message with severity, file:line, and concrete failure scenarios, plus what you verified.'
       : 'Role boundary (CRITIC, read-only review intent): Prefer not to modify implementation files. Return prioritized findings in your final message with severity, file:line, and concrete failure scenarios, plus what you verified.'
   }
   return enforceReadOnly
-    ? 'Role boundary (BUILDER): Implement only your assigned scope inside writeScope (out-of-scope file writes are blocked by policy) and run relevant checks before reporting.'
-    : 'Role boundary (BUILDER): Implement only your assigned scope inside writeScope and run relevant checks before reporting.'
+    ? `Role boundary (${role === 'uiux' ? 'UIUX' : 'BUILDER'}): Implement only your assigned scope inside writeScope (out-of-scope file writes are blocked by policy) and run relevant checks before reporting.${role === 'uiux' ? ' Deliver interface changes, visual checks and usable states within this scope.' : ''}`
+    : `Role boundary (${role === 'uiux' ? 'UIUX' : 'BUILDER'}): Implement only your assigned scope inside writeScope and run relevant checks before reporting.`
 }
 
 function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
   if (task.dependsOn.length === 0) return ['Prerequisites: none']
   const opts = resolveSwarmOptions(state.options)
-  if (!opts.includePrerequisites) return [`Completed prerequisites: ${task.dependsOn.join(', ')}`]
+  if (task.context === 'independent' || (!opts.includePrerequisites && (!task.context || task.context === 'summary'))) return [`Completed prerequisites: ${task.dependsOn.join(', ')}`]
   const byId = new Map(state.tasks.map(item => [item.id, item]))
   const lines = ['Prerequisite results (build on these; do not redo completed upstream work):']
   let remaining = opts.prereqTotalChars
@@ -172,10 +186,11 @@ function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
     if (remaining <= 0) { omitted += 1; continue }
     const dep = byId.get(depId)
     if (dep === undefined) { lines.push(`- ${depId}: (missing task record)`); continue }
-    const head = `--- Prerequisite [${dep.id}] ${dep.title} (status=${dep.status}) ---`
-    const body = dep.summary !== undefined && dep.summary.trim() !== ''
-      ? dep.summary
-      : (dep.error !== undefined ? `(no summary; error: ${dep.error})` : '(no summary text)')
+    const filtered = task.context === 'artifact-only' || task.context === 'evidence-only'
+    const head = filtered ? `--- Inherited locators [${dep.id}] ---` : `--- Prerequisite [${dep.id}] ${dep.title} (status=${dep.status}) ---`
+    let body = dep.summary?.trim() || (dep.error ? `(no summary; error: ${dep.error})` : '(no summary text)')
+    if (task.context === 'artifact-only') body = (dep.artifacts ?? []).join('\n')
+    if (task.context === 'evidence-only') body = directEvidence(dep).map(e => `[Inherited: ${dep.id}, ${e.kind}] ${e.text}`).join('\n')
     const textOut = sliceBound(body, Math.min(opts.prereqSummaryChars, remaining))
     lines.push(head, textOut)
     remaining -= textOut.length
@@ -188,26 +203,33 @@ function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
 export function workerPrompt(task: SwarmTask, state: SwarmState, nestedAllowed = false): string {
   const opts = resolveSwarmOptions(state.options)
   const role = nestedAllowed
-    ? 'You are a worker for the parent swarm and also the lead of any nested swarm you open in your own session. Use the assigned brief as the already-clarified scope: do not interview the user. With remaining depth you may call swarm_board inside your own session. When the assigned task has at least two genuinely independent deliverables with disjoint write scopes, split those slices in a nested swarm instead of running them as one serial chain; do not open a nested swarm merely to fill idle slots and never mutate or accept the parent swarm. Keep nesting within the remaining configured depth; leaf workers must execute directly.'
+    ? 'You are a worker for the parent swarm and also the lead of any nested swarm you open in your own session. Use the assigned brief as the already-clarified scope: do not interview the user. With remaining depth you may call swarm_board inside your own session via code_run tools.swarm_board. Use guide topic collaboration. Never launch ordinary subagents. After dispatch yield, then check holds and verify the work before accepting your nested board. When the assigned task has at least two genuinely independent deliverables with disjoint write scopes, split those slices in a nested swarm instead of running them as one serial chain; do not open a nested swarm merely to fill idle slots and never mutate or accept the parent swarm. Keep nesting within the remaining configured depth; leaf workers must execute directly.'
     : 'You are a worker, not a lead. The swarm policy is disabled for this task and swarm_board is not available. Perform the task directly with your own tools and do not delegate or spawn another swarm or subagent.'
   const relevant = task.criteriaIds !== undefined && task.criteriaIds.length > 0
     ? state.criteria.filter(item => task.criteriaIds!.includes(item.id))
     : state.criteria
   const writeScopeLine = task.writeScope.length > 0
     ? `Write scope: ${task.writeScope.join(', ')}`
-    : (task.role === 'builder' ? 'Write scope: the paths named in the brief; do not widen it' : 'Write scope: none (read-only role)')
+    : (task.role === 'builder' || task.role === 'uiux' ? 'Write scope: the paths named in the brief; do not widen it' : 'Write scope: none (read-only role)')
   const lines = [
     '[Swarm worker task]',
     `Swarm: ${state.goal}`,
     `Task: ${task.id} — ${task.title}`,
     `Role: ${task.role}`,
     `Brief: ${task.brief}`,
+    ...(task.decision ? [`Lead decision for this task: ${task.decision}`] : []),
     ...prerequisiteLines(task, state),
     writeScopeLine,
     task.criteriaIds !== undefined && task.criteriaIds.length > 0 ? 'Acceptance criteria relevant to this task:' : 'Acceptance criteria for the whole swarm:',
     ...relevant.map(item => `- [${item.id}] ${item.text}`),
   ]
-  if (task.priorAttempts !== undefined && task.priorAttempts.length > 0) {
+  if (task.context || task.dependency || state.tasks.some(t => t.dependsOn.includes(task.id) && (t.context || t.dependency))) {
+    lines.push(EVIDENCE_GUIDE)
+    if (task.context === 'independent') lines.push('Develop an independent answer from primary sources. Include the strongest counterexample and a falsifiable check.')
+    if (task.context === 'artifact-only') lines.push('Inspect the actual artifacts against the original criteria without relying on author conclusions.')
+    if (state.options?.strategy === 'tournament' && task.role === 'scout') lines.push('Propose one option: scope, evidence, cost, rollback, rejection condition and smallest decisive experiment. Do not implement.')
+  }
+  if ((!task.context || task.context === 'summary') && task.priorAttempts !== undefined && task.priorAttempts.length > 0) {
     const last = task.priorAttempts[task.priorAttempts.length - 1]!
     lines.push('', `Previous attempt context (retry attempt #${task.attempts + 1}):`)
     if (last.memberId !== undefined) lines.push(`Previous member session: ${last.memberId}`)
@@ -216,13 +238,13 @@ export function workerPrompt(task: SwarmTask, state: SwarmState, nestedAllowed =
     lines.push('Check files and artifacts this attempt already produced on disk first; continue from existing progress instead of redoing finished work.')
   }
   lines.push('', roleBoundaryOf(task.role, opts.enforceReadOnly), role)
-  lines.push(task.role === 'builder'
+  lines.push(task.role === 'builder' || task.role === 'uiux'
     ? "Do not overwrite files outside your write scope. Keep other workers' edits intact."
     : "Keep other workers' files intact; read-only roles must not edit project files.")
   if (process.platform === 'win32') {
     lines.push('Environment tip: on Windows in code mode, shell inside code_run is tools.win_bash (tools.pwsh/tools.bash may be absent); list tools once with code_tools_list if unsure rather than retrying a missing name.')
   }
-  lines.push(task.role === 'builder'
+  lines.push(task.role === 'builder' || task.role === 'uiux'
     ? 'Return a compact, self-contained result: what you changed or found, exact file/evidence paths and line references, commands/checks run and their results, and any remaining risk. If evidence exceeds your summary budget, write detailed logs to a non-code artifact inside writeScope and cite its path. Only the swarm lead can verify criteria or accept it.'
     : 'Return a compact, self-contained result: put key conclusions and exact file:line references first (within your summary budget), followed by commands/checks run and their results, and any remaining risk. Only the swarm lead can verify criteria or accept it.')
   return lines.join('\n')
@@ -270,7 +292,7 @@ export function createSwarmWorkerRunner(host: unknown, _fallbackRootSession?: st
     }
     const result = recordOf(await started.result) ?? {}
     const stopReason = typeof result.stopReason === 'string' ? result.stopReason : undefined
-    const summary = outputText(result.output)
+    const summary = outputText(result.output).trim()
     const diagnostic = typeof result.diagnostic === 'string' ? result.diagnostic.trim() : ''
     if (stopReason !== undefined && stopReason !== 'completed') {
       // Preserve partial text and identity on the board instead of throwing them away in an Error message.

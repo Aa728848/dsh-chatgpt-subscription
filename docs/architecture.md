@@ -30,7 +30,7 @@
 │   │   ├── tool-result-pruner.ts    # ./tool-result-pruner（缓存感知的工具结果修剪器）
 │   │   ├── codemode.ts              # ./codemode（Code Mode 原生工具 + code_run 呈现）
 │   │   ├── reverse-board.ts         # ./reverse-board（reverse 预设独占的图/前沿工具）
-│   │   ├── swarm-board.ts           # ./swarm-board（swarm 预设独占的蜂窝协调工具）
+│   │   ├── swarm-board.ts           # ./swarm-board（调度预设的受管队列）
 │   │   └── aws-quick-mcp.ts         # 内部构建产物 lib/aws-quick-mcp.js（Quick stdio MCP 桥）
 │   ├── host/                        # Node.js 宿主侧实现
 │   │   ├── common/                  # 共享内核（号池、HTTP/SSE/JSON、目录快照、模型事实、缓存策略、i18n 等）
@@ -56,7 +56,7 @@
 │   │       ├── meter/               # 尾部客观资源仪表盘（Runtime Meter）与只读上下文构成分析接口
 │   │       ├── no-answer-resume/    # 空轮次自动续跑
 │   │       ├── open-models/         # 开源模型分代身份（identity.ts）与可选优化画像
-│   │       ├── presets/             # dispatch / reverse / direct / swarm 预设注册、同步与残留清理
+│   │       ├── presets/             # dispatch / reverse / direct 预设注册、同步与残留清理
 │   │       ├── progress-updates/    # progress_update 宿主服务与存储
 │   │       ├── reasoning-collapse-guard/ # 双信号推理塌缩熔断器
 │   │       ├── reverse/             # reverse 预设的图/前沿事件存储、策略与模板
@@ -103,7 +103,7 @@
 | `./tool-result-pruner` | `lib/tool-result-pruner.js` | 自动跳过前缀缓存计费线路的工具结果修剪器 |
 | `./codemode` | `lib/codemode.js` | 调度模式挂载的「原生工具白名单 + `code_run` 程序传输」预设行 |
 | `./reverse-board` | `lib/reverse-board.js` | `reverse` 预设独占挂载的 `reverse_board` 工具入口 |
-| `./swarm-board` | `lib/swarm-board.js` | `swarm` 预设独占挂载的 `swarm_board` 工具入口 |
+| `./swarm-board` | `lib/swarm-board.js` | `dispatch` 预设挂载的 `swarm_board` 工具入口 |
 
 > `src/entries/aws-quick-mcp.ts` 会打包为 `lib/aws-quick-mcp.js`（供 AWS Quick stdio MCP 桥内部拉起），不作为公开 `exports` 子路径暴露。
 
@@ -162,11 +162,11 @@
 
 ## 4. Agent 编排、缓存守卫与流可靠性
 
-本仓库不仅提供模型接入，还针对长程编码任务与前缀缓存计费模型（尤其是 Kimi Code、MiniMax Code、Claude）构建了完整的运行时护栏与四套随包 Agent Preset：
+本仓库不仅提供模型接入，还针对长程编码任务与前缀缓存计费模型（尤其是 Kimi Code、MiniMax Code、Claude）构建了完整的运行时护栏与三套随包 Agent Preset：
 
-1. **四套随包预设（`presets/`）**
-   - 四套预设的 Code Mode 均使用紧凑说明。调度、逆向和蜂窝另保留截断结果取回、并发失败、写入顺序和产物验收规则；完整通用说明仍供未启用紧凑模式的配置使用。工具白名单、角色权限和旧宿主回退独立于说明长度。
-   - **调度模式（`dispatch` + `dispatch_ledger`）**：详见 [presets/dispatch/README.md](../presets/dispatch/README.md)。通过 `R0` 分诊（L0 直做 / L1 轻量 / L2 完整治理）、`R-G` 澄清访谈、`R9` 计划模式管线、`R1` 拓扑选择（`Lead-Core` / `Hybrid` / `Fan-out`）、`R2` 显式子代理模型路由与 `R6` 证据验收组织复杂工程任务；`dispatch_ledger` 除 `self`/`ledger` 外另支持按需只读 `guide`（`interview` / `review` / `wayfinding`）。
+1. **三套随包预设（`presets/`）**
+   - 三套预设的 Code Mode 均使用紧凑说明。调度和逆向另保留截断结果取回、并发失败、写入顺序和产物验收规则；完整通用说明仍供未启用紧凑模式的配置使用。工具白名单、角色权限和旧宿主回退独立于说明长度。
+   - **调度模式（`dispatch` + `dispatch_ledger`）**：详见 [presets/dispatch/README.md](../presets/dispatch/README.md)。通过 `R0` 分诊（L0 直做 / L1 轻量 / L2 完整治理）、`R-G` 澄清访谈、`R9` 计划模式管线、`R1` 拓扑选择（`Lead-Core` / `Hybrid` / `Fan-out` / 受管蜂窝）、`R2` 显式子代理模型路由与 `R6` 证据验收组织复杂工程任务；`dispatch_ledger` 除 `self`/`ledger` 外另支持按需只读 `guide`（含 `collaboration` 决策指南）。
      - **呈现方式是 Code Mode**：预设自己注册的工具保持原生可调，预设清单以外的一切（MCP 服务端、profile 级插件工具、按 agent 注册的工具集）不进入模型上下文，只能在 `code_run` 程序里用 `code_tools_list` / `code_tools_search` / `code_tools_describe` 现查现调；模型直呼被遮蔽的名字会在派发前被拒绝并给出发现指引。遮蔽与拒绝发生在 per-scope `ToolExecutor`（`ctx.tools.setExecutor()`，0.2.2+）或可组合根工具注册表（0.2.3-alpha.3+）里，程序内子调用整批委托给内核原生 executor，因此策略、审批与 post-execute 管线一个不少。解析不到 `@deepseek-ai/dsh-tool-executor-native` 的代次自动退回 PTC 呈现。程序执行失败时通过 `codemode/error-hints.ts` 按需附带单行精准纠偏提示：除路径反斜杠、顶层 `return`、信封方法误用、无损 JSON 与超时外，还覆盖静态 `import`（`sourceType: module`）、正则写入 JS 字符串吞反斜杠导致的 grep 报错或 U+0008 退格符、Windows 空 `process.env` 下 `os.tmpdir()` 返回 `undefined\\temp` 伪路径与一般 ENOENT、`ReferenceError`、以及本地 `.ts` 动态导入非擦除语法（`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`）；提示内的 Shell 调用与流字段按本次目录真实可用的 Shell（`win_bash` / `bash` / `pwsh`）给出，`web_fetch` 指向 `.body.content`。常驻环境因空闲超时（`retainedIdleTimeoutMs`，默认 30 分钟、0 禁用）或空闲时切换工作区根目录而释放时，传输层在 `awaitIdleRelease` 完成前触发状态丢失通知（发出 `ptc-runtime/state-lost` 事件并置位常驻状态提醒），使下一次 pre-step 与重置一样投递一次 `<system-reminder>` 环境重置提示；显式 `reset` 与 `dispose` 不重复触发该通知。详见 `src/host/runtime/codemode/` 与 `src/entries/codemode.ts`。客户端把同一次程序调用中的同类子调用聚合为「加载技能 ×2」等程序行，折叠时一并收起宿主追加的子调用；详见 `src/client/features/codemode/`。
       - **根工具名是 `code_run`，不是内核 PTC 的 `run_code`**：自定义 Code Mode 需要 native 白名单与程序内调用同时存在，因此普通轮次保留独立名字；第三方 PTC shell 插件应同时识别两者，版本要求与 `win_bash` 变通见[故障排查](troubleshooting.md#8-code-mode-与第三方-ptc-shell-插件)。为兼容官方 LiveShare，根注册表持有一个同执行器的 `run_code` 别名，只在 `share-viewer` 发起或插话的轮次显示；此时隐藏 `code_run` 并在系统段说明访客只能做共享权限内的读取、检索和有界编辑。普通轮次仍只暴露 `code_run`，既有工具卡片、缓存前缀与 Shell 行为不变；访客也不能借别名使用终端、子代理或预设编排工具。
       - **共享准备与工具声明分开**：LiveShare 在访客输入前按名称查找 `read`、`write`、`edit`，为当前会话安装限域替代。根注册表只为已有且可见的程序内文件工具提供部署模板，不将其加入模型工具列表；没有宿主父调用的直接执行仍会被拒绝。宿主认领消息时即按消息来源更新本轮状态，以便在生成工具清单和系统提示前选定入口；同一轮中途插话不会解除访客限制。
@@ -174,7 +174,7 @@
      - 与 Agent Teams 的关系：现行运行时只追加共享任务板 `team_task_*` 并复用 `list_agents` / `send_message` / `wait_agent`，与调度模式并行运行；旧代运行时（注册 `spawn_teammate` 并顶替协调工具）已在 harness 0.2.1-rc.2 整体移除，因此调度模式以该代为下限，persona 不再按代检测（原 `R0.5` 闸门已删除）。开关打开时分工固定：`dispatch_ledger` 仍是派发权威、R5 任务书仍是任务契约，任务板只公开跨代理依赖与写作用域（一条 brief 一条 task，由子代理 claim/complete，ready 不等于开工，不得用 `reassign` 绕开 R6）。
    - **逆向模式（`reverse` + `reverse_board`）**：面向逆向工程与 Jeopardy CTF 的图/前沿探索预设；启用 Code Mode 且原生白名单保留 `reverse_board`（隐藏 `dispatch_ledger` 与外部 MCP 工具）；`reverse_board` 仅由 `presets/reverse/agent.cordis.yml` 挂载（`./reverse-board`），核心入口 `src/index.ts` 不导入。详见 [presets/reverse/README.md](../presets/reverse/README.md) 与 [reverse-preset-plan.md](reverse-preset-plan.md)。
    - **直通模式（`direct`）**：面向前沿旗舰模型的极简轻装预设（约 200 词纯机制 Persona + `compactSection: true` 精简 Code Mode 白名单，仅保留 `code_run`、`cache_warmup_result` 与 `structured_output`），完整保留前缀缓存守卫、客观尾部仪表盘与空轮询治理，并在自适应模式下屏蔽周期状态锚与进展催促等 B 类认知干预。详见 [presets/direct/README.md](../presets/direct/README.md)。
-   - **蜂窝模式（`swarm` + `swarm_board`）**：先像调度模式一样澄清目标与验收判据，再由主代理 `open` 计划并 `dispatch`；蜂窝任务按依赖组成波次，只由蜂窝自己的 `swarmMaxActiveMembers`/`swarmMaxDepth` 调度，并通过受管子代理服务与调度模式共用角色模型设置（`builder→executor`、`scout→optimizer`、`critic→reviewer`），未设置角色时回退到子代理默认模型（未指定默认则继承主代理当前路由），不再读取冷启动可选池。成员只返回证据，各自的负责人必须逐条 `verify` 后才可 `accept`；只有带剩余嵌套深度的构建成员会拿到蜂窝预设，只读角色（侦察/复核）和到达深度上限的成员统一使用不含蜂窝策略的 `direct` 预设。`swarm_board` 仅由蜂窝预设挂载；客户端注册独立 `swarm-run` 聊天节点，将每个会话的顶层与 PTC 子调用持续更新为唯一一张位于过程折叠之外的常驻摘要卡，通过共享轮询器与回环只读路由刷新实时快照，并在会话详情面板提供停止/取消/重试控制（回环同源 POST）、诊断详情与历史运行归档；聊天卡只展示进度与状态，成员返回正文与验收依据留给会话详情面板和工具记录。Claude 皮肤只覆盖样式令牌。详见 [presets/swarm/README.md](../presets/swarm/README.md) 与 [swarm-preset-plan.md](swarm-preset-plan.md)。
+   - **蜂窝执行**：调度预设在 Code Mode 内挂载 `swarm_board`。只有当前看板登记的、仍有剩余深度的构建成员能通过 `dispatch` 组织嵌套；其他成员使用 `direct`。详情参见[调度指南](../presets/dispatch/README.md#蜂窝执行)与[蜂窝队列](swarm-preset-plan.md)。
 
 2. **子代理模型授权守卫（`src/host/runtime/guards/subagent-model-authorization.ts` + 客户端增强卡片）**
    - 修补 DSH 默认允许省略 `provider`/`model` 静默继承主模型绕过白名单的缺口：记录了白名单的会话调用 `subagent` 时必须成对显式传入合法 `{ provider, model }`（连 PTC `run_code` 内通过 SDK 发起的调用一并拦截）；`subagent_fork` 只由「同源分叉」开关决定：关闭时一律拒绝，开启时仅主代理可调用并继承主模型路由，子代理不能再分叉；`list_subagent_models` 输出末尾写明当前 Agent 能否使用 `subagent_fork`；`spawn_teammate` 等其余继承类工具校验调用者当前实际路由是否在白名单内。

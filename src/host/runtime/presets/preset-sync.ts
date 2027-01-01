@@ -9,10 +9,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'direct', 'swarm']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'direct']
 
 /** Retired preset ids still removed from the discovery root. */
-export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier', 'explore']
+export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier', 'explore', 'swarm']
 
 const MTIME_TOLERANCE_MS = 1000
 
@@ -371,6 +371,18 @@ function hasBundledExploreMarkers(root: string): boolean {
   }
 }
 
+/** Leave user presets and customized copies in place, even when their id coincides. */
+function hasBundledSwarmMarkers(root: string): boolean {
+  try {
+    const files = ['agent.cordis.yml', 'preset.yml', 'README.md']
+    if (!readdirSync(root).every(entry => files.includes(entry) && lstatSync(join(root, entry)).isFile())) return false
+    return /^name:\s*蜂窝模式\s*$/m.test(readFileSync(join(root, 'preset.yml'), 'utf8'))
+      && readFileSync(join(root, 'agent.cordis.yml'), 'utf8').includes('@eddyskywalker/dsh-chatgpt-subscription/swarm-board')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Remove one retired preset tree without a recursive delete or following links. The whole
  * tree is inspected first; any link or unknown entry aborts before one file is removed.
@@ -507,7 +519,8 @@ export function retirePresetTrees(
     const stale = join(targetRoot, id)
     if (!existsSync(stale)) continue
     try {
-      const removed = removeRetiredPresetTree(stale, id === 'explore' ? hasBundledExploreMarkers : undefined)
+      const owned = id === 'explore' ? hasBundledExploreMarkers : id === 'swarm' ? hasBundledSwarmMarkers : undefined
+      const removed = removeRetiredPresetTree(stale, owned)
       if (removed) retired.push(id)
     } catch (error) {
       failed.push({ id, error: error instanceof Error ? error.message : String(error) })

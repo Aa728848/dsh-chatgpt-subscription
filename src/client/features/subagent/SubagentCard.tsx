@@ -30,6 +30,7 @@ function withCount(template: string, count: number): string {
 const ROLE_LABEL_KEYS: Record<SubagentRole, SubagentLocaleKey> = {
   executor: 'subagentRoleExecutor',
   uiux: 'subagentRoleUiux',
+  architect: 'subagentRoleArchitect',
   optimizer: 'subagentRoleOptimizer',
   reviewer: 'subagentRoleReviewer',
 }
@@ -37,18 +38,9 @@ const ROLE_LABEL_KEYS: Record<SubagentRole, SubagentLocaleKey> = {
 const ROLE_DESCRIPTION_KEYS: Record<SubagentRole, SubagentLocaleKey> = {
   executor: 'subagentRoleExecutorHint',
   uiux: 'subagentRoleUiuxHint',
+  architect: 'subagentRoleArchitectHint',
   optimizer: 'subagentRoleOptimizerHint',
   reviewer: 'subagentRoleReviewerHint',
-}
-
-function InfoIcon(): ReactNode {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M8 7.2V11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      <circle cx="8" cy="4.9" r="0.75" fill="currentColor" />
-    </svg>
-  )
 }
 
 /** One candidate row, matching the host's `SubagentModelSelectionFields` renderCandidate. */
@@ -85,81 +77,6 @@ function ModelRow(props: {
   )
 }
 
-/** Matches the host `SettingsValueField`: label, help, override badge/reset and full-width input. */
-function LimitField(props: {
-  id: string
-  label: string
-  helpLabel: string
-  helpContent: ReactNode
-  value: string
-  overridden: boolean
-  overriddenLabel: string
-  resetLabel: string
-  invalidLabel: string
-  invalid: boolean
-  disabled: boolean
-  onEdit: (text: string) => void
-  onReset: () => void
-}) {
-  const [helpOpen, setHelpOpen] = useState(false)
-  const helpId = props.id + '-help'
-  const messageId = props.id + '-message'
-  const description = [props.invalid ? messageId : '', helpOpen ? helpId : ''].filter(Boolean).join(' ')
-  return (
-    <div className="dsh-subagent-field" data-dsh-part={props.id}>
-      <div className="dsh-subagent-field-head">
-        <div className="dsh-subagent-label-group">
-          <label className="dsh-subagent-label" htmlFor={props.id}>{props.label}</label>
-          <button
-            type="button"
-            className="dsh-subagent-help-btn"
-            aria-label={props.helpLabel}
-            aria-expanded={helpOpen}
-            aria-controls={helpId}
-            onClick={() => { setHelpOpen(!helpOpen) }}
-          >
-            <InfoIcon />
-          </button>
-        </div>
-        {props.overridden
-          ? (
-            <span className="dsh-subagent-badges">
-              <span className="dsh-subagent-override-tag">{props.overriddenLabel}</span>
-              <button
-                type="button"
-                className="dsh-subagent-reset-link"
-                data-dsh-part={props.id + '-reset'}
-                disabled={props.disabled}
-                onClick={props.onReset}
-              >
-                {props.resetLabel}
-              </button>
-            </span>
-          )
-          : null}
-      </div>
-      <input
-        id={props.id}
-        type="text"
-        inputMode="numeric"
-        className="dsh-subagent-input"
-        aria-label={props.label}
-        aria-describedby={description || undefined}
-        {...(props.invalid ? { 'aria-invalid': true } : {})}
-        value={props.value}
-        disabled={props.disabled}
-        onChange={(event) => { props.onEdit(event.target.value) }}
-      />
-      {props.invalid
-        ? <p id={messageId} className="dsh-subagent-invalid" role="alert">{props.invalidLabel}</p>
-        : null}
-      {helpOpen
-        ? <div id={helpId} className="dsh-subagent-help-box" role="region" aria-label={props.helpLabel}>{props.helpContent}</div>
-        : null}
-    </div>
-  )
-}
-
 export function SubagentCard(props: SubagentCardProps): ReactNode {
   const { t } = props
   const state: SubagentSettingsState = useSyncExternalStore(
@@ -177,6 +94,11 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
       return next
     })
   }
+  const [poolOpen, setPoolOpen] = useState(true)
+  const poolRef = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (state.invalid) setPoolOpen(true)
+  }, [state.invalid])
   const discardRef = useRef(props.discard)
   discardRef.current = props.discard
   useEffect(() => () => {
@@ -238,8 +160,6 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
       : state.activeTargetForkOverridden
         ? t('subagentTargetForkOnlyOverrideStatus')
         : t('subagentTargetFollowGlobalStatus')
-  const limitsHeadingId = headingId + '-limits'
-  const swarmHeadingId = headingId + '-swarm'
   const modelsHeadingId = headingId + '-models'
   const defaultModelId = headingId + '-default-model'
   const roleHeadingId = headingId + '-role-heading'
@@ -300,127 +220,11 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
     <div className="dsh-subagent-form" data-dsh-plugin="subagent" data-dsh-part="subagent-form">
       {!state.writable ? <p className="dsh-subagent-readonly-notice" role="status">{t('readOnly')}</p> : null}
 
-      <section className="dsh-subagent-section" aria-labelledby={limitsHeadingId}>
-        <h3 className="dsh-subagent-heading" id={limitsHeadingId}>{t('subagentLimitsTitle')}</h3>
-        <div className="dsh-subagent-limits-grid">
-          <div className="dsh-subagent-limit-cell">
-            <LimitField
-              id="plugin-config-subagent-depth"
-              label={t('subagentMaxDepth')}
-              helpLabel={t('subagentDepthHelpLabel')}
-              helpContent={(
-                <>
-                  <p>{t('subagentDepthHelp')}</p>
-                  <table className="dsh-subagent-depth-table" aria-label={t('subagentDepthHelpLabel')}>
-                    <tbody>
-                      <tr>
-                        <th scope="row">{0}</th>
-                        <td>{t('subagentDepthZero')}</td>
-                      </tr>
-                      <tr>
-                        <th scope="row">{1}</th>
-                        <td>{t('subagentDepthOne')}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <p>{t('subagentDepthOverride')}</p>
-                </>
-              )}
-              value={state.maxDepth.value}
-              overridden={state.maxDepth.overridden}
-              overriddenLabel={t('overridden')}
-              resetLabel={t('reset')}
-              invalidLabel={t('subagentDepthInvalid')}
-              invalid={state.maxDepth.invalid}
-              disabled={disabled}
-              onEdit={(text) => { props.editLimit('maxDepth', text) }}
-              onReset={() => { props.resetLimit('maxDepth') }}
-            />
+        <section className="dsh-subagent-section" aria-labelledby={modelsHeadingId}>
+          <div className="dsh-subagent-section-head">
+            <h3 className="dsh-subagent-heading" id={modelsHeadingId}>{t('modelSettingsTitle')}</h3>
+            <p className="dsh-subagent-hint">{t('modelSettingsDescription')}</p>
           </div>
-          <div className="dsh-subagent-limit-cell">
-            <LimitField
-              id="plugin-config-subagent-capacity"
-              label={t('subagentMaxActive')}
-              helpLabel={t('subagentCapacityHelpLabel')}
-              helpContent={<p>{t('subagentCapacityHelp')}</p>}
-              value={state.maxActiveSubagents.value}
-              overridden={state.maxActiveSubagents.overridden}
-              overriddenLabel={t('overridden')}
-              resetLabel={t('reset')}
-              invalidLabel={t('subagentCapacityInvalid')}
-              invalid={state.maxActiveSubagents.invalid}
-              disabled={disabled}
-              onEdit={(text) => { props.editLimit('maxActiveSubagents', text) }}
-              onReset={() => { props.resetLimit('maxActiveSubagents') }}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="dsh-subagent-section" aria-labelledby={swarmHeadingId}>
-        <h3 className="dsh-subagent-heading" id={swarmHeadingId}>{t('swarmLimitsTitle')}</h3>
-        <p className="dsh-subagent-hint">{t('swarmLimitsHint')}</p>
-        <div className="dsh-subagent-limits-grid">
-          <div className="dsh-subagent-limit-cell">
-            <LimitField
-              id="plugin-config-swarm-active"
-              label={t('swarmMaxActive')}
-              helpLabel={t('swarmCapacityHelpLabel')}
-              helpContent={<p>{t('swarmCapacityHelp')}</p>}
-              value={state.swarmMaxActiveMembers.value}
-              overridden={state.swarmMaxActiveMembers.overridden}
-              overriddenLabel={t('overridden')}
-              resetLabel={t('reset')}
-              invalidLabel={t('swarmActiveInvalid')}
-              invalid={state.swarmMaxActiveMembers.invalid}
-              disabled={disabled}
-              onEdit={(text) => { props.editSwarmLimit('maxActiveMembers', text) }}
-              onReset={() => { props.resetSwarmLimit('maxActiveMembers') }}
-            />
-          </div>
-          <div className="dsh-subagent-limit-cell">
-            <LimitField
-              id="plugin-config-swarm-depth"
-              label={t('swarmMaxDepth')}
-              helpLabel={t('swarmDepthHelpLabel')}
-              helpContent={<p>{t('swarmDepthHelp')}</p>}
-              value={state.swarmMaxDepth.value}
-              overridden={state.swarmMaxDepth.overridden}
-              overriddenLabel={t('overridden')}
-              resetLabel={t('reset')}
-              invalidLabel={t('swarmDepthInvalid')}
-              invalid={state.swarmMaxDepth.invalid}
-              disabled={disabled}
-              onEdit={(text) => { props.editSwarmLimit('maxDepth', text) }}
-              onReset={() => { props.resetSwarmLimit('maxDepth') }}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="dsh-subagent-section" aria-labelledby={modelsHeadingId}>
-        <h3 className="dsh-subagent-heading" id={modelsHeadingId}>{t('subagentModelSelectionTitle')}</h3>
-
-        <div className="dsh-subagent-setting-row">
-          <div className="dsh-subagent-setting-meta">
-            <span className="dsh-subagent-label">{t('subagentModelSelectionToggle')}</span>
-            <p className="dsh-subagent-hint">
-              {t(state.enabled ? 'subagentModelSelectionChoose' : 'subagentModelSelectionOff')}
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={state.enabled}
-            aria-label={t('subagentModelSelectionToggle')}
-            className="dsh-subagent-switch"
-            data-dsh-part="subagent-enabled-switch"
-            disabled={disabled}
-            onClick={() => { props.toggleEnabled() }}
-          >
-            <span className="dsh-subagent-switch-thumb" />
-          </button>
-        </div>
 
         <div className="dsh-subagent-setting-row">
           <div className="dsh-subagent-setting-meta">
@@ -463,9 +267,11 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
               : null}
           </select>
         </div>
-        <div className="dsh-subagent-role-models" data-dsh-part="subagent-role-models" role="group" aria-labelledby={roleHeadingId}>
-          <span className="dsh-subagent-block-title" id={roleHeadingId}>{t('subagentRoleModelsTitle')}</span>
-          <p className="dsh-subagent-hint" id={roleHintId}>{t('subagentRoleModelsHint')}</p>
+        <div className="dsh-subagent-block dsh-subagent-role-models" data-dsh-part="subagent-role-models" role="group" aria-labelledby={roleHeadingId}>
+          <div className="dsh-subagent-setting-meta">
+            <span className="dsh-subagent-block-title" id={roleHeadingId}>{t('subagentRoleModelsTitle')}</span>
+            <p className="dsh-subagent-hint" id={roleHintId}>{t('subagentRoleModelsHint')}</p>
+          </div>
           {SUBAGENT_ROLE_IDS.map(role => {
             const id = headingId + '-role-' + role
             const label = t(ROLE_LABEL_KEYS[role])
@@ -525,145 +331,189 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
           : null}
         {!state.enabled ? catalogFeedback : null}
 
-        {state.enabled
-          ? (
-            <div className="dsh-subagent-scope" data-dsh-part="subagent-target">
-              <div className="dsh-subagent-scope-head">
-                <label className="dsh-subagent-label" htmlFor={mainModelId}>{t('subagentMainModelLabel')}</label>
-                <select
-                  id={mainModelId}
-                  className="dsh-subagent-select dsh-subagent-setting-select"
-                  data-dsh-part="subagent-main-model"
-                  aria-label={t('subagentMainModelLabel')}
-                  value={activeModelKey}
-                  disabled={disabled}
-                  onChange={(event) => { props.setActiveTarget(event.target.value) }}
-                >
-                  <option value={GLOBAL_TARGET}>{t('subagentMainModelGlobalOption')}</option>
-                  {state.mainModelGroups.map(group => (
-                    <optgroup key={group.provider} label={group.providerName}>
-                      {group.models.map(model => (
-                        <option key={model.key} value={model.key}>
-                          {model.modelName + (model.overridden ? t('subagentOverrideBadge') : '')}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                  {state.orphanMainModels.length > 0
-                    ? (
-                      <optgroup label={t('subagentModelSelectionUnavailableGroup')}>
-                        {state.orphanMainModels.map(key => (
-                          <option key={key} value={key}>
-                            {mainModelName(key) + ' · ' + key + t('subagentOverrideBadge')}
+        <details ref={poolRef} className="dsh-subagent-fold" data-dsh-part="subagent-pool" open={poolOpen}
+          onToggle={event => { setPoolOpen(event.currentTarget.open) }}>
+          <summary>{t('poolTitle')}<small>{state.enabled ? withCount(t('subagentChipModels'), state.activeTargetCount) : t('poolDisabledSummary')}</small></summary>
+          <div className="dsh-subagent-setting-row">
+            <div className="dsh-subagent-setting-meta">
+              <span className="dsh-subagent-label">{t('subagentModelSelectionToggle')}</span>
+              <p className="dsh-subagent-hint">{t(state.enabled ? 'subagentModelSelectionChoose' : 'subagentModelSelectionOff')}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={state.enabled}
+              aria-label={t('subagentModelSelectionToggle')}
+              className="dsh-subagent-switch"
+              data-dsh-part="subagent-enabled-switch"
+              disabled={disabled}
+              onClick={() => { props.toggleEnabled() }}
+            >
+              <span className="dsh-subagent-switch-thumb" />
+            </button>
+          </div>
+          {state.enabled
+            ? (
+              <div className="dsh-subagent-scope" data-dsh-part="subagent-target">
+                <div className="dsh-subagent-scope-head">
+                  <label className="dsh-subagent-label" htmlFor={mainModelId}>{t('subagentMainModelLabel')}</label>
+                  <select
+                    id={mainModelId}
+                    className="dsh-subagent-select dsh-subagent-setting-select"
+                    data-dsh-part="subagent-main-model"
+                    aria-label={t('subagentMainModelLabel')}
+                    value={activeModelKey}
+                    disabled={disabled}
+                    onChange={(event) => { props.setActiveTarget(event.target.value) }}
+                  >
+                    <option value={GLOBAL_TARGET}>{t('subagentMainModelGlobalOption')}</option>
+                    {state.mainModelGroups.map(group => (
+                      <optgroup key={group.provider} label={group.providerName}>
+                        {group.models.map(model => (
+                          <option key={model.key} value={model.key}>
+                            {model.modelName + (model.overridden ? t('subagentOverrideBadge') : '')}
                           </option>
                         ))}
                       </optgroup>
-                    )
-                    : null}
-                </select>
-              </div>
-
-              <div className="dsh-subagent-chips" role="group" data-dsh-part="subagent-chips" aria-label={t('subagentMainModelQuickSwitch')}>
-                {targets.map(target => (
-                  <button
-                    key={target.key}
-                    type="button"
-                    className="dsh-subagent-chip"
-                    data-dsh-part={target.key === GLOBAL_TARGET ? 'subagent-chip-global' : 'subagent-chip-override'}
-                    aria-pressed={activeModelKey === target.key}
-                    disabled={disabled}
-                    onClick={() => { props.setActiveTarget(target.key) }}
-                  >
-                    <span className="dsh-subagent-chip-name">{targetName(target.key)}</span>
-                    <span className="dsh-subagent-chip-meta">
-                      {withCount(t('subagentChipModels'), target.count) + ' · ' + t(target.fork ? 'subagentChipForkOn' : 'subagentChipForkOff')}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="dsh-subagent-status" data-dsh-part="subagent-target-status">
-                <p className="dsh-subagent-hint">{statusText}</p>
-                {activeModelKey !== GLOBAL_TARGET && activeAnyOverridden
-                  ? (
-                    <button
-                      type="button"
-                      className="dsh-subagent-reset"
-                      data-dsh-part="subagent-reset-to-global"
-                      disabled={disabled}
-                      onClick={() => { props.resetActiveTarget() }}
-                    >
-                      {t('subagentResetToGlobal')}
-                    </button>
-                  )
-                  : null}
-              </div>
-
-              <div className="dsh-subagent-block" data-dsh-part="subagent-spawn-block">
-                <div className="dsh-subagent-block-head">
-                  <div className="dsh-subagent-setting-meta">
-                    <span className="dsh-subagent-block-title" id={spawnTitleId}>{t('subagentModelSelectionAllowed')}</span>
-                    <p className="dsh-subagent-hint">{t('subagentModelSelectionAllowedHint')}</p>
-                  </div>
-                  <span className="dsh-subagent-count" data-dsh-part="subagent-selected-count">
-                    {withCount(t('subagentSelectedCount'), state.activeTargetCount)}
-                  </span>
+                    ))}
+                    {state.orphanMainModels.length > 0
+                      ? (
+                        <optgroup label={t('subagentModelSelectionUnavailableGroup')}>
+                          {state.orphanMainModels.map(key => (
+                            <option key={key} value={key}>
+                              {mainModelName(key) + ' · ' + key + t('subagentOverrideBadge')}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )
+                      : null}
+                  </select>
                 </div>
 
-                {catalogFeedback}
+                <div className="dsh-subagent-chips" role="group" data-dsh-part="subagent-chips" aria-label={t('subagentMainModelQuickSwitch')}>
+                  {targets.map(target => (
+                    <button
+                      key={target.key}
+                      type="button"
+                      className="dsh-subagent-chip"
+                      data-dsh-part={target.key === GLOBAL_TARGET ? 'subagent-chip-global' : 'subagent-chip-override'}
+                      aria-pressed={activeModelKey === target.key}
+                      disabled={disabled}
+                      onClick={() => { props.setActiveTarget(target.key) }}
+                    >
+                      <span className="dsh-subagent-chip-name">{targetName(target.key)}</span>
+                      <span className="dsh-subagent-chip-meta">
+                        {withCount(t('subagentChipModels'), target.count) + ' · ' + t(target.fork ? 'subagentChipForkOn' : 'subagentChipForkOff')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
 
-                {state.hasHostAllowParentModel
-                  ? (
-                    <div className="dsh-subagent-setting-row" data-dsh-part="subagent-allow-parent-model">
-                      <div className="dsh-subagent-setting-meta">
-                        <span className="dsh-subagent-label">{t('subagentAllowParentModelToggle')}</span>
-                        <p className="dsh-subagent-hint">{t('subagentAllowParentModelHint')}</p>
-                      </div>
+                <div className="dsh-subagent-status" data-dsh-part="subagent-target-status">
+                  <p className="dsh-subagent-hint">{statusText}</p>
+                  {activeModelKey !== GLOBAL_TARGET && activeAnyOverridden
+                    ? (
                       <button
                         type="button"
-                        role="switch"
-                        aria-checked={state.allowParentModel}
-                        aria-label={t('subagentAllowParentModelToggle')}
-                        className="dsh-subagent-switch"
-                        data-dsh-part="subagent-allow-parent-model-switch"
+                        className="dsh-subagent-reset"
+                        data-dsh-part="subagent-reset-to-global"
                         disabled={disabled}
-                        onClick={() => { props.toggleAllowParentModel() }}
+                        onClick={() => { props.resetActiveTarget() }}
                       >
-                        <span className="dsh-subagent-switch-thumb" />
+                        {t('subagentResetToGlobal')}
                       </button>
-                    </div>
-                  )
-                  : null}
+                    )
+                    : null}
+                </div>
 
-                {state.candidates.length > 0
-                  ? (
-                    <div className="dsh-subagent-models" role="group" aria-labelledby={spawnTitleId}>
-                      {[...groups].map(([provider, group]) => {
-                        const collapsed = collapsedProviders.has(provider)
-                        const allSelected = group.rows.every(row => row.selected || (row.key === state.defaultModelKey && state.defaultModelLocked))
-                        return (
-                          <div key={provider} className="dsh-subagent-group" data-collapsed={collapsed ? 'true' : undefined}>
-                            <div className="dsh-subagent-group-name" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                              <button
-                                type="button"
-                                className="dsh-subagent-group-toggle"
-                                aria-expanded={!collapsed}
-                                onClick={() => { toggleProviderCollapse(provider) }}
-                              >
-                                {collapsed ? '▸ ' : '▾ '}{group.providerName} ({group.rows.length})
-                              </button>
-                              <button
-                                type="button"
-                                className="dsh-subagent-reset-link"
-                                disabled={disabled}
-                                onClick={() => { props.setProviderModelsSelected(provider, !allSelected) }}
-                              >
-                                {t(allSelected ? 'subagentGroupClearAll' : 'subagentGroupSelectAll')}
-                              </button>
+                <div className="dsh-subagent-block" data-dsh-part="subagent-spawn-block">
+                  <div className="dsh-subagent-block-head">
+                    <div className="dsh-subagent-setting-meta">
+                      <span className="dsh-subagent-block-title" id={spawnTitleId}>{t('subagentModelSelectionAllowed')}</span>
+                      <p className="dsh-subagent-hint">{t('subagentModelSelectionAllowedHint')}</p>
+                    </div>
+                    <span className="dsh-subagent-count" data-dsh-part="subagent-selected-count">
+                      {withCount(t('subagentSelectedCount'), state.activeTargetCount)}
+                    </span>
+                  </div>
+
+                  {catalogFeedback}
+
+                  {state.hasHostAllowParentModel
+                    ? (
+                      <div className="dsh-subagent-setting-row" data-dsh-part="subagent-allow-parent-model">
+                        <div className="dsh-subagent-setting-meta">
+                          <span className="dsh-subagent-label">{t('subagentAllowParentModelToggle')}</span>
+                          <p className="dsh-subagent-hint">{t('subagentAllowParentModelHint')}</p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={state.allowParentModel}
+                          aria-label={t('subagentAllowParentModelToggle')}
+                          className="dsh-subagent-switch"
+                          data-dsh-part="subagent-allow-parent-model-switch"
+                          disabled={disabled}
+                          onClick={() => { props.toggleAllowParentModel() }}
+                        >
+                          <span className="dsh-subagent-switch-thumb" />
+                        </button>
+                      </div>
+                    )
+                    : null}
+
+                  {state.candidates.length > 0
+                    ? (
+                      <div className="dsh-subagent-models" role="group" aria-labelledby={spawnTitleId}>
+                        {[...groups].map(([provider, group]) => {
+                          const collapsed = collapsedProviders.has(provider)
+                          const allSelected = group.rows.every(row => row.selected || (row.key === state.defaultModelKey && state.defaultModelLocked))
+                          return (
+                            <div key={provider} className="dsh-subagent-group" data-collapsed={collapsed ? 'true' : undefined}>
+                              <div className="dsh-subagent-group-name" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                <button
+                                  type="button"
+                                  className="dsh-subagent-group-toggle"
+                                  aria-expanded={!collapsed}
+                                  onClick={() => { toggleProviderCollapse(provider) }}
+                                >
+                                  {collapsed ? '▸ ' : '▾ '}{group.providerName} ({group.rows.length})
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dsh-subagent-reset-link"
+                                  disabled={disabled}
+                                  onClick={() => { props.setProviderModelsSelected(provider, !allSelected) }}
+                                >
+                                  {t(allSelected ? 'subagentGroupClearAll' : 'subagentGroupSelectAll')}
+                                </button>
+                              </div>
+                              {collapsed ? null : (
+                                <div className="dsh-subagent-group-rows">
+                                  {group.rows.map(candidate => (
+                                    <ModelRow
+                                      key={candidate.key}
+                                      candidate={candidate}
+                                      disabled={disabled}
+                                      isDefault={candidate.key === state.defaultModelKey}
+                                      defaultLocked={state.defaultModelLocked}
+                                      defaultLabel={t('subagentDefaultTag')}
+                                      defaultLockedLabel={t('subagentDefaultLockedTag')}
+                                      unavailableLabel={t('subagentModelSelectionUnavailable')}
+                                      onToggle={(key) => { props.toggleModel(key) }}
+                                    />
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            {collapsed ? null : (
+                          )
+                        })}
+                        {unavailable.length > 0
+                          ? (
+                            <div className="dsh-subagent-group">
+                              <div className="dsh-subagent-group-name">{t('subagentModelSelectionUnavailableGroup')}</div>
                               <div className="dsh-subagent-group-rows">
-                                {group.rows.map(candidate => (
+                                {unavailable.map(candidate => (
                                   <ModelRow
                                     key={candidate.key}
                                     candidate={candidate}
@@ -677,88 +527,65 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
                                   />
                                 ))}
                               </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                      {unavailable.length > 0
-                        ? (
-                          <div className="dsh-subagent-group">
-                            <div className="dsh-subagent-group-name">{t('subagentModelSelectionUnavailableGroup')}</div>
-                            <div className="dsh-subagent-group-rows">
-                              {unavailable.map(candidate => (
-                                <ModelRow
-                                  key={candidate.key}
-                                  candidate={candidate}
-                                  disabled={disabled}
-                                  isDefault={candidate.key === state.defaultModelKey}
-                                  defaultLocked={state.defaultModelLocked}
-                                  defaultLabel={t('subagentDefaultTag')}
-                                  defaultLockedLabel={t('subagentDefaultLockedTag')}
-                                  unavailableLabel={t('subagentModelSelectionUnavailable')}
-                                  onToggle={(key) => { props.toggleModel(key) }}
-                                />
-                              ))}
                             </div>
-                          </div>
-                        )
-                        : null}
-                    </div>
-                  )
-                  : state.catalogStatus === 'ready'
-                    ? <p className="dsh-subagent-notice">{t('subagentModelSelectionEmpty')}</p>
-                    : null}
-
-                {state.invalid
-                  ? <p className="dsh-subagent-invalid" role="alert">{t('subagentModelPerTargetRequired')}</p>
-                  : null}
-              </div>
-
-              <div className="dsh-subagent-block dsh-subagent-fork-card" data-dsh-part="subagent-fork-card">
-                <div className="dsh-subagent-block-head">
-                  <div className="dsh-subagent-setting-meta">
-                    <div className="dsh-subagent-block-title-row">
-                      <span className="dsh-subagent-block-title">{t('subagentForkToggle')}</span>
-                      {activeModelKey === GLOBAL_TARGET
-                        ? null
-                        : state.activeTargetForkOverridden
-                          ? (
-                            <span className="dsh-subagent-badges">
-                              <span className="dsh-subagent-override-tag">{t('overridden')}</span>
-                              <button
-                                type="button"
-                                className="dsh-subagent-reset-link"
-                                data-dsh-part="subagent-fork-reset"
-                                disabled={disabled}
-                                onClick={() => { props.resetActiveTargetFork() }}
-                              >
-                                {t('reset')}
-                              </button>
-                            </span>
                           )
-                          : <span className="dsh-subagent-follow-tag">{t('subagentFollowGlobalTag')}</span>}
+                          : null}
+                      </div>
+                    )
+                    : state.catalogStatus === 'ready'
+                      ? <p className="dsh-subagent-notice">{t('subagentModelSelectionEmpty')}</p>
+                      : null}
+
+                  {state.invalid
+                    ? <p className="dsh-subagent-invalid" role="alert">{t('subagentModelPerTargetRequired')}</p>
+                    : null}
+                </div>
+
+                <div className="dsh-subagent-block dsh-subagent-fork-card" data-dsh-part="subagent-fork-card">
+                  <div className="dsh-subagent-block-head">
+                    <div className="dsh-subagent-setting-meta">
+                      <div className="dsh-subagent-block-title-row">
+                        <span className="dsh-subagent-block-title">{t('subagentForkToggle')}</span>
+                        {activeModelKey === GLOBAL_TARGET
+                          ? null
+                          : state.activeTargetForkOverridden
+                            ? (
+                              <span className="dsh-subagent-badges">
+                                <span className="dsh-subagent-override-tag">{t('overridden')}</span>
+                                <button
+                                  type="button"
+                                  className="dsh-subagent-reset-link"
+                                  data-dsh-part="subagent-fork-reset"
+                                  disabled={disabled}
+                                  onClick={() => { props.resetActiveTargetFork() }}
+                                >
+                                  {t('reset')}
+                                </button>
+                              </span>
+                            )
+                            : <span className="dsh-subagent-follow-tag">{t('subagentFollowGlobalTag')}</span>}
+                      </div>
+                      <p className="dsh-subagent-hint">{t('subagentForkHint')}</p>
                     </div>
-                    <p className="dsh-subagent-hint">{t('subagentForkHint')}</p>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={state.activeTargetAllowParentFork}
+                      aria-label={t('subagentForkToggle')}
+                      className="dsh-subagent-switch"
+                      data-dsh-part="subagent-fork-switch"
+                      disabled={disabled}
+                      onClick={() => { props.toggleAllowParentFork() }}
+                    >
+                      <span className="dsh-subagent-switch-thumb" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={state.activeTargetAllowParentFork}
-                    aria-label={t('subagentForkToggle')}
-                    className="dsh-subagent-switch"
-                    data-dsh-part="subagent-fork-switch"
-                    disabled={disabled}
-                    onClick={() => { props.toggleAllowParentFork() }}
-                  >
-                    <span className="dsh-subagent-switch-thumb" />
-                  </button>
                 </div>
               </div>
-            </div>
-          )
-          : null}
-      </section>
-
+            )
+            : null}
+        </details>
+        </section>
       <div className="dsh-subagent-footer" data-dsh-part="subagent-footer">
         <button
           type="button"
@@ -782,7 +609,9 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
             </button>
           )
           : null}
-        {state.failed ? <p className="dsh-subagent-failed" role="alert">{t('saveFailed')}</p> : null}
+        {state.failed
+          ? <p className="dsh-subagent-failed" role="alert">{t('saveFailed')}</p>
+          : state.dirty ? <p className="dsh-subagent-unsaved" role="status">{t('unsavedChanges')}</p> : null}
       </div>
     </div>
   )

@@ -1,39 +1,28 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse as parseYaml } from 'yaml'
 import { describe, expect, it } from 'vitest'
-import { SWARM_PERSONA } from '../../src/host/runtime/presets/swarm-persona.ts'
-import { SWARM_PRESET, SWARM_PRESET_ID, resolveSwarmPreset } from '../../src/host/runtime/presets/agent-preset.ts'
-import { bundledPresetsRoot, BUNDLED_PRESET_IDS } from '../../src/host/runtime/presets/preset-sync.ts'
+import { DISPATCH_PRESET, DIRECT_PRESET, REVERSE_PRESET, resolveDispatchPreset } from '../../src/host/runtime/presets/agent-preset.ts'
+import { bundledPresetsRoot, BUNDLED_PRESET_IDS, RETIRED_PRESET_IDS } from '../../src/host/runtime/presets/preset-sync.ts'
+import { workerPreset } from '../../src/host/runtime/swarm/runner.ts'
+import { openSwarm } from '../../src/host/runtime/swarm/model.ts'
 
-function personaBlockOf(yml: string): string {
-  const lines = yml.split('\n')
-  const start = lines.findIndex(line => line.trim() === 'prefix: |')
-  if (start < 0) throw new Error('agent.cordis.yml carries no persona block')
-  const block: string[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (line.trim() === '') { block.push(''); continue }
-    if (!line.startsWith('      ')) break
-    block.push(line.slice(6))
-  }
-  return block.join('\n').replace(/\n+$/, '')
-}
-
-describe('bundled swarm preset', () => {
-  const yml = readFileSync(join(bundledPresetsRoot(), SWARM_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-  it('ships a separate swarm preset with the swarm_board tool and no reverse-board', () => {
-    expect(BUNDLED_PRESET_IDS).toContain(SWARM_PRESET_ID)
-    expect(SWARM_PRESET.id).toBeDefined()
-    expect(resolveSwarmPreset(() => true).id).toBeDefined()
+describe('swarm execution inside Dispatch', () => {
+  it('offers three presets and exposes the board only inside Dispatch Code Mode', () => {
+    expect([...BUNDLED_PRESET_IDS].sort()).toEqual(['direct', 'dispatch', 'reverse'])
+    expect(RETIRED_PRESET_IDS).toContain('swarm')
+    expect(existsSync(join(bundledPresetsRoot(), 'swarm', 'preset.yml'))).toBe(false)
+    const yml = readFileSync(join(bundledPresetsRoot(), 'dispatch', 'agent.cordis.yml'), 'utf8')
     expect(yml).toContain('@eddyskywalker/dsh-chatgpt-subscription/swarm-board')
-    expect(yml).toContain('      - swarm_board')
-    expect(yml).not.toContain('reverse-board')
-    expect(() => parseYaml(yml.replace(/!!js\s+/g, ''))).not.toThrow()
+    expect(yml).not.toContain('      - swarm_board')
+    for (const preset of [DISPATCH_PRESET, resolveDispatchPreset(() => true), DIRECT_PRESET, REVERSE_PRESET]) {
+      expect(preset.plugins.filter(row => row.id === 'swarm-board')).toHaveLength(preset.id === 'dispatch' ? 1 : 0)
+    }
   })
-  it('keeps YAML and runtime persona byte-identical and bounded', () => {
-    expect(personaBlockOf(yml)).toBe(SWARM_PERSONA.replace(/\n+$/, ''))
-    expect(SWARM_PERSONA.length).toBeLessThan(5500)
-    expect(SWARM_PERSONA).toContain('remaining configured nesting depth')
-    expect(SWARM_PERSONA).toContain('Never mutate or accept an ancestor board')
+  it('uses Dispatch only for builders with remaining depth and Direct for every leaf', () => {
+    const state = openSwarm(undefined, { sessionId: 'root', now: 0, goal: 'goal', limits: { maxDepth: 2, maxActiveMembers: 2 },
+      tasks: [{ title: 'work', brief: 'implement' }], criteria: [{ text: 'done' }] })
+    expect(workerPreset(1, state, 'builder')).toEqual({ agentPreset: 'dispatch', nestedAllowed: true })
+    expect(workerPreset(2, state, 'builder')).toEqual({ agentPreset: 'direct', nestedAllowed: false })
+    for (const role of ['scout', 'critic'] as const) expect(workerPreset(1, state, role).agentPreset).toBe('direct')
   })
 })

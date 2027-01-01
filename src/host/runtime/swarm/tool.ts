@@ -1,33 +1,45 @@
 /** Lead-facing swarm tool. It owns the independent worker queue and the lead-only acceptance gate. */
+import { handoffs } from '../../../shared/swarm-handoffs.ts'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import { DEFAULT_SWARM_LIMITS, SWARM_BOARD_TOOL_NAME, type SwarmLimits } from '../../../shared/swarm-config.ts'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
+import { chooseWorkerRoute } from '../collaboration.ts'
+import { defaultOrchestration, type OrchestrationSettings } from '../../../shared/orchestration.ts'
+import { hasRunningChildSubagent, isDelegatedCaller } from '../guards/dispatch-execution-guard.ts'
+import { planActiveOfAgent } from '../guards/plan-mode-cache-guard.ts'
+import { currentInputs, EVIDENCE_GUIDE, readWorkerEvidence } from './handoff.ts'
 import {
   ensureSwarmRuntimeMaps, rememberSwarmBoard, rememberSwarmWorker, scheduleSwarmPersist, swarmRegistry,
   type SwarmActiveRun, type SwarmRegistry, type SwarmRouteHealth,
 } from './registry.ts'
 import {
-  resolveSwarmRoleRoutes, resolveSwarmRoutes, createSwarmWorkerRunner,
+  delegationDepthOf, resolveSwarmRoleRoutes, resolveSwarmRoutes, createSwarmWorkerRunner,
   type SwarmWorkerHooks, type SwarmWorkerOutcome, type SwarmWorkerRunner,
 } from './runner.ts'
 import {
   SwarmError, acceptSwarm, analyzeSwarmParallelism, blockedSwarmPrerequisites, compactSwarmState, countSwarm,
   openSwarm, readySwarmTasks, resolveSwarmOptions, retrySwarm, swarmParallelismHint, swarmWriteScopeOverlap,
-  touchSwarm, verifySwarmCriterion,
+  touchSwarm, settleHandoff, verifySwarmCriterion,
   type RetrySwarmInput, type RetrySwarmResult, type SwarmRole, type SwarmRoute, type SwarmSnapshotView,
   type SwarmState, type SwarmTask, type SwarmTaskStatus,
 } from './model.ts'
 
 export const SWARM_BOARD_TOOL = SWARM_BOARD_TOOL_NAME
-export const SWARM_GUIDE_TOPICS = ['workflow', 'acceptance', 'recovery'] as const
+export const SWARM_GUIDE_TOPICS = ['workflow', 'acceptance', 'recovery', 'collaboration'] as const
 export type SwarmGuideTopic = typeof SWARM_GUIDE_TOPICS[number]
 export const SWARM_BOARD_DESCRIPTION = '蜂窝调度：主代理澄清需求后，用 open 建立目标、验收判据和成员任务；dispatch 把可执行波次交给会话持有的后台队列并立即返回。启动后结束本轮，不要等待或轮询；整组波次收敛后会自动唤醒一次，届时用 status 查看结果、检查真实证据并逐条 verify，最后 accept。支持 retry 带历史上下文续跑、cancel_task 单任务干预、steer 向运行中成员即时补充或为排队任务保存指令。默认返回精简进度快照，full:true 或 taskIds 可取全量。'
 
 const SWARM_GUIDES: Record<SwarmGuideTopic, string> = {
-  workflow: 'Clarify product decisions first (one frontier question round when needed). Then open with concrete, independently executable tasks in disjoint write scopes. Roles: scout (read-only investigation; write tools and mutating shell commands are blocked unless enforceReadOnly:false, and scouts cannot nest), builder (implementation inside writeScope; out-of-scope file writes are blocked unless enforceReadOnly:false), critic (read-only review; prioritized file:line findings, cannot nest). Link dependsOn only for real ordering: upstream summaries are injected into downstream prompts automatically (adjust via options.prereqSummaryChars/prereqTotalChars/includePrerequisites), and criteriaIds narrows which criteria a task sees. Role routes share the configured subagent role models (builder->executor, scout->optimizer, critic->reviewer) or options.roleRoutes within configured routes, falling back to the default subagent model or parent route; the cold-spawn pool is not used. Call dispatch ONCE per batch: it starts ready tasks on a session-owned background queue, fills free slots and later dependency waves without keeping a tool call open, then returns immediately. Before dispatch, design for safe width: prefer independently deliverable component/file slices over phase chains; add dependsOn only for a real artifact or shared-state dependency, do not serialize independent review or docs work, and never remove a true dependency to fill idle slots. The open result reports wave widths so you can revise the plan before dispatch. When a broad builder task has independent parts and nesting depth remains, split them in a nested swarm. End your turn right after dispatch without a final user report; do not sleep or poll (wait is disabled). The queue wakes this session once, only after all slots and dependent waves settle. A launching tool or enclosing code_run deadline never cancels the queue; workers have no automatic elapsed-time deadline. Only explicit stop/cancel_task or host teardown does. Do not cancel, retry, or steer merely because a worker is slow: legitimate work may take tens of minutes. Intervene only for a concrete blocker, wrong scope, or explicit user request. Do not dispatch again while workers run, and when run.blockedOn or failedIds are non-empty follow nextAction instead. In code mode on Windows hosts shell is tools.win_bash (not tools.pwsh/tools.bash) — do not retry missing shell tool names.',
+  collaboration: [
+    'open options.strategy: parallel for independent builds; explore for independent first-wave scouts; tournament for conflicting options; adversarial for a counterexample critic narrowed to actual artifacts. Auto: choose by task, not model count. Preserve user preferences and approvals.',
+    'Tournament: give 2 (up to candidateLimit) fresh scout briefs distinct approaches to one question, same criteria and original sources. Optional critic challenges assumptions, not completed code. Put the challenge in builder.dependsOn. Builders wait for lead decide. Compare evidence, risks and cost, not votes. At most one focused proposal repair. With one model vary hypotheses, not claims of independent model agreement.',
+    'Task context: independent (no summaries), artifact-only (locators), evidence-only (tagged records), summary (normal). Dependency: completion (normal), artifact (needs Artifact: locator per prerequisite), decision (needs lead decide). Inspect status.holds and originals. decide or revalidate takes taskId and evidence. Retry missing/invalid source with force:true and taskIds. Dispatch once ready.',
+    EVIDENCE_GUIDE,
+  ].join('\n'),
+  workflow: 'Clarify product decisions first (one frontier question round when needed). Then open with concrete, independently executable tasks in disjoint write scopes. Roles: scout (read-only investigation; write tools and mutating shell commands are blocked, and scouts cannot nest), builder (implementation inside writeScope; out-of-scope file writes are blocked), uiux (interface delivery inside writeScope; same write boundary as builder), architect (read-only system design, interfaces and validation; writes are blocked and cannot nest), critic (read-only review; prioritized file:line findings, cannot nest). Link dependsOn only for real ordering: upstream summaries are injected into downstream prompts automatically (adjust via options.prereqSummaryChars/prereqTotalChars/includePrerequisites), and criteriaIds narrows which criteria a task sees. Role routes share the configured subagent role models (builder->executor, scout->optimizer, critic->reviewer) or options.roleRoutes within configured routes, falling back to the default subagent model or parent route; the cold-spawn pool is not used. Call dispatch ONCE per batch: it starts ready tasks on a session-owned background queue, fills free slots and later dependency waves without keeping a tool call open, then returns immediately. Before dispatch, design for safe width: prefer independently deliverable component/file slices over phase chains; add dependsOn only for a real artifact or shared-state dependency, do not serialize independent review or docs work, and never remove a true dependency to fill idle slots. The open result reports wave widths so you can revise the plan before dispatch. When a broad builder task has independent parts and nesting depth remains, split them in a nested swarm. End your turn right after dispatch without a final user report; do not sleep or poll (wait is disabled). The queue wakes this session once, only after all slots and dependent waves settle. A launching tool or enclosing code_run deadline never cancels the queue; workers have no automatic elapsed-time deadline. Only explicit stop/cancel_task or host teardown does. Do not cancel, retry, or steer merely because a worker is slow: legitimate work may take tens of minutes. Intervene only for a concrete blocker, wrong scope, or explicit user request. Do not dispatch again while workers run, and when run.blockedOn or failedIds are non-empty follow nextAction instead. In code mode on Windows hosts shell is tools.win_bash (not tools.pwsh/tools.bash) — do not retry missing shell tool names.',
   acceptance: 'Workers never accept the swarm. A task status of done (or summaryEmpty/partial flags) only means the worker returned; run checks and inspect actual files yourself, then call verify per criterion with concrete evidence. verify rejects changing an already verified criterion unless you pass replace:true. retry resets verified criteria by default so code that changed is re-verified (previousEvidence is kept for reference); pass preserveEvidence:true only when you confirmed the criteria still hold. When every task is done and every criterion is verified, call accept with a concise lead verdict and residual risk.',
   recovery: 'Failed/cancelled tasks set stage=blocked. Partial summaries of failed or non-completed workers are preserved on task.summary with partial:true and memberId. Use cancel_task {taskId} to interrupt ONE running worker only for a concrete blocker or explicit user request, never merely for elapsed time; siblings keep running. Use steer {taskId, message} to deliver a correction to a running worker immediately. A queued task has no worker yet: steer appends the instruction to its brief and delivers it when its dependency wave starts. Completed or cancelled tasks cannot be steered; use retry with updates instead. Use stop to abort the whole run and signal child interruption; the background queue then settles to a partial snapshot with cancelled:true instead of throwing away results. Wait until stopping clears before dispatching a replacement plan. After the queue settles (or its single completion wake), retry to resume failed/cancelled tasks (including on a stopped or restart-interrupted board), optionally passing taskIds to select a subset and updates:{taskId:{brief,writeScope,dependsOn,title}} to narrow or fix briefs in one call without reopening the plan. retry stores the last two attempts in task.priorAttempts and includes their summary/error context in the new worker prompt so workers continue from disk artifacts. Pass full:true or taskIds on status/dispatch for full briefs and untruncated summaries. Route models that hit rate limits cool down automatically and concurrency shrinks temporarily until healthy recovery.',
 }
@@ -140,9 +152,12 @@ function pickRoute(
   health: Map<string, SwarmRouteHealth>,
   now: number,
   maxWaitMs: number,
+  role: SwarmRole,
+  policy?: OrchestrationSettings['routing'],
 ): PickedRoute {
   const healthy = routes.filter(route => (health.get(`${route.provider}/${route.model}`)?.cooldownUntil ?? 0) <= now)
   if (healthy.length > 0) {
+    if (policy) return { route: chooseWorkerRoute(healthy, state, role, policy), waitMs: 0 }
     const cursor = routeCursors.get(state) ?? 0
     routeCursors.set(state, (cursor + 1) % 1_000_000)
     return { route: healthy[cursor % healthy.length]!, waitMs: 0 }
@@ -199,6 +214,12 @@ function computeNextAction(state: SwarmState, run?: SwarmDispatchRunSummary): st
     return 'Next: the host process restarted while this swarm was running. Inspect partial results, then call retry to resume cancelled tasks from disk progress.'
   }
   if (run?.cancelled === true) return 'Next: dispatch was cancelled and partial results above are preserved. Inspect summaries, then call retry (optionally with taskIds/updates) to continue; do not loop dispatch.'
+  const { holds, ready } = handoffs(state)
+  if (!counts.running && !ready.length && holds.length) {
+    const h = holds[0]!
+    if (h.from) return `Next: missing ${h.needs} from ${h.from} for ${h.taskId}. Inspect it and retry the producer with taskIds:["${h.from}"], force:true and corrected brief. Do not loop dispatch.`
+    return `Next: inspect original evidence, then ${h.needs === 'decision' ? 'decide' : 'revalidate'} with taskId=${h.taskId} and evidence, or retry with force:true. Dispatch only when ready.`
+  }
   if (failed.length > 0 || cancelled.length > 0 || blockedOn.length > 0) {
     return `Next: do NOT loop dispatch — it makes no progress while dependencies failed/cancelled (failed: ${failed.join(',') || 'none'}; cancelled: ${cancelled.join(',') || 'none'}; blocked queued: ${blockedOn.map(b => b.taskId).join(',') || 'none'}). Inspect error/summary (full:true or taskIds for full text), then call retry with updates to narrow briefs.`
   }
@@ -215,6 +236,7 @@ function snapshotPayload(state: SwarmState, view: SwarmSnapshotView = {}, extras
     ok,
     state: compactSwarmState(state, view),
     counts: countSwarm(state),
+    holds: handoffs(state).holds,
     limitsSource: 'swarm',
     stage: state.stage,
     nextAction: computeNextAction(state, extras.run),
@@ -241,10 +263,10 @@ function writeScopeWarnings(tasks: readonly SwarmTask[]): string[] {
   const warnings: string[] = []
   for (let i = 0; i < tasks.length; i += 1) {
     const a = tasks[i]!
-    if (a.role !== 'builder' || a.writeScope.length === 0) continue
+    if ((a.role !== 'builder' && a.role !== 'uiux') || a.writeScope.length === 0) continue
     for (let j = i + 1; j < tasks.length; j += 1) {
       const b = tasks[j]!
-      if (b.role !== 'builder' || b.writeScope.length === 0 || a.dependsOn.includes(b.id) || b.dependsOn.includes(a.id)) continue
+      if ((b.role !== 'builder' && b.role !== 'uiux') || b.writeScope.length === 0 || a.dependsOn.includes(b.id) || b.dependsOn.includes(a.id)) continue
       const overlap = swarmWriteScopeOverlap(a.writeScope, b.writeScope)
       if (overlap.length > 0) warnings.push(`Tasks ${a.id} and ${b.id} may run concurrently with overlapping writeScope: ${overlap.join(', ')}`)
     }
@@ -354,7 +376,7 @@ async function dispatchSwarm(options: {
         failedIds: state.tasks.filter(t => t.status === 'failed').map(t => t.id),
         cancelledIds: state.tasks.filter(t => t.status === 'cancelled').map(t => t.id),
         blockedOn, durationMs: 0, cancelled: false,
-        noProgressReason: blockedOn.length > 0 ? 'prerequisite_failed_or_cancelled' : 'no_ready_tasks',
+        noProgressReason: blockedOn.length > 0 ? 'prerequisite_failed_or_cancelled' : handoffs(state).holds.length ? 'handoff_required' : 'no_ready_tasks',
       },
     }
   }
@@ -364,6 +386,12 @@ async function dispatchSwarm(options: {
   if (sampleRoutes.length === 0) throw new SwarmError('POOL_EMPTY', 'no worker model is available: configure a role model or the default subagent model in Subagent settings')
 
   const opts = resolveSwarmOptions(state.options)
+  const parent = maps.workerSessions.get(sessionId)
+  const inherited = parent && maps.runs.get(parent.ownerSessionId)?.budget
+  const budget = inherited ?? { active: 0, limit: state.limits.maxActiveMembers }
+  const owner = maps.workerRoles.get(sessionId)
+  const ancestorScopes = [...(owner?.ancestorScopes ?? [])]
+  if (owner?.writeScope?.length && owner.enforceReadOnly !== false) ancestorScopes.push(owner.writeScope)
   const controller = new AbortController()
   let externalCancelled = false
   const relay = (): void => { externalCancelled = true; controller.abort(signal.reason ?? new Error('cancelled by caller')) }
@@ -374,7 +402,7 @@ async function dispatchSwarm(options: {
   const startedIds: string[] = []
   const active = new Map<string, Promise<void>>()
   const entries = new Map<string, TaskEntry>()
-  const runRecord: SwarmActiveRun = { instanceId: state.instanceId, stopping: false, tasks: new Map() }
+  const runRecord: SwarmActiveRun = { budget, instanceId: state.instanceId, stopping: false, tasks: new Map() }
   maps.runs.set(sessionId, runRecord)
   const agentCwd = cwdOfAgent(agent)
 
@@ -423,6 +451,7 @@ async function dispatchSwarm(options: {
   const settleEntry = (entry: TaskEntry, winner: RunWinner): void => {
     const task = entry.task
     if (entry.settled) return
+    budget.active--
     entry.settled = true
     if (entry.graceTimer !== undefined) clearTimeout(entry.graceTimer)
     entries.delete(task.id)
@@ -453,8 +482,9 @@ async function dispatchSwarm(options: {
         // Work that genuinely completed is kept even if a non-stop abort arrived just before it settled.
         task.status = 'done'
         task.summary = outcome.summary.slice(0, 12000)
+        readWorkerEvidence(task)
         if (outcome.stopReason !== undefined) task.stopReason = outcome.stopReason
-        if (outcome.summaryEmpty === true) task.summaryEmpty = true
+        if (outcome.summaryEmpty === true || !task.summary.trim()) task.summaryEmpty = true
         delete task.error
         delete task.partial
       }
@@ -493,8 +523,10 @@ async function dispatchSwarm(options: {
     const startAt = now()
     totalLaunches += 1
     lastLaunchAt = startAt
+    budget.active++
     task.status = 'running'
     task.attempts += 1
+    task.inputs = currentInputs(task, state)
     task.route = route
     task.memberId = undefined
     task.summary = undefined
@@ -515,6 +547,9 @@ async function dispatchSwarm(options: {
 
     const onTaskAbort = (): void => {
       if (entry.settled || entry.graceTimer !== undefined) return
+      if (task.memberId && registry.controllers.has(task.memberId) && registry.boards.has(task.memberId)) {
+        stopSwarmBoard(registry, task.memberId, 'ancestor task cancelled', now())
+      }
       entry.graceTimer = setTimeout(() => {
         if (entry.settled) return
         disposeEntry(entry)
@@ -537,9 +572,11 @@ async function dispatchSwarm(options: {
         task.memberId = hooks.memberId
         maps.workerRoles.set(hooks.memberId, {
           role: task.role,
+          depth: (owner?.depth ?? delegationDepthOf(agent)) + 1,
           taskId: task.id,
           instanceId: state.instanceId,
           enforceReadOnly: opts.enforceReadOnly,
+          ...(ancestorScopes.length ? { ancestorScopes } : {}),
           ...(task.writeScope.length > 0 ? { writeScope: [...task.writeScope] } : {}),
           ...(agentCwd !== undefined ? { cwd: agentCwd } : {}),
         })
@@ -577,12 +614,20 @@ async function dispatchSwarm(options: {
 
   try {
     while (true) {
-      while (!controller.signal.aborted && active.size < effectiveLimit) {
+      while (!controller.signal.aborted && active.size < effectiveLimit && budget.active < budget.limit) {
         const next = readySwarmTasks(state)[0]
         if (next === undefined) break
         const taskRoutes = getTaskRoutes(next.role).filter(r => r !== undefined && r.provider !== '' && r.model !== '')
-        const candidateRoutes = taskRoutes.length > 0 ? taskRoutes : sampleRoutes
-        const picked = pickRoute(state, candidateRoutes, maps.routeHealth, now(), opts.routeCooldownMs)
+        // A missing route must not borrow another role's credentials from the first wave.
+        if (!taskRoutes.length) {
+          next.status = 'failed'
+          next.error = 'No authorized model for this role. Next: configure the role or parent model and retry.'
+          next.finishedAt = now()
+          touchSwarm(state, next.finishedAt)
+          persist()
+          continue
+        }
+        const picked = pickRoute(state, taskRoutes, maps.routeHealth, now(), opts.routeCooldownMs, next.role, registry.orchestrationSource?.().routing)
         if (picked.waitMs > 0) {
           // Wait for a route to leave cooldown before probing with concurrency 1.
           if (active.size > 0) break
@@ -668,12 +713,36 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
   const limits = (): SwarmLimits => deps.getLimits?.() ?? registry.limitsSource?.() ?? DEFAULT_SWARM_LIMITS
   const routesFor = (agent: unknown, role: SwarmRole, options?: SwarmState['options']): SwarmRoute[] => {
     if (deps.getRoutes !== undefined) return deps.getRoutes(agent, role, options)
-    return deps.host !== undefined ? resolveSwarmRoleRoutes(deps.host, agent, role, options, () => registry.roleModelsSource?.()) : resolveSwarmRoutes(undefined, agent)
+    return deps.host !== undefined ? resolveSwarmRoleRoutes(deps.host, agent, role, options, () => registry.roleModelsSource?.(), registry.orchestrationSource?.()) : resolveSwarmRoutes(undefined, agent)
   }
   const runner = deps.runWorker ?? (deps.host === undefined ? undefined : createSwarmWorkerRunner(deps.host))
 
+  const checkPhase = (sessionId: string, agent: unknown): void => {
+    const parent = registry.workerSessions?.get(sessionId)
+    if (!parent && (isDelegatedCaller(agent, deps.host) || delegationDepthOf(agent) > 0)) {
+      throw new SwarmError('FORBIDDEN', 'Only the Dispatch lead may start a swarm. Next: hand back to the lead.')
+    }
+    if (planActiveOfAgent(deps.host, agent)) throw new SwarmError('FORBIDDEN', 'Plan Mode is read-only. Next: obtain approval before starting a swarm.')
+    if (!parent) {
+      if (!registry.controllers.has(sessionId) && hasRunningChildSubagent(agent, deps.host)) throw new SwarmError('BUSY', 'Ordinary delegation is still active. Next: finish and verify it before starting a swarm.')
+      return
+    }
+    const run = registry.runs?.get(parent.ownerSessionId)
+    const owner = registry.workerRoles?.get(sessionId)
+    const parentBoard = registry.boards.get(parent.ownerSessionId)
+    if (!run || run.stopping || !parentBoard || (owner?.role !== 'builder' && owner?.role !== 'uiux') || owner.instanceId !== run.instanceId
+      || parentBoard.instanceId !== run.instanceId || (owner.depth ?? delegationDepthOf(agent)) >= parentBoard.limits.maxDepth
+      || run.tasks.get(owner.taskId)?.activeMemberId() !== sessionId) {
+      throw new SwarmError('FORBIDDEN', 'This member cannot start a new swarm. Next: report to the parent lead.')
+    }
+    if (run.budget && run.budget.active >= run.budget.limit) {
+      throw new SwarmError('BUSY', 'Tree member budget is full. Next: do this slice directly inside your existing writeScope; do not wait for a slot.')
+    }
+  }
+
   const startBackgroundDispatch = (sessionId: string, state: SwarmState, agent: unknown): boolean => {
     if (runner === undefined) return false
+    checkPhase(sessionId, agent)
     const readyNow = readySwarmTasks(state)
     const workerRoutes = (readyNow.length > 0 ? readyNow.flatMap(task => routesFor(agent, task.role, state.options)) : routesFor(agent, 'builder', state.options))
       .filter(route => route !== undefined && route.provider !== '' && route.model !== '')
@@ -715,11 +784,11 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
     name: SWARM_BOARD_TOOL,
     description: SWARM_BOARD_DESCRIPTION,
     parameters: {
-      action: { type: 'string', required: true, enum: ['open', 'dispatch', 'status', 'verify', 'accept', 'retry', 'stop', 'cancel_task', 'steer', 'guide'], description: 'open: replace plan; dispatch: start ready waves on the background queue and return; status: board snapshot; verify: check one criterion (replace:true updates verified evidence); accept: final verdict; retry: requeue failed/cancelled (supports taskIds/updates); stop: abort run and interrupt live workers; cancel_task: interrupt one running task only for a concrete blocker or explicit user request, never merely elapsed time; steer: send to a running worker immediately or save an instruction for a queued task; guide: workflow notes.' },
-      topic: { type: 'string', enum: [...SWARM_GUIDE_TOPICS], description: 'guide only: workflow, acceptance, or recovery.' },
+      action: { type: 'string', required: true, enum: ['open', 'dispatch', 'status', 'decide', 'revalidate', 'verify', 'accept', 'retry', 'stop', 'cancel_task', 'steer', 'guide'], description: 'open: replace plan; dispatch: start ready waves on the background queue and return; status: snapshot; decide: resolve gate; revalidate: confirm stale result; both require taskId and evidence; verify: check one criterion (replace:true updates verified evidence); accept: final verdict; retry: requeue failed/cancelled (supports taskIds/updates); stop: abort run and interrupt live workers; cancel_task: interrupt one running task only for a concrete blocker or explicit user request, never merely elapsed time; steer: send to a running worker immediately or save an instruction for a queued task; guide: workflow notes.' },
+      topic: { type: 'string', enum: [...SWARM_GUIDE_TOPICS], description: 'guide: workflow, collaboration, acceptance, or recovery.' },
       goal: { type: 'string', description: 'open: clarified objective.' },
       criteria: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'open: acceptance criteria [{id?, text}]. The lead verifies each one before accept.' },
-      tasks: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'open: tasks [{id?, title, brief, role?: scout|builder|critic, dependsOn?: id[], writeScope?: path[], criteriaIds?: id[]}]. Up to 64.' },
+      tasks: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'open: tasks [{id?, title, brief, role?: scout|builder|critic|uiux|architect, dependsOn?: id[], dependency?: completion|artifact|decision, context?: summary|independent|artifact-only|evidence-only, writeScope?: path[], criteriaIds?: id[]}]. Up to 64.' },
       criterionId: { type: 'string', description: 'verify: criterion id.' },
       evidence: { type: 'string', description: 'verify: concrete evidence checked by the lead.' },
       replace: { type: 'boolean', description: 'verify: allow replacing evidence of an already verified criterion (default false).' },
@@ -735,7 +804,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
       summaryChars: { type: 'number', description: 'snapshot: max chars per returned summary preview.' },
       briefChars: { type: 'number', description: 'snapshot: max chars of brief preview to include (0 omits briefs).' },
       includeBrief: { type: 'boolean', description: 'snapshot: include brief previews in compact tasks.' },
-      options: { type: 'object', additionalProperties: true, description: 'open: per-plan options (summaryChars, prereqSummaryChars, prereqTotalChars, stopGraceMs, routeCooldownMs, launchStaggerMs, includePrerequisites, enforceReadOnly, roleRoutes). Automatic task and wall-clock deadlines are intentionally unsupported; use cancel_task or stop for explicit intervention.' },
+      options: { type: 'object', additionalProperties: true, description: 'open: per-plan options (strategy: auto|parallel|explore|tournament|adversarial, summaryChars, prereqSummaryChars, prereqTotalChars, stopGraceMs, routeCooldownMs, launchStaggerMs, includePrerequisites, roleRoutes). Automatic task and wall-clock deadlines are intentionally unsupported; use cancel_task or stop for explicit intervention.' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true, properties: { ok: { type: 'boolean', required: true }, state: { type: 'object', additionalProperties: true }, counts: { type: 'object', additionalProperties: true } } },
@@ -757,16 +826,24 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
 
       if (action === 'guide') {
         const topic = (SWARM_GUIDE_TOPICS as readonly string[]).includes(String(args.topic)) ? String(args.topic) as SwarmGuideTopic : 'workflow'
-        return { ok: true, topic, guide: SWARM_GUIDES[topic] }
+        const { candidates: _routes, ...preferences } = registry.orchestrationSource?.() ?? defaultOrchestration()
+        return { ok: true, topic, guide: SWARM_GUIDES[topic], preferences }
       }
       if (action === 'open') {
+        checkPhase(sessionId, exec.agent)
         const existing = registry.boards.get(sessionId)
         if (existing !== undefined && existing.stage !== 'stopped'
           && (registry.controllers.has(sessionId) || existing.tasks.some(task => task.status === 'running'))) {
           throw new SwarmError('BUSY', 'this swarm still has running workers; let the current queue settle or stop it before opening another plan')
         }
+        const prefs = registry.orchestrationSource?.() ?? defaultOrchestration()
+        const options = recordOf(args.options) ?? {}
+        const configured = !registry.workerRoles?.has(sessionId) && delegationDepthOf(exec.agent) === 0 ? prefs.strategy : 'auto'
+        const strategy = options.strategy && options.strategy !== 'auto' ? options.strategy : configured
+        if (strategy === 'tournament' && prefs.competition === 'off') throw new SwarmError('INVALID_PLAN', 'Competition disabled. Next: choose a non-competitive strategy.')
         const state = openSwarm(existing, {
-          goal: typeof args.goal === 'string' ? args.goal : '', criteria: args.criteria, tasks: args.tasks, limits: limits(), options: recordOf(args.options) as SwarmState['options'], now: now(), sessionId,
+          goal: typeof args.goal === 'string' ? args.goal : '', criteria: args.criteria, tasks: args.tasks, limits: limits(), candidateLimit: prefs.candidateLimit,
+          options: { ...options, strategy, enforceReadOnly: true } as SwarmState['options'], now: now(), sessionId,
         })
         rememberSwarmBoard(registry, sessionId, state)
         const warnings = writeScopeWarnings(state.tasks)
@@ -779,6 +856,11 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
       }
       const state = requireState(registry, sessionId)
       if (action === 'status') return snapshotPayload(state, viewFromArgs(args))
+      if (action === 'decide' || action === 'revalidate') {
+        settleHandoff(state, String(args.taskId ?? ''), action, typeof args.evidence === 'string' ? args.evidence : '', now())
+        persistIfCurrent(registry, sessionId, state)
+        return snapshotPayload(state, viewFromArgs(args, baselineOf(state)))
+      }
       if (action === 'verify') {
         verifySwarmCriterion(state, String(args.criterionId ?? ''), typeof args.evidence === 'string' ? args.evidence : '', now(), args.replace === true)
         persistIfCurrent(registry, sessionId, state)
@@ -836,6 +918,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
         }
       }
       if (action === 'dispatch') {
+        checkPhase(sessionId, exec.agent)
         if (runner === undefined) throw new SwarmError('UNAVAILABLE', 'no swarm worker runner is configured')
         const render = (result: Awaited<ReturnType<typeof dispatchSwarm>>): Record<string, unknown> => snapshotPayload(result.state, viewFromArgs(args, result.baseline), {
           ok: !result.cancelled, cancelled: result.cancelled, run: result.run, ...(result.reason !== undefined ? { reason: result.reason } : {}),

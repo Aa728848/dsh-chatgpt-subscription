@@ -1,6 +1,7 @@
 /** Process-wide live swarm boards shared by the preset-scoped tool and the host routes. */
 import type { SwarmLimits } from '../../../shared/swarm-config.ts'
 import type { SubagentRoleModelsDto } from '../../../shared/contracts.ts'
+import type { OrchestrationSettings } from '../../../shared/orchestration.ts'
 import type { SwarmRole, SwarmState } from './model.ts'
 
 export interface SwarmRouteHealth {
@@ -12,9 +13,11 @@ export interface SwarmRouteHealth {
 export interface SwarmWorkerRoleRecord {
   role: SwarmRole
   taskId: string
+  depth?: number
   instanceId?: string
   enforceReadOnly?: boolean
   writeScope?: readonly string[]
+  ancestorScopes?: readonly (readonly string[])[]
   cwd?: string
 }
 
@@ -32,6 +35,7 @@ export interface SwarmTaskControl {
 }
 
 export interface SwarmActiveRun {
+  budget?: { active: number; limit: number }
   instanceId?: string
   stopping?: boolean
   tasks: Map<string, SwarmTaskControl>
@@ -47,6 +51,7 @@ export interface SwarmRegistry {
   readonly boards: Map<string, SwarmState>
   readonly controllers: Map<string, AbortController>
   limitsSource?: () => SwarmLimits
+  orchestrationSource?: () => OrchestrationSettings
   roleModelsSource?: () => Readonly<SubagentRoleModelsDto> | undefined
   runSettledSource?: (sessionId: string) => void
   routeHealth?: Map<string, SwarmRouteHealth>
@@ -171,5 +176,14 @@ export function setSwarmRoleModelsSource(source: (() => Readonly<SubagentRoleMod
   registry.roleModelsSource = source
   return () => {
     if (registry.roleModelsSource === source) registry.roleModelsSource = previous
+  }
+}
+
+export function setOrchestrationSource(source: () => OrchestrationSettings): () => void {
+  const registry = swarmRegistry()
+  const previous = registry.orchestrationSource
+  registry.orchestrationSource = source
+  return () => {
+    if (registry.orchestrationSource === source) registry.orchestrationSource = previous
   }
 }

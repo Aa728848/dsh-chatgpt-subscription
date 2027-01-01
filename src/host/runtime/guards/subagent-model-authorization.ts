@@ -1256,7 +1256,7 @@ function dispatchRoleRequiredReason(toolName: string, invalidReason?: string): s
   }
   return prefix
     + ` Next: on "${toolName}", start prompt with a kind "dispatch" dsh-mandate-v2 header (run dispatch_ledger {action:"self"} for the ready-to-send block) `
-    + 'with role set to executor, uiux, optimizer, or reviewer and first body line "Role: <role>".'
+    + 'with role set to executor, uiux, architect, optimizer, or reviewer and first body line "Role: <role>".'
 }
 
 function dispatchDefaultFallbackReason(

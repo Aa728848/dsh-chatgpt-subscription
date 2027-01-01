@@ -138,11 +138,14 @@ describe('subagent settings card', () => {
     controller.dispose()
   })
 
-  it('renders limits, the model-selection toggle, the main-model bar and the footer', async () => {
+  it('renders only model settings and the shared footer without manual strategy or limit controls', async () => {
     const { controller } = await renderCard()
     expect(container.querySelector('[data-dsh-part="subagent-form"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="plugin-config-subagent-depth"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="plugin-config-subagent-capacity"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="plugin-config-subagent-depth"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="plugin-config-subagent-capacity"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="subagent-limits"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="orchestration"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="swarm-model-settings"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="subagent-enabled-switch"]')?.getAttribute('aria-checked')).toBe('true')
     const select = container.querySelector('[data-dsh-part="subagent-main-model"]') as HTMLSelectElement
     expect(select.getAttribute('aria-label')).toBe(zh.subagentMainModelLabel)

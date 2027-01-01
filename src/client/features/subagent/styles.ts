@@ -9,6 +9,7 @@ export const SUBAGENT_CSS = `
   display: flex;
   flex-direction: column;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .dsh-subagent-readonly-notice,
@@ -234,14 +235,83 @@ export const SUBAGENT_CSS = `
   max-width: 55%;
 }
 
-.dsh-subagent-role-models {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-  margin: 8px 0 4px;
-  padding: 14px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
+.dsh-subagent-modes {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  margin: 10px 0 8px; padding: 4px;
   border-radius: var(--dsw-radius-lg, 10px);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.dsh-subagent-modes label {
+  display: grid; position: relative;
+  flex: 1 1 100px; min-width: 0;
+  cursor: pointer;
+}
+
+.dsh-subagent-modes input {
+  position: absolute; inset: 0; margin: 0;
+  width: 100%; height: 100%;
+  opacity: 0; cursor: inherit;
+}
+
+.dsh-subagent-modes span {
+  display: grid; place-items: center;
+  min-height: 32px; padding: 3px 6px;
+  font-size: 13px; line-height: 1.4; text-align: center;
+  color: var(--dsw-alias-label-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-md, 8px);
+}
+
+.dsh-subagent-modes input:hover:not(:disabled) + span { background: var(--dsw-alias-bg-layer-4); }
+.dsh-subagent-modes input:checked + span {
+  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary));
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary)) 13%, transparent);
+  color: var(--dsw-alias-label-primary); font-weight: 600;
+}
+
+.dsh-subagent-modes input:disabled + span { opacity: .55; }
+.dsh-subagent-modes input:focus-visible + span,
+.dsh-subagent-fold > summary:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.dsh-subagent-fold {
+  min-width: 0; border-top: 1px solid var(--dsw-alias-border-l4);
+}
+
+.dsh-subagent-fold > summary {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 2px; cursor: pointer; list-style: none;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px; line-height: 1.5;
+}
+
+.dsh-subagent-fold > summary::-webkit-details-marker { display: none; }
+.dsh-subagent-fold > summary small {
+  margin-inline-start: auto; color: var(--dsw-alias-label-tertiary);
+  font-size: 12px; text-align: end;
+}
+.dsh-subagent-fold > summary::after {
+  content: '';
+  width: 6px; height: 6px; flex-shrink: 0;
+  border: solid var(--dsw-alias-label-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); margin-inline-end: 4px;
+}
+.dsh-subagent-fold[open] > summary::after { transform: rotate(45deg); }
+.dsh-subagent-hint + .dsh-subagent-fold { margin-top: 12px; }
+.dsh-subagent-nested { margin-inline-start: 12px; }
+.dsh-subagent-fold .dsh-subagent-setting-row { padding: 8px 0; }
+.dsh-subagent-fold .dsh-subagent-block-title { font-weight: 500; }
+
+@container (max-width: 460px) {
+  .dsh-subagent-section .dsh-subagent-setting-row:has(.dsh-subagent-setting-select) {
+    flex-direction: column; align-items: stretch; gap: 6px;
+  }
+  .dsh-subagent-section .dsh-subagent-setting-select { flex: none; min-width: 0; max-width: 100%; }
+  .dsh-subagent-modes label { flex-basis: 30%; }
 }
 
 .dsh-subagent-warning {
@@ -685,6 +755,10 @@ export const SUBAGENT_CSS = `
   line-height: 1.5;
   color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary, #e5534b));
 }
+
+
+.dsh-subagent-section-head { display: grid; gap: 2px; }
+.dsh-subagent-role-models .dsh-subagent-block-title { font-weight: 600; }
 `
 
 /** Idempotent style install; the document owns the tag. */

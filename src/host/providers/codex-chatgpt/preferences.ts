@@ -1,4 +1,5 @@
 import z from '@deepseek-ai/schemastery'
+import { COMPETITION_MODES, EXECUTION_MODES, ROUTING_MODES, SWARM_STRATEGIES, defaultOrchestration, parseOrchestration } from '../../../shared/orchestration.ts'
 import { FilePreferencesStore, preferencesPath } from '../../common/file-preferences.ts'
 import { readLegacyPreferences } from '../../common/legacy-preferences.ts'
 import { mergeContextWindowOverrides } from '../../common/context-window-overrides.ts'
@@ -110,6 +111,14 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
     subagentDefaultModels: subagentModelRoutes.default([]),
     subagentModelsByMainModel: z.dict(subagentModelRoutes).default({}),
     subagentRoleModels: z.dict(z.object({ provider: z.string(), model: z.string() })).default({}),
+    orchestration: z.object({
+      execution: z.union(EXECUTION_MODES.map(v => z.const(v))),
+      competition: z.union(COMPETITION_MODES.map(v => z.const(v))),
+      candidateLimit: z.union([z.const(2), z.const(3)]),
+      strategy: z.union(SWARM_STRATEGIES.map(v => z.const(v))),
+      routing: z.union(ROUTING_MODES.map(v => z.const(v))),
+      candidates: z.dict(subagentModelRoutes),
+    }).default(defaultOrchestration()),
     subagentDefaultAllowParentFork: z.boolean().default(DEFAULT_PREFERENCES.subagentDefaultAllowParentFork ?? false),
     subagentAllowParentForkByMainModel: z.dict(z.boolean()).default({}),
     swarmMaxActiveMembers: z.number().step(1).min(1).max(32).default(SWARM_DEFAULT_MAX_ACTIVE_MEMBERS),
@@ -290,6 +299,11 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
       )
       if (merged === null) throw new PreferenceError('Unsupported subagentAllowParentForkByMainModel preference.')
       normalized.subagentAllowParentForkByMainModel = merged
+    }
+    if (patch.orchestration !== undefined) {
+      const settings = parseOrchestration(patch.orchestration)
+      if (!settings) throw new PreferenceError('Invalid orchestration settings.')
+      normalized.orchestration = settings
     }
     if (patch.swarmMaxActiveMembers !== undefined) {
       if (!isValidSwarmMaxActiveMembers(patch.swarmMaxActiveMembers)) throw new PreferenceError('swarmMaxActiveMembers must be an integer from 1 to 32.')

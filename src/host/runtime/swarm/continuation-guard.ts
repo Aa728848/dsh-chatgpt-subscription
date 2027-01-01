@@ -1,4 +1,9 @@
 /** Drop automatic wake-ups that would make a swarm member or its lead speak twice, without ending a live turn. */
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
+import { activePreset } from '../active-preset.ts'
+import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
+import { isDelegatedCaller } from '../guards/dispatch-execution-guard.ts'
 import { type SwarmRegistry, swarmRegistry } from './registry.ts'
 
 const MAX_OWNER_HOPS = 32
@@ -120,6 +125,20 @@ interface PreStepPayloadLike {
   readonly messages?: unknown
 }
 
+export function strictSwarmLead(agent: unknown, registry: SwarmRegistry): boolean {
+  return registry.orchestrationSource?.().execution === 'strict'
+    && activePreset(agent) === 'dispatch' && !isDelegatedCaller(agent)
+}
+
+/** Tail-only: a real request receives the current choice even below the L2 guide threshold.
+ * Synthetic queue notifications must never start another turn on their own. */
+function strictNotice() {
+  return createUserMessage({
+    source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: 'Strict swarm' },
+    content: [{ type: 'text', text: '[Dispatch setting for this request: strict swarm] For work items, even L0/L1, use code_run tools.swarm_board after any necessary approvals. Read its collaboration guide. Only clarify, plan, verify and accept. No direct edits or ordinary subagents. Do not create a swarm for conversation alone.' }],
+  })
+}
+
 /** Installed on the host root so every nested lead and leaf shares the same notification taxonomy. */
 export function installSwarmContinuationGuard(host: unknown, registry: SwarmRegistry = swarmRegistry()): () => void {
   const context = recordOf(host)
@@ -149,6 +168,9 @@ export function installSwarmContinuationGuard(host: unknown, registry: SwarmRegi
           const record = recordOf(message)
           return record === undefined || !isSuppressed(ownerId, record, registry)
         })
+        if (kept.length && strictSwarmLead(input?.agent, registry) && kept.some(isRealUserMessage)) {
+          return { ...decision, messages: [...kept, strictNotice()] }
+        }
         if (kept.length === messages.length) return decision
         return { ...decision, messages: kept }
       } catch {

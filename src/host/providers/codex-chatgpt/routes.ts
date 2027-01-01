@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { parseOrchestration } from '../../../shared/orchestration.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -686,6 +687,11 @@ function readPreferencesUpdate(value: Record<string, unknown>, current: ReturnTy
       throw new PreferenceError('subagentAllowParentForkByMainModel must map "provider/model" keys to booleans, or null to clear one.')
     }
     patch.subagentAllowParentForkByMainModel = value.subagentAllowParentForkByMainModel as SubscriptionPreferencesUpdateDto['subagentAllowParentForkByMainModel']
+  }
+  if ('orchestration' in value) {
+    const settings = parseOrchestration(value.orchestration)
+    if (!settings) throw new PreferenceError('Invalid orchestration settings.')
+    patch.orchestration = settings
   }
   if ('swarmMaxActiveMembers' in value) {
     if (!isValidSwarmMaxActiveMembers(value.swarmMaxActiveMembers)) {
