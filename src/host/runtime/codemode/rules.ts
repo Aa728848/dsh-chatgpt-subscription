@@ -197,6 +197,9 @@ export function buildCodemodeSectionText(input: SectionInput): string {
       ? ['`win_bash` → `{ exitCode, stdout, stderr }` with plain-string streams (plus `jobId` for background jobs, `stdoutTruncated` / `stdoutSpillPath` on overflow)']
       : []),
   ].map((part) => ' · ' + part).join('')
+  const compactShellShapes = shellNames.map((name) => name === 'win_bash'
+    ? '`win_bash` → `.stdout`'
+    : '`' + name + '` → `.stdout.text`')
   const sharedGuidance = shared
     ? [
         '',
@@ -226,7 +229,7 @@ export function buildCodemodeSectionText(input: SectionInput): string {
         : (retained
           ? '- Retained TypeScript REPL (`await tools.<name>({...}`): pass filtered results to `inspect(...)` or leave a final expression; avoid top-level `return`.'
           : '- Async TypeScript body (`await tools.<name>({...}`): filter and aggregate inside the program before returning.'),
-      '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `web_fetch` → `.body.content`' + (shellNames.includes('win_bash') ? ', `win_bash` → `.stdout`' : '') + (shellNames.some((n) => n !== 'win_bash') ? ', `bash`/`pwsh` → `.stdout.text`' : '') + '); run independent read-only calls with `Promise.all` and execute CLIs via ' + (shellCliRefs || 'a registered shell tool') + '.',
+      '- Core results are named-field objects (`read` → `.lines[].text`, `glob` → `.paths`, `grep` → `.matches`, `web_fetch` → `.body.content`' + (compactShellShapes.length > 0 ? ', ' + compactShellShapes.join(', ') : '') + '); run independent read-only calls with `Promise.all` and execute CLIs via ' + (shellCliRefs || 'a registered shell tool') + '.',
       '- Discover hidden tools on demand with `tools.' + searchTool + '({ query })`, `tools.' + describeTool + '({ name })`, or `tools.' + listTool + '({})`.',
     ]
     // Coordinators need the evidence and ordering contract, not the full REPL tutorial.

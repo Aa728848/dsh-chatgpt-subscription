@@ -183,7 +183,7 @@
 3. **前缀缓存零漂移守卫群（`src/host/runtime/guards/`）**
    - `plan-mode-cache-guard.ts`：摘除 `exit_plan_mode` 的动态 `when` 准入（及 0.2.3+ `tools.include(AgentToolRegistry)` 动态暴露）并将计划模式提示词改为进入时作为尾部用户消息一次性投递，避免进出计划模式重刷整个系统前缀与工具表；这条消息被压缩掉后，若仍在计划模式则补投一次。
    - `ptc-sdk-cache-guard.ts`：冻结前缀敏感线路在 PTC 模式下的 `tools:sdk` 声明段。
-   - Code Mode 的说明段对普通轮次是**恒定文本**（`src/host/runtime/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单；`Common mappings` 与 Shell 说明使用的工具名列表取自插件生命周期内冻结一次的根注册表工具快照，不随实时目录变化），所以挂载或卸载 MCP 服务端不会改写系统提示；请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。只有 LiveShare 访客轮次按消息来源切换为 `run_code` 与共享能力说明，下一位宿主轮次恢复原前缀。
+   - Code Mode 的说明段对普通轮次是**恒定文本**（`src/host/runtime/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单；`Common mappings` 与 Shell 说明使用的工具名列表只在固定标准工具名中探测，查询范围是全局视图与插件所属的预设稳定作用域，不枚举实时目录），所以挂载或卸载 MCP 服务端不会改写系统提示，仅在预设作用域内注册的 Shell 也能得到正确说明。标准工具注册较晚时会在下一次装配补齐，不会沿用首次的不完整结果。请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。只有 LiveShare 访客轮次按消息来源切换为 `run_code` 与共享能力说明，下一位宿主轮次恢复原前缀。
    - `tool-result-pruner-guard.ts` & `src/entries/tool-result-pruner.ts`：覆盖插件及 DSH 原生官方前缀缓存线路，默认跳过热态历史工具结果中部修剪；对未跳过线路及冷前缀批量延迟瘦身场景提供基于 `ref://` 句柄的无损降级（替代不可逆头尾硬切）。
    - `src/host/runtime/compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，按本地压缩来源线路独立读取目标，同一个摘要最多改派一次，服务端压缩线路不改派，具备热缓存跳过保护（避免打碎原会话热缓存去冷写）、视频安全回退、图片占位替换与完整摘要缓冲保护。
    - `src/host/runtime/guards/rolling-compaction.ts`：仅在普通自动压力压缩首次选区时，针对自动缓存、固定前缀、有明确 TTL 且最近一次请求命中率至少 50% 的热缓存线路启用。复用同轮 `resolveModelInfo` 和请求头，按有效模型策略计算 `T = floor(min(窗口 × thresholdRatio, 窗口 − 输出预留 − headroomTokens))`；输出预留优先用本次 `maxTokens`，其次模型默认上限，未声明则为 0。

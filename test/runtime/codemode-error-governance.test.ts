@@ -136,6 +136,39 @@ describe('rules.ts 形状表与 Common mappings 可用工具过滤', () => {
     expect(full).toContain('tools.bash')
   })
 
+  it('紧凑段只说明实际可用的 Shell 及其返回字段，缺少 Shell 时回退泛化文案', () => {
+    const compact = (availableTools: readonly string[]): string => buildCodemodeSectionText({
+      ...base,
+      language: 'typescript',
+      programFormat: 'scoped-repl',
+      nativeToolsOnly: true,
+      nativeTools: [],
+      availableTools,
+      compactSection: true,
+    })
+    const bash = compact(['read', 'bash'])
+    expect(bash).toContain('`tools.bash`')
+    expect(bash).toContain('`bash` → `.stdout.text`')
+    expect(bash).not.toContain('pwsh')
+    expect(bash).not.toContain('win_bash')
+    const pwsh = compact(['read', 'pwsh'])
+    expect(pwsh).toContain('`tools.pwsh`')
+    expect(pwsh).toContain('`pwsh` → `.stdout.text`')
+    expect(pwsh).not.toContain('tools.bash')
+    expect(pwsh).not.toContain('win_bash')
+    const win = compact(['read', 'win_bash'])
+    expect(win).toContain('`tools.win_bash`')
+    expect(win).toContain('`win_bash` → `.stdout`')
+    expect(win).not.toContain('tools.bash')
+    expect(win).not.toContain('tools.pwsh')
+    expect(win).not.toContain('.stdout.text')
+    const none = compact(['read'])
+    expect(none).toContain('a registered shell tool')
+    expect(none).not.toContain('tools.bash')
+    expect(none).not.toContain('tools.pwsh')
+    expect(none).not.toContain('tools.win_bash')
+  })
+
   it('常驻 REPL 段写明静态 import 拒绝、非擦除 .ts 限制与默认 30 分钟空闲释放', () => {
     const text = buildCodemodeSectionText({ ...base, language: 'typescript', programFormat: 'scoped-repl' })
     expect(text).toContain('sourceType: module')

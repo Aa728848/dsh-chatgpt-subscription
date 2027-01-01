@@ -1219,20 +1219,20 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     }
   }
 
-  // Frozen per deployment (root registry registrations, never per-turn MCP state) so normal-turn tools:sdk stays byte-constant.
-  let deploymentToolNamesSnapshot: readonly string[] | undefined
   const sectionAvailableTools = (): readonly string[] => {
-    if (deploymentToolNamesSnapshot !== undefined) return deploymentToolNamesSnapshot
     const candidates = ['read', 'glob', 'grep', 'edit', 'write', 'read_image', 'ask_user_question', 'subagent', 'bash', 'pwsh', 'win_bash']
-    const found = candidates.filter((name) => {
+    // Probe only this fixed standard-tool vocabulary at the global view and the stable preset scope
+    // that owns the plugin; shells registered only inside the preset resolve through its scope chain.
+    // Re-probe each render so late standard-tool registrations appear, but never enumerate the live
+    // catalog: MCP servers come and go per turn and must not rewrite normal-turn tools:sdk.
+    const scopes: readonly (object | undefined)[] = scopeKey === undefined ? [undefined] : [undefined, scopeKey]
+    return candidates.filter((name) => scopes.some((scope) => {
       try {
-        if (rootRegistry !== undefined) return rootRegistry.sourceView.get(name, undefined) !== undefined
-        if (typeof tools.get === 'function') return tools.get(name, undefined) !== undefined
+        if (rootRegistry !== undefined) return rootRegistry.sourceView.get(name, scope) !== undefined
+        if (typeof tools.get === 'function') return tools.get(name, scope) !== undefined
       } catch { return false }
       return false
-    })
-    deploymentToolNamesSnapshot = Object.freeze(found)
-    return deploymentToolNamesSnapshot
+    }))
   }
 
   const sectionText = (context?: unknown): string => {

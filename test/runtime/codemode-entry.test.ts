@@ -742,6 +742,113 @@ describe('Code Mode 入口的会话授权', () => {
     }
   })
 
+  it('真实 Cordis + 预设作用域：预设内注册的 Shell 与渲染后才全局注册的 Shell 都进入 tools:sdk', async () => {
+    const { Context } = await import('@deepseek-ai/cordis')
+    const { createScope } = await import('@deepseek-ai/dsh-scope')
+    const SystemPromptMod = await import('@deepseek-ai/dsh-system-prompt')
+    const SystemPrompt = SystemPromptMod.default ?? SystemPromptMod.SystemPrompt
+    const toolsMod = await import('@deepseek-ai/dsh-tools')
+    const ToolRuntime = toolsMod.default ?? toolsMod.ToolRuntime
+    const defineTool = toolsMod.defineTool
+
+    const ctx = new Context()
+    try {
+      await mountTestSessionData(ctx)
+      try {
+        const sessionProjectionPkg = '@deepseek-ai/dsh-session-projection'
+        const projections = (await import(sessionProjectionPkg)) as {
+          default?: unknown
+          SessionProjections?: unknown
+        }
+        const SessionProjections = projections.default ?? projections.SessionProjections ?? projections
+        if (SessionProjections) await (ctx.plugin as (plugin: unknown) => unknown)(SessionProjections)
+      } catch {
+      }
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      const toolsService = ctx.tools as unknown as {
+        setRoot?: unknown
+        register(def: unknown): () => void
+        getAll(scope?: unknown): readonly { name: string }[]
+      }
+      if (typeof toolsService.setRoot !== 'function') return
+
+      const presetKey = {}
+      const preset = createScope(ctx, presetKey)
+      try {
+        await preset.ctx.plugin(Object.assign(
+          (inner: unknown) => apply(inner, { nativeToolsOnly: true, compactSection: true, nativeTools: ['cache_warmup_result'] }),
+          { inject: ['tools', 'systemPrompt'] },
+        ))
+        const currentAgent = { id: 'agent-scoped-shell', session: { id: 'sess-scoped-shell' } }
+        createScope(ctx, currentAgent, { parent: presetKey })
+        const shellDefinition = (name: string) => defineTool({
+          name,
+          description: name + ' shell.',
+          parameters: { command: { type: 'string', required: true } },
+          output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'ok' }] },
+          execute: () => Promise.resolve('ok'),
+        })
+        const render = async (): Promise<string> => {
+          const pipelineMod = await import('@deepseek-ai/dsh-tools/pipeline') as {
+            ToolStep: { capture(tools: unknown, agent: unknown): unknown }
+          }
+          const step = pipelineMod.ToolStep.capture(toolsService, currentAgent)
+          const assembled = await ctx.systemPrompt.assemble({ scope: currentAgent as never, toolStep: step as never } as never)
+          return assembled.sections.find((section) => section.name === 'tools:sdk')?.text ?? ''
+        }
+        const registerScoped = async (definition: unknown): Promise<() => void> => {
+          let dispose: (() => void) | undefined
+          await preset.ctx.plugin(Object.assign(
+            (inner: { tools: { register(def: unknown): () => void } }) => {
+              dispose = inner.tools.register(definition)
+            },
+            { inject: ['tools'] },
+          ))
+          if (dispose === undefined) throw new Error('scoped tool registration did not run')
+          return dispose
+        }
+
+        const scopedBash = await registerScoped(shellDefinition('bash'))
+        const withBash = await render()
+        expect(withBash).toContain('`tools.bash`')
+        expect(withBash).toContain('.stdout.text')
+        expect(withBash).not.toContain('pwsh')
+        expect(toolsService.getAll(currentAgent).map((tool) => tool.name)).toContain('code_run')
+        scopedBash()
+
+        const scopedPwsh = await registerScoped(shellDefinition('pwsh'))
+        const withPwsh = await render()
+        expect(withPwsh).toContain('`tools.pwsh`')
+        expect(withPwsh).toContain('.stdout.text')
+        expect(withPwsh).not.toContain('tools.bash')
+        scopedPwsh()
+
+        const scopedWinBash = await registerScoped(shellDefinition('win_bash'))
+        const withWinBash = await render()
+        expect(withWinBash).toContain('`tools.win_bash`')
+        expect(withWinBash).toContain('`win_bash` → `.stdout`')
+        expect(withWinBash).not.toContain('.stdout.text')
+        scopedWinBash()
+
+        const withoutShell = await render()
+        expect(withoutShell).toContain('a registered shell tool')
+        expect(withoutShell).not.toContain('tools.bash')
+
+        const globalBash = toolsService.register(shellDefinition('bash'))
+        const withLateGlobalBash = await render()
+        expect(withLateGlobalBash).toContain('`tools.bash`')
+        expect(withLateGlobalBash).toContain('`bash` → `.stdout.text`')
+        expect(withLateGlobalBash).not.toContain('tools.win_bash')
+        globalBash()
+      } finally {
+        await preset.dispose()
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('Cordis 代理拒绝裸读未声明 inject 的 loader/baseDir 属性时仍能安全解析宿主 PTC 类', async () => {
     const ptcMod = await import('@deepseek-ai/dsh-ptc-runtime')
     const runtime = Object.create(ptcMod.PtcRuntime.prototype) as object
