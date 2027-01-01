@@ -6,7 +6,8 @@ import type { SwarmState } from '../../src/shared/swarm-types.ts'
 import { SwarmRunCard } from '../../src/client/features/swarm/SwarmRunCard.tsx'
 import { SwarmSessionSection } from '../../src/client/features/swarm/SwarmSessionSection.tsx'
 import { swarmRunDefinition, SWARM_RUN_CARD_ID, SWARM_RUN_NODE_KIND } from '../../src/client/features/swarm/swarm-chat-node.ts'
-import { installSwarmChatCard } from '../../src/client/features/swarm/index.ts'
+import { installSwarmChatCard, installSwarmSessionPanel } from '../../src/client/features/swarm/index.ts'
+import { en } from '../../src/client/features/swarm/locales.ts'
 import { installSwarmStyles } from '../../src/client/features/swarm/styles.ts'
 import { SubagentSettingsController, readSubagentPreferences, writeSubagentPreferences, type SubagentModelPreferences } from '../../src/client/features/subagent/subagent-card-controller.ts'
 
@@ -32,6 +33,50 @@ function mount(element: ReturnType<typeof createElement>) {
 }
 
 describe('swarm chat UI', () => {
+  it('keeps progress and problems visible while folded, and opens the next run afresh', () => {
+    const blocked: SwarmState = {
+      ...STATE, instanceId: 'one', stage: 'blocked',
+      tasks: [
+        ...STATE.tasks.map(task => task.id === 't2' ? { ...task, status: 'failed' as const, error: 'private error' } : task),
+        { id: 'review', title: 'Check results', brief: 'inspect', role: 'critic', dependsOn: ['t1', 't2'], writeScope: [], status: 'queued', attempts: 0 },
+      ],
+    }
+    const card = (snapshot: SwarmState) => createElement(SwarmRunCard, { node: { data: { snapshot } } })
+    const view = mount(card(blocked))
+    const toggle = view.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    const overview = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(view.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')).toBe('33')
+    expect(view.querySelector('[role=progressbar]')?.getAttribute('aria-valuetext')).toBe('1/3 已完成')
+    expect(view.querySelector('.dsh-swarm-criteria .dsh-swarm-section-head')?.textContent).toContain('1/2 已核验')
+    const queued = overview.querySelector('[data-status=queued]')
+    expect(queued?.textContent).toContain('等待前置')
+    expect(queued?.querySelector('.dsh-swarm-dependency')?.textContent).toContain('01, 02')
+    expect(view.textContent).not.toContain('private error')
+    act(() => { toggle.click() })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(overview.hidden).toBe(true)
+    const header = view.querySelector('header')!
+    expect(header.textContent).toContain('1 个失败')
+    expect(header.textContent).toContain('1 个等待前置任务')
+    act(() => { root?.render(card({ ...blocked, revision: blocked.revision + 1 })) })
+    expect(view.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
+    act(() => { root?.render(card({ ...STATE, instanceId: 'two' })) })
+    expect(view.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('distinguishes finished work from lead acceptance on a large board', () => {
+    const state: SwarmState = {
+      ...STATE, stage: 'review',
+      tasks: Array.from({ length: 32 }, (_, i) => ({ ...STATE.tasks[0]!, id: `t${i}`, title: '长任务'.repeat(80) })),
+    }
+    const view = mount(createElement(SwarmRunCard, { node: { data: { snapshot: state } } }))
+    expect(view.querySelector('[role=status]')?.textContent).toBe('待主验收')
+    expect(view.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')).toBe('100')
+    expect(view.querySelector('.dsh-swarm-metrics')).toBeNull()
+    expect(view.querySelectorAll('.dsh-swarm-cell')).toHaveLength(32)
+    expect(view.textContent).not.toContain('Slots and routes mapped.')
+  })
+
   it('shows the concurrency limit separately from running and dependency-waiting tasks', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: null })))
     const tasks = Array.from({ length: 12 }, (_, index) => ({
@@ -155,6 +200,29 @@ describe('swarm chat UI', () => {
     expect(view?.querySelector('.dsh-swarm-detail')?.textContent).toContain('pool-a/scout')
   })
 
+  it('surfaces a failed member and lets the reader inspect long results and evidence on demand', async () => {
+    const summary = 'Returned evidence. '.repeat(30)
+    const blocked: SwarmState = {
+      ...STATE, stage: 'blocked',
+      tasks: [{ ...STATE.tasks[0]!, summary }, { ...STATE.tasks[1]!, status: 'failed', error: 'Needs a retry' }],
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, state: blocked })))
+    const view = mount(createElement(SwarmSessionSection, { sessionId: 's1' }))
+    await act(async () => { await Promise.resolve() })
+    expect(view.querySelector('[aria-pressed=true]')?.getAttribute('data-status')).toBe('failed')
+    expect(view.querySelector('.dsh-swarm-error')?.textContent).toContain('Needs a retry')
+    act(() => { view.querySelector<HTMLButtonElement>('button[data-status=done]')!.click() })
+    const result = view.querySelector<HTMLDetailsElement>('details.dsh-swarm-summary')!
+    const proof = view.querySelector<HTMLDetailsElement>('.dsh-swarm-criteria details')!
+    expect(result.open).toBe(false)
+    expect(proof.open).toBe(false)
+    act(() => { result.querySelector('summary')!.click(); proof.querySelector('summary')!.click() })
+    expect(result.open).toBe(true)
+    expect(result.querySelector('p')?.textContent).toBe(summary)
+    expect(proof.open).toBe(true)
+    expect(proof.querySelector('small')?.textContent).toBe(STATE.criteria[0]?.evidence)
+  })
+
   it('keeps a historical card on its own run instead of painting another run live state into it', async () => {
     const historical: SwarmState = { ...STATE, instanceId: 'run-old', goal: 'old run goal' }
     const current: SwarmState = { ...STATE, instanceId: 'run-new', goal: 'new run goal' }
@@ -182,6 +250,16 @@ describe('swarm chat UI', () => {
 })
 
 describe('swarm chat-card registration', () => {
+  it('supplies the localized label required for a visible session panel section', () => {
+    const register = vi.fn((_options: { label: () => string }) => () => undefined)
+    const slots = { inject: (_name: string, callback: () => unknown) => callback(), register }
+    const locale = { bind: () => (key: keyof typeof en) => en[key] }
+    installSwarmSessionPanel({ slots, locale } as never)
+    const options = register.mock.calls[0]?.[0]
+    expect(options).toMatchObject({ name: 'conversation.session.panel.section', id: 'dsh-swarm-run', label: expect.any(Function) })
+    expect(options?.label()).toBe(en.sessionTitle)
+  })
+
   it('registers the business definition once and mounts a keyed real chat-node renderer', () => {
     const definitions: unknown[] = []
     const injected: string[] = []

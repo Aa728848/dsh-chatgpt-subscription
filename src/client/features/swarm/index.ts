@@ -3,7 +3,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { SwarmSessionSection } from './SwarmSessionSection.tsx'
 import { SwarmRunCard } from './SwarmRunCard.tsx'
 import { swarmRunDefinition, SWARM_RUN_NODE_KIND } from './swarm-chat-node.ts'
-import { NS_SWARM } from './locales.ts'
+import { NS_SWARM, zh } from './locales.ts'
 
 export const SWARM_SECTION_ID = 'dsh-swarm-run'
 export const SWARM_SECTION_ORDER = 24
@@ -18,6 +18,7 @@ export function installSwarmSessionPanel(ctx: ClientContext): void {
         name: 'conversation.session.panel.section',
         id: SWARM_SECTION_ID,
         order: SWARM_SECTION_ORDER,
+        label: () => ctx.locale?.bind?.(NS_SWARM)('sessionTitle') ?? zh.sessionTitle,
         locale: NS_SWARM,
         inject: (sessionId: unknown) => ({ sessionId: typeof sessionId === 'string' ? sessionId : undefined }),
       }, SwarmSessionSection)

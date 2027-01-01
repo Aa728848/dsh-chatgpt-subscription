@@ -11,9 +11,8 @@ export function SwarmSessionSection(props: SwarmSessionSectionProps) {
   const state = useSwarmBoardState(props.sessionId)
   if (state === undefined) return null
   return (
-    <section className="dsh-swarm-session" aria-label={t('sessionTitle')}>
-      <div className="dsh-swarm-session-head"><span className="dsh-swarm-icon" aria-hidden="true"><i /><i /><i /></span><h3>{t('sessionTitle')}</h3></div>
-      <SwarmBoardView state={state} t={t} />
+    <section className="dsh-swarm-root dsh-swarm-session" aria-label={t('sessionTitle')}>
+      <SwarmBoardView key={state.instanceId ?? state.id} state={state} t={t} />
     </section>
   )
 }
