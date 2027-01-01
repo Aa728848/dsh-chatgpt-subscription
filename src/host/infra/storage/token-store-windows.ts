@@ -56,7 +56,7 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
   readonly storage = { kind: 'windows-dpapi', encrypted: true } as const
   /**
    * Decrypted snapshot validated against file mtime and size. An uncached read
-   * spawns `powershell.exe` (~200 ms) several times per settings request.
+   * uses in-process DPAPI when available and otherwise spawns `powershell.exe`.
    */
   private readonly cache = new CredentialReadCache<T>(() => fileCredentialIdentity(this.path))
 
@@ -72,7 +72,7 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
 
   async load(): Promise<T | null> {
     return this.cache.load(async () => {
-      const result = await runPowerShell(UNPROTECT_SCRIPT, this.path, '')
+      const result = await runDpapi(UNPROTECT_SCRIPT, this.path, '')
       if (result.code === 3) return null
       if (result.code !== 0) throw new Error('DPAPI credential read failed')
       try {
@@ -84,7 +84,7 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
   }
 
   async save(value: T): Promise<void> {
-    const result = await runPowerShell(PROTECT_SCRIPT, this.path, JSON.stringify(value))
+    const result = await runDpapi(PROTECT_SCRIPT, this.path, JSON.stringify(value))
     if (result.code !== 0) throw new Error('DPAPI credential write failed')
     // Drop rather than replace: the write verification must read the encrypted file.
     this.cache.invalidate()
@@ -156,7 +156,8 @@ function loadNativeDpapiKoffi(): NativeDpapiBackend | null {
     let koffi: KoffiLike | null = null
     const roots: string[] = []
     if (process.argv[1]) roots.push(process.argv[1])
-    roots.push(import.meta.url, join(process.cwd(), 'package.json'))
+    // Credentials must never cross into native code resolved from an untrusted workspace.
+    roots.push(import.meta.url)
     for (const root of roots) {
       try {
         const loaded = createRequire(root)('koffi') as KoffiLike | undefined
@@ -271,7 +272,7 @@ async function runNativeDpapi(script: string, filePath: string, stdin: string): 
   return null
 }
 
-async function runPowerShell(script: string, path: string, stdin: string): Promise<ProcessResult> {
+async function runDpapi(script: string, path: string, stdin: string): Promise<ProcessResult> {
   const nativeResult = await runNativeDpapi(script, path, stdin)
   if (nativeResult !== null) return nativeResult
   return new Promise((resolve, reject) => {

@@ -65,6 +65,11 @@ describe('Package Integrity & BOM Checks', () => {
     expect(pkg.exports['./api']).toEqual({ types: './lib/types/index.d.ts', default: './lib/index.js' })
   })
 
+  it('keeps optional DPAPI native module resolution out of the workspace', () => {
+    const source = fs.readFileSync(path.join(ROOT_DIR, 'src/host/infra/storage/token-store-windows.ts'), 'utf8')
+    expect(source).not.toContain('process.cwd()')
+  })
+
   it.runIf(fs.existsSync(path.join(ROOT_DIR, 'lib/index.js')))('emits every type entry advertised by the built package', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')) as {
       types: string
