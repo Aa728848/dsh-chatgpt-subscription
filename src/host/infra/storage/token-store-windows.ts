@@ -1,4 +1,6 @@
-import { unlink } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -118,7 +120,160 @@ interface ProcessResult {
  */
 const POWERSHELL_HELPER_TIMEOUT_MS = 30_000
 
-function runPowerShell(script: string, path: string, stdin: string): Promise<ProcessResult> {
+export interface NativeDpapiBackend {
+  protect(plain: Uint8Array): Buffer | null
+  unprotect(cipher: Uint8Array): Buffer | null
+}
+
+interface KoffiLike {
+  load(dll: string): { func(name: string, ret: string, args: unknown[]): (...params: unknown[]) => unknown }
+  struct(name: string, fields: Record<string, string>): unknown
+  pointer(type: unknown): unknown
+  out(type: unknown): unknown
+  decode(ptr: unknown, type: string, length: number): Uint8Array
+}
+
+interface DpapiBlobOut {
+  cbData?: number
+  pbData?: unknown
+}
+
+const CRYPTPROTECT_UI_FORBIDDEN = 1
+const DUMMY_BLOB_BUF = Buffer.alloc(1)
+let cachedNativeDpapi: NativeDpapiBackend | null | undefined
+let nativeDpapiOverride: NativeDpapiBackend | null | undefined
+
+/** Test seam for exercising the in-process DPAPI path without requiring native koffi in devDependencies. */
+export function setNativeDpapiBackendForTests(backend: NativeDpapiBackend | null | undefined): void {
+  nativeDpapiOverride = backend
+}
+
+function loadNativeDpapiKoffi(): NativeDpapiBackend | null {
+  if (nativeDpapiOverride !== undefined) return nativeDpapiOverride
+  if (process.platform !== 'win32') return null
+  if (cachedNativeDpapi !== undefined) return cachedNativeDpapi
+  try {
+    let koffi: KoffiLike | null = null
+    const roots: string[] = []
+    if (process.argv[1]) roots.push(process.argv[1])
+    roots.push(import.meta.url, join(process.cwd(), 'package.json'))
+    for (const root of roots) {
+      try {
+        const loaded = createRequire(root)('koffi') as KoffiLike | undefined
+        if (loaded && typeof loaded.load === 'function') {
+          koffi = loaded
+          break
+        }
+      } catch {
+        // Optional host dependency: fall back to the next search root or PowerShell.
+      }
+    }
+    if (!koffi) {
+      cachedNativeDpapi = null
+      return null
+    }
+    const crypt32 = koffi.load('Crypt32.dll')
+    const kernel32 = koffi.load('Kernel32.dll')
+    const blobStruct = koffi.struct('DSH_SUB_DPAPI_DATA_BLOB', {
+      cbData: 'uint32',
+      pbData: 'void *',
+    })
+    const cryptProtectData = crypt32.func('CryptProtectData', 'int', [
+      koffi.pointer(blobStruct),
+      'void *',
+      'void *',
+      'void *',
+      'void *',
+      'uint32',
+      koffi.out(koffi.pointer(blobStruct)),
+    ])
+    const cryptUnprotectData = crypt32.func('CryptUnprotectData', 'int', [
+      koffi.pointer(blobStruct),
+      'void *',
+      'void *',
+      'void *',
+      'void *',
+      'uint32',
+      koffi.out(koffi.pointer(blobStruct)),
+    ])
+    const localFree = kernel32.func('LocalFree', 'void *', ['void *'])
+    const invoke = (
+      fn: (...params: unknown[]) => unknown,
+      inputBytes: Uint8Array,
+    ): Buffer | null => {
+      const input = Buffer.isBuffer(inputBytes) ? inputBytes : Buffer.from(inputBytes)
+      const outBlob: DpapiBlobOut = {}
+      const ok = fn(
+        { cbData: input.length, pbData: input.length > 0 ? input : DUMMY_BLOB_BUF },
+        null,
+        null,
+        null,
+        null,
+        CRYPTPROTECT_UI_FORBIDDEN,
+        outBlob,
+      )
+      if (!ok) return null
+      try {
+        return outBlob.cbData && outBlob.cbData > 0
+          ? Buffer.from(koffi!.decode(outBlob.pbData, 'uint8', outBlob.cbData))
+          : Buffer.alloc(0)
+      } finally {
+        if (outBlob.pbData) localFree(outBlob.pbData)
+      }
+    }
+    cachedNativeDpapi = {
+      protect: (plain) => invoke(cryptProtectData, plain),
+      unprotect: (cipher) => invoke(cryptUnprotectData, cipher),
+    }
+    return cachedNativeDpapi
+  } catch {
+    cachedNativeDpapi = null
+    return null
+  }
+}
+
+async function runNativeDpapi(script: string, filePath: string, stdin: string): Promise<ProcessResult | null> {
+  const native = loadNativeDpapiKoffi()
+  if (!native) return null
+  if (script === UNPROTECT_SCRIPT) {
+    let cipher: Buffer
+    try {
+      cipher = await readFile(filePath)
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+        return { code: 3, stdout: '' }
+      }
+      return { code: 1, stdout: '' }
+    }
+    const plain = native.unprotect(cipher)
+    if (!plain) return { code: 1, stdout: '' }
+    return { code: 0, stdout: plain.toString('utf8') }
+  }
+  if (script === PROTECT_SCRIPT) {
+    const cipher = native.protect(Buffer.from(stdin, 'utf8'))
+    if (!cipher) return { code: 1, stdout: '' }
+    const tempPath = `${filePath}.tmp-${randomUUID().replace(/-/g, '')}`
+    try {
+      await mkdir(dirname(filePath), { recursive: true })
+      await writeFile(tempPath, cipher)
+      await rename(tempPath, filePath)
+      return { code: 0, stdout: '' }
+    } catch {
+      return { code: 1, stdout: '' }
+    } finally {
+      try {
+        await unlink(tempPath)
+      } catch {
+        // Already renamed or never created.
+      }
+    }
+  }
+  return null
+}
+
+async function runPowerShell(script: string, path: string, stdin: string): Promise<ProcessResult> {
+  const nativeResult = await runNativeDpapi(script, path, stdin)
+  if (nativeResult !== null) return nativeResult
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       env: { ...process.env, DSH_CODEX_TOKEN_PATH: path },
