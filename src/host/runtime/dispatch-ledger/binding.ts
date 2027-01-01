@@ -77,6 +77,8 @@ export function heldMandatesOfSession(session: SessionLike): MandateHeader[] {
   const collect = (content: unknown): void => {
     const parsed = mandateFromContent(content)
     if (parsed.state !== 'ok' || parsed.header === undefined) return
+    // A steer message shares the namespace of the held dispatch; never let it overwrite the dispatch header.
+    if (parsed.header.kind !== 'dispatch') return
     found.set(mandateNamespaceKey(parsed.header), parsed.header)
   }
   for (const event of eventsOf(session)) {
