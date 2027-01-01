@@ -43,6 +43,8 @@ export interface DailyCheckinAccountState {
   attempts: number
   inactive?: boolean
   inactiveAt?: number
+  /** Refused today for auth or security reasons; skipped by automatic ticks until tomorrow. */
+  stopped?: boolean
   lastError?: string
   streakDays?: number
 }
@@ -89,6 +91,7 @@ function parseDailyCheckinEntry<TEntry extends DailyCheckinAccountState>(
     attempts: asFiniteCount(value.attempts) ?? 0,
   } as TEntry
   if (value.inactive === true) entry.inactive = true
+  if (value.stopped === true) entry.stopped = true
   const inactiveAt = asFiniteCount(value.inactiveAt)
   if (inactiveAt !== undefined) entry.inactiveAt = inactiveAt
   if (typeof value.lastError === 'string') entry.lastError = value.lastError
@@ -166,7 +169,7 @@ export abstract class DailyCheckinScheduler<
       if (entry.done) {
         doneToday += 1
         doneEntries.push(entry)
-      } else if (entry.inactive === true) {
+      } else if (entry.inactive === true || entry.stopped === true) {
         skippedToday += 1
       } else if (entry.attempts >= CHECKIN_ATTEMPT_CAP) {
         failedToday += 1
@@ -184,6 +187,7 @@ export abstract class DailyCheckinScheduler<
 
   protected markDone(entry: TEntry): void {
     entry.done = true
+    delete entry.stopped
     entry.inactive = false
     delete entry.inactiveAt
     delete entry.lastError
@@ -198,6 +202,19 @@ export abstract class DailyCheckinScheduler<
   protected clearInactive(entry: TEntry): void {
     entry.inactive = false
     delete entry.inactiveAt
+  }
+
+  /**
+   * Park an account for the rest of today after a 401/403 or security refusal without calling it
+   * signed in. Automatic ticks skip it all day; an explicit manual pass still gets one attempt.
+   */
+  protected markStoppedForDay(entry: TEntry, reason: string): void {
+    entry.done = false
+    entry.stopped = true
+    entry.inactive = false
+    delete entry.inactiveAt
+    entry.lastError = reason
+    this.logger?.warn(`[${this.logPrefix}] account held for today: ${reason}`)
   }
 
   protected recordFailure(entry: TEntry, accountId: string, reason: string, clearInactive = false): void {
@@ -276,12 +293,14 @@ export abstract class DailyCheckinScheduler<
       if (!manual && sameDay && existing.attempts >= CHECKIN_ATTEMPT_CAP) continue
       if (!manual && sameDay && existing.inactive === true
         && nowMs - (existing.inactiveAt ?? 0) < CHECKIN_INACTIVE_RECHECK_MS) continue
+      if (!manual && sameDay && existing.stopped === true) continue
       if (ranOne) await this.beforeNextAccount()
       const current = this.state[id]
       const entry: TEntry = current?.date === today
         ? current
         : ({ date: today, done: false, attempts: 0 } as TEntry)
       if (recheckingDone) entry.done = false
+      if (manual) entry.stopped = false
       this.state[id] = entry
       await this.checkinAccount(account, id, entry, nowMs)
       ranOne = true

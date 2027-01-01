@@ -108,6 +108,8 @@ export interface AccountPoolHooks<
    * sign-in; undefined lets the error surface so a transient failure costs no seat.
    */
   refreshFailureStatus?(error: unknown): AccountAuthStatus | undefined
+  /** Display reason persisted with a terminal refresh failure; defaults to the error's message. */
+  refreshFailureReason?(error: unknown): string
   /** Already-known credential failure; reported, never written. */
   authRejectedReason?(credentials: TCredentials): string | undefined
   /**
@@ -780,7 +782,8 @@ export class AccountPoolCore<
         }
         if (status !== undefined) {
           current.authStatus = status
-          current.authFailedReason = error instanceof Error ? error.message : String(error)
+          current.authFailedReason = this.hooks.refreshFailureReason?.(error)
+            ?? (error instanceof Error ? error.message : String(error))
         }
       }).catch(() => undefined)
       if (superseded !== undefined) {

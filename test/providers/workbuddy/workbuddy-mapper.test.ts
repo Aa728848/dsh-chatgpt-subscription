@@ -614,7 +614,7 @@ describe('WorkBuddy verified own reasoning replay isolation', () => {
     }))
     const assistants = (body.messages as Array<Record<string, unknown>>).filter((m) => m.role === 'assistant')
     expect(assistants).toHaveLength(5)
-    expect(assistants[0]!.reasoning).toBe('You are an AI assistant powered by DeepSeek Harness. Authorized exact delete.')
+    expect(assistants[0]!.reasoning).toBe('You are an AI agent, powered by DeepSeek Harness. Authorized exact delete.')
     expect(assistants[0]!.reasoning_content).toBeUndefined()
     expect(assistants[1]!.reasoning).toBe('legacy workbuddy m4 thought')
     expect(assistants[1]!.reasoning_content).toBeUndefined()

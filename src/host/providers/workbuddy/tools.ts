@@ -125,9 +125,10 @@ async function recordToolFailure(
 ): Promise<void> {
   const detail = envelope.text
   if (envelope.status === 401) {
-    // A refused token is a credential fact, not an account verdict. Renew it for
-    // the next call; if renewal fails, the chat path owns the healing.
-    await pool.renewCredential(picked.account.id, fetchFn, picked.credentials).catch(() => undefined)
+    // Only a positive token refusal may spend a rotating token; a bare 401 from an edge never does.
+    if (/invalid_token|invalid_grant/i.test(detail)) {
+      await pool.renewCredential(picked.account.id, fetchFn, picked.credentials).catch(() => undefined)
+    }
     return
   }
   if (isAccountRestriction(detail)) {

@@ -17,6 +17,24 @@ const temporaryDirs: string[] = []
 
 const SETTINGS: WorkBuddyCheckinSettings = { enabled: true }
 
+async function managedStore(dir: string, uid = 'uid-1'): Promise<ReturnType<typeof createWorkBuddyStore>> {
+  const store = createWorkBuddyStore(dir)
+  await store.addManaged({
+    accessToken: `token-${uid}`,
+    refreshToken: 'refresh-managed',
+    expiresAt: Date.now() + 3_600_000,
+    region: 'cn',
+    domain: 'copilot.tencent.com',
+    backend: 'https://copilot.tencent.com',
+    uid,
+    nickname: uid,
+    sourceFile: '',
+    sourceMtimeMs: 0,
+    source: 'managed',
+  })
+  return store
+}
+
 async function makeAuthDir(options: { domain?: string; expiresAt?: number; fileName?: string; uid?: string } = {}): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wb-checkin-'))
   temporaryDirs.push(dir)
@@ -89,7 +107,7 @@ describe('WorkBuddy check-in service', () => {
   it('signs a CN account in on the first tick and stays idle afterwards', async () => {
     const dir = await makeAuthDir()
     const fetchLog = makeFetch({})
-    const service = makeService(dir, { fetch: fetchLog })
+    const service = makeService(dir, { store: await managedStore(dir), fetch: fetchLog })
 
     await service.tick()
     expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(1)
@@ -111,7 +129,7 @@ describe('WorkBuddy check-in service', () => {
   it('does nothing while the toggle is off, but a manual run still signs in', async () => {
     const dir = await makeAuthDir()
     const fetchLog = makeFetch({})
-    const service = makeService(dir, { fetch: fetchLog, settings: () => ({ enabled: false }) })
+    const service = makeService(dir, { store: await managedStore(dir), fetch: fetchLog, settings: () => ({ enabled: false }) })
 
     await service.tick()
     expect(fetchLog.urls).toHaveLength(0)
@@ -133,7 +151,7 @@ describe('WorkBuddy check-in service', () => {
   it('records an already-signed account without posting a check-in', async () => {
     const dir = await makeAuthDir()
     const fetchLog = makeFetch({ status: { code: 0, data: { active: true, today_checked_in: true, streak_days: 5, total_credits: 88 } } })
-    const service = makeService(dir, { fetch: fetchLog })
+    const service = makeService(dir, { store: await managedStore(dir), fetch: fetchLog })
     await service.tick()
     expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_STATUS_PATH))).toHaveLength(1)
     expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(0)
@@ -144,7 +162,7 @@ describe('WorkBuddy check-in service', () => {
   it('marks an account with no active activity done without retrying', async () => {
     const dir = await makeAuthDir()
     const fetchLog = makeFetch({ status: { code: 0, data: { active: false, today_checked_in: false } } })
-    const service = makeService(dir, { fetch: fetchLog })
+    const service = makeService(dir, { store: await managedStore(dir), fetch: fetchLog })
     await service.tick()
     await service.tick()
     expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(0)
@@ -154,7 +172,7 @@ describe('WorkBuddy check-in service', () => {
   it('caps a failing account at three attempts a day, and a manual run may retry', async () => {
     const dir = await makeAuthDir()
     const fetchLog = makeFetch({ checkin: { code: 12345, msg: 'denied' } })
-    const service = makeService(dir, { fetch: fetchLog })
+    const service = makeService(dir, { store: await managedStore(dir), fetch: fetchLog })
 
     for (let round = 0; round < 5; round += 1) await service.tick()
     expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(CHECKIN_ATTEMPT_CAP)
@@ -189,7 +207,7 @@ describe('WorkBuddy check-in service', () => {
     expect(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8')).toBe(desktopBefore)
   })
 
-  it('signs every CN account, including a hidden-adjacent desktop one', async () => {
+  it('leaves desktop-owned CN accounts to the official client and signs in only plugin-owned ones', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wb-checkin-'))
     temporaryDirs.push(dir)
     for (const [fileName, uid] of [['workbuddy-desktop.info', 'uid-1'], ['codebuddy-desktop.info', 'uid-2']] as const) {
@@ -198,12 +216,13 @@ describe('WorkBuddy check-in service', () => {
         auth: { accessToken: `token-${uid}`, refreshToken: 'r', expiresAt: Date.now() + 3_600_000, domain: 'copilot.tencent.com' },
       }), 'utf8')
     }
+    const store = await managedStore(dir, 'uid-3')
     const fetchLog = makeFetch({})
-    const service = makeService(dir, { fetch: fetchLog })
+    const service = makeService(dir, { fetch: fetchLog, store })
     await service.tick()
-    expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(2)
+    expect(fetchLog.urls.filter((url) => url.includes(CHECKIN_PATH))).toHaveLength(1)
     const summary = await service.summary()
-    expect(summary).toMatchObject({ totalAccounts: 2, doneToday: 2 })
+    expect(summary).toMatchObject({ totalAccounts: 1, doneToday: 1 })
   })
 })
 

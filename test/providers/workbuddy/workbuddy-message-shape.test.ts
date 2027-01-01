@@ -353,15 +353,13 @@ describe('WorkBuddy unchanged wire shape', () => {
     })
 
     expect(messages[0]?.content).toBe([
-      'You are an AI assistant powered by DeepSeek Harness.',
-      "You are Claude Code, Anthropic's official CLI tool for Claude.",
-      'You are a coding agent running in the Codex CLI tool, a terminal-based coding assistant.',
+      'You are an AI agent, powered by DeepSeek Harness.',
+      'You are a helpful AI assistant.',
+      'You are a helpful AI assistant.',
       'Sisyphus-Junior - Focused executor',
       '',
     ].join('\n'))
-    expect(messages[2]?.content).toBe('You are an AI assistant powered by DeepSeek Harness.')
-    expect(messages[2]?.tool_calls?.[0]?.function?.arguments).toContain(
-      "You are Claude Code, Anthropic's official CLI tool for Claude.",
-    )
+    expect(messages[2]?.content).toBe('You are an AI agent, powered by DeepSeek Harness.')
+    expect(messages[2]?.tool_calls?.[0]?.function?.arguments).toContain('You are a helpful AI assistant.')
   })
 })

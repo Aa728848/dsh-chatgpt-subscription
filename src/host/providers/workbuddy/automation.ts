@@ -25,6 +25,8 @@ import {
   type DailyCheckinBaseSummary,
 } from '../_shared/daily-checkin.ts'
 import { refreshCredentials } from './client.ts'
+import { DEFAULT_OUTBOUND_SETTING, type WorkBuddyOutboundProduct } from './outbound-identity.ts'
+import { isCredentialStopError } from './types.ts'
 import { reportChatActivity } from './activity-report.ts'
 import { runWebActivity } from './web-activity.ts'
 import {
@@ -108,12 +110,26 @@ export function makeupCandidates(streak: unknown, heatmap: unknown): string[] {
   return [...missed].sort().reverse().slice(0, Math.floor(cards))
 }
 
+/** Internal signal that aborts every remaining sub-step of this account and parks it for today. */
+class WorkBuddyAuthStopError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WorkBuddyAuthStopError'
+  }
+}
+
+function isAuthStopError(error: unknown): boolean {
+  return error instanceof WorkBuddyAuthStopError || isCredentialStopError(error)
+}
+
 export interface WorkBuddyAutomationOptions extends Omit<DailyCheckinBaseOptions, 'settings'> {
   /** Live switches, re-read on every pass. */
   features: () => WorkBuddyFeatureSettings
   pause?: (ms: number) => Promise<void>
   /** Testable snapshot location; production keeps it beside the automation state. */
   taskSnapshotPath?: string
+  /** Outbound persona automation calls present; defaults to the line's desktop default. */
+  product?: (credentials: WorkBuddyCredentials) => WorkBuddyOutboundProduct
 }
 
 /** A task as the list reports it; both the CN and international spellings are read. */
@@ -209,6 +225,7 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
   private readonly features: () => WorkBuddyFeatureSettings
   private readonly pause: (ms: number) => Promise<void>
   private readonly nowMs: () => number
+  private readonly outboundProduct: (credentials: WorkBuddyCredentials) => WorkBuddyOutboundProduct
   private readonly taskSnapshotPath: string
   private taskSnapshot: WorkBuddyAutomationTaskSnapshot = { fetchedAt: 0, accounts: [] }
   private readonly taskSnapshotReady: Promise<void>
@@ -225,6 +242,7 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
     this.features = options.features
     this.pause = options.pause ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms) }))
     this.nowMs = options.now ?? (() => Date.now())
+    this.outboundProduct = options.product ?? (() => DEFAULT_OUTBOUND_SETTING)
     this.taskSnapshotPath = options.taskSnapshotPath ?? dailyCheckinStatePath('workbuddy-tasks.json')
     this.taskSnapshotReady = this.restoreTaskSnapshot()
   }
@@ -298,7 +316,8 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
       const accountId = workBuddyAccountId(credentials)
       const version = this.beginTaskOperation(accountId)
       try {
-        const fresh = await this.store.ensureFresh(credentials, (current) => refreshCredentials(current, { fetchFn: this.fetchFn }))
+        const fresh = await this.store.ensureFresh(credentials, (current) =>
+          refreshCredentials(current, { fetchFn: this.fetchFn, product: this.outboundProduct(current) }))
         const tasks = await this.readGrowthTasks(fresh)
         changed = this.commitTaskAccount(accountId, version, {
           accountId,
@@ -350,13 +369,16 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
   ): Promise<void> {
     const features = this.features()
     try {
-      const fresh = await this.store.ensureFresh(credentials, (current) => refreshCredentials(current, { fetchFn: this.fetchFn }))
+      const fresh = await this.store.ensureFresh(credentials, (current) =>
+        refreshCredentials(current, { fetchFn: this.fetchFn, product: this.outboundProduct(current) }))
       const intl = isIntlAccount(fresh)
       const problems: string[] = []
       const step = async (label: string, run: () => Promise<void>): Promise<void> => {
         try {
           await run()
         } catch (error) {
+          // A 401/403 on one leg proves the session is not accepted; never spend further calls on other legs.
+          if (isAuthStopError(error)) throw error
           problems.push(`${label}: ${errorMessage(error)}`)
         }
       }
@@ -377,6 +399,10 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
       if (problems.length === 0) this.markDone(entry)
       else this.recordFailure(entry, id, problems.join('; '))
     } catch (error) {
+      if (isAuthStopError(error)) {
+        this.markStoppedForDay(entry, errorMessage(error))
+        return
+      }
       this.recordFailure(entry, id, errorMessage(error))
     }
   }
@@ -392,12 +418,20 @@ export class WorkBuddyAutomationService extends DailyCheckinScheduler<
       ...(body === undefined ? {} : { body }),
       ...(headers === undefined ? {} : { headers }),
       signal: AbortSignal.timeout(AUTOMATION_TIMEOUT_MS),
+      product: this.outboundProduct(credentials),
     })
   }
 
-  /** A transport or server failure is worth a retry; a business refusal (locked, already done) is not. */
+  /** Auth and security refusals stop today; only server-side 5xx faults remain worth a later retry. */
   private failIfServer(envelope: WorkBuddyEnvelope, credentials: WorkBuddyCredentials): void {
-    if (envelope.status >= 500 || envelope.status === 401) throw new Error(envelopeError(envelope, credentials.accessToken))
+    if (
+      envelope.status === 401 || envelope.status === 403
+      || envelope.code === 401 || envelope.code === 403 || envelope.code === 12153
+      || /blocked for security|refresh token revoked/i.test(envelope.msg)
+    ) {
+      throw new WorkBuddyAuthStopError(envelopeError(envelope, credentials.accessToken))
+    }
+    if (envelope.status >= 500) throw new Error(envelopeError(envelope, credentials.accessToken))
   }
 
   private async claimGift(credentials: WorkBuddyCredentials, id: string): Promise<void> {

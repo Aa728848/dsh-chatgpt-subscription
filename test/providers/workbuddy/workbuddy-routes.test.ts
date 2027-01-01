@@ -38,6 +38,7 @@ const temporaryDirs: string[] = []
 
 /** Shape the official client's conversation ids take on the wire. */
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const UUID7_HEX_SHAPE = /^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/
 
 /** Build an unsigned JWT-shaped token carrying the claims under test. */
 function jwtToken(claims: Record<string, unknown>): string {
@@ -254,9 +255,9 @@ describe('WorkBuddy config catalog parsing', () => {
       ['kimi-k3.2-flash', 300_000, 1_000_000, 128_000, { intl: '0.00' }],
       ['kimi-k3.2-flash-paid', 300_000, 1_000_000, 128_000, { intl: '0.10' }],
     ])
-    expect(seen['user-agent']).toBe('WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0')
-    expect(seen['X-Agent-Intent']).toBe('craft')
-    expect(seen['X-IDE-Name']).toBe('WorkBuddy')
+    expect(seen['user-agent']).toBe('WorkBuddy/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0')
+    expect(seen['x-agent-intent']).toBe('craft')
+    expect(seen['x-ide-name']).toBe('WorkBuddy')
     expect(seen['x-conversation-id']).toBeUndefined()
   })
 })
@@ -329,18 +330,38 @@ describe('WorkBuddy credit multiplier parsing', () => {
 })
 
 describe('WorkBuddy request headers', () => {
-  it('sends the CLI identity when no product is requested', () => {
+  it('sends the desktop default identity when no product is requested without duplicate casing', () => {
     const headers = workBuddyHeaders({
       accessToken: 't', domain: 'copilot.tencent.com', uid: 'u1', enterpriseId: 'e1', backend: 'https://copilot.tencent.com',
     })
-    // Refresh, billing and check-in still use this shared default; catalog
-    // discovery explicitly opts into the full WorkBuddy desktop identity.
-    expect(headers['user-agent']).toBe('CLI/2.176.0 CodeBuddy/2.176.0')
+    // Non-chat and chat calls share the shipped desktop default; explicit keys
+    // are all lowercase so WHATWG Headers never joins two case variants.
+    expect(headers['user-agent']).toBe('WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0')
+    expect(headers['x-ide-name']).toBe('WorkBuddy')
+    expect(headers['x-ide-type']).toBe('WorkBuddy')
+    expect(headers['x-client-version']).toBe('5.13.2')
+    expect(headers['x-requested-with']).toBeUndefined()
+    expect(Object.keys(headers).every((key) => key === key.toLowerCase())).toBe(true)
     expect(headers.authorization).toBe('Bearer t')
     expect(headers['x-user-id']).toBe('u1')
     expect(headers['x-domain']).toBe('copilot.tencent.com')
     // The domestic backend must not receive a foreign origin.
     expect(headers.origin).toBeUndefined()
+  })
+
+  it('keeps the CLI persona self-consistent when product cli is selected', () => {
+    const headers = workBuddyHeaders(
+      { accessToken: 't', domain: 'copilot.tencent.com', uid: 'u1', enterpriseId: 'e1', backend: 'https://copilot.tencent.com' },
+      {},
+      undefined,
+      { product: 'cli' },
+    )
+    expect(headers['user-agent']).toBe('CLI/2.192.0 CodeBuddy/2.192.0')
+    expect(headers['x-ide-name']).toBe('CLI')
+    expect(headers['x-ide-type']).toBe('CLI')
+    expect(headers['x-ide-version']).toBe('2.192.0')
+    expect(headers['x-agent-runtime']).toBe('other')
+    expect(JSON.stringify(headers)).not.toContain('CodeBuddyIDE')
   })
 
   it('adds the matching origin and referer for the international backend', () => {
@@ -361,9 +382,9 @@ describe('WorkBuddy request headers', () => {
     // Measured: without exactly this group the chat endpoint answers 400 code
     // 11128 regardless of the message shape.
     expect(headers['x-conversation-id']).toMatch(UUID_SHAPE)
-    expect(headers['x-conversation-request-id']).toMatch(UUID_SHAPE)
-    expect(headers['x-conversation-message-id']).toMatch(UUID_SHAPE)
-    expect(headers['x-request-id']).toMatch(UUID_SHAPE)
+    expect(headers['x-conversation-request-id']).toMatch(/^[0-9a-f]{32}$/)
+    expect(headers['x-conversation-message-id']).toMatch(UUID7_HEX_SHAPE)
+    expect(headers['x-request-id']).toBe(headers['x-conversation-message-id'])
     expect(headers['acp-connection-id']).toMatch(UUID_SHAPE)
   })
 
@@ -1556,7 +1577,9 @@ describe('WorkBuddy routes', () => {
     expect(res.captured.status).toBe(200)
     expect(probeHeaders?.['x-conversation-id']).toMatch(UUID_SHAPE)
     expect(probeHeaders?.['acp-connection-id']).toMatch(UUID_SHAPE)
-    expect(probeHeaders?.['x-request-id']).toMatch(UUID_SHAPE)
+    expect(probeHeaders?.['x-request-id']).toMatch(UUID7_HEX_SHAPE)
+    expect(probeHeaders?.['x-request-id']).toBe(probeHeaders?.['x-conversation-message-id'])
+    expect(probeHeaders?.['user-agent']).toMatch(/^WorkBuddy\//)
   })
 })
 describe('WorkBuddy protocol settings routes', () => {

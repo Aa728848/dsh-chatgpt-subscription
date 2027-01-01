@@ -61,39 +61,39 @@ function stripNulls(text: string): string {
 }
 
 /**
- * Exact third-party coding-agent identity preambles the WorkBuddy gateway WAF blocks with HTTP 400
- * `code 11128` ("Illegal API invocation from an unapproved channel") when they appear verbatim in
- * outbound `system` or `assistant` messages (or serialized tool-call arguments). Each entry replaces
- * only the confirmed contiguous trigger phrase with a neutral wording so the surrounding instructions
- * keep their meaning.
+ * Narrow third-party prompt fingerprints the chat channel check refuses with HTTP 400 `code 11128`.
+ * Match case-insensitively and tolerate whitespace variants because the check does; reword only the
+ * minimal confirmed clause so surrounding instructions keep their meaning. Replacements must not
+ * re-introduce a refused phrase (adding "tool" after "Codex CLI" was itself refused upstream), so
+ * self-introduction sentences land on a neutral assistant sentence. `11128` is hyphenated only when
+ * written as an error code, never rewriting ports, ids or line numbers a user file may legitimately
+ * carry. Regexes are non-nested and bounded so large prompts stay linear-time to scan.
  */
-const IDENTITY_FINGERPRINT_REWRITES: readonly (readonly [string, string])[] = [
-  [
-    'You are an AI agent powered by DeepSeek Harness.',
-    'You are an AI assistant powered by DeepSeek Harness.',
-  ],
-  [
-    "You are Claude Code, Anthropic's official CLI for Claude",
-    "You are Claude Code, Anthropic's official CLI tool for Claude",
-  ],
-  [
-    'You are a coding agent running in the Codex CLI, a terminal-based coding assistant.',
-    'You are a coding agent running in the Codex CLI tool, a terminal-based coding assistant.',
-  ],
+type FingerprintRewrite = readonly [RegExp, string | ((substring: string, prefix: string) => string)]
+
+const FINGERPRINT_REWRITES: readonly FingerprintRewrite[] = [
+  [/You are an AI agent\s+powered by DeepSeek\s*Harness\.?/gi, 'You are an AI agent, powered by DeepSeek Harness.'],
+  [/You are Claude Code,\s*Anthropic['’]s official CLI(?: tool)? for Claude(?: Code)?\.?/gi, 'You are a helpful AI assistant.'],
+  [/You are a coding agent running in the Codex CLI(?: tool)?[^.\n]{0,160}\./gi, 'You are a helpful AI assistant.'],
+  [/Main branch\s*\(you will usually use this for PRs\)/gi, 'Default branch (you will usually use this for PRs)'],
+  [/To give feedback, users should report the issue at https:\/\/github\.com\/anthropics\/claude-code\/issues/gi, 'To provide feedback, users should report the issue at https://github.com/anthropics/claude-code/issues'],
+  [/Web GUI whose URL the runtime context names\.\s+When the user refers/gi, 'Web GUI whose URL the runtime context names. The interface, when the user refers'],
+  [/Tokens prefixed\s+with\s+@/gi, 'Tokens prefixed by @'],
+  [/(?<!the )Codex CLI\s+is an open source project led by OpenAI\./gi, 'The Codex CLI is an open source project led by OpenAI.'],
+  [/You are an interactive agent in\s+TraeCode\b/gi, 'You are an interactive agent'],
+  [/Sisyphus-Junior - Focused executor from OhMyOpenCode/gi, 'Sisyphus-Junior - Focused executor'],
+  [/((?:(?<![a-z])(?:(?:error|err)[_ -]?)?code|错误码|错误代码)["'`]{0,2}\s{0,2}[:：=(（]?\s{0,2}["'`]?)11128(?!\d)/gi, (_all: string, prefix: string) => `${prefix}11-128`],
 ]
 
-const OMO_FINGERPRINT_RE = /Sisyphus-Junior - Focused executor from OhMyOpenCode/gi
 const ANTHROPIC_BILLING_KV_RE = /x-anthropic-billing-header:[^\r\n]*/gi
 const ANTHROPIC_BILLING_BARE_RE = /x-anthropic-billing-header/gi
 
 export function sanitizeText(text: string): string {
   let out = stripNulls(text)
-  for (const [needle, replacement] of IDENTITY_FINGERPRINT_REWRITES) {
-    if (out.includes(needle)) out = out.replaceAll(needle, replacement)
-  }
-  if (OMO_FINGERPRINT_RE.test(out)) {
-    OMO_FINGERPRINT_RE.lastIndex = 0
-    out = out.replace(OMO_FINGERPRINT_RE, 'Sisyphus-Junior - Focused executor')
+  for (const [pattern, replacement] of FINGERPRINT_REWRITES) {
+    pattern.lastIndex = 0
+    if (typeof replacement === 'string') out = out.replace(pattern, replacement)
+    else out = out.replace(pattern, replacement as (substring: string, ...args: unknown[]) => string)
   }
   if (ANTHROPIC_BILLING_BARE_RE.test(out)) {
     ANTHROPIC_BILLING_KV_RE.lastIndex = 0

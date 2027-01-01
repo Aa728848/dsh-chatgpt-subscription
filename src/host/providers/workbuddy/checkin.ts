@@ -21,7 +21,8 @@ import {
   type DailyCheckinBaseOptions,
 } from '../_shared/daily-checkin.ts'
 import { refreshCredentials, workBuddyHeaders } from './client.ts'
-import { isIntlDomain } from './types.ts'
+import { isCredentialStopError, isIntlDomain } from './types.ts'
+import { DEFAULT_OUTBOUND_SETTING, type WorkBuddyOutboundProduct } from './outbound-identity.ts'
 import {
   workBuddyAccountId,
   type FileCredentialStore,
@@ -81,8 +82,14 @@ function isAlreadySignedInMessage(result: Record<string, unknown> | null): boole
   return lower.includes('already') || message.includes('已签') || message.includes('今日')
 }
 
-function isUnauthorized(result: Record<string, unknown> | null): boolean {
-  return result !== null && result.code === 401
+/** Security check refusals stand until the next calendar day; hammering them only deepens the flag. */
+function isSecurityBlockMessage(message: string): boolean {
+  return /blocked for security|安全原因|安全拦截|安全验证|存在风险/i.test(message)
+}
+
+interface CheckinPostResult {
+  status: number
+  body: Record<string, unknown> | null
 }
 
 export interface WorkBuddyCheckinServiceOptions extends DailyCheckinBaseOptions {
@@ -92,6 +99,8 @@ export interface WorkBuddyCheckinServiceOptions extends DailyCheckinBaseOptions 
   pause?: (ms: number) => Promise<void>
   /** Jitter source; injected so tests can pin the delay it produced. */
   random?: () => number
+  /** Outbound persona check-in presents; defaults to the line's desktop default. */
+  product?: (credentials: WorkBuddyCredentials) => WorkBuddyOutboundProduct
 }
 
 /** One scheduler per plugin load; the host owns and clears its interval. */
@@ -102,6 +111,7 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
 > {
   private readonly pause: (ms: number) => Promise<void>
   private readonly random: () => number
+  private readonly outboundProduct: (credentials: WorkBuddyCredentials) => WorkBuddyOutboundProduct
 
   constructor(
     private readonly store: FileCredentialStore,
@@ -114,11 +124,15 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     })
     this.pause = options.pause ?? ((ms) => new Promise((resolve) => { setTimeout(resolve, ms) }))
     this.random = options.random ?? Math.random
+    this.outboundProduct = options.product ?? (() => DEFAULT_OUTBOUND_SETTING)
   }
 
   protected async listAccounts(): Promise<WorkBuddyCredentials[]> {
-    // International deployments have no check-in activity; polling them only yields daily 401s.
-    return (await this.store.list()).filter((credentials) => !isIntlDomain(credentials.domain))
+    // International deployments have no check-in activity; desktop sign-ins belong to the official
+    // client, so only plugin-owned managed credentials are signed in from here.
+    return (await this.store.list()).filter(
+      (credentials) => !isIntlDomain(credentials.domain) && credentials.source !== 'desktop',
+    )
   }
 
   protected accountId(credentials: WorkBuddyCredentials): string {
@@ -148,9 +162,10 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     try {
       // ensureFresh shares the process-wide per-account flight and persists the rotated pair.
       const ensured = await this.store.ensureFresh(credentials, (current) =>
-        refreshCredentials(current, { fetchFn: this.fetchFn }))
-      const statusTurn = await this.postWithAuthRetry(credentials, ensured, CHECKIN_STATUS_PATH)
-      const statusData = isRecord(statusTurn.response?.data) ? statusTurn.response.data : {}
+        refreshCredentials(current, { fetchFn: this.fetchFn, product: this.outboundProduct(current) }))
+      const statusTurn = await this.post(ensured, CHECKIN_STATUS_PATH, this.outboundProduct(ensured))
+      if (this.stopOnAuthOrSecurity(entry, statusTurn)) return
+      const statusData = isRecord(statusTurn.body?.data) ? statusTurn.body.data : {}
       if (readBool(statusData, 'today_checked_in', 'todayCheckedIn') === true) {
         this.markSignedIn(entry, statusData)
         this.logger?.info(`[workbuddy-checkin] ${id} already signed in today`)
@@ -162,8 +177,9 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
         return
       }
       this.clearInactive(entry)
-      const claimTurn = await this.postWithAuthRetry(credentials, statusTurn.credentials, CHECKIN_PATH)
-      const result = claimTurn.response
+      const claimTurn = await this.post(ensured, CHECKIN_PATH, this.outboundProduct(ensured))
+      if (this.stopOnAuthOrSecurity(entry, claimTurn)) return
+      const result = claimTurn.body
       const payload = isRecord(result?.data) ? result.data : {}
       if (result !== null && result.code === 0) {
         this.markSignedIn(entry, payload)
@@ -181,21 +197,28 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
         `code ${String(result?.code ?? 'no-response')}: ${String(result?.msg ?? 'check-in rejected')}`,
       )
     } catch (error) {
+      if (isCredentialStopError(error)) {
+        this.markStoppedForDay(entry, errorMessage(error))
+        return
+      }
       this.recordFailure(entry, id, errorMessage(error))
     }
   }
 
-  private async postWithAuthRetry(
-    original: WorkBuddyCredentials,
-    current: WorkBuddyCredentials,
-    endpoint: string,
-  ): Promise<{ response: Record<string, unknown> | null; credentials: WorkBuddyCredentials }> {
-    let response = await this.post(`${current.backend}${endpoint}`, workBuddyHeaders(current))
-    if (!isUnauthorized(response)) return { response, credentials: current }
-    // A server-revoked token can still appear unexpired locally, so retry once after forcing refresh.
-    const refreshed = await this.forceRefresh(current)
-    response = await this.post(`${refreshed.backend}${endpoint}`, workBuddyHeaders(refreshed))
-    return { response, credentials: refreshed }
+  /** 401/403 and security refusals park the account for today without ever spending its refresh token. */
+  private stopOnAuthOrSecurity(entry: CheckinAccountState, response: CheckinPostResult): boolean {
+    const body = response.body
+    const code = typeof body?.code === 'number' ? body.code : undefined
+    const msg = typeof body?.msg === 'string' ? body.msg : (typeof body?.message === 'string' ? body.message : '')
+    if (
+      response.status === 401 || response.status === 403
+      || code === 401 || code === 403
+      || isSecurityBlockMessage(msg)
+    ) {
+      this.markStoppedForDay(entry, `HTTP ${response.status}${code !== undefined ? ` code ${code}` : ''}${msg ? `: ${msg.slice(0, 120)}` : ''}`)
+      return true
+    }
+    return false
   }
 
   private markSignedIn(entry: CheckinAccountState, data: Record<string, unknown>): void {
@@ -206,20 +229,14 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     if (totalCredits !== undefined) entry.totalCredits = totalCredits
   }
 
-  /** Renew through the shared flight after an early server rejection, never around it. */
-  private async forceRefresh(current: WorkBuddyCredentials): Promise<WorkBuddyCredentials> {
-    try {
-      return await this.store.renew(current, (candidate) => refreshCredentials(candidate, { fetchFn: this.fetchFn }))
-    } catch (error) {
-      this.logger?.warn(`[workbuddy-checkin] token refresh after 401 failed: ${errorMessage(error)}`)
-      return current
-    }
-  }
-
-  private async post(url: string, headers: Record<string, string>): Promise<Record<string, unknown> | null> {
-    const response = await this.fetchFn(url, {
+  private async post(
+    current: WorkBuddyCredentials,
+    endpoint: string,
+    product: WorkBuddyOutboundProduct,
+  ): Promise<CheckinPostResult> {
+    const response = await this.fetchFn(`${current.backend}${endpoint}`, {
       method: 'POST',
-      headers,
+      headers: workBuddyHeaders(current, {}, undefined, { product }),
       body: '{}',
       signal: AbortSignal.timeout(CHECKIN_TIMEOUT_MS),
     })
@@ -231,9 +248,6 @@ export class WorkBuddyCheckinService extends DailyCheckinScheduler<
     } catch {
       parsed = null
     }
-    if (parsed !== null) return parsed
-    // Preserve auth rejections on empty/non-JSON bodies so the 401 refresh-and-retry path still fires.
-    if (response.status === 401 || response.status === 403) return { code: response.status, msg: `HTTP ${response.status}` }
-    return null
+    return { status: response.status, body: parsed }
   }
 }

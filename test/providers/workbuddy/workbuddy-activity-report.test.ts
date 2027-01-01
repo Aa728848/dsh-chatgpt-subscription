@@ -31,7 +31,7 @@ describe('WorkBuddy activity report', () => {
     expect(event.conversationId).toBe('conv-1')
     expect(event.requestId).toBe('req-1')
     expect(event.requestModelId).toBe('deepseek-v4.1-flash')
-    expect(event.ideVersion).toBe('5.11.3')
+    expect(event.ideVersion).toBe('5.13.2')
     expect(event.qimei36).toMatch(/^[0-9a-f]{36}$/)
     expect(event.machineId).toBe(buildChatActivityEvent(credentials(), { now: 9999 }).machineId)
     expect(event['codebuddy.session_id']).toBe('conv-1')
@@ -39,7 +39,7 @@ describe('WorkBuddy activity report', () => {
 
   it('does not add the CN-only qimei36 fingerprint to an international account', () => {
     const event = buildChatActivityEvent(credentials('www.workbuddy.ai'))
-    expect(event.ideVersion).toBe('5.11.7')
+    expect(event.ideVersion).toBe('5.13.4')
     expect(event.qimei36).toBeUndefined()
   })
 

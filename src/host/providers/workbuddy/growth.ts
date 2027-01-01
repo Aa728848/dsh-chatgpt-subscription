@@ -7,7 +7,7 @@
 
 import { isRecord } from '../../common/json-utils.ts'
 import { workBuddyHeaders } from './client.ts'
-import { desktopUserAgent } from './outbound-identity.ts'
+import { DEFAULT_OUTBOUND_SETTING, type WorkBuddyOutboundProduct } from './outbound-identity.ts'
 import { isIntlDomain } from './types.ts'
 import type { WorkBuddyCredentials } from './token-store.ts'
 
@@ -44,12 +44,13 @@ export function envelopeOk(envelope: WorkBuddyEnvelope): boolean {
   return envelope.status >= 200 && envelope.status < 300 && (envelope.code === null || envelope.code === 0)
 }
 
-/** Headers for one non-chat call, presenting the desktop client that makes these calls. */
-export function workBuddyGrowthHeaders(credentials: GrowthCredentials, extra: Record<string, string> = {}): Record<string, string> {
-  return workBuddyHeaders(credentials, {
-    'user-agent': desktopUserAgent(isIntlDomain(credentials.domain) ? 'intl' : 'cn'),
-    ...extra,
-  })
+/** Headers for one non-chat call, using the account's own client persona without a mismatched UA override. */
+export function workBuddyGrowthHeaders(
+  credentials: GrowthCredentials,
+  extra: Record<string, string> = {},
+  product: WorkBuddyOutboundProduct = DEFAULT_OUTBOUND_SETTING,
+): Record<string, string> {
+  return workBuddyHeaders(credentials, extra, undefined, { product })
 }
 
 /** Send one call and read its envelope. Transport failures throw; HTTP and business refusals are returned. */
@@ -58,11 +59,11 @@ export async function workBuddyEnvelopeCall(
   credentials: GrowthCredentials,
   method: 'GET' | 'POST',
   url: string,
-  options: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {},
+  options: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal; product?: WorkBuddyOutboundProduct } = {},
 ): Promise<WorkBuddyEnvelope> {
   const response = await fetchFn(url, {
     method,
-    headers: workBuddyGrowthHeaders(credentials, options.headers),
+    headers: workBuddyGrowthHeaders(credentials, options.headers, options.product),
     // A body-less POST is sent as `{}`, the shape the desktop client sends.
     ...(method === 'POST' ? { body: JSON.stringify(options.body ?? {}) } : {}),
     ...(options.signal === undefined ? {} : { signal: options.signal }),

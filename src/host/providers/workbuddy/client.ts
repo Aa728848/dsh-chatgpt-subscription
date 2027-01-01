@@ -1,5 +1,5 @@
-import { asRecord, isRecord } from '../../common/json-utils.ts'
-import { createHash, randomUUID } from 'node:crypto'
+import { asRecord } from '../../common/json-utils.ts'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { LlmError } from '../../common/llm-compat.ts'
 import type {
@@ -11,12 +11,12 @@ import type {
 import {
   outboundIdentity,
   type WorkBuddyOutboundProduct,
+  DEFAULT_OUTBOUND_SETTING,
 } from './outbound-identity.ts'
 import {
   ACCOUNT_PATH,
   BILLING_PATH,
   CLIENT_PRODUCT,
-  CLIENT_USER_AGENT,
   CONFIG_PATH,
   DEFAULT_DOMAIN,
   DISCOVERY_TIMEOUT_MS,
@@ -26,11 +26,9 @@ import {
   HEADER_CONVERSATION_REQUEST_ID,
   HEADER_DOMAIN,
   HEADER_ENTERPRISE_ID,
-  HEADER_IDE_NAME,
   HEADER_PRODUCT,
   HEADER_REFRESH_SOURCE,
   HEADER_REFRESH_TOKEN,
-  HEADER_REQUESTED_WITH,
   HEADER_REQUEST_ID,
   HEADER_TENANT_ID,
   HEADER_USER_ID,
@@ -55,6 +53,8 @@ import { catalogSnapshotName, rehydrateCatalogCache, writeCatalogSnapshot } from
 export interface WorkBuddyRequestOptions {
   fetchFn?: typeof fetch
   signal?: AbortSignal
+  /** Client identity this call must present; callers pass the same product chat uses. */
+  product?: WorkBuddyOutboundProduct
 }
 
 function timeoutSignal(signal: AbortSignal | undefined, ms: number): AbortSignal {
@@ -87,6 +87,21 @@ function uuidFromSeed(seed: string): string {
   const hex = createHash('sha256').update(seed).digest('hex')
   const variant = ((Number.parseInt(hex[16] ?? '0', 16) & 0x3) | 0x8).toString(16)
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/** Deterministic 32-hex id derived from a seed (no hyphens), matching turn-scoped request ids. */
+function hexFromSeed(seed: string): string {
+  return createHash('sha256').update(seed).digest('hex').slice(0, 32)
+}
+
+/** Random 32-hex UUIDv7 text (no hyphens): the shape official request/message ids take on the wire. */
+function uuid7Hex(): string {
+  const bytes = randomBytes(16)
+  const now = Date.now()
+  for (let index = 0; index < 6; index += 1) bytes[index] = (now / 2 ** (8 * (5 - index))) & 0xff
+  bytes[6] = 0x70 | ((bytes[6] ?? 0) & 0x0f)
+  bytes[8] = 0x80 | ((bytes[8] ?? 0) & 0x3f)
+  return bytes.toString('hex')
 }
 
 /**
@@ -156,20 +171,21 @@ function conversationHeaders(channel: WorkBuddyChannelOptions): Record<string, s
   const seedable = accountKey !== '' || sessionId !== undefined
   const scoped = (tag: string): string => seedable ? uuidFromSeed(`${base}\0${tag}`) : randomUUID()
   const turnKey = channel.turnKey ?? ''
+  const turnRequestId = turnKey !== '' && seedable
+    ? hexFromSeed(`${base}\0turn\0${turnKey}`)
+    : uuid7Hex()
+  // Per REQUEST, never derived from the turn: the gateway reads these as the specific message
+  // and request, and both carry the same 32-hex UUIDv7 value on the official client.
+  const messageId = uuid7Hex()
   return {
     [HEADER_CONVERSATION_ID]: scoped('conversation'),
     // ONE user send, however many requests it takes: every tool step and every
     // replay after a renewal repeats this value, and the user's next message is
     // what changes it. A body with no user turn to name falls back to a fresh id.
-    [HEADER_CONVERSATION_REQUEST_ID]: turnKey === ''
-      ? (seedable ? randomUUID() : randomUUID())
-      : (seedable ? uuidFromSeed(`${base}\0turn\0${turnKey}`) : uuidFromSeed(`turn\0${turnKey}`)),
+    [HEADER_CONVERSATION_REQUEST_ID]: turnRequestId,
     [HEADER_ACP_CONNECTION_ID]: scoped('acp-connection'),
-    // Per REQUEST, never derived: the gateway reads these as the message and the
-    // request they belong to, and repeating one across two requests of a turn is
-    // what makes a retry look like a duplicate send.
-    [HEADER_CONVERSATION_MESSAGE_ID]: randomUUID(),
-    [HEADER_REQUEST_ID]: randomUUID(),
+    [HEADER_CONVERSATION_MESSAGE_ID]: messageId,
+    [HEADER_REQUEST_ID]: messageId,
   }
 }
 
@@ -187,29 +203,31 @@ function messagesHeaders(): Record<string, string> {
 }
 
 /**
- * Attribution and identity headers for one backend request. The gateway gates on this header set: the
- * international deployment answers 401 without the CLI user agent and matching `Origin`/`Referer`, and
- * both deployments read the account identity headers rather than deriving it from the bearer token
- * alone. `channel` marks a request to the chat endpoint, which is the only surface whose channel check
- * wants the {@link conversationHeaders} group.
+ * Attribution and identity headers for one backend request. All surfaces of one account pass the same
+ * `product` persona so UA and X-IDE-* / X-Client-* never disagree; chat passes `channel` to opt into
+ * the `conversationHeaders` group. Keys are merged case-insensitively and emitted lowercase so WHATWG
+ * Headers never joins two case variants into a comma-separated value on the wire.
  */
 export function workBuddyHeaders(
   credentials: Pick<WorkBuddyCredentials, 'accessToken' | 'domain' | 'uid' | 'enterpriseId' | 'backend'>,
   extra: Record<string, string> = {},
   channel?: WorkBuddyChannelOptions,
+  options?: { product?: WorkBuddyOutboundProduct },
 ): Record<string, string> {
   const domain = credentials.domain || DEFAULT_DOMAIN
   const intl = isIntlDomain(domain)
-  // The group is sent on BOTH deployments now. It was measured necessary on the
-  // international gateway, and the domestic one accepts it either way; the
-  // desktop client's own requests carry the same five headers to both, so a
-  // per-region split was a difference this route invented rather than found.
+  const product = options?.product ?? channel?.product ?? DEFAULT_OUTBOUND_SETTING
+  // Conversation ids belong to the chat channel check only; non-chat calls (refresh, config,
+  // billing, check-in) present the same client identity without inventing conversation ids.
   const conversation = channel === undefined ? {} : conversationHeaders(channel)
-  // The identity owns the user agent and the client-shaped header block. The
-  // shipped `cli` product contributes no overrides at all, so an install that
-  // never touches the preference sends exactly the headers it always has.
-  const identity = outboundIdentity(channel?.product ?? 'cli', intl ? 'intl' : 'cn', credentials.uid ?? '')
-  return {
+  const identity = outboundIdentity(product, intl ? 'intl' : 'cn', credentials.uid ?? '')
+  // Merge case-insensitively and emit lowercase keys (as HTTP/2 puts them on the wire). Mixing
+  // 'x-ide-name' and 'X-IDE-Name' in one object otherwise becomes a comma-joined duplicate header.
+  const merged: Record<string, string> = {}
+  const put = (record: Record<string, string>): void => {
+    for (const [key, value] of Object.entries(record)) merged[key.toLowerCase()] = value
+  }
+  put({
     'content-type': 'application/json',
     accept: 'application/json',
     authorization: `Bearer ${credentials.accessToken}`,
@@ -218,16 +236,15 @@ export function workBuddyHeaders(
     [HEADER_TENANT_ID]: credentials.enterpriseId ?? '',
     [HEADER_DOMAIN]: domain,
     [HEADER_PRODUCT]: CLIENT_PRODUCT,
-    [HEADER_IDE_NAME]: 'CodeBuddyIDE',
-    [HEADER_REQUESTED_WITH]: 'XMLHttpRequest',
     'user-agent': identity.userAgent,
     // The international backend validates the browser origin the IDE would send.
     ...(intl ? { origin: credentials.backend, referer: `${credentials.backend}/` } : {}),
-    ...conversation,
-    ...identity.headers(conversation),
-    ...(channel?.messages === true ? messagesHeaders() : {}),
-    ...extra,
-  }
+  })
+  put(conversation)
+  put(identity.headers(conversation))
+  if (channel?.messages === true) put(messagesHeaders())
+  put(extra)
+  return merged
 }
 
 /**
@@ -252,52 +269,137 @@ export function encodedBodyHeaders(encoding: string | undefined): Record<string,
 }
 
 /**
- * Refresh an access token against the endpoint the official IDE uses.
- *
- * The response carries a whole new `auth` block rather than just a token, so it
- * is merged over the current one: fields the endpoint omits (the domain, the
- * refresh lifetime) must survive, or the next refresh would lose its target.
+ * True only when the refusal came from the token service itself and says the refresh token is dead
+ * (`12153` or its invalid_grant / revoked wording in a JSON body), never an edge HTML 401/403 page or
+ * a bare status code. Marking a WAF page as a dead sign-in parks healthy accounts for good.
+ */
+function isConfirmedRefreshTokenRefusal(code: number | undefined, msg: string, text: string): boolean {
+  if (code === 12153) return true
+  const looksHtml = /<html|<head|<body/i.test(text)
+  const haystack = msg !== '' ? msg : (text.length <= 300 && !looksHtml ? text : '')
+  return /invalid_grant|refresh token revoked|invalid refresh token|offline user session not found/i.test(haystack)
+}
+
+function refreshUncertainError(
+  message: string,
+  cause?: unknown,
+  status?: number,
+  code: 'TRANSPORT' | 'ABORTED' = 'TRANSPORT',
+): LlmError {
+  const error = new LlmError(message, code, {
+    ...(cause === undefined ? {} : { cause }),
+    ...(status === undefined ? {} : { status }),
+  }) as LlmError & { refreshUncertain?: boolean }
+  error.refreshUncertain = true
+  return error
+}
+
+export { isUncertainRefreshError } from './types.ts'
+
+/**
+ * Renew an access token with the SAME client identity (UA and X-Client-* / X-IDE-* family) as chat.
+ * A rotated refresh token cannot be replayed: redirects are refused without following, keep-alive is
+ * not shared, and only a confirmed token-service refusal becomes INVALID_CREDENTIAL. Lost responses,
+ * HTML edge refusals and truncated JSON stay transient and carry refreshUncertain when a request may
+ * already have reached the server.
  */
 export async function refreshCredentials(
   credentials: WorkBuddyCredentials,
   options: WorkBuddyRequestOptions = {},
 ): Promise<WorkBuddyCredentials> {
   const fetchFn = options.fetchFn ?? fetch
-  const response = await fetchFn(`${credentials.backend}${REFRESH_PATH}`, {
-    method: 'POST',
-    headers: workBuddyHeaders(credentials, {
-      [HEADER_REFRESH_TOKEN]: credentials.refreshToken,
-      [HEADER_REFRESH_SOURCE]: refreshSourceForDomain(credentials.domain),
-    }),
-    body: '{}',
-    signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
-  })
+  const product = options.product ?? DEFAULT_OUTBOUND_SETTING
+  let response: Response
+  try {
+    response = await fetchFn(`${credentials.backend}${REFRESH_PATH}`, {
+      method: 'POST',
+      headers: workBuddyHeaders(credentials, {
+        [HEADER_REFRESH_TOKEN]: credentials.refreshToken,
+        [HEADER_REFRESH_SOURCE]: refreshSourceForDomain(credentials.domain),
+        connection: 'close',
+      }, undefined, { product }),
+      body: '{}',
+      // Following a 307/308 replays the single-use refresh token a second time in one call.
+      redirect: 'error',
+      signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
+    })
+  } catch (error) {
+    // By the time fetch rejects (including redirect: 'error' after a 30x answer), the request may
+    // already have rotated the token upstream; never immediately re-send it.
+    const aborted = options.signal?.aborted === true
+    throw refreshUncertainError(
+      `${PROVIDER_NAME} token refresh did not complete cleanly; holding this token generation`,
+      error,
+      undefined,
+      aborted ? 'ABORTED' : 'TRANSPORT',
+    )
+  }
 
-  const text = await response.text().catch(() => '')
-  // A refresh the service refused is permanent for this account: the pool
-  // records it and routes to another one, while a transport failure stays
-  // transient and must leave the account in place.
+  let text: string
+  try {
+    text = await response.text()
+  } catch (error) {
+    throw refreshUncertainError(
+      `${PROVIDER_NAME} token refresh body could not be read completely`,
+      error,
+      response.status,
+    )
+  }
+  let parsed: unknown
+  let parseFailed = false
+  try {
+    parsed = text.trim() === '' ? undefined : JSON.parse(text)
+  } catch {
+    parseFailed = true
+  }
+  const payload = asRecord(parsed)
+  const code = typeof payload?.code === 'number' && Number.isFinite(payload.code) ? payload.code : undefined
+  const msg = asString(payload?.msg) ?? ''
+  const detail = (msg !== '' ? msg : text).slice(0, 160)
+
   if (!response.ok) {
-    const detail = text.slice(0, 200)
+    if (response.status >= 300 && response.status < 400) {
+      throw refreshUncertainError(
+        `${PROVIDER_NAME} token refresh was redirected (${response.status}); holding this token generation`,
+        undefined,
+        response.status,
+      )
+    }
+    if (isConfirmedRefreshTokenRefusal(code, msg, text)) {
+      throw new LlmError(
+        `${PROVIDER_NAME} token refresh was refused by the token service (${response.status}${code !== undefined ? `, code ${code}` : ''})${detail ? `: ${detail}` : ''}`,
+        'INVALID_CREDENTIAL',
+        { status: response.status },
+      )
+    }
+    // HTML 401/403, rate limits and 5xx come from the edge or gateway, not a verdict on the token.
     throw new LlmError(
       `${PROVIDER_NAME} token refresh failed (${response.status})${detail ? `: ${detail}` : ''}`,
-      response.status === 401 || response.status === 403 ? 'INVALID_CREDENTIAL' : 'TRANSPORT',
+      'TRANSPORT',
       { status: response.status },
     )
   }
 
-  const payload = asRecord(JSON.parse(text) as unknown)
-  const data = asRecord(payload?.data)
-  if (payload === undefined || payload.code !== 0 || data === undefined) {
+  if (parseFailed || payload === undefined) {
+    throw refreshUncertainError(`${PROVIDER_NAME} token refresh returned an unreadable body; holding this token generation`)
+  }
+  const data = asRecord(payload.data)
+  if (code !== 0 || data === undefined) {
+    if (isConfirmedRefreshTokenRefusal(code, msg, text)) {
+      throw new LlmError(
+        `${PROVIDER_NAME} token refresh was refused by the token service (${code !== undefined ? `code ${code}` : 'no code'})${detail ? `: ${detail}` : ''}`,
+        'INVALID_CREDENTIAL',
+      )
+    }
     throw new LlmError(
-      `${PROVIDER_NAME} token refresh was rejected: ${asString(payload?.msg) ?? 'no detail'}`,
-      'INVALID_CREDENTIAL',
+      `${PROVIDER_NAME} token refresh was not completed: ${detail || 'no detail'}`,
+      'TRANSPORT',
     )
   }
 
   const accessToken = asString(data.accessToken)
   if (accessToken === undefined) {
-    throw new Error(`${PROVIDER_NAME} token refresh returned no access token`)
+    throw refreshUncertainError(`${PROVIDER_NAME} token refresh returned no access token; holding this token generation`)
   }
 
   const expiresIn = asNumber(data.expiresIn)
@@ -347,9 +449,10 @@ export async function fetchAccountIdentity(
   options: WorkBuddyRequestOptions = {},
 ): Promise<WorkBuddyTokenIdentity | null> {
   const fetchFn = options.fetchFn ?? fetch
+  const product = options.product ?? credentials.outboundProduct ?? DEFAULT_OUTBOUND_SETTING
   try {
     const response = await fetchFn(`${credentials.backend}${ACCOUNT_PATH}`, {
-      headers: workBuddyHeaders(credentials),
+      headers: workBuddyHeaders(credentials, {}, undefined, { product }),
       signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
     })
     if (!response.ok) return null
@@ -453,11 +556,16 @@ export function parseConfigModels(payload: unknown, region: WorkBuddyCredentials
   return models
 }
 
-let cachedCatalog: { region: WorkBuddyCredentials['region']; models: WorkBuddyModelEntry[]; fetchedAt: number } | undefined
+let cachedCatalog: {
+  region: WorkBuddyCredentials['region']
+  product: WorkBuddyOutboundProduct
+  models: WorkBuddyModelEntry[]
+  fetchedAt: number
+} | undefined
 /** Bumped by every cache clear so a fetch already in flight cannot publish. */
 let catalogCacheEpoch = 0
 let catalogInFlight: Promise<WorkBuddyModelEntry[]> | null = null
-let catalogInFlightRegion: WorkBuddyCredentials['region'] | null = null
+let catalogInFlightRegion: string | null = null
 const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000
 /**
  * Snapshot scopes already consulted in this process.
@@ -493,16 +601,12 @@ export async function fetchConfigCatalog(
   options: WorkBuddyRequestOptions = {},
 ): Promise<WorkBuddyModelEntry[]> {
   const fetchFn = options.fetchFn ?? fetch
-  // Catalog discovery presents the WorkBuddy desktop client even when the user
-  // pins another identity for chat. The CLI identity answers `/v3/config` with
-  // a reduced, older list that omits models the desktop client can use (for
-  // example K3.2 Flash on the international backend).
-  const catalogIdentity = outboundIdentity('workbuddy', credentials.region, credentials.uid ?? '')
+  // /v3/config presents the same client identity as the account's chat and refresh so one session
+  // never alternates between desktop and CLI personas. Model rows absent from a reduced live list
+  // still reach the picker through withUnpublishedModels below.
+  const product = options.product ?? DEFAULT_OUTBOUND_SETTING
   const response = await fetchFn(`${credentials.backend}${CONFIG_PATH}`, {
-    headers: workBuddyHeaders(credentials, {
-      'user-agent': catalogIdentity.userAgent,
-      ...catalogIdentity.headers({}),
-    }),
+    headers: workBuddyHeaders(credentials, {}, undefined, { product }),
     signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
   })
   if (!response.ok) {
@@ -526,8 +630,10 @@ export async function loadConfigCatalog(
   options: WorkBuddyRequestOptions & { force?: boolean } = {},
 ): Promise<WorkBuddyModelEntry[]> {
   if (options.force === true) return refreshConfigCatalog(credentials, options)
+  const product = options.product ?? DEFAULT_OUTBOUND_SETTING
   if (cachedCatalog !== undefined
     && cachedCatalog.region === credentials.region
+    && cachedCatalog.product === product
     && Date.now() - cachedCatalog.fetchedAt < CATALOG_CACHE_TTL_MS) {
     return cachedCatalog.models
   }
@@ -535,7 +641,7 @@ export async function loadConfigCatalog(
   // declare only the region they came from, so the caller's region filter drops
   // every one of them and the picker ends up offering nothing instead of
   // falling back to the shipped table.
-  if (cachedCatalog !== undefined && cachedCatalog.region === credentials.region) {
+  if (cachedCatalog !== undefined && cachedCatalog.region === credentials.region && cachedCatalog.product === product) {
     void refreshConfigCatalog(credentials, options).catch(() => undefined)
     return cachedCatalog.models
   }
@@ -568,6 +674,7 @@ export async function loadConfigCatalog(
         // that window instead of leaving the picker short until the background refresh lands.
         cachedCatalog = {
           region: credentials.region,
+          product,
           models: withUnpublishedModels(models, credentials.region),
           fetchedAt,
         }
@@ -587,11 +694,13 @@ function refreshConfigCatalog(
   credentials: WorkBuddyCredentials,
   options: WorkBuddyRequestOptions = {},
 ): Promise<WorkBuddyModelEntry[]> {
-  if (catalogInFlight && catalogInFlightRegion === credentials.region) return catalogInFlight
+  const product = options.product ?? DEFAULT_OUTBOUND_SETTING
+  const flightKey = `${credentials.region}:${product}`
+  if (catalogInFlight && catalogInFlightRegion === flightKey) return catalogInFlight
   // Sampled before the fetch: a clear during it must silence the publish below.
   const epoch = catalogCacheEpoch
   const sameRegionCache = (): WorkBuddyModelEntry[] =>
-    cachedCatalog?.region === credentials.region ? cachedCatalog.models : []
+    cachedCatalog?.region === credentials.region && cachedCatalog.product === product ? cachedCatalog.models : []
   const request = fetchConfigCatalog(credentials, options)
     .then((models) => {
       // A clear landed mid-flight: answer the caller but publish nothing, or the
@@ -599,7 +708,7 @@ function refreshConfigCatalog(
       if (epoch !== catalogCacheEpoch) return models.length > 0 ? models : sameRegionCache()
       if (models.length > 0) {
         const fetchedAt = Date.now()
-        cachedCatalog = { region: credentials.region, models, fetchedAt }
+        cachedCatalog = { region: credentials.region, product, models, fetchedAt }
         void writeCatalogSnapshot(catalogSnapshotName('workbuddy', credentials.region), models, fetchedAt)
         return models
       }
@@ -607,7 +716,7 @@ function refreshConfigCatalog(
     })
     .catch(() => sameRegionCache())
   catalogInFlight = request
-  catalogInFlightRegion = credentials.region
+  catalogInFlightRegion = flightKey
   return request.finally(() => {
     if (catalogInFlight === request) {
       catalogInFlight = null
@@ -853,6 +962,7 @@ export async function fetchAccountQuota(
   force = false,
   accountId: string | null = null,
   hiddenAccountIds: readonly string[] = [],
+  product: WorkBuddyOutboundProduct = DEFAULT_OUTBOUND_SETTING,
 ): Promise<WorkBuddyAccountQuota> {
   const credentials = await store.read({ accountId, hiddenAccountIds })
   if (credentials === null) throw new Error(`Not signed in to ${PROVIDER_NAME}.`)
@@ -871,11 +981,11 @@ export async function fetchAccountQuota(
     const current = await store.read({ accountId: requestedAccountId, hiddenAccountIds })
     if (current === null) throw new Error(`Not signed in to ${PROVIDER_NAME}.`)
 
-    const fresh = await store.ensureFresh(current, (candidate) => refreshCredentials(candidate, { fetchFn }))
+    const fresh = await store.ensureFresh(current, (candidate) => refreshCredentials(candidate, { fetchFn, product }))
 
     const response = await fetchFn(`${fresh.backend}${BILLING_PATH}`, {
       method: 'POST',
-      headers: workBuddyHeaders(fresh),
+      headers: workBuddyHeaders(fresh, {}, undefined, { product }),
       body: '{}',
       signal: timeoutSignal(undefined, DISCOVERY_TIMEOUT_MS),
     })

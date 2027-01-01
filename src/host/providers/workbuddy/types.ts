@@ -74,14 +74,10 @@ export const LOGIN_POLL_INTERVAL_MS = 1_500
 export const LOGIN_TIMEOUT_MS = 5 * 60 * 1000
 
 /**
- * User-Agent every request carries. Measured: `CodeBuddyIDE` is accepted by the chat endpoint but
- * rejected by `/v3/config` with 400 `code 12403` ("check ua, get coding copilot version error"), and
- * the international chat endpoint answers 401 to it outright. The CLI identity is accepted by all
- * three surfaces on both regions, so it is the single identity this route uses rather than switching
- * per endpoint. The build number follows the CLI the current desktop clients bundle; this line has not
- * re-measured it.
+ * Standalone CodeBuddy CLI User-Agent for the `cli` outbound product. Must stay on the same version
+ * as `CLI_VERSION` in outbound-identity.ts so `user-agent` and `X-IDE-Version` agree on every call.
  */
-export const CLIENT_USER_AGENT = 'CLI/2.176.0 CodeBuddy/2.176.0'
+export const CLIENT_USER_AGENT = 'CLI/2.192.0 CodeBuddy/2.192.0'
 
 /** Client identity headers the gateway gates on. */
 export const HEADER_USER_ID = 'x-user-id'
@@ -121,6 +117,19 @@ export const QUOTA_CACHE_TTL_MS = 2 * 60 * 1000
  */
 export const STREAM_IDLE_TIMEOUT_MS = 120_000
 export const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT'
+
+/** Whether a failure is a credential/security verdict that must end automatic calls for today. */
+export function isCredentialStopError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if ((error as { code?: unknown }).code === 'INVALID_CREDENTIAL') return true
+  return /desktop owns this sign-in|refresh token revoked|invalid_grant/i.test(error.message)
+}
+
+/** Type guard for refresh failures where the server may already have rotated the token. */
+export function isUncertainRefreshError(error: unknown): boolean {
+  return error instanceof Error
+    && (error as { refreshUncertain?: unknown }).refreshUncertain === true
+}
 
 export const DEFAULT_MAX_TOKENS = 32_768
 export const DEFAULT_CONTEXT_WINDOW = 128_000

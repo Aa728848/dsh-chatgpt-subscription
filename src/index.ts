@@ -507,7 +507,9 @@ import {
   FileModelSettingsStore as WorkBuddyModelSettingsStore,
   WorkBuddyAtRestKeyStore,
   registerWorkBuddyPreferenceStore,
+  workBuddyAccountId,
 } from './host/providers/workbuddy/token-store.ts'
+import { accountOutboundProduct } from './host/providers/workbuddy/outbound-identity.ts'
 import { WorkBuddyUsageLedger } from './host/providers/workbuddy/guardrails.ts'
 import { PROVIDER_ID as WORKBUDDY_PROVIDER_ID, PROVIDER_NAME as WORKBUDDY_PROVIDER_NAME } from './host/providers/workbuddy/types.ts'
 import { CHECKIN_TICK_MS as WORKBUDDY_CHECKIN_TICK_MS, WorkBuddyCheckinService } from './host/providers/workbuddy/checkin.ts'
@@ -1874,6 +1876,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         hiddenAccountIds: current.hiddenAccountIds,
         modelRules: current.modelRules,
         preferExpiringCredits: current.preferExpiringCredits,
+        outboundIdentity: current.outboundIdentity,
       }
     },
   })
@@ -2892,6 +2895,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       settings: () => workBuddyPreferences.status().checkin,
       ready: () => workBuddyPreferences.ready(),
       logger: ctx.logger,
+      product: (credentials) => accountOutboundProduct(credentials, workBuddyPreferences.status().outboundIdentity, workBuddyAccountId(credentials)),
     })
     const workBuddyCheckinTick = (): void => {
       void workBuddyCheckin.tick().catch((error) => {
@@ -2936,6 +2940,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       features: () => workBuddyFeatures,
       ready: () => workBuddyPreferences.ready(),
       logger: ctx.logger,
+      product: (credentials) => accountOutboundProduct(credentials, workBuddyPreferences.status().outboundIdentity, workBuddyAccountId(credentials)),
     })
     const workBuddyAutomationTick = (): void => {
       void workBuddyAutomation.tick().catch((error) => {

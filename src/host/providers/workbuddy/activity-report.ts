@@ -9,7 +9,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { isRecord } from '../../common/json-utils.ts'
 import { workBuddyGrowthBase } from './growth.ts'
-import { desktopUserAgent } from './outbound-identity.ts'
+import { DESKTOP_VERSION_CN, DESKTOP_VERSION_INTL, desktopUserAgent } from './outbound-identity.ts'
 import { isIntlDomain } from './types.ts'
 import type { WorkBuddyCredentials } from './token-store.ts'
 
@@ -18,12 +18,11 @@ export const ACTIVITY_REPORT_PATH = '/v2/report'
 /** Timeout for the one small JSON request; it is not a streaming call. */
 const REPORT_TIMEOUT_MS = 20_000
 
-const DESKTOP_VERSION_CN = '5.11.3'
-const DESKTOP_COMMIT_CN = 'ecace0f7028166695994300182295329b8b95449'
-const DESKTOP_RELEASE_CN = 1794502169764
-const DESKTOP_VERSION_INTL = '5.11.7'
-const DESKTOP_COMMIT_INTL = '525fde106956c7265f8b4d8d93aadd139915588b'
-const DESKTOP_RELEASE_INTL = 1795618165629
+// (version, commit, releaseDate) is one build tuple: each version must describe the same desktop build.
+const DESKTOP_COMMIT_CN = '396a5079cb16c7d9d49ab5d5883f41eebff8c92c'
+const DESKTOP_RELEASE_CN = 1797426483995
+const DESKTOP_COMMIT_INTL = '82cc282b2b5e822760b39059de5cc49f834915c5'
+const DESKTOP_RELEASE_INTL = 1798102203497
 
 export interface ChatActivityOptions {
   /** Clock injection for tests; the event's timestamp is the only use. */

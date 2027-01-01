@@ -48,17 +48,31 @@ export function resolveOutboundProduct(
 }
 
 /**
- * Desktop build each region's own client presents. The two regions ship separately and are no longer
- * on the same build. Not yet measured on this line's own traffic.
+ * Persona one account must present on every surface. A sign-in created through the plugin carries
+ * the product its OAuth handshake already used; credentials without that stamp fall back to the
+ * configured preference (or the per-account stable hash under 'auto').
  */
-const DESKTOP_VERSION_CN = '5.11.3'
-const DESKTOP_VERSION_INTL = '5.11.7'
-/** The CLI bundled inside both desktop builds (`@genie/agent-cli`'s version). */
-const DESKTOP_CLI_VERSION = '2.176.0'
+export function accountOutboundProduct(
+  credentials: { outboundProduct?: WorkBuddyOutboundProduct },
+  setting: WorkBuddyOutboundSetting,
+  accountKey: string,
+): WorkBuddyOutboundProduct {
+  return credentials.outboundProduct ?? resolveOutboundProduct(setting, accountKey)
+}
+
+/**
+ * Desktop build each region's own client presents. The two regions ship separately; each UA keeps
+ * its own applicationName segment (capitalised WorkBuddy on CN, workbuddy-ai on international).
+ */
+export const DESKTOP_VERSION_CN = '5.13.2'
+export const DESKTOP_VERSION_INTL = '5.13.4'
+/** The CLI bundled inside each region's desktop build (`@genie/agent-cli`'s version). */
+const DESKTOP_CLI_VERSION_CN = '2.185.0'
+const DESKTOP_CLI_VERSION_INTL = '2.185.0'
 const DESKTOP_APP_NAME_CN = 'WorkBuddy'
 const DESKTOP_APP_NAME_INTL = 'workbuddy-ai'
-const DESKTOP_UA_CN = `WorkBuddy/${DESKTOP_VERSION_CN} ${DESKTOP_APP_NAME_CN}/${DESKTOP_VERSION_CN} CLI/${DESKTOP_CLI_VERSION}`
-const DESKTOP_UA_INTL = `WorkBuddy/${DESKTOP_VERSION_INTL} ${DESKTOP_APP_NAME_INTL}/${DESKTOP_VERSION_INTL} CLI/${DESKTOP_CLI_VERSION}`
+const DESKTOP_UA_CN = `WorkBuddy/${DESKTOP_VERSION_CN} ${DESKTOP_APP_NAME_CN}/${DESKTOP_VERSION_CN} CLI/${DESKTOP_CLI_VERSION_CN}`
+const DESKTOP_UA_INTL = `WorkBuddy/${DESKTOP_VERSION_INTL} ${DESKTOP_APP_NAME_INTL}/${DESKTOP_VERSION_INTL} CLI/${DESKTOP_CLI_VERSION_INTL}`
 /** Where the 5.9 desktop client says its agent runs (absent from 5.8). */
 const DESKTOP_AGENT_RUNTIME = 'local-agent'
 /**
@@ -94,12 +108,11 @@ const SDK_ARCH: Readonly<Record<string, string>> = {
   x32: 'x32',
 }
 
-/**
- * The CLI identity, the same agent the sign-in and config calls present. It is NOT the default:
- * a bare `CLI/...` agent is one upstream refuses with 10085 on chat, so it is only reachable by a
- * deployment that pins `cli` on purpose.
- */
+/** The CLI identity, reachable when a deployment pins `cli` or assigns it under `auto`. */
 const CLI_UA = CLIENT_USER_AGENT
+/** Standalone CodeBuddy CLI build and OpenAI SDK build this CLI profile presents together. */
+export const CLI_VERSION = '2.192.0'
+const CLI_OPENAI_SDK_VERSION = '7.39.0'
 
 /**
  * A stable pseudo-device id for one account. Same derivation as the measured clients (`derive_id`: md5
@@ -115,6 +128,52 @@ export function deriveMachineId(uid: string): string {
 
 function hexId(): string {
   return createHash('sha256').update(`${Date.now()}${Math.random()}`).digest('hex').slice(0, 32)
+}
+
+/** Case-insensitive lookup into a header map whose keys may be wire-lowercase or canonical-case. */
+function headerFrom(conversation: Readonly<Record<string, string>>, name: string): string | undefined {
+  const wanted = name.toLowerCase()
+  for (const [key, value] of Object.entries(conversation)) {
+    if (key.toLowerCase() === wanted) return value
+  }
+  return undefined
+}
+
+/** Root request id mirrors the turn's conversation request id whenever one is present. */
+function rootRequestHeader(conversation: Readonly<Record<string, string>>): Record<string, string> {
+  const requestId = headerFrom(conversation, 'X-Conversation-Request-ID')
+  return requestId === undefined ? {} : { 'X-Root-Request-ID': requestId }
+}
+
+/** Lowercase `X-Client-Platform` token matching the desktop client's own platform naming. */
+function clientPlatformToken(region: 'cn' | 'intl'): string {
+  if (process.platform === 'darwin') return 'macos'
+  if (process.platform === 'win32') return 'windows'
+  // The CN desktop build presented here is the Windows client; never claim an unconfigured Linux desktop.
+  return region === 'cn' ? 'windows' : 'linux'
+}
+
+/** `X-Client-*` trio the desktop client sends on its first-party calls. */
+function desktopClientHeaders(region: 'cn' | 'intl'): Record<string, string> {
+  return {
+    'X-Client-Version': region === 'cn' ? DESKTOP_VERSION_CN : DESKTOP_VERSION_INTL,
+    'X-Client-Platform': clientPlatformToken(region),
+    'X-Client-Product': region === 'cn' ? DESKTOP_APP_NAME_CN : DESKTOP_APP_NAME_INTL,
+  }
+}
+
+/** OpenAI SDK fingerprint headers shared by desktop sidecar and CLI chat calls. */
+function stainlessHeaders(sdkVersion: string): Record<string, string> {
+  return {
+    'X-Stainless-Lang': 'js',
+    'X-Stainless-Package-Version': sdkVersion,
+    'X-Stainless-Runtime': 'node',
+    'X-Stainless-Runtime-Version': DESKTOP_NODE_VERSION,
+    'X-Stainless-Retry-Count': '0',
+    'X-Stainless-Timeout': '1200',
+    'X-Stainless-OS': SDK_OS[process.platform] ?? `Other:${process.platform}`,
+    'X-Stainless-Arch': SDK_ARCH[process.arch] ?? `other:${process.arch}`,
+  }
 }
 
 /** One conversation request's trace chain, as the desktop client emits it. */
@@ -167,23 +226,9 @@ export function outboundIdentity(
         'X-IDE-Version': version,
         'X-Private-Data': 'true',
         'X-Machine-ID': deriveMachineId(uid),
-        // The OpenAI SDK's fingerprint, exactly as the bundled CLI's fetch
-        // passes it on. Not decoration: an agent that claims the CLI's
-        // User-Agent but none of the SDK headers it always sends is the kind
-        // of mismatch that gets a build refused.
-        'X-Stainless-Lang': 'js',
-        'X-Stainless-Package-Version': DESKTOP_OPENAI_SDK_VERSION,
-        'X-Stainless-Runtime': 'node',
-        'X-Stainless-Runtime-Version': DESKTOP_NODE_VERSION,
-        'X-Stainless-Retry-Count': '0',
-        'X-Stainless-Timeout': '1200',
-        'X-Stainless-OS': SDK_OS[process.platform] ?? `Other:${process.platform}`,
-        'X-Stainless-Arch': SDK_ARCH[process.arch] ?? `other:${process.arch}`,
-        // The desktop client sends the root request id alongside the
-        // conversation request id; both name the same user send.
-        ...(conversation['X-Conversation-Request-ID'] === undefined
-          ? {}
-          : { 'X-Root-Request-ID': conversation['X-Conversation-Request-ID']! }),
+        ...desktopClientHeaders(region),
+        ...stainlessHeaders(DESKTOP_OPENAI_SDK_VERSION),
+        ...rootRequestHeader(conversation),
         ...traceHeaders(),
       }),
     }
@@ -200,16 +245,30 @@ export function outboundIdentity(
         'X-Product-Version': VSCODE_PRODUCT_VERSION,
         'X-Env-ID': 'production',
         'X-Machine-ID': deriveMachineId(uid),
-        ...(conversation['X-Conversation-Request-ID'] === undefined
-          ? {}
-          : { 'X-Root-Request-ID': conversation['X-Conversation-Request-ID']! }),
+        ...rootRequestHeader(conversation),
       }),
     }
   }
-  // cli: no overrides. Byte-for-byte the identity this line has always sent,
-  // kept as an opt-in escape hatch rather than as the default (see
-  // DEFAULT_OUTBOUND_SETTING for why the default moved).
-  return { product: 'cli', userAgent: CLI_UA, headers: () => ({}) }
+  // Standalone CodeBuddy CLI: its own IDE, agent and SDK headers must travel with its UA so a
+  // CLI agent never rides on IDE-only headers like X-IDE-Name: CodeBuddyIDE.
+  return {
+    product: 'cli',
+    userAgent: CLI_UA,
+    headers: (conversation) => ({
+      'X-Agent-Intent': 'craft',
+      'X-Agent-Purpose': 'conversation',
+      'X-Agent-Type': 'main',
+      'X-Agent-Runtime': 'other',
+      'X-Agent-Core': 'agent-cli',
+      'X-IDE-Name': 'CLI',
+      'X-IDE-Type': 'CLI',
+      'X-IDE-Version': CLI_VERSION,
+      'X-Private-Data': 'false',
+      ...stainlessHeaders(CLI_OPENAI_SDK_VERSION),
+      ...rootRequestHeader(conversation),
+      ...traceHeaders(),
+    }),
+  }
 }
 
 /**

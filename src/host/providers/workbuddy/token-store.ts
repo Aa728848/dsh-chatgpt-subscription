@@ -3,6 +3,7 @@ import { LlmError } from '../../common/llm-compat.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import type {
@@ -42,6 +43,7 @@ import {
   OUTBOUND_IDENTITY_VERSION,
   migrateOutboundSettingDocument,
   normalizeOutboundSetting,
+  type WorkBuddyOutboundProduct,
   type WorkBuddyOutboundSetting,
 } from './outbound-identity.ts'
 import { normalizeWorkBuddyModelRules } from './model-rules.ts'
@@ -65,6 +67,7 @@ import {
   DEFAULT_DOMAIN,
   backendForDomain,
   isIntlDomain,
+  isUncertainRefreshError,
   regionForDomain,
 } from './types.ts'
 
@@ -115,6 +118,8 @@ export interface WorkBuddyCredentials {
   sourceMtimeMs: number
   /** Which store owns the secret; only managed credentials may be deleted. */
   source: 'desktop' | 'managed'
+  /** Client persona this sign-in was created with, so refresh and chat keep the same identity. */
+  outboundProduct?: WorkBuddyOutboundProduct
   /**
    * Sealed token material, when the file holds `$wbEncrypted` envelopes.
    *
@@ -670,6 +675,9 @@ export function parseManagedCredentials(value: unknown): WorkBuddyCredentials[] 
       sourceFile: '',
       sourceMtimeMs: 0,
       source: 'managed',
+      ...(item.outboundProduct === 'workbuddy' || item.outboundProduct === 'cli' || item.outboundProduct === 'vscode'
+        ? { outboundProduct: item.outboundProduct }
+        : {}),
     })
   })
 }
@@ -796,6 +804,22 @@ function createManagedCredentialBackend(filePath: string): CredentialStore<{ ver
 }
 
 const managedOperations = new Map<string, Promise<void>>()
+/** Separate in-process gate for refresh transactions; inner store reads still use managedOperations. */
+const managedRefreshGates = new Map<string, Promise<void>>()
+
+/** Three times the 20 s token-endpoint timeout so a live holder is never robbed mid-refresh. */
+const REFRESH_LOCK_STALE_MS = 60_000
+/** Covers one full slow token refresh plus disk commit by the process ahead of us. */
+const REFRESH_LOCK_WAIT_MS = 30_000
+const REFRESH_LOCK_POLL_MS = 120
+
+/** Hold a possibly-spent refresh token this long after an unconfirmed outcome. */
+const REFRESH_UNCERTAIN_HOLD_MS = 5 * 60_000
+const MAX_UNCERTAIN_REFRESH_TRACKED = 512
+
+function refreshTokenFingerprint(refreshToken: string): string {
+  return createHash('sha256').update(refreshToken).digest('hex').slice(0, 16)
+}
 
 interface WorkBuddyRefreshFlight {
   accessToken: string
@@ -819,6 +843,66 @@ export class ManagedCredentialStore {
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     return serializePathOperation(this.filePath, operation, managedOperations)
+  }
+
+  private refreshLockFile(): string {
+    return `${this.filePath}.refresh.lock`
+  }
+
+  /**
+   * Cross-process critical section around one refresh of this managed store.
+   *
+   * In-process flights alone cannot stop two DSH processes sharing this file from spending the
+   * same single-use refresh token in parallel, which upstream answers by revoking the whole token
+   * family. The lock file is exclusive ('wx'), never touches third-party client files, and is only
+   * unlinked by the process that owns its token. Failing to acquire it fails closed (no refresh).
+   */
+  async withRefreshLock<T>(operation: () => Promise<T>): Promise<T> {
+    const lockPath = this.refreshLockFile()
+    return serializePathOperation(lockPath, async () => {
+      await fs.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 })
+      const token = randomUUID()
+      const deadline = Date.now() + REFRESH_LOCK_WAIT_MS
+      for (;;) {
+        try {
+          const handle = await fs.open(lockPath, 'wx', 0o600)
+          try {
+            await handle.writeFile(JSON.stringify({ token, at: Date.now() }), 'utf8')
+          } finally {
+            await handle.close()
+          }
+          break
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          const stale = await fs.stat(lockPath).then(
+            (stats) => Date.now() - stats.mtimeMs > REFRESH_LOCK_STALE_MS,
+            () => false,
+          )
+          if (stale) {
+            await fs.unlink(lockPath).catch(() => undefined)
+            continue
+          }
+          if (Date.now() >= deadline) {
+            throw new LlmError(
+              'WorkBuddy credential refresh is busy in another process; try again shortly',
+              'TRANSPORT',
+            )
+          }
+          await new Promise((resolve) => setTimeout(resolve, REFRESH_LOCK_POLL_MS))
+        }
+      }
+      try {
+        return await operation()
+      } finally {
+        try {
+          const raw = await fs.readFile(lockPath, 'utf8')
+          const parsed = JSON.parse(raw) as { token?: unknown }
+          if (parsed.token === token) await fs.unlink(lockPath)
+        } catch {
+          // Already released or replaced; never delete a lock we do not own.
+        }
+      }
+    }, managedRefreshGates)
   }
 
   async list(): Promise<WorkBuddyCredentials[]> {
@@ -905,6 +989,8 @@ export class ManagedCredentialStore {
 export class FileCredentialStore {
   private cached: WorkBuddyCredentials | null = null
   private scannedAt = 0
+  /** Refresh-token fingerprint -> last unconfirmed refresh instant; bounds accidental RT replay. */
+  private readonly uncertainRefreshes = new Map<string, number>()
 
   constructor(
     private readonly dir = codeBuddyAuthDir(),
@@ -1122,24 +1208,46 @@ export class FileCredentialStore {
         this.rememberRefreshed(accountId, before)
         return before
       }
-      let refreshed: WorkBuddyCredentials
-      try {
-        refreshed = await refresh(credentials)
-      } catch (error) {
-        // A sign-in can land between the pre-read and this request. Its replacement
-        // is still usable even when the older plugin-owned refresh token was refused.
-        const live = await this.newerCredential(credentials).catch(() => null)
-        if (live !== null) {
-          this.rememberRefreshed(accountId, live)
-          return live
+      return await this.managed.withRefreshLock(async () => {
+        // Another process may have committed a newer pair while this one waited on the lock.
+        // Adopting it costs no refresh token; sending ours would replay an already-spent token.
+        const newer = await this.newerCredential(credentials).catch(() => null)
+        if (newer !== null) {
+          this.rememberRefreshed(accountId, newer)
+          return newer
         }
-        throw error
-      }
-      // Only plugin-owned credentials reach this point. A conditional commit keeps
-      // a sign-in or deletion that landed during the request authoritative.
-      const persisted = await this.managed.updateIfCurrent(credentials, refreshed)
-      this.rememberRefreshed(accountId, persisted)
-      return persisted
+        const fingerprint = refreshTokenFingerprint(credentials.refreshToken)
+        const heldAt = this.uncertainRefreshes.get(fingerprint)
+        if (heldAt !== undefined && Date.now() - heldAt < REFRESH_UNCERTAIN_HOLD_MS) {
+          throw new LlmError(
+            'WorkBuddy previous token refresh outcome is unconfirmed; holding this refresh token in backoff',
+            'TRANSPORT',
+          )
+        }
+        if (heldAt !== undefined) this.uncertainRefreshes.delete(fingerprint)
+        let refreshed: WorkBuddyCredentials
+        try {
+          refreshed = await refresh(credentials)
+        } catch (error) {
+          if (isUncertainRefreshError(error)) {
+            this.recordUncertainRefresh(fingerprint)
+          }
+          // A sign-in can land between the pre-read and this request. Its replacement
+          // is still usable even when the older plugin-owned refresh token was refused.
+          const live = await this.newerCredential(credentials).catch(() => null)
+          if (live !== null) {
+            this.rememberRefreshed(accountId, live)
+            return live
+          }
+          throw error
+        }
+        this.uncertainRefreshes.delete(fingerprint)
+        // Only plugin-owned credentials reach this point. A conditional commit keeps
+        // a sign-in or deletion that landed during the request authoritative.
+        const persisted = await this.managed.updateIfCurrent(credentials, refreshed)
+        this.rememberRefreshed(accountId, persisted)
+        return persisted
+      })
     })()
     const flight = { accessToken: credentials.accessToken, refreshToken: credentials.refreshToken, result: operation }
     workBuddyRefreshes.set(key, flight)
@@ -1150,6 +1258,18 @@ export class FileCredentialStore {
     }
   }
 
+  private recordUncertainRefresh(fingerprint: string): void {
+    const cutoff = Date.now() - REFRESH_UNCERTAIN_HOLD_MS
+    for (const [key, at] of this.uncertainRefreshes) {
+      if (at < cutoff) this.uncertainRefreshes.delete(key)
+    }
+    this.uncertainRefreshes.set(fingerprint, Date.now())
+    while (this.uncertainRefreshes.size > MAX_UNCERTAIN_REFRESH_TRACKED) {
+      const oldest = this.uncertainRefreshes.keys().next()
+      if (oldest.done) break
+      this.uncertainRefreshes.delete(oldest.value)
+    }
+  }
 }
 
 /** Plain-JSON model settings used when the settings service is unavailable. */

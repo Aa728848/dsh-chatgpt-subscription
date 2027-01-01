@@ -37,6 +37,7 @@ export const zh = {
   'wb.pool.accountLabel': '账号 {position}',
   'wb.pool.paused': '{provider} 号池已暂停：{reason} 预计 {minutes} 分钟后自动恢复；被上游限制的账号需要重新登录后才能回到轮换。',
   'wb.pool.notAccountScoped': '{provider} 收到非账号级错误码 {code}（预期为账号级限制 {expected}）。',
+  'wb.auth.renewDead': '登录会话已被服务端吊销（续期令牌失效）。请先确认该账号未在其他工具或设备中同时登录刷新，再重新登录一次；短时间内反复重登可能触发账号封禁。',
   'wb.pool.upstreamRefused': '上游以 {code} 在 {minutes} 分钟内拒绝了 {count} 个不同账号',
   'wb.pool.desktopAccountUndeletable': '桌面账号由 CodeBuddy 客户端所有，只能隐藏，不能删除。',
   'wb.pool.modelRulesBlocked': '账号模型规则不允许任何合格账号使用模型 {model}；请调整规则或更换模型。',

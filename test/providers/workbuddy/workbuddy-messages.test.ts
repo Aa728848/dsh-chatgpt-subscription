@@ -541,7 +541,7 @@ describe('401 is renewed once and replayed once', () => {
     const auth: string[] = []
     const fetchFn: typeof fetch = async (_url, init) => {
       auth.push(headersOf(init).authorization!)
-      return auth.length === 1 ? new Response('{}', { status: 401 }) : chatOk()
+      return auth.length === 1 ? new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer realm="copilot", error="invalid_token"' } }) : chatOk()
     }
     const accounts = [{
       id: 'cn:uid-1',
@@ -573,7 +573,7 @@ describe('401 is renewed once and replayed once', () => {
         }), { status: 200 })
       }
       auth.push(headersOf(init).authorization!)
-      return auth.length === 1 ? new Response('{}', { status: 401 }) : chatOk()
+      return auth.length === 1 ? new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer realm="copilot", error="invalid_token"' } }) : chatOk()
     })
 
     await drain(adapter, options({ model: 'glm-5.3' }))
@@ -584,16 +584,38 @@ describe('401 is renewed once and replayed once', () => {
 
   it('does not write an account dead when even the renewed token is refused', async () => {
     const { store } = await makeStore()
-    const accounts = [{ id: 'cn:uid-1', credentials: await credentialsFor(store, 'uid-1') }]
+    const accounts = [{ id: 'cn:uid-1', credentials: { ...(await credentialsFor(store, 'uid-1')), accessToken: 'token-abc' } }]
     const { pool, calls } = makePool(accounts)
     const fetchFn: typeof fetch = async () => new Response('{"code":401}', { status: 401 })
     const adapter = makeAdapter(store, fetchFn, pool)
 
-    // A bare 401 is a statement about one presentation of the credential, so it
-    // is reported without a credential verdict and without a cooldown.
+    // Renewal buys one replay; when the replay is refused again, the account is
+    // only briefly cooled, never marked auth-dead, and never costs another refresh.
     await expect(drain(adapter, options({ model: 'glm-5.3' })))
       .rejects.toThrow(/NOT marked invalid/)
-    expect(calls.cooldown).toEqual([])
+    expect(calls.renew).toEqual(['cn:uid-1'])
+    expect(calls.cooldown).toEqual([{ id: 'cn:uid-1', ms: 60_000 }])
+    expect(calls.restriction).toEqual([])
+  })
+
+  it('never spends a refresh token or touches another account on a bare 401', async () => {
+    const { store } = await makeStore()
+    const accounts = [
+      { id: 'cn:uid-1', credentials: { ...(await credentialsFor(store, 'uid-1')), accessToken: 'token-abc' } },
+      { id: 'cn:uid-2', credentials: await credentialsFor(store, 'uid-2') },
+    ]
+    const { pool, calls } = makePool(accounts)
+    const bearers: string[] = []
+    const fetchFn: typeof fetch = async (_url, init) => {
+      bearers.push(headersOf(init).authorization!)
+      return new Response('<html><head><title>401 Authorization Required</title></head><body>openresty</body></html>', { status: 401 })
+    }
+    const adapter = makeAdapter(store, fetchFn, pool)
+
+    await expect(drain(adapter, options({ model: 'glm-5.3' }))).rejects.toThrow(/no refresh token was spent/)
+    expect(bearers).toEqual(['Bearer token-abc'])
+    expect(calls.renew).toEqual([])
+    expect(calls.cooldown).toEqual([{ id: 'cn:uid-1', ms: 60_000 }])
     expect(calls.restriction).toEqual([])
   })
 })
@@ -900,7 +922,7 @@ describe('WorkBuddy protocol preference resolution', () => {
     expect((await settings.read()).protocol).toBe('anthropic-messages')
   })
 
-  it('keeps existing 401 renewal and 429 rate-limit handling when the protocol is locked', async () => {
+  it('keeps bounded 401 renewal and 429 rate-limit handling when the protocol is locked', async () => {
     const { store } = await makeStore({ domain: 'www.workbuddy.ai' })
     const account = await credentialsFor(store, 'u1', 'www.workbuddy.ai')
     const settings = await protocolSettings({ protocol: 'anthropic-messages' })
@@ -908,15 +930,29 @@ describe('WorkBuddy protocol preference resolution', () => {
     let fetches = 0
     const authAdapter = makeAdapter(store, async () => {
       fetches += 1
-      return new Response('{}', { status: 401 })
+      return new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer error="invalid_token"' } })
     }, pool, settings)
     let authFailure: any
     try { await drain(authAdapter, options()) } catch (error) { authFailure = error }
     expect(fetches).toBe(2)
     expect(calls.renew).toEqual(['intl:u1'])
     expect(authFailure.code).toBe('PROVIDER_ERROR')
-    expect(authFailure.message).toContain('refused this request once (401)')
+    expect(authFailure.message).toContain('NOT marked invalid')
     expect(authFailure.message).not.toContain('selected manually')
+
+    // A bare codeless 401 stays non-retrying on a locked protocol too.
+    let bareFetches = 0
+    const barePool = makePool([{ id: 'intl:u1', credentials: account }])
+    const bareAdapter = makeAdapter(store, async () => {
+      bareFetches += 1
+      return new Response('{}', { status: 401 })
+    }, barePool.pool, settings)
+    let bareFailure: any
+    try { await drain(bareAdapter, options()) } catch (error) { bareFailure = error }
+    expect(bareFetches).toBe(1)
+    expect(bareFailure.code).toBe('PROVIDER_ERROR')
+    expect(bareFailure.message).toContain('refused this request once (401)')
+    expect(barePool.calls.renew).toEqual([])
 
     const rateAdapter = makeAdapter(store, async () => new Response(
       JSON.stringify({ code: 6004, msg: 'usage window reached' }), { status: 429 },

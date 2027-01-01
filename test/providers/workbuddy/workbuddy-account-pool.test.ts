@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createUserMessage, LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
-import { POOL_COOLDOWN_MS, WorkBuddyAdapter } from '../../../src/host/providers/workbuddy/adapter.ts'
+import { BARE_401_COOLDOWN_MS, POOL_COOLDOWN_MS, WorkBuddyAdapter } from '../../../src/host/providers/workbuddy/adapter.ts'
 import type { WorkBuddyModelEntry } from '../../../src/host/providers/workbuddy/model-catalog.ts'
 import {
   WORKBUDDY_POOL_PAUSE_MS,
@@ -1153,7 +1153,7 @@ describe('WorkBuddy adapter over an account pool', () => {
     expect(failure).toMatchObject({ code: 'RATE_LIMIT', failure: { status: 429 } })
   })
 
-  it('renews a refused token once and finishes the same turn on the renewed credential', async () => {
+  it('renews once on a positive invalid_token challenge and replays on the same account with matching identity', async () => {
     const dir = await makeAuthDir({})
     const store = createWorkBuddyStore(dir)
     const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
@@ -1163,22 +1163,32 @@ describe('WorkBuddy adapter over an account pool', () => {
       sourceFile: '', sourceMtimeMs: 0, source: 'managed',
     })
     const sent: string[] = []
+    const uas: string[] = []
     const fetchFn = (async (url: string, init: any) => {
+      uas.push(String(init.headers['user-agent'] ?? ''))
       if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        expect(init.redirect).toBe('error')
+        expect(String(init.headers.connection)).toBe('close')
         return new Response(JSON.stringify({ code: 0, data: { accessToken: 'at-1-renewed', refreshToken: 'rt-1-renewed', expiresIn: 3600 } }), { status: 200 })
       }
       sent.push(String(init.headers.authorization))
-      return sent.length === 1 ? new Response('<html>401</html>', { status: 401 }) : new Response(SSE_BODY, { status: 200 })
+      return sent.length === 1
+        ? new Response('<html>401</html>', { status: 401, headers: { 'www-authenticate': 'Bearer realm="copilot", error="invalid_token"' } })
+        : new Response(SSE_BODY, { status: 200 })
     }) as unknown as typeof fetch
     const chunks: any[] = []
     for await (const chunk of makeAdapter(store, fetchFn, pool).stream(options())) chunks.push(chunk)
     expect(sent).toEqual(['Bearer at-1', 'Bearer at-1-renewed'])
+    // Refresh presents the exact same User-Agent as chat (no CLI/desktop split).
+    expect(uas).toHaveLength(3)
+    expect(uas[1]).toBe(uas[0])
+    expect(uas[2]).toBe(uas[0])
     expect(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')).toBe('ok')
     expect((await pool.listAccounts()).find((entry) => entry.id === 'cn:u1')?.authStatus).toBeUndefined()
     expect((await pool.read()).accounts[0]!.credentials.accessToken).toBe('at-1-renewed')
   })
 
-  it('marks the account only when the token endpoint also refuses the renewal, then rotates', async () => {
+  it('marks renew_dead on a confirmed 12153 refresh refusal without rotating to the next account', async () => {
     const dir = await makeAuthDir({})
     const store = createWorkBuddyStore(dir)
     const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
@@ -1188,19 +1198,63 @@ describe('WorkBuddy adapter over an account pool', () => {
       sourceFile: '', sourceMtimeMs: 0, source: 'managed',
     })
     const sent: string[] = []
+    let refreshCalls = 0
     const fetchFn = (async (url: string, init: any) => {
-      if (String(url).includes('/v2/plugin/auth/token/refresh')) return new Response('{"code":1000,"msg":"invalid_grant"}', { status: 401 })
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        return new Response(JSON.stringify({ code: 12153, msg: '12153:refresh token failed:idsvc token: invalid_grant: refresh token revoked (http 401)' }), { status: 401 })
+      }
       sent.push(String(init.headers.authorization))
-      return sent.length === 1 ? new Response('unauthorized', { status: 401 }) : new Response(SSE_BODY, { status: 200 })
+      return new Response('<html>401</html>', { status: 401, headers: { 'www-authenticate': 'Bearer realm="copilot", error="invalid_token"' } })
     }) as unknown as typeof fetch
-    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
-    expect(sent).toEqual(['Bearer at-1', 'Bearer at-2'])
+    let failure: unknown
+    try {
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
+    } catch (error) { failure = error }
+    expect(failure).toMatchObject({ code: 'INVALID_CREDENTIAL' })
+    expect(sent).toEqual(['Bearer at-1'])
+    expect(refreshCalls).toBe(1)
     const accounts = await pool.listAccounts()
-    expect(accounts.find((entry) => entry.id === 'cn:u1')?.authStatus).toBe('expired')
+    const first = accounts.find((entry) => entry.id === 'cn:u1')!
+    expect(first.authStatus).toBe('expired')
+    expect(typeof first.authFailedReason).toBe('string')
+    expect(first.authFailedReason!.length).toBeGreaterThan(10)
     expect(accounts.find((entry) => entry.id === 'cn:u2')?.authStatus).toBeUndefined()
+    expect(accounts.find((entry) => entry.id === 'cn:u2')?.cooldownUntil).toBeUndefined()
   })
 
-  it('leaves the pool untouched when the renewed token is refused too', async () => {
+  it('never marks renew_dead or rotates when the token endpoint only answers an HTML 401 or 403', async () => {
+    const dir = await makeAuthDir({})
+    const store = createWorkBuddyStore(dir)
+    const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
+    for (const n of [1, 2]) await pool.addAccount({
+      accessToken: `at-${n}`, refreshToken: `rt-${n}`, expiresAt: Date.now() + 3_600_000, region: 'cn',
+      domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: `u${n}`,
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    })
+    const sent: string[] = []
+    let refreshCalls = 0
+    const fetchFn = (async (url: string, init: any) => {
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
+        return new Response('<html><title>401 Authorization Required</title><body>openresty</body></html>', { status: 401 })
+      }
+      sent.push(String(init.headers.authorization))
+      return new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer error="invalid_token"' } })
+    }) as unknown as typeof fetch
+    let failure: unknown
+    try {
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
+    } catch (error) { failure = error }
+    expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(sent).toEqual(['Bearer at-1'])
+    expect(refreshCalls).toBe(1)
+    const accounts = await pool.listAccounts()
+    expect(accounts.every((account) => account.authStatus === undefined)).toBe(true)
+    expect(accounts.find((entry) => entry.id === 'cn:u2')?.cooldownUntil).toBeUndefined()
+  })
+
+  it('leaves the sign-in valid and cools only the account when the renewed token is refused too', async () => {
     const dir = await makeAuthDir({})
     const store = createWorkBuddyStore(dir)
     const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
@@ -1210,8 +1264,10 @@ describe('WorkBuddy adapter over an account pool', () => {
       sourceFile: '', sourceMtimeMs: 0, source: 'managed',
     })
     let chatCalls = 0
+    let refreshCalls = 0
     const fetchFn = (async (url: string) => {
       if (String(url).includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
         return new Response(JSON.stringify({ code: 0, data: { accessToken: 'at-1-renewed', expiresIn: 3600 } }), { status: 200 })
       }
       chatCalls += 1
@@ -1221,12 +1277,15 @@ describe('WorkBuddy adapter over an account pool', () => {
     try {
       for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
     } catch (error) { failure = error }
-    expect(chatCalls).toBe(2)
+    expect(chatCalls).toBe(1)
+    expect(refreshCalls).toBe(0)
     expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
-    expect((await pool.listAccounts())[0]?.authStatus).toBeUndefined()
+    const account = (await pool.listAccounts())[0]!
+    expect(account.authStatus).toBeUndefined()
+    expect(account.cooldownUntil).toBeGreaterThan(Date.now())
   })
 
-  it('rotates past a bare 401 after renewal and parks that account only after a replacement succeeds', async () => {
+  it('never spends a refresh token or rotates on bare 401s, and coalesces concurrent 401 cooldowns', async () => {
     const dir = await makeAuthDir({})
     const store = createWorkBuddyStore(dir)
     const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
@@ -1239,90 +1298,60 @@ describe('WorkBuddy adapter over an account pool', () => {
     }
     const chatAuth: string[] = []
     let refreshCalls = 0
-    let firstAccountHealthy = false
     const fetchFn = (async (url: string, init: any) => {
-      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
-        refreshCalls += 1
-        return new Response(JSON.stringify({
-          code: 0,
-          data: { accessToken: `renewed-${refreshCalls}`, refreshToken: `rr-${refreshCalls}`, expiresIn: 3600 },
-        }), { status: 200 })
-      }
-      const authorization = String(init.headers.authorization)
-      chatAuth.push(authorization)
-      if (!firstAccountHealthy && authorization !== 'Bearer at-2') {
-        return new Response('<html><title>401 Authorization Required</title><body>APISIX</body></html>', { status: 401 })
-      }
-      return new Response(SSE_BODY, { status: 200 })
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) refreshCalls += 1
+      chatAuth.push(String(init.headers.authorization))
+      return new Response('<html><title>401 Authorization Required</title><body>APISIX</body></html>', { status: 401 })
     }) as unknown as typeof fetch
     const adapter = makeAdapter(store, fetchFn, pool)
+    const cooldownSpy = vi.spyOn(pool, 'markCooldown')
 
-    for await (const _chunk of adapter.stream(options())) { }
-    expect(chatAuth).toEqual(['Bearer at-1', 'Bearer renewed-1', 'Bearer at-2'])
-    expect(refreshCalls).toBe(1)
+    const results = await Promise.allSettled(Array.from({ length: 6 }, async () => {
+      for await (const _chunk of adapter.stream(options())) { }
+    }))
+    expect(results.every((r) => r.status === 'rejected')).toBe(true)
+    expect(chatAuth.length).toBeGreaterThan(0)
+    expect(chatAuth.every((a) => a === 'Bearer at-1')).toBe(true)
+    expect(refreshCalls).toBe(0)
+    expect(cooldownSpy).toHaveBeenCalledTimes(1)
     const accounts = await pool.listAccounts()
     const refused = accounts.find((account) => account.id === 'cn:u1')!
     expect(refused.authStatus).toBeUndefined()
     expect(refused.cooldownUntil).toBeGreaterThan(Date.now())
-    expect(refused.cooldownReason).toContain('401')
     expect(accounts.find((account) => account.id === 'cn:u2')?.cooldownUntil).toBeUndefined()
-    expect(accounts.find((account) => account.id === 'cn:u2')?.authStatus).toBeUndefined()
-
-    // The temporary park keeps later sticky picks off the refused account.
-    chatAuth.length = 0
-    for await (const _chunk of adapter.stream(options())) { }
-    expect(chatAuth).toEqual(['Bearer at-2'])
-    expect(refreshCalls).toBe(1)
-
-    vi.useFakeTimers()
-    try {
-      vi.advanceTimersByTime(POOL_COOLDOWN_MS + 1_000)
-      firstAccountHealthy = true
-      chatAuth.length = 0
-      for await (const _chunk of adapter.stream(options())) { }
-      // The sign-in was never invalidated, so the renewed credential serves again.
-      expect(chatAuth).toEqual(['Bearer renewed-1'])
-      expect(refreshCalls).toBe(1)
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
-  it('bounds renewal and replay for every account when bare 401s are lane-wide and parks none', async () => {
+  it('annotates www-authenticate Session has been revoked without spending RT or rotating', async () => {
     const dir = await makeAuthDir({})
     const store = createWorkBuddyStore(dir)
     const { pool } = makePool(store, { selection: () => ({ selectedAccountId: 'cn:u1', hiddenAccountIds: [] }) })
-    for (const n of [1, 2]) {
-      await pool.addAccount({
-        accessToken: `at-${n}`, refreshToken: `rt-${n}`, expiresAt: Date.now() + 3_600_000, region: 'cn',
-        domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: `u${n}`,
-        sourceFile: '', sourceMtimeMs: 0, source: 'managed',
-      })
-    }
-    const chatAuth: string[] = []
+    for (const n of [1, 2]) await pool.addAccount({
+      accessToken: `at-${n}`, refreshToken: `rt-${n}`, expiresAt: Date.now() + 3_600_000, region: 'cn',
+      domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com', uid: `u${n}`,
+      sourceFile: '', sourceMtimeMs: 0, source: 'managed',
+    })
+    const sent: string[] = []
     let refreshCalls = 0
     const fetchFn = (async (url: string, init: any) => {
-      if (String(url).includes('/v2/plugin/auth/token/refresh')) {
-        refreshCalls += 1
-        return new Response(JSON.stringify({
-          code: 0,
-          data: { accessToken: `renewed-${refreshCalls}`, expiresIn: 3600 },
-        }), { status: 200 })
-      }
-      chatAuth.push(String(init.headers.authorization))
-      return new Response('<html><title>401 Authorization Required</title><body>APISIX</body></html>', { status: 401 })
+      if (String(url).includes('/v2/plugin/auth/token/refresh')) refreshCalls += 1
+      sent.push(String(init.headers.authorization))
+      return new Response('<html><title>401 Authorization Required</title></html>', {
+        status: 401,
+        headers: { 'www-authenticate': 'Bearer realm="copilot", error="invalid_token", error_description="Session has been revoked, please login again"' },
+      })
     }) as unknown as typeof fetch
     let failure: unknown
     try {
       for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
     } catch (error) { failure = error }
-
-    expect(chatAuth).toEqual(['Bearer at-1', 'Bearer renewed-1', 'Bearer at-2', 'Bearer renewed-2'])
-    expect(refreshCalls).toBe(2)
     expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
+    expect(String((failure as Error).message)).toContain('Session has been revoked')
+    expect(sent).toEqual(['Bearer at-1'])
+    expect(refreshCalls).toBe(0)
     const accounts = await pool.listAccounts()
-    expect(accounts.every((account) => account.authStatus === undefined)).toBe(true)
-    expect(accounts.every((account) => account.cooldownUntil === undefined)).toBe(true)
+    expect(accounts[0]?.authStatus).toBeUndefined()
+    expect(accounts[0]?.cooldownUntil).toBeGreaterThan(Date.now())
+    expect(accounts[1]?.cooldownUntil).toBeUndefined()
   })
 
   it('never asks a pinned intl account for a cn-only model', async () => {
@@ -1348,7 +1377,7 @@ describe('WorkBuddy adapter over an account pool', () => {
     expect(sent).toEqual(['copilot.tencent.com Bearer at-1'])
   })
 
-  it('never refreshes or rewrites a desktop-owned credential after an HTTP 401', async () => {
+  it('never refreshes or rewrites a desktop-owned credential after a bare HTTP 401', async () => {
     const file = path.join(await makeAuthDir({ 'workbuddy-desktop.info': desktopFile({ uid: 'u1', accessToken: 'desktop-at', refreshToken: 'desktop-rt' }) }), 'workbuddy-desktop.info')
     const before = await fs.readFile(file, 'utf8')
     const store = createWorkBuddyStore(path.dirname(file))
@@ -1370,13 +1399,35 @@ describe('WorkBuddy adapter over an account pool', () => {
     } catch (error) { failure = error }
 
     expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
-    expect(String((failure as Error).message)).toContain('desktop owns this sign-in')
+    expect(String((failure as Error).message)).toContain('NOT marked invalid')
     expect(refreshCalls).toBe(0)
     expect(chatCalls).toBe(1)
     expect(await fs.readFile(file, 'utf8')).toBe(before)
     const accounts = await pool.listAccounts()
     expect(accounts[0]?.authStatus).toBeUndefined()
-    expect(accounts[0]?.cooldownUntil).toBeUndefined()
+    expect(accounts[0]?.cooldownUntil).toBeGreaterThan(Date.now())
+  })
+
+  it('points at the desktop owner on invalid_token 401 without spending its token or rotating', async () => {
+    const file = path.join(await makeAuthDir({ 'workbuddy-desktop.info': desktopFile({ uid: 'u1', accessToken: 'desktop-at', refreshToken: 'desktop-rt' }) }), 'workbuddy-desktop.info')
+    const before = await fs.readFile(file, 'utf8')
+    const store = createWorkBuddyStore(path.dirname(file))
+    const { pool } = makePool(store)
+    await pool.syncDesktopAccounts()
+    let chatCalls = 0
+    const fetchFn = (async (url: string) => {
+      chatCalls += 1
+      return new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer error="invalid_token"' } })
+    }) as unknown as typeof fetch
+    let failure: unknown
+    try {
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
+    } catch (error) { failure = error }
+
+    expect(String((failure as Error).message)).toContain('desktop owns this sign-in')
+    expect(chatCalls).toBe(1)
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+    expect((await pool.listAccounts())[0]?.authStatus).toBeUndefined()
   })
 
   it('adopts and replays with the desktop client replacement after a 401 without touching its file', async () => {

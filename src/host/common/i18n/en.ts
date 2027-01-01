@@ -33,6 +33,7 @@ export const en: Record<HostLocaleKey, string> = {
   'wb.pool.accountLabel': 'Account {position}',
   'wb.pool.paused': 'The {provider} account pool is paused: {reason}. It resumes automatically in about {minutes} minutes; an account restricted upstream has to sign in again before it rejoins the rotation.',
   'wb.pool.notAccountScoped': '{provider} received non-account-scoped error code {code} (expected {expected}).',
+  'wb.auth.renewDead': 'The server revoked this sign-in session and its refresh token. Before signing in again once, make sure this account is not also signed in and refreshing in another tool or on another device; repeated rapid sign-ins can trigger an account ban.',
   'wb.pool.upstreamRefused': 'Upstream refused {count} different accounts with {code} within {minutes} minutes',
   'wb.pool.desktopAccountUndeletable': 'A desktop account belongs to the CodeBuddy client: it can be hidden, never deleted.',
   'wb.pool.modelRulesBlocked': 'Account model rules allow no eligible account to use {model}; adjust the rules or choose another model.',

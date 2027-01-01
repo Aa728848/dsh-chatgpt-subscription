@@ -3,14 +3,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  CHECKIN_ATTEMPT_CAP,
   CHECKIN_INACTIVE_RECHECK_MS,
   CHECKIN_PATH,
   CHECKIN_STATUS_PATH,
   WorkBuddyCheckinService,
 } from '../../../src/host/providers/workbuddy/checkin.ts'
 import { FileModelSettingsStore, registerWorkBuddyPreferenceStore } from '../../../src/host/providers/workbuddy/token-store.ts'
-import { refreshCredentials } from '../../../src/host/providers/workbuddy/client.ts'
 import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
 
 /**
@@ -20,6 +18,7 @@ import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
  */
 
 const temporaryDirs: string[] = []
+const seededStores = new Map<string, ReturnType<typeof createWorkBuddyStore>>()
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -36,17 +35,24 @@ async function makeDir(options: {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wb-checkin-fix-'))
   temporaryDirs.push(dir)
   const count = options.count ?? 1
+  const domain = options.domain ?? 'copilot.tencent.com'
+  const store = createWorkBuddyStore(dir)
   for (let index = 0; index < count; index += 1) {
-    await fs.writeFile(path.join(dir, `wb-${index}.info`), JSON.stringify({
-      account: { uid: `uid-${index}`, nickname: `n${index}`, type: 'personal' },
-      auth: {
-        accessToken: `token-${index}`,
-        refreshToken: 'refresh',
-        expiresAt: options.expiresAt ?? Date.now() + 3_600_000,
-        domain: options.domain ?? 'copilot.tencent.com',
-      },
-    }), 'utf8')
+    await store.addManaged({
+      accessToken: `token-${index}`,
+      refreshToken: 'refresh',
+      expiresAt: options.expiresAt ?? Date.now() + 3_600_000,
+      region: domain === 'copilot.tencent.com' ? 'cn' : 'intl',
+      domain,
+      backend: domain === 'copilot.tencent.com' ? 'https://copilot.tencent.com' : `https://${domain}`,
+      uid: `uid-${index}`,
+      nickname: `n${index}`,
+      sourceFile: '',
+      sourceMtimeMs: 0,
+      source: 'managed',
+    })
   }
+  seededStores.set(dir, store)
   return dir
 }
 
@@ -74,7 +80,7 @@ function makeService(dir: string, log: Log, options: {
   now?: () => number
   store?: ReturnType<typeof createWorkBuddyStore>
 } = {}): WorkBuddyCheckinService {
-  return new WorkBuddyCheckinService(options.store ?? createWorkBuddyStore(dir), {
+  return new WorkBuddyCheckinService(options.store ?? seededStores.get(dir) ?? createWorkBuddyStore(dir), {
     fetchFn: log.fetchFn,
     settings: options.settings ?? (() => ({ enabled: true })),
     ...(options.ready === undefined ? {} : { ready: options.ready }),
@@ -363,28 +369,35 @@ describe('check-in tolerates upstream spelling and soft failures', () => {
     expect(log.urls.length).toBe(afterFirst)
   })
 
-  it('refreshes a plugin-owned token once after a 401 instead of burning an attempt', async () => {
+  it('stops for today on a 401 without spending a refresh token or claiming sign-in', async () => {
     const dir = await makeDir()
-    const store = createWorkBuddyStore(dir)
-    const desktop = (await store.read())!
-    await store.addManaged({ ...desktop, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
     let statusCalls = 0
+    let refreshCalls = 0
     const log = makeFetch((url) => {
       if (url.includes('/v2/plugin/auth/token/refresh')) {
+        refreshCalls += 1
         return jsonResponse({ code: 0, data: { accessToken: 'fresh', refreshToken: 'r2', expiresIn: 3600 } })
       }
-      if (url.includes(CHECKIN_STATUS_PATH)) {
-        statusCalls += 1
-        if (statusCalls === 1) return jsonResponse({ code: 401, msg: 'expired' }, 401)
-        return jsonResponse({ code: 0, data: { active: true, today_checked_in: true, total_credits: 7 } })
-      }
-      return jsonResponse({ code: 0, data: { total_credits: 1 } })
+      statusCalls += 1
+      return jsonResponse({ code: 401, msg: 'expired' }, 401)
     })
-    const service = makeService(dir, log, { store })
+    const service = makeService(dir, log)
     await service.tick()
-    expect(log.urls.some((url) => url.includes('/v2/plugin/auth/token/refresh'))).toBe(true)
-    expect((await service.summary()).doneToday).toBe(1)
+    expect(refreshCalls).toBe(0)
+    expect(statusCalls).toBe(1)
+    expect((await service.summary()).doneToday).toBe(0)
+    expect((await service.summary()).skippedToday).toBe(1)
     expect((await service.summary()).failedToday).toBe(0)
+
+    // Automatic ticks stay idle for the rest of the day.
+    const urlsAfterFirst = log.urls.length
+    await service.tick()
+    expect(log.urls.length).toBe(urlsAfterFirst)
+
+    // An explicit manual click gets one attempt, and still never spends RT on a 401.
+    await service.tick(true)
+    expect(statusCalls).toBe(2)
+    expect(refreshCalls).toBe(0)
   })
 })
 
@@ -446,49 +459,33 @@ describe('check-in state survives a restart', () => {
     expect(log.urls).toHaveLength(0)
   })
 
-  it('shares its 401 renewal with another caller holding the same token generation', async () => {
+  it('holds a security-blocked check-in for the day unless manually retried or the next day arrives', async () => {
     const dir = await makeDir()
-    const store = createWorkBuddyStore(dir)
-    const desktop = (await store.read())!
-    const stored = { ...desktop, source: 'managed' as const, sourceFile: '', sourceMtimeMs: 0 }
-    await store.addManaged(stored)
-    let refreshCalls = 0
+    let clock = Date.parse('2026-03-01T09:30:00')
     let statusCalls = 0
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
-    let refreshStarted!: () => void
-    const started = new Promise<void>((resolve) => { refreshStarted = resolve })
-    const fetchFn = (async (url: string) => {
-      if (url.includes('/v2/plugin/auth/token/refresh')) {
-        refreshCalls += 1
-        refreshStarted()
-        await gate
-        return jsonResponse({ code: 0, data: { accessToken: 'token-new', refreshToken: 'r2', expiresIn: 3600 } })
-      }
+    const log = makeFetch((url) => {
       if (url.includes(CHECKIN_STATUS_PATH)) {
         statusCalls += 1
-        if (statusCalls === 1) return jsonResponse({ code: 401, msg: 'expired' }, 401)
-        return jsonResponse({ code: 0, data: { active: true, today_checked_in: false } })
+        return jsonResponse({ code: 8001, msg: 'This check-in was blocked for security reasons. Please try again later.' })
       }
       return jsonResponse({ code: 0, data: { total_credits: 10 } })
-    }) as unknown as typeof fetch
-    const service = new WorkBuddyCheckinService(store, {
-      fetchFn,
-      settings: () => ({ enabled: true }),
-      statePath: path.join(dir, 'checkin-state.json'),
     })
-    const tick = service.tick()
-    await started
-    const peer = store.renew(stored, (current) => refreshCredentials(current, { fetchFn }))
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    release()
-    await Promise.all([tick, peer])
+    const service = makeService(dir, log, { now: () => clock })
+    await service.tick()
+    expect(statusCalls).toBe(1)
+    expect((await service.summary()).doneToday).toBe(0)
+    expect((await service.summary()).skippedToday).toBe(1)
 
-    expect(refreshCalls).toBe(1)
-    expect((await service.summary()).doneToday).toBe(1)
-    const latest = (await store.read({ force: true }))!
-    expect(latest.accessToken).toBe('token-new')
-    expect(latest.refreshToken).toBe('r2')
+    await service.tick()
+    expect(statusCalls).toBe(1)
+
+    await service.tick(true)
+    expect(statusCalls).toBe(2)
+    expect((await service.summary()).doneToday).toBe(0)
+
+    clock = Date.parse('2026-03-02T09:30:00')
+    await service.tick()
+    expect(statusCalls).toBe(3)
   })
 })
 

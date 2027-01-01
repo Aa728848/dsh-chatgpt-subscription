@@ -1,11 +1,8 @@
 import { isRecord } from '../../common/json-utils.ts'
 import {
   CLIENT_PRODUCT,
-  CLIENT_USER_AGENT,
   HEADER_DOMAIN,
-  HEADER_IDE_NAME,
   HEADER_PRODUCT,
-  HEADER_REQUESTED_WITH,
   LOGIN_PENDING_CODE,
   LOGIN_PLATFORM,
   LOGIN_POLL_INTERVAL_MS,
@@ -19,6 +16,7 @@ import {
 import { FileCredentialStore, workBuddyAccountId, type WorkBuddyCredentials } from './token-store.ts'
 import { withResolvedIdentity, type WorkBuddyTokenIdentity } from './identity.ts'
 import { fetchAccountIdentity } from './client.ts'
+import { DEFAULT_OUTBOUND_SETTING, outboundIdentity, type WorkBuddyOutboundProduct, type WorkBuddyOutboundSetting } from './outbound-identity.ts'
 import type { WorkBuddyRegion } from '../../../shared/workbuddy-contracts.ts'
 import { t } from '../../common/i18n/index.ts'
 
@@ -69,19 +67,30 @@ function domainForRegion(region: WorkBuddyRegion): string {
   return region === 'intl' ? 'www.workbuddy.ai' : 'copilot.tencent.com'
 }
 
-function loginHeaders(domain: string): Record<string, string> {
+/** Platform tag matching the client persona; desktop regions have their own official platform value. */
+function loginPlatformFor(product: WorkBuddyOutboundProduct, region: WorkBuddyRegion): string {
+  if (product === 'workbuddy') return region === 'intl' ? 'workbuddy-ai' : 'workbuddy'
+  if (product === 'vscode') return 'vscode'
+  return LOGIN_PLATFORM
+}
+
+/** Login headers built from the same product identity chat and refresh use (minus bearer token). */
+function loginHeaders(domain: string, product: WorkBuddyOutboundProduct): Record<string, string> {
   const backend = backendForDomain(domain)
   const intl = regionForDomain(domain) === 'intl'
-  return {
+  const identity = outboundIdentity(product, intl ? 'intl' : 'cn', '')
+  const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'application/json',
     [HEADER_DOMAIN]: domain,
     [HEADER_PRODUCT]: CLIENT_PRODUCT,
-    [HEADER_IDE_NAME]: 'CodeBuddyIDE',
-    [HEADER_REQUESTED_WITH]: 'XMLHttpRequest',
-    'user-agent': CLIENT_USER_AGENT,
+    'user-agent': identity.userAgent,
     ...(intl ? { origin: backend, referer: `${backend}/` } : {}),
   }
+  for (const [key, value] of Object.entries(identity.headers({}))) {
+    headers[key.toLowerCase()] = value
+  }
+  return headers
 }
 
 export interface WorkBuddyLoginAttempt {
@@ -89,18 +98,22 @@ export interface WorkBuddyLoginAttempt {
   authUrl: string
   region: WorkBuddyRegion
   domain: string
+  product?: WorkBuddyOutboundProduct
+  platform?: string
 }
 
 export async function requestLoginState(
   region: WorkBuddyRegion,
   fetchFn: typeof fetch = fetch,
   signal?: AbortSignal,
+  product: WorkBuddyOutboundProduct = DEFAULT_OUTBOUND_SETTING,
 ): Promise<WorkBuddyLoginAttempt> {
   const domain = domainForRegion(region)
   const backend = backendForDomain(domain)
-  const response = await fetchFn(`${backend}${LOGIN_STATE_PATH}?platform=${LOGIN_PLATFORM}`, {
+  const platform = loginPlatformFor(product, region)
+  const response = await fetchFn(`${backend}${LOGIN_STATE_PATH}?platform=${encodeURIComponent(platform)}`, {
     method: 'POST',
-    headers: loginHeaders(domain),
+    headers: loginHeaders(domain, product),
     body: '{}',
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
   })
@@ -118,7 +131,7 @@ export async function requestLoginState(
   const state = stringOf(root.data, 'state')
   const authUrl = stringOf(root.data, 'authUrl')
   if (!state || !authUrl) throw new Error(t('wb.oauth.loginMissingState', { provider: PROVIDER_NAME }))
-  return { state, authUrl, region, domain }
+  return { state, authUrl, region, domain, product, platform }
 }
 
 /** Parse the successful token-poll shape while accepting the two observed wrappers. */
@@ -157,6 +170,7 @@ export function parseLoginCredential(payload: unknown, attempt: WorkBuddyLoginAt
     sourceFile: '',
     sourceMtimeMs: 0,
     source: 'managed',
+    ...(attempt.product === undefined ? {} : { outboundProduct: attempt.product }),
   }
 }
 
@@ -166,10 +180,12 @@ export async function pollLogin(
   signal?: AbortSignal,
 ): Promise<WorkBuddyCredentials | null> {
   const backend = backendForDomain(attempt.domain)
+  const platform = attempt.platform ?? LOGIN_PLATFORM
+  const product = attempt.product ?? DEFAULT_OUTBOUND_SETTING
   const response = await fetchFn(
-    `${backend}${LOGIN_TOKEN_PATH}?platform=${LOGIN_PLATFORM}&state=${encodeURIComponent(attempt.state)}`,
+    `${backend}${LOGIN_TOKEN_PATH}?platform=${encodeURIComponent(platform)}&state=${encodeURIComponent(attempt.state)}`,
     {
-      headers: loginHeaders(attempt.domain),
+      headers: loginHeaders(attempt.domain, product),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
     },
   )
@@ -198,6 +214,8 @@ export interface WorkBuddyLoginOptions {
    * that already knows the identity can skip the extra request.
    */
   resolveIdentity?: (credentials: WorkBuddyCredentials) => Promise<WorkBuddyTokenIdentity | null>
+  /** Outbound identity preference driving the login product so login and chat share one persona. */
+  outboundIdentity?: WorkBuddyOutboundSetting
 }
 
 /**
@@ -211,9 +229,14 @@ async function resolveLoginIdentity(
   resolve: WorkBuddyLoginOptions['resolveIdentity'],
   fetchFn: typeof fetch,
   signal?: AbortSignal,
+  product?: WorkBuddyOutboundProduct,
 ): Promise<WorkBuddyCredentials> {
   const resolved = withResolvedIdentity(credentials)
-  const identity = await (resolve ?? ((current) => fetchAccountIdentity(current, { fetchFn, ...(signal === undefined ? {} : { signal }) })))(resolved)
+  const identity = await (resolve ?? ((current) => fetchAccountIdentity(current, {
+    fetchFn,
+    product: product ?? DEFAULT_OUTBOUND_SETTING,
+    ...(signal === undefined ? {} : { signal }),
+  })))(resolved)
     .catch(() => null)
   if (identity === null) return resolved
   return withResolvedIdentity({
@@ -234,7 +257,9 @@ export async function beginWebLogin(
   resetWebLogin()
   const active = new AbortController()
   controller = active
-  const attempt = await requestLoginState(region, fetchFn, active.signal)
+  const preference = options.outboundIdentity ?? DEFAULT_OUTBOUND_SETTING
+  const loginProduct = preference === 'auto' ? DEFAULT_OUTBOUND_SETTING : preference
+  const attempt = await requestLoginState(region, fetchFn, active.signal, loginProduct)
   const startedAt = Date.now()
   flow = { status: 'pending', region, authUrl: attempt.authUrl, progress: t('wb.oauth.waitingBrowser'), startedAt }
 
@@ -253,7 +278,7 @@ export async function beginWebLogin(
         // card pins and the id the credential store computes are the same one.
         // saving first and correcting later is what left the same account
         // stored under both its name and its uid.
-        const resolved = await resolveLoginIdentity(credentials, options.resolveIdentity, fetchFn, active.signal)
+        const resolved = await resolveLoginIdentity(credentials, options.resolveIdentity, fetchFn, active.signal, attempt.product)
         if (options.onSave !== undefined) await options.onSave(resolved)
         else await store.addManaged(resolved)
         flow = { status: 'complete', region: resolved.region, accountId: workBuddyAccountId(resolved), startedAt, completedAt: Date.now(), progress: t('wb.oauth.authorized') }

@@ -177,10 +177,16 @@ describe('printed tool-call recovery', () => {
 })
 
 describe('outbound identity', () => {
-  it('keeps the pinned cli identity free of overrides', () => {
+  it('gives the pinned cli identity its own coherent CLI headers and root id', () => {
     const identity = outboundIdentity('cli', 'intl', 'uid-1')
-    expect(identity.userAgent).toBe('CLI/2.176.0 CodeBuddy/2.176.0')
-    expect(identity.headers({ 'X-Conversation-Request-ID': 'abc' })).toEqual({})
+    expect(identity.userAgent).toBe('CLI/2.192.0 CodeBuddy/2.192.0')
+    const headers = identity.headers({ 'x-conversation-request-id': 'abc' })
+    expect(headers['X-IDE-Name']).toBe('CLI')
+    expect(headers['X-IDE-Type']).toBe('CLI')
+    expect(headers['X-IDE-Version']).toBe('2.192.0')
+    expect(headers['X-Agent-Runtime']).toBe('other')
+    expect(headers['X-Root-Request-ID']).toBe('abc')
+    expect(Object.keys(headers).some((key) => key.toLowerCase().includes('device-token'))).toBe(false)
   })
 
   it('ships an identity whose user agent upstream still accepts', () => {
@@ -200,15 +206,17 @@ describe('outbound identity', () => {
   it('gives each region its own desktop build, the bundled CLI and headers', () => {
     const intl = outboundIdentity('workbuddy', 'intl', 'uid-1')
     // Shape: `WorkBuddy/<app> <appName>/<app> CLI/<cli>`; the two regions ship separate builds.
-    expect(intl.userAgent).toBe('WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0')
+    expect(intl.userAgent).toBe('WorkBuddy/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0')
     const cn = outboundIdentity('workbuddy', 'cn', 'uid-1')
-    expect(cn.userAgent).toBe('WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0')
+    expect(cn.userAgent).toBe('WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0')
 
     const headers = intl.headers({ 'X-Conversation-Request-ID': 'abc' })
     expect(headers['X-IDE-Type']).toBe('WorkBuddy')
     expect(headers['X-IDE-Name']).toBe('WorkBuddy')
-    expect(headers['X-IDE-Version']).toBe('5.11.7')
-    expect(cn.headers({})['X-IDE-Version']).toBe('5.11.3')
+    expect(headers['X-IDE-Version']).toBe('5.13.4')
+    expect(cn.headers({})['X-IDE-Version']).toBe('5.13.2')
+    expect(headers['X-Client-Version']).toBe('5.13.4')
+    expect(cn.headers({})['X-Client-Version']).toBe('5.13.2')
     expect(headers['X-Agent-Intent']).toBe('craft')
     expect(headers['X-Agent-Purpose']).toBe('conversation')
     expect(headers['X-Agent-Type']).toBe('main')

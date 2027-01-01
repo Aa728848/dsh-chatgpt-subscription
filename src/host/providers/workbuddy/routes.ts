@@ -4,7 +4,6 @@ import { QuotaRefresh } from '../../common/quota-refresh.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   CHAT_PATH,
-  CLIENT_USER_AGENT,
   DEFAULT_CONTEXT_WINDOW,
   PROVIDER_ID,
   PROVIDER_NAME,
@@ -14,6 +13,7 @@ import {
   FileCredentialStore,
   FileModelSettingsStore,
   sealedCredentialDiagnostics,
+  workBuddyAccountId,
   workBuddyAccountIdAliases,
   workBuddyAccountProtocolMode,
   type WorkBuddyAtRestKeyStore,
@@ -21,7 +21,7 @@ import {
   type WorkBuddyPreferenceStore,
 } from './token-store.ts'
 import { hasAtRestKey } from './atrest.ts'
-import { normalizeOutboundSetting } from './outbound-identity.ts'
+import { accountOutboundProduct, normalizeOutboundSetting } from './outbound-identity.ts'
 import { normalizeGuardrails } from './guardrails.ts'
 import {
   accountFromCredentials,
@@ -65,7 +65,7 @@ import {
   normalizeWorkBuddyFeatures,
 } from '../../../shared/workbuddy-contracts.ts'
 import { isAccountProtocolMode, isProtocolMode, parseAccountProtocolOverrides, parseProtocolMode, type AccountProtocolMode } from '../../../shared/protocol-preference.ts'
-import { beginWebLogin, getWebLoginStatus, resetWebLogin } from './oauth.ts'
+import { beginWebLogin, getWebLoginStatus, resetWebLogin, type WorkBuddyLoginOptions } from './oauth.ts'
 import type { WorkBuddyAccountPool } from './account-pool.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { sendJson, sendMethodNotAllowed, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
@@ -182,7 +182,10 @@ export async function getWorkBuddyWebStatus(
   const fetchFn = options.fetchFn ?? fetch
   const live = credentials === null
     ? []
-    : await loadConfigCatalog(credentials, { fetchFn }).catch(() => [])
+    : await loadConfigCatalog(credentials, {
+      fetchFn,
+      product: accountOutboundProduct(credentials, settings.outboundIdentity, workBuddyAccountId(credentials)),
+    }).catch(() => [])
   const catalog = live.length > 0 ? live : FALLBACK_MODELS
 
   // With no credential the international list stands in, since it is the
@@ -316,7 +319,16 @@ export function registerWorkBuddyRoutes(
           // account card draws each account's own reading.
           if (credentials !== null && (cached === undefined || Date.now() - (cached.fetchedAt || 0) > QUOTA_CACHE_TTL_MS)) {
             const refresh = (): Promise<unknown> =>
-              fetchAccountQuota(store, fetchFn, false, settings.selectedAccountId, settings.hiddenAccountIds)
+              fetchAccountQuota(
+                store,
+                fetchFn,
+                false,
+                settings.selectedAccountId,
+                settings.hiddenAccountIds,
+                credentials === null
+                  ? undefined
+                  : accountOutboundProduct(credentials, settings.outboundIdentity, workBuddyAccountId(credentials)),
+              )
             if (cached === undefined) await quotaRefresh.run(refresh)
             else quotaRefresh.start(refresh)
           }
@@ -351,10 +363,13 @@ export function registerWorkBuddyRoutes(
           const body = await readRequestJson(request)
           const region = body.region === 'intl' ? 'intl' : body.region === 'cn' ? 'cn' : undefined
           if (region === undefined) return sendJson(response, 400, { ok: false, error: 'A login region (cn or intl) is required.' })
+          const settings = preferences ? preferences.status() : await modelSettings.read()
           const pool = options.accountPool
-          const value = await beginWebLogin(store, region, fetchFn, pool === undefined
-            ? {}
-            : { onSave: async (credentials) => { await store.addManaged(credentials); await pool.addAccount(credentials) } })
+          const loginOptions: WorkBuddyLoginOptions = { outboundIdentity: settings.outboundIdentity }
+          if (pool !== undefined) {
+            loginOptions.onSave = async (credentials) => { await store.addManaged(credentials); await pool.addAccount(credentials) }
+          }
+          const value = await beginWebLogin(store, region, fetchFn, loginOptions)
           return sendJson(response, 200, { ok: true, value })
         }
 
@@ -418,6 +433,7 @@ export function registerWorkBuddyRoutes(
             const target = (await pool.listAccounts()).find((account) => account.id === accountId)
             if (target === undefined) return sendJson(response, 404, { ok: false, error: 'The account was not found.' })
             const value = await beginWebLogin(store, target.region, fetchFn, {
+              outboundIdentity: settings.outboundIdentity,
               onSave: async (credentials) => {
                 // The pool is the routing table; the store stays the read path
                 // the status, quota and connection routes already use.
@@ -479,7 +495,15 @@ export function registerWorkBuddyRoutes(
             return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
           }
           const settings = preferences ? preferences.status() : await modelSettings.read()
-          await fetchAccountQuota(store, fetchFn, true, settings.selectedAccountId, settings.hiddenAccountIds)
+          const stored = await store.read({ accountId: settings.selectedAccountId, hiddenAccountIds: settings.hiddenAccountIds })
+          await fetchAccountQuota(
+            store,
+            fetchFn,
+            true,
+            settings.selectedAccountId,
+            settings.hiddenAccountIds,
+            stored === null ? undefined : accountOutboundProduct(stored, settings.outboundIdentity, workBuddyAccountId(stored)),
+          )
           const value = await getWorkBuddyWebStatus(store, modelSettings, preferences, options)
           return sendJson(response, 200, { ok: true, value })
         }
@@ -492,7 +516,11 @@ export function registerWorkBuddyRoutes(
           if (stored === null) return sendJson(response, 400, { ok: false, error: 'The selected CodeBuddy account was not found.' })
           // A stored token can be past its expiry; probing with it would report
           // a false 401 for an account whose refresh token is still good.
-          const credentials = await store.ensureFresh(stored, (current) => refreshCredentials(current, { fetchFn }))
+          const credentials = await store.ensureFresh(stored, (current) => refreshCredentials(current, {
+            fetchFn,
+            product: accountOutboundProduct(current, settings.outboundIdentity, workBuddyAccountId(current)),
+          }))
+          const product = accountOutboundProduct(credentials, settings.outboundIdentity, workBuddyAccountId(credentials))
 
           const model = modelsForRegion(credentials.region)[0]?.id
           if (model === undefined) {
@@ -512,15 +540,12 @@ export function registerWorkBuddyRoutes(
           })
           const probe = await fetchFn(`${credentials.backend}${CHAT_PATH}`, {
             method: 'POST',
-            // The probe must carry the same conversation header group as a real
-            // turn: without it the international gateway answers 400 code 11128
-            // and the test would report a working line as broken.
+            // Present the exact persona real turns use, including the conversation header group
+            // the channel check requires and no overriding CLI user-agent.
             headers: workBuddyHeaders(
               credentials,
-              { accept: 'text/event-stream', 'user-agent': CLIENT_USER_AGENT },
-              // A probe belongs to no conversation, so the scoped ids are random.
-              // the group itself is what the gateway checks for.
-              {}
+              { accept: 'text/event-stream' },
+              { product },
             ),
             body,
             signal: AbortSignal.timeout(30_000),
@@ -679,9 +704,13 @@ export function registerWorkBuddyRoutes(
           const settings = preferences ? preferences.status() : await modelSettings.read()
           const stored = await store.read({ force: true, accountId: settings.selectedAccountId, hiddenAccountIds: settings.hiddenAccountIds })
           if (stored === null) return sendJson(response, 400, { ok: false, error: 'The selected CodeBuddy account was not found.' })
-          const credentials = await store.ensureFresh(stored, (current) => refreshCredentials(current, { fetchFn }))
+          const credentials = await store.ensureFresh(stored, (current) => refreshCredentials(current, {
+            fetchFn,
+            product: accountOutboundProduct(current, settings.outboundIdentity, workBuddyAccountId(current)),
+          }))
+          const product = accountOutboundProduct(credentials, settings.outboundIdentity, workBuddyAccountId(credentials))
           clearCachedCatalog()
-          await loadConfigCatalog(credentials, { fetchFn, force: true }).catch(() => undefined)
+          await loadConfigCatalog(credentials, { fetchFn, force: true, product }).catch(() => undefined)
           const value = await getWorkBuddyWebStatus(store, modelSettings, preferences, options)
           return sendJson(response, 200, { ok: true, value })
         }

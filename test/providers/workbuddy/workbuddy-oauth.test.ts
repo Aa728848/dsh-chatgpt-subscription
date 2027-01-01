@@ -36,7 +36,7 @@ describe('WorkBuddy browser authorization', () => {
     }) as unknown as typeof fetch
     const result = await requestLoginState('intl', fetchFn)
     expect(result.state).toBe('s')
-    expect(seen[0]).toBe('https://www.workbuddy.ai/v2/plugin/auth/state?platform=cli')
+    expect(seen[0]).toBe('https://www.workbuddy.ai/v2/plugin/auth/state?platform=workbuddy-ai')
   })
 
   it('returns null while the browser authorization is pending', () => {

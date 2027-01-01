@@ -373,7 +373,7 @@ describe('WorkBuddy adapter streaming', () => {
     }).rejects.toMatchObject({ code: 'MISSING_CREDENTIAL' })
   })
 
-  it('streams a completion and posts to the account backend with the CLI identity', async () => {
+  it('streams a completion and posts to the account backend with the desktop identity', async () => {
     const store = await makeStore({ domain: 'www.workbuddy.ai' })
     const calls: Array<{ url: string; headers: Record<string, string>; body: any }> = []
     const fetchFn = (async (url: any, init: any) => {
@@ -403,7 +403,9 @@ describe('WorkBuddy adapter streaming', () => {
     // The shipped identity is the DESKTOP one: upstream refuses any agent that
     // is not `WorkBuddy/<version>` with error 10085 (see outbound-identity.ts),
     // and the desktop build is the one whose agent satisfies that check.
-    expect(calls[0]!.headers['user-agent']).toBe('WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0')
+    expect(calls[0]!.headers['user-agent']).toBe('WorkBuddy/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0')
+    expect(calls[0]!.headers['x-ide-name']).toBe('WorkBuddy')
+    expect(calls[0]!.headers['x-client-version']).toBe('5.13.4')
     // The chat body travels gzipped, which is part of the same request form.
     expect(calls[0]!.headers['content-encoding']).toBe('gzip')
     expect(calls[0]!.body.cache_retention).toBe('long')

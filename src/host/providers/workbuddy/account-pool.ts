@@ -27,6 +27,7 @@ import {
   type WorkBuddyCredentials,
 } from './token-store.ts'
 import { refreshCredentials, getCachedQuotaFor } from './client.ts'
+import { accountOutboundProduct } from './outbound-identity.ts'
 import { poolQuota, quotaWindow } from '../../common/account-quota.ts'
 import { hasStableIdentity, withResolvedIdentity } from './identity.ts'
 import { PROVIDER_ID, PROVIDER_NAME, regionForDomain } from './types.ts'
@@ -40,6 +41,7 @@ import {
   type WorkBuddyMeter,
   type WorkBuddyModelCooldownDto,
   type WorkBuddyModelRule,
+  type WorkBuddyOutboundSetting,
   type WorkBuddyPoolStateDto,
   type WorkBuddyRegion,
 } from '../../../shared/workbuddy-contracts.ts'
@@ -433,6 +435,7 @@ export interface WorkBuddyAccountPoolOptions {
     hiddenAccountIds: readonly string[]
     modelRules?: readonly WorkBuddyModelRule[]
     preferExpiringCredits?: boolean
+    outboundIdentity?: WorkBuddyOutboundSetting
   }
 }
 
@@ -509,7 +512,14 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
       needsRefresh: (credentials, now) => isExpired(credentials, now),
       refresh: (credentials, fetchFn) => store.renew(
         credentials,
-        (current) => refreshCredentials(current, { fetchFn }),
+        (current) => refreshCredentials(current, {
+          fetchFn,
+          product: accountOutboundProduct(
+            current,
+            options.selection?.().outboundIdentity ?? 'workbuddy',
+            workBuddyAccountId(current),
+          ),
+        }),
       ),
       // Check-in, automation and quota reads share this store. If one of them won
       // the rotation, adopt its committed pair instead of spending the old token.
@@ -521,6 +531,11 @@ export class WorkBuddyAccountPool extends AccountPoolCore<
       // refresh failure must not cost it its place in the pool.
       refreshFailureStatus: (error) => (
         error instanceof LlmError && error.code === 'INVALID_CREDENTIAL' ? 'expired' : undefined
+      ),
+      refreshFailureReason: (error) => (
+        error instanceof LlmError && error.code === 'INVALID_CREDENTIAL'
+          ? t('wb.auth.renewDead')
+          : (error instanceof Error ? error.message : String(error))
       ),
       extendSummary: (account, base, now) => ({
         ...base,

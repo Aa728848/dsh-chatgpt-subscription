@@ -1,6 +1,6 @@
 import { readStreamLines } from '../../common/sse-reader.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
-import { localizedProviderName } from '../../common/i18n/index.ts'
+import { localizedProviderName, t } from '../../common/i18n/index.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { appendImageRejectionGuidance } from '../../common/image-input-guidance.ts'
 import { openAiGptReservedOutputTokens } from '../../common/openai-gpt-defaults.ts'
@@ -93,8 +93,8 @@ import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
-import { workBuddyAccountProtocolMode, type WorkBuddyCredentials } from './token-store.ts'
-import { resolveOutboundProduct } from './outbound-identity.ts'
+import { workBuddyAccountId, workBuddyAccountProtocolMode, type WorkBuddyCredentials } from './token-store.ts'
+import { accountOutboundProduct } from './outbound-identity.ts'
 import { refusesPromptCacheKey, withPromptCacheKey, workBuddyPromptCacheKey } from './cache-key.ts'
 import type { MessagesStreamState, WorkBuddyStreamState } from './mapper.ts'
 import type { WorkBuddyResponsesState } from './mapper-responses.ts'
@@ -174,6 +174,36 @@ export function resolveDefaultReasoningEffort(
 
 /** Cooldown a 429 imposes when the service names no reset instant. */
 export const POOL_COOLDOWN_MS = 5 * 60 * 1000
+/** Short single-account cooldown for a 401 that did not confirm a dead refresh token. */
+export const BARE_401_COOLDOWN_MS = 60_000
+/** Concurrent in-flight requests hitting one 401 session burst share one cooldown write per window. */
+export const BARE_401_MERGE_WINDOW_MS = 8_000
+
+/**
+ * Four meanings a 401 can carry on this line:
+ * - rt-revoked: body names 12153 / refresh revoked (only kind that marks renew_dead persistently);
+ * - session-revoked: response header or body says Session has been revoked (edge session verdict);
+ * - token-refused: WWW-Authenticate says invalid_token or body carries a WorkBuddy error code;
+ * - bare: HTML page, empty body or codeless answer — never a reason to spend a refresh token.
+ */
+export type WorkBuddy401Kind = 'bare' | 'session-revoked' | 'rt-revoked' | 'token-refused'
+
+export function classify401Refusal(detail: string, headers?: Headers): WorkBuddy401Kind {
+  const challenge = headers?.get('www-authenticate') ?? ''
+  if (
+    readErrorCode(detail) === 12153
+    || /offline user session not found|refresh token revoked/i.test(detail)
+  ) return 'rt-revoked'
+  if (/session has been revoked/i.test(challenge) || /session has been revoked/i.test(detail)) {
+    return 'session-revoked'
+  }
+  if (/invalid_token/i.test(challenge)) return 'token-refused'
+  const code = readErrorCode(detail)
+  if ((code !== null && code !== 0) || /invalid_token|invalid_grant|invalid credential/i.test(detail)) {
+    return 'token-refused'
+  }
+  return 'bare'
+}
 
 /**
  * The account pool this adapter drives, declared STRUCTURALLY. Declaring the shape it calls has one
@@ -198,6 +228,7 @@ export interface WorkBuddyAccountPool {
   markModelCooldown(accountId: string, model: string, until: number): void
   /** Freeze this account out of every model after code 11140. */
   markAccountRestriction(accountId: string, restriction: WorkBuddyAccountRestrictionDto): Promise<void>
+  markAuthFailed?(accountId: string, reason: string, status?: 'ok' | 'expired' | 'invalid'): Promise<unknown>
 }
 
 /**
@@ -316,6 +347,25 @@ export class WorkBuddyAdapter extends LlmAdapter {
     this.accountPool = options.accountPool ?? null
   }
 
+  /** Last short-cooldown write per account; collapses a burst of concurrent 401s into one. */
+  private readonly recent401Cooldowns = new Map<string, number>()
+
+  private async coolDown401(
+    accountId: string | undefined,
+    pool: WorkBuddyAccountPool | null,
+    reason: string,
+  ): Promise<void> {
+    if (pool === null || accountId === undefined) return
+    const now = Date.now()
+    const last = this.recent401Cooldowns.get(accountId)
+    if (last !== undefined && now - last < BARE_401_MERGE_WINDOW_MS) return
+    this.recent401Cooldowns.set(accountId, now)
+    for (const [id, at] of this.recent401Cooldowns) {
+      if (now - at > BARE_401_COOLDOWN_MS) this.recent401Cooldowns.delete(id)
+    }
+    await pool.markCooldown(accountId, BARE_401_COOLDOWN_MS, reason).catch(() => undefined)
+  }
+
   providerInfo(provider: string): LlmProviderInfo {
     return { id: provider, name: localizedProviderName(provider, PROVIDER_NAME) }
   }
@@ -359,7 +409,13 @@ export class WorkBuddyAdapter extends LlmAdapter {
    */
   private async catalog(credentials: WorkBuddyCredentials): Promise<readonly WorkBuddyModelEntry[]> {
     const load = this.options.loadCatalog
-      ?? ((current: WorkBuddyCredentials) => loadConfigCatalog(current, { fetchFn: this.options.fetchFn }))
+      ?? (async (current: WorkBuddyCredentials) => {
+        const settings = await this.settings()
+        return loadConfigCatalog(current, {
+          fetchFn: this.options.fetchFn,
+          product: accountOutboundProduct(current, settings.outboundIdentity, workBuddyAccountId(current)),
+        })
+      })
     const live = await load(credentials).catch(() => [])
     return live.length > 0 ? live : FALLBACK_MODELS
   }
@@ -606,9 +662,6 @@ export class WorkBuddyAdapter extends LlmAdapter {
     let servedAccountId: string | undefined
     // Which protocol the serving account ended up on, for the stream reader.
     let servedProtocol: WorkBuddyModelProtocol = 'chat-completions'
-    // Bare 401s after renewal do not invalidate a sign-in. Keep them pending until
-    // another account serves, so a lane-wide gateway failure parks nobody.
-    const refusedBare401Accounts: string[] = []
     // Guardrail-blocked accounts are excluded exactly like a tried one: the pool
     // skips them, and `hasAnotherAvailableAccount` sees them, so a pool whose
     // every account is blocked fails here rather than hammering the upstream.
@@ -633,7 +686,10 @@ export class WorkBuddyAdapter extends LlmAdapter {
         // The refresh token rotates, so an expired token is renewed through the
         // store's shared path rather than here; a concurrent call reuses the same
         // refresh instead of invalidating it.
-        credentials = await this.store.ensureFresh(stored, (current) => refreshCredentials(current, { fetchFn }))
+        credentials = await this.store.ensureFresh(stored, (current) => refreshCredentials(current, {
+          fetchFn,
+          product: accountOutboundProduct(current, settings.outboundIdentity, workBuddyAccountId(current)),
+        }))
       } else {
         let effective: { account: { id: string }; credentials: WorkBuddyCredentials }
         try {
@@ -698,10 +754,9 @@ export class WorkBuddyAdapter extends LlmAdapter {
       }
       let payload: string | Uint8Array = encode(built.body)
 
-      // Two independent repairs, each allowed ONCE and each replaying the same
-      // picked account: a 11128 the system move can fix, and a 401 the token
-      // endpoint can still settle. Rotating is `continue rotation`; replays are
-      // iterations of this inner loop.
+      // Same-account replays happen in this inner loop (protocol fallback, cache-key removal,
+      // 11128 system move, and at most one 401 renewal or newer-token adoption). Only non-401
+      // account faults such as credits, 11158 and 429 ever continue the outer rotation loop.
       let renewed = false
       let relocated = false
       let refusedDetail = ''
@@ -712,9 +767,9 @@ export class WorkBuddyAdapter extends LlmAdapter {
           ...encodedBodyHeaders(built.encoding),
         }, {
           ...(requestOptions.sessionId === undefined ? {} : { sessionId: String(requestOptions.sessionId) }),
-          // Stable per account: `auto` gives an account one client for its whole
-          // life, which is the only shape a device fingerprint tolerates.
-          product: resolveOutboundProduct(settings.outboundIdentity, accountId ?? credentials.uid ?? ''),
+          // One product per account across chat, refresh and catalog: an account never flips
+          // between client personas mid-turn.
+          product: accountOutboundProduct(credentials, settings.outboundIdentity, accountId ?? workBuddyAccountId(credentials)),
           accountKey: accountId ?? credentials.uid ?? '',
           turnKey,
           ...(route.protocol === 'anthropic-messages' ? { messages: true } : {}),
@@ -802,43 +857,94 @@ export class WorkBuddyAdapter extends LlmAdapter {
           }
         }
 
-        // A 401 does NOT say the credential is dead. The same bearer is accepted by `/v3/config` and refused
-        // on this endpoint — measured on a real pool — so the refusal describes one PRESENTATION of the
-        // credential (an access token another holder rotated, a session the service ended early), not the end
-        // of the sign-in.
-        if (!renewed && refusedStatus === 401) {
-          renewed = true
-          // First: adopt a token another process already wrote. The desktop app
-          // and a sibling plugin share this directory, and a refresh performed
-          // here would rotate the refresh token out from under whichever process
-          // signed in last.
-          const reread = await this.rereadCredential(accountId)
-          if (reread !== null && reread.accessToken !== credentials.accessToken) {
-            credentials = reread
-            continue
+        // 401 is handled entirely on the refused account: never rotate to the next account and replay
+        // the same request there, and never spend a single-use refresh token on a bare edge 401.
+        if (refusedStatus === 401) {
+          const kind = classify401Refusal(refusedDetail, response.headers)
+          if (kind === 'rt-revoked') {
+            // Confirmed 12153: the token family is already dead server-side.
+            if (pool !== null && accountId !== undefined) {
+              await pool.markAuthFailed?.(accountId, t('wb.auth.renewDead'), 'expired').catch(() => undefined)
+            }
+            throw new LlmError(
+              `${PROVIDER_NAME} sign-in session was revoked by the server (12153); its refresh token is no longer usable. `
+              + 'Do not sign in repeatedly in quick succession: check that no other tool or device is refreshing this same account, then sign in once.',
+              'INVALID_CREDENTIAL',
+              { status: 401 },
+            )
           }
-          try {
-            credentials = pool !== null && accountId !== undefined
-              ? await pool.renewCredential(accountId, fetchFn, credentials)
-              : await this.store.renew(credentials, (current) => refreshCredentials(current, { fetchFn }))
-          } catch (error) {
-            // The token endpoint refused the account. THAT verdict is the
-            // authoritative one, and the pool has already recorded it — which
-            // is why nothing is written here.
-            if (isPoolPausedError(error)) throw error
-            const verdict = error instanceof LlmError
-              ? error
-              : new LlmError(
-                  `${PROVIDER_NAME} credential could not be renewed after the service refused it: `
-                  + `${error instanceof Error ? error.message : String(error)}`,
+          if (kind === 'session-revoked') {
+            await this.coolDown401(accountId, pool, `${PROVIDER_NAME} 401 Session has been revoked`)
+            throw new LlmError(
+              `${PROVIDER_NAME} Session has been revoked (401): the gateway reports this session family as revoked. `
+              + 'No refresh token was spent and the sign-in was NOT marked invalid from an edge response alone.'
+              + `${refusedDetail ? ` ${refusedDetail}` : ''}`,
+              'PROVIDER_ERROR',
+              { status: 401 },
+            )
+          }
+          if (kind === 'bare') {
+            // Bare 401 (HTML page, empty body or codeless JSON): never spend a refresh token on it.
+            // Only a newer access token another holder already wrote may be adopted and replayed once.
+            if (!renewed) {
+              const reread = await this.rereadCredential(accountId)
+              if (reread !== null && reread.accessToken !== credentials.accessToken) {
+                credentials = reread
+                renewed = true
+                continue
+              }
+            }
+            await this.coolDown401(accountId, pool, `${PROVIDER_NAME} 401`)
+            throw nonCredential401Failure(refusedDetail, false)
+          }
+          if (!renewed) {
+            const reread = await this.rereadCredential(accountId)
+            if (reread !== null && reread.accessToken !== credentials.accessToken) {
+              credentials = reread
+              renewed = true
+              continue
+            }
+            try {
+              credentials = pool !== null && accountId !== undefined
+                ? await pool.renewCredential(accountId, fetchFn, credentials)
+                : await this.store.renew(credentials, (current) => refreshCredentials(current, {
+                    fetchFn,
+                    product: accountOutboundProduct(current, settings.outboundIdentity, accountId ?? workBuddyAccountId(current)),
+                  }))
+              renewed = true
+              continue
+            } catch (error) {
+              if (isPoolPausedError(error)) throw error
+              if (error instanceof LlmError && error.code === 'INVALID_CREDENTIAL') {
+                // Confirmed token-service refusal (12153 / invalid_grant). The pool already records
+                // it on pool renewals; record here too so single-credential and test pools converge.
+                if (pool !== null && accountId !== undefined) {
+                  await pool.markAuthFailed?.(accountId, t('wb.auth.renewDead'), 'expired').catch(() => undefined)
+                }
+                throw new LlmError(
+                  `${PROVIDER_NAME} token refresh was refused by the token service and this sign-in needs a fresh login. `
+                  + 'Before signing in again, make sure no other tool or device is refreshing this same account; '
+                  + 'repeated rapid sign-ins can trigger an account ban.'
+                  + ` ${error.message}`,
                   'INVALID_CREDENTIAL',
-                  { cause: error },
+                  { cause: error, status: 401 },
                 )
-            if (pool !== null && await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue rotation
-            throw verdict
+              }
+              await this.coolDown401(accountId, pool, `${PROVIDER_NAME} 401`)
+              if (error instanceof LlmError && error.code === 'ABORTED') throw error
+              // Transient or unconfirmed refresh failure: keep the sign-in, surface a non-retryable
+              // error so neither the route nor the host loops back into spending tokens.
+              throw new LlmError(
+                `${PROVIDER_NAME} credential was refused (401) and renewal did not complete; the sign-in was NOT marked invalid and no other account was tried: `
+                + `${error instanceof Error ? error.message : String(error)}`,
+                'PROVIDER_ERROR',
+                { cause: error, status: 401 },
+              )
+            }
           }
-          // A successful renewal buys exactly one replay of the same body.
-          continue
+          // The replay after a successful renewal also met 401: never renew a second time.
+          await this.coolDown401(accountId, pool, `${PROVIDER_NAME} 401`)
+          throw nonCredential401Failure(refusedDetail, false, true)
         }
         break
       }
@@ -903,29 +1009,13 @@ export class WorkBuddyAdapter extends LlmAdapter {
               .catch(() => undefined)
             if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
           }
-        } else if (failure.code === 'PROVIDER_ERROR' && refusedStatus === 401) {
-          // Renewal and replay already failed; leave the sign-in status alone but let
-          // another account try. Park this one only if the replacement succeeds.
-          refusedBare401Accounts.push(accountId)
-          if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
-        } else if (failure.code === 'INVALID_CREDENTIAL') {
-          // Nothing is written to the pool from here. The renewal above is what separates a stale token from a
-          // dead sign-in, and a refused renewal is what writes the marker. Rotating stays right — this account
-          // cannot serve THIS request — so the next account gets the same body.
+        } else if (failure.code === 'INVALID_CREDENTIAL' && refusedStatus !== 401) {
+          // Non-401 credential verdict (e.g. a credential-worded 403); 401 paths returned above.
           if (await pool.hasAnotherAvailableAccountFor(tried, options.model)) continue
         }
       }
 
       throw finalFailure
-    }
-
-    if (response?.ok && pool !== null && refusedBare401Accounts.length > 0) {
-      for (const accountId of refusedBare401Accounts) {
-        // The replacement proved the lane works, so the refused account is the
-        // outlier. This is a temporary routing park, not an authentication verdict.
-        await pool.markCooldown(accountId, POOL_COOLDOWN_MS, `${PROVIDER_NAME} 401 after renewal`)
-          .catch(() => undefined)
-      }
     }
 
     if (response === undefined) throw new LlmError('WorkBuddy produced no response', 'PROVIDER_ERROR')
@@ -1070,11 +1160,6 @@ export class WorkBuddyAdapter extends LlmAdapter {
 }
 
 
-/** Whether one body worded the refusal as a rejected CREDENTIAL. */
-function namesRejectedCredential(detail: string): boolean {
-  return /invalid_grant|invalid_token|invalid credential/i.test(detail)
-}
-
 /**
  * How long to park a model whose promotional quota crossed the user's threshold, or undefined to keep
  * serving it. The park ends at the reset the gateway named, so nothing is parked without one.
@@ -1169,6 +1254,20 @@ export function accountRestrictedFailure(detail: string, status: number): LlmErr
   )
 }
 
+/** Non-retryable 401 that neither spends a refresh token nor marks the sign-in dead. */
+function nonCredential401Failure(detail: string, sessionRevoked: boolean, refreshSpent = false): LlmError {
+  const message = refreshSpent
+    ? `${PROVIDER_NAME} refused the renewed credential too (401); the sign-in was NOT marked invalid and no other account was tried.`
+    : sessionRevoked
+      ? `${PROVIDER_NAME} Session has been revoked (401); no refresh token was spent and the sign-in was NOT marked invalid.`
+      : `${PROVIDER_NAME} refused this request once (401); no refresh token was spent and the sign-in was NOT marked invalid: a bare 401 is not proof of a dead sign-in.`
+  return new LlmError(
+    `${message}${detail ? ` ${detail}` : ''}`,
+    'PROVIDER_ERROR',
+    { status: 401 },
+  )
+}
+
 /**
  * Map one failed HTTP response onto a DSH failure.
  *
@@ -1185,22 +1284,13 @@ export function classifyFailure(
   const code = readErrorCode(detail)
 
   // 401/403 are not credential verdicts here: intermediaries and lane policy can refuse a valid bearer.
-  // Classify from the body; only provider-worded authentication failures become `INVALID_CREDENTIAL`.
   if (status === 401) {
-    // The same bearer may pass `/v3/config` and fail this endpoint, so a bare 401 is one presentation,
-    // not proof the sign-in died. Do not invalidate the pool without token-endpoint confirmation.
-    if (!namesRejectedCredential(detail)) {
-      return new LlmError(
-        `${PROVIDER_NAME} refused this request once (401), and neither the renewed credential nor the replay `
-        + `changed that answer. The sign-in was NOT marked invalid: this endpoint also refuses a valid `
-        + `bearer, so a dead credential needs the token endpoint's own word before it is recorded.`
-        + `${detail ? ` ${detail}` : ''}`,
-        'PROVIDER_ERROR',
-        { status },
-      )
+    const kind = classify401Refusal(detail, headers)
+    if (kind !== 'rt-revoked' && kind !== 'token-refused') {
+      return nonCredential401Failure(detail, kind === 'session-revoked')
     }
     return new LlmError(
-      `${PROVIDER_NAME} rejected the stored credential (401). `
+      `${PROVIDER_NAME} rejected the stored credential (401)${kind === 'rt-revoked' ? ' (token revoked / 12153)' : ''}. `
       + `Sign in again with the CodeBuddy desktop client.${detail ? ` ${detail}` : ''}`,
       'INVALID_CREDENTIAL',
       { status },
