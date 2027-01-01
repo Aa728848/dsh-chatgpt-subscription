@@ -9,8 +9,11 @@ import { PassThrough } from 'node:stream'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WindowsDpapiCredentialStore } from '../../src/host/infra/storage/token-store-windows.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  WindowsDpapiCredentialStore,
+  setNativeDpapiBackendForTests,
+} from '../../src/host/infra/storage/token-store-windows.ts'
 import { SecretServiceCredentialStore } from '../../src/host/infra/storage/credential-store-secret-service.ts'
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }))
@@ -18,7 +21,13 @@ vi.mock('node:child_process', () => ({ spawn }))
 
 const temporaryDirectories: string[] = []
 
+beforeEach(() => {
+  // Exercise the PowerShell helper fallback path whose spawn count this file asserts.
+  setNativeDpapiBackendForTests(null)
+})
+
 afterEach(async () => {
+  setNativeDpapiBackendForTests(undefined)
   vi.resetAllMocks()
   await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
