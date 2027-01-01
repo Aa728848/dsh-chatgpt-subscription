@@ -5,6 +5,7 @@
 import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
 import {
   DEFAULT_REASONING_SEED_TARGETS,
+  MINIMAX_CODE_REASONING_SEED_TARGET,
   REASONING_SEED_MODEL_IDS,
   parseReasoningSeedTargets,
   reasoningSeedTargetKey,
@@ -114,9 +115,9 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 /**
  * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
  * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；`chat-reasoning` 发送
- * assistant `reasoning`。
+ * assistant `reasoning`；`unsigned-thinking` 仅供 MiniMax 已实测的 DeepSeek 路线回放固定示范。
  */
-export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'chat-reasoning'
+export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'chat-reasoning' | 'unsigned-thinking'
 
 const NATIVE_PROVIDERS: ReadonlySet<string> = new Set([
   'deepseek-official', 'deepseek-account', 'deepseek', 'cline-pass', 'opendesign',
@@ -146,6 +147,10 @@ export function reasoningSeedCarriage(provider: unknown, model?: unknown): Reaso
   if (id === VERCEL_TOKEN_PASS_PROVIDER) {
     return typeof model === 'string' && model.trim().toLowerCase() === VERCEL_TOKEN_PASS_SEED_MODEL ? 'marker' : undefined
   }
+  // The upstream acceptance and A/B evidence are specific to this catalog id. MiniMax's own models stay off.
+  if (id === MINIMAX_CODE_REASONING_SEED_TARGET.provider) {
+    return typeof model === 'string' && model.trim() === MINIMAX_CODE_REASONING_SEED_TARGET.model ? 'unsigned-thinking' : undefined
+  }
   if (id === WORKBUDDY_PROVIDER) {
     return workBuddyReasoningSeedMode(model) === 'reasoning' ? 'chat-reasoning' : undefined
   }
@@ -157,7 +162,7 @@ export function reasoningSeedProviderSupported(provider: unknown): boolean {
   if (typeof provider !== 'string') return false
   const id = provider.trim().toLowerCase()
   return NATIVE_PROVIDERS.has(id) || ENVELOPE_PROVIDERS.has(id) || MARKER_PROVIDERS.has(id)
-    || id === VERCEL_TOKEN_PASS_PROVIDER || id === WORKBUDDY_PROVIDER
+    || id === VERCEL_TOKEN_PASS_PROVIDER || id === MINIMAX_CODE_REASONING_SEED_TARGET.provider || id === WORKBUDDY_PROVIDER
 }
 
 export interface SeedMessage {
@@ -188,7 +193,7 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
         provider,
         model,
         // 官方线路不带信封：它校验自有回放格式，未知信封只会触发降级诊断。
-        ...carriage === 'envelope'
+        ...carriage === 'envelope' || carriage === 'unsigned-thinking'
           ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND, provider, model, form: 'full' }, blocks: [{ type: 'reasoning' }] } }
           : carriage === 'marker' || carriage === 'chat-reasoning'
             ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND } } }

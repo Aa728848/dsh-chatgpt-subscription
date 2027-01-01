@@ -268,6 +268,7 @@
   - 因上游订阅网关未开放 `GET /v1/models`，随包内置硬编码目录（`MiniMax-M2.7`、`MiniMax-M2.7-highspeed`、`MiniMax-M3`、`MiniMax-M3.1-Flash`、`MiniMax-M4`、`DeepSeek-Flash`）；其中 `DeepSeek-Flash` 是 MiniMax M Plan 全档位提供的自托管 DeepSeek V4.1 Flash 1214，不是 MiniMax 自研型号，按 1M 上下文、393,216 输出上限及文本/图片输入登记，不继承 MiniMax 的视频或文件上传额度；
   - 宿主自动压缩对齐官方 `contextManagement.compactionTriggerAt` 的口径：扣除输出预留后按 95% 触发（DSH 策略为 `thresholdRatio: 0.95`、`headroomTokens: 0`）；用户在 preset 中显式写的模型策略仍优先，MiniMax 请求体不增加任何压缩字段；
   - 思考控制统一走 `thinking` 与 `output_config.effort`（M2.7 恒开无档位，M3 开关二态，M3.1 Flash 与 M4 强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`；`DeepSeek-Flash` 可关闭思考，并支持 `low`/`high`/`max`；未选档位时不发 `output_config`，由服务端默认值处理）；携带 `interleaved-thinking-2025-05-14` 支持跨轮签名思考回放；
+  - **精简思考示范**：设置页可为 `DeepSeek-Flash` 单独手动开启，默认关闭；固定示范使用已实测的未签名 `thinking` 回放，普通历史思考仍须通过路线、模型、账号与签名校验。MiniMax 自研模型不开放该能力，显式关闭思考时也不注入；
   - **M4 能力边界**：`MiniMax-M4` 是 2.74T MoE 旗舰（66B 激活），原生 1M 上下文（随包默认 512K，可在模型卡中提高），输入能力按官方配置声明为文本、图片与视频；已纳入开源模型长上下文优化画像（缓存保护、入库前预览、观测头、按窗口比例触发的状态锚与推理坍塌守卫）；
   - **缓存续热**：MiniMax M3 / M3.1 / M4 及 `DeepSeek-Flash` 使用服务端自动前缀缓存（不发送 `cache_control`；M2.7 系保留显式 `ephemeral` 断点），按 Qoder 线路 `MiniMax-M4` 实测约 30 分钟缓存寿命；主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同；
   - 请求体默认上限 **64 MB**，单次请求图片预算 **16 MB**（可通过 `DSH_MINIMAX_CODE_MAX_BODY_BYTES` / `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` 覆盖）；

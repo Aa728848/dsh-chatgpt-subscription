@@ -24,6 +24,7 @@ import { SUB2API_PROVIDER_NAME } from '../../../shared/sub2api-contracts.ts'
 import { TENCENT_TOKENHUB_PROVIDER_NAME } from '../../../shared/tencent-tokenhub-contracts.ts'
 import { VOLCENGINE_ARK_PROVIDER_NAME } from '../../../shared/volcengine-ark-contracts.ts'
 import { PROVIDER_NAME as COMMAND_CODE_PROVIDER_NAME } from '../../providers/command-code/types.ts'
+import { PROVIDER_NAME as MINIMAX_CODE_PROVIDER_NAME } from '../../providers/minimax-code/types.ts'
 import { PROVIDER_NAME as WORKBUDDY_PROVIDER_NAME } from '../../providers/workbuddy/types.ts'
 import { isLegacyReasoningSeedModel, reasoningSeedProviderSupported, reasoningSeedSupport } from './reasoning-seed.ts'
 
@@ -40,6 +41,7 @@ export const REASONING_SEED_KNOWN_PROVIDER_NAMES: Readonly<Record<string, string
   'alibaba-token-plan': ALIBABA_TOKEN_PLAN_PROVIDER_NAME,
   'qianwen-token-plan': QIANWEN_TOKEN_PLAN_PROVIDER_NAME,
   qoder: QODER_PROVIDER_NAME,
+  'minimax-code': MINIMAX_CODE_PROVIDER_NAME,
   'opencode-zen': OPENCODE_ZEN_PROVIDER_NAME,
   'opencode-go': OPENCODE_GO_PROVIDER_NAME,
   relayone: RELAYONE_PROVIDER_NAME,

@@ -42,6 +42,10 @@ export interface ReasoningSeedTarget {
   readonly provider: string
   readonly model: string
 }
+
+/** The only MiniMax Code route with live A/B evidence for unsigned fixed-seed replay. */
+export const MINIMAX_CODE_REASONING_SEED_TARGET = { provider: 'minimax-code', model: 'DeepSeek-Flash' } as const
+
 /**
  * CodeArts 的 DeepSeek V4.1 Flash 默认使用精简思考示范；写入空数组可关闭，
  * 旧 DeepSeek/MiniMax 开关只要有一个开启仍会完全接管默认值。

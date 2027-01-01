@@ -42,6 +42,7 @@ describe('reasoning seed route catalog', () => {
         { id: 'gpt-5.2', name: 'GPT-5.2' },
       ],
       'minimax-code': [
+        { id: 'DeepSeek-Flash', name: 'DeepSeek Flash' },
         { id: 'MiniMax-M4', name: 'MiniMax M4' },
         { id: 'MiniMax-M3.1-Flash', name: 'MiniMax M3.1 Flash' },
         { id: 'MiniMax-M3', name: 'MiniMax M3' },
@@ -88,6 +89,7 @@ describe('reasoning seed route catalog', () => {
       { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M3', modelName: 'MiniMax M3', legacyDefault: false },
       { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M3.1-Flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
       { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
+      { provider: 'minimax-code', providerName: 'minimax-code', model: 'DeepSeek-Flash', modelName: 'DeepSeek Flash', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'deepseek-account', providerName: 'deepseek-account', model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
       { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
@@ -102,7 +104,7 @@ describe('reasoning seed route catalog', () => {
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'hy4std', modelName: 'Hunyuan 4', legacyDefault: false },
       { provider: 'command-code', providerName: 'command-code', model: 'minimax/minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
     ])
-    expect(result.routes.some((route) => route.provider === 'minimax-code')).toBe(false)
+    expect(result.routes.filter((route) => route.provider === 'minimax-code').map((route) => route.model)).toEqual(['DeepSeek-Flash'])
     for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'Claude-Opus-4.5', 'gpt-5.2']) {
       expect(result.routes.some((route) => route.model === model), model).toBe(false)
     }

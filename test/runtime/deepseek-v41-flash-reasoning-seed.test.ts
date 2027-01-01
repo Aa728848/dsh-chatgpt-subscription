@@ -103,7 +103,9 @@ describe('reasoning seed gating', () => {
     })).toEqual({ targets: [{ provider: 'qoder', model: 'MiniMax-M4' }] })
   })
 
-  it('accepts Chat-carried M3.1 Flash and rejects unsupported routes or models', () => {
+  it('accepts supported Chat and MiniMax DeepSeek routes and rejects unsupported routes or models', () => {
+    const minimaxDeepSeek = { provider: 'minimax-code', model: 'DeepSeek-Flash' }
+    expect(shouldSeedRequest(request(minimaxDeepSeek), undefined, { targets: [minimaxDeepSeek] })).toBe(true)
     expect(shouldSeedRequest(request({ provider: 'qoder', model: 'GLM-5.4' }), undefined, {
       targets: [{ provider: 'qoder', model: 'GLM-5.4' }],
     })).toBe(true)
@@ -177,6 +179,8 @@ describe('reasoning seed gating', () => {
     }
     expect(shouldSeedRequest(request(), undefined, { models: ['minimax-m4'] })).toBe(false)
     expect(reasoningSeedCarriage('minimax-code')).toBeUndefined()
+    expect(reasoningSeedCarriage('minimax-code', 'DeepSeek-Flash')).toBe('unsigned-thinking')
+    expect(reasoningSeedCarriage('minimax-code', 'MiniMax-M4')).toBeUndefined()
     expect(reasoningSeedCarriage('codearts')).toBe('marker')
   })
 
@@ -198,6 +202,7 @@ describe('reasoning seed gating', () => {
       ['opencode-go', 'deepseek-v4.1-flash'],
       ['relayone', 'deepseek-v4.1-flash-1017'],
       ['command-code', 'deepseek/deepseek-v4.1-flash'],
+      ['minimax-code', 'DeepSeek-Flash'],
       ['qoder', 'DeepSeek-Flash'],
       ['codearts', 'deepseek-v4.1-flash'],
       ['workbuddy-subscription', 'deepseek-v4.1-flash'],
@@ -465,7 +470,7 @@ describe('reasoning seed on real line serializers', () => {
     expect(reasoning).toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
   })
 
-  it('leaves minimax-code unseeded on both scoped and unscoped requests', () => {
+  it('leaves MiniMax-M4 on minimax-code unseeded on both scoped and unscoped requests', () => {
     const seeded = seededOptions('minimax-code', 'MiniMax-M4')
     const scoped = buildMinimaxRequest(seeded, undefined, { authOwner: 'owner-hash', route: 'minimax-code' })
     const unscoped = buildMinimaxRequest(seeded)
@@ -605,6 +610,12 @@ describe('reasoning seed listener', () => {
     const sameFamilyOtherProvider = request({ provider: 'deepseek-official', model: 'deepseek-v4.1-flash' })
     await drain(exact, sameFamilyOtherProvider)
     expect(sameFamilyOtherProvider.messages).toHaveLength(2)
+
+    const minimaxRoute = { provider: 'minimax-code', model: 'DeepSeek-Flash' }
+    const minimaxListener = harness(() => ({ targets: [minimaxRoute] }))()
+    const minimaxRequest = request(minimaxRoute)
+    await drain(minimaxListener, minimaxRequest)
+    expect(minimaxRequest.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
   })
 
   it('seeds with byte-identical content on every step', async () => {
