@@ -14,7 +14,26 @@ interface LoaderLike {
  */
 const FIBER_LOADING = 1
 const FIBER_ACTIVE = 2
+const FIBER_FAILED = 3
 const FIBER_UNLOADING = 5
+
+interface SettleableFiber {
+  readonly state?: number
+  readonly isReady?: boolean
+  readonly isLive?: boolean
+  settle?(): Promise<{ readonly state: number; readonly reason?: unknown }>
+  await?(): Promise<unknown>
+}
+
+async function settleFiber(fiber: SettleableFiber | undefined): Promise<void> {
+  if (fiber === undefined) return
+  if (typeof fiber.settle === 'function') {
+    const settled = await fiber.settle()
+    if (settled.state === FIBER_FAILED) throw settled.reason
+    return
+  }
+  await fiber.await?.()
+}
 
 /** Restart wait budget. */
 const RESTART_TIMEOUT_MS = 10_000
@@ -77,7 +96,7 @@ export class SearchProviderSwitcher {
       return
     }
     // Do not update a service while its initial mount is still settling.
-    await entry.fiber?.await()
+    await settleFiber(entry.fiber as SettleableFiber | undefined)
     if (this.disposed) return
     const config = currentConfig(entry)
     const running = entry.fiber?.config as Record<string, unknown> | undefined
@@ -139,12 +158,12 @@ export class SearchProviderSwitcher {
     const deadline = Date.now() + RESTART_TIMEOUT_MS
     let sawRestart = false
     while (Date.now() < deadline) {
-      const candidate = fiber as { readonly state?: number; readonly isReady?: boolean; readonly isLive?: boolean }
+      const candidate = fiber as SettleableFiber
       const state = candidate.state
       const ready = typeof candidate.isReady === 'boolean' ? candidate.isReady : state === FIBER_ACTIVE
       if (state === FIBER_LOADING || state === FIBER_UNLOADING) sawRestart = true
       if (sawRestart && ready) return
-      await fiber.await()
+      await settleFiber(candidate)
       const afterReady = typeof candidate.isReady === 'boolean' ? candidate.isReady : fiber.state === FIBER_ACTIVE
       if (afterReady) return
       await delay(RESTART_POLL_MS)

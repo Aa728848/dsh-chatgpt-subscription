@@ -116,7 +116,7 @@ function readProjectionSnapshot(session: SessionObjectLike | undefined, name: st
 }
 
 export function isAbsoluteWorkspacePath(path: string): boolean {
-  return /^(?:\/|[A-Za-z]:[/\\])/.test(path)
+  return /^(?:\/|[A-Za-z]:[/\\]|\\\\)/.test(path)
 }
 
 export function joinAbsoluteWorkspacePath(root: string, relative: string): string {

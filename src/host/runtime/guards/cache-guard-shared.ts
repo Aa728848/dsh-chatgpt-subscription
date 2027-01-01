@@ -174,11 +174,20 @@ export function readServiceName(record: ServiceImplLike): string | undefined {
   return undefined
 }
 
+const CORDIS_SERVICES_SYMBOL = Symbol.for('cordis.services')
+
+function readServicesRegistry(target: Record<string | symbol, unknown>): Record<string, unknown> | undefined {
+  const modern = target[CORDIS_SERVICES_SYMBOL]
+  if (isObjectRecord(modern)) return modern
+  const legacy = target['reflect']
+  return isObjectRecord(legacy) ? legacy : undefined
+}
+
 function readContext(value: unknown): Record<string, unknown> | undefined {
   if (!isObjectRecord(value)) return undefined
   const ctx = value['ctx']
   if (!isObjectRecord(ctx)) return undefined
-  return typeof ctx['get'] === 'function' || isObjectRecord(ctx['reflect']) ? ctx : undefined
+  return typeof ctx['get'] === 'function' || readServicesRegistry(ctx) !== undefined ? ctx : undefined
 }
 
 export function findAgentContext(args: readonly unknown[]): Record<string, unknown> | undefined {
@@ -211,8 +220,8 @@ export function scanServiceStore(
   nestedKey?: string,
 ): number {
   if (!isObjectRecord(target)) return 0
-  const reflect = target['reflect']
-  if (!isObjectRecord(reflect)) return 0
+  const reflect = readServicesRegistry(target)
+  if (reflect === undefined) return 0
   const store = reflect['store']
   if (!isObjectRecord(store)) return 0
   const services = store as Record<symbol, unknown>
