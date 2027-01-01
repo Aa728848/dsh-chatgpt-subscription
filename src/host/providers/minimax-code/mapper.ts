@@ -18,6 +18,8 @@ import { toToolCallId } from '../../common/brand-compat.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { repairMinimaxToolArguments } from './runtime-enhancements.ts'
+import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
+import { MINIMAX_CODE_REASONING_SEED_TARGET } from '../../../shared/reasoning-seed-models.ts'
 import { estimatedInputTokens } from '../../common/prompt-estimate.ts'
 import {
   offloadOldestRequestImages,
@@ -465,6 +467,35 @@ function replayedThinkingBlock(
   return structuredClone(candidate)
 }
 
+/**
+ * Replay only the fixed DeepSeek seed accepted by MiniMax upstream. Ordinary history still needs
+ * its signed native block; a missing or mismatched seed envelope falls back to visible text.
+ */
+function seedThinkingBlock(
+  message: Message,
+  index: number,
+  expectedScope: MinimaxReplayScope | undefined,
+  block: Record<string, unknown>,
+): AnthropicBlock | undefined {
+  if (expectedScope?.route !== PROVIDER_ID || expectedScope.provider !== PROVIDER_ID
+    || expectedScope.model !== MINIMAX_CODE_REASONING_SEED_TARGET.model || expectedScope.authOwner.trim() === '') return undefined
+  const source = message.source
+  if (!isRecord(source) || source.kind !== 'model' || source.provider !== PROVIDER_ID || source.model !== expectedScope.model) {
+    return undefined
+  }
+  const state = source.replayState
+  if (!isRecord(state)) return undefined
+  const response = state.response
+  if (!isRecord(response) || response.kind !== REASONING_SEED_SOURCE_KIND || response.form !== 'full'
+    || response.provider !== PROVIDER_ID || response.model !== expectedScope.model) return undefined
+  if (!Array.isArray(state.blocks) || state.blocks.length !== message.content.length) return undefined
+  const marker = state.blocks[index]
+  if (!isRecord(marker) || marker.type !== 'reasoning') return undefined
+  const text = sanitizeText(typeof block.text === 'string' ? block.text : '')
+  if (text.trim() === '') return undefined
+  return { type: 'thinking', thinking: text }
+}
+
 function anthropicAssistantContent(
   message: Message,
   expectedScope?: MinimaxReplayScope,
@@ -495,6 +526,7 @@ function anthropicAssistantContent(
 
     if (block.type === 'reasoning') {
       const replay = replayedThinkingBlock(message, index, expectedScope, block)
+        ?? seedThinkingBlock(message, index, expectedScope, block)
       if (replay !== undefined) {
         blocks.push(replay)
         continue
