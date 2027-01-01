@@ -452,6 +452,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | | `DSH_KIMI_CODE_MAX_IMAGE_BYTES` | 覆盖粘性图片高水位预算（默认 20 MiB，低水位自动取其 50%） |
 | | `DSH_KIMI_CODE_BYTES_PER_TOKEN` | 可选提前压缩窗口折算系数（如 ASCII 取 `4`、混合 `8`、中文 `12`） |
 | | `DSH_KIMI_CODE_PRESERVE_THINKING` | 设为 `0` 关闭历史思考内容保留 |
+| | `DSH_KIMI_CODE_STREAM_SMOOTHING` | 正文与思考的视觉平滑默认开启；设为 `off`、`0` 或 `false` 关闭，只改变展示节奏 |
 | | `DSH_KIMI_CODE_CACHE_WAIT_WARMUP` | 设为 `1` 允许主代理在等待子代理或后台任务时做轻量续热：Kimi 空闲满 20 分钟，Claude 订阅与 Claude API 的 1 小时档空闲满 55 分钟；`0` 关闭全部线路 |
 | | `DSH_KIMI_CODE_CACHE_AFFINITY` | 覆盖多账号轮换时的前缀缓存亲和选号开关（`1` / `0`） |
 | | `DSH_KIMI_CODE_TOOL_UPDATE` | 控制动态工具更新策略 |

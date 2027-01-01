@@ -7,6 +7,7 @@ import {
   COLD_START_WARMUP_WAIT_MS,
   KIMI_CODE_RETRY_POLICY_CONFIG,
   KimiCodeAdapter,
+  type KimiCodeAdapterOptions,
   accountLimitCooldownMs,
   classifyKimiFailure,
   coldStartGroupKey,
@@ -74,6 +75,7 @@ async function buildAdapter(options: {
   /** Override of the cache-affinity switch (default: enabled, as in production). */
   cacheAffinity?: () => boolean
   speedAffinity?: KimiSpeedAffinity
+  streamSmoothing?: KimiCodeAdapterOptions['streamSmoothing']
 } = {}) {
   const store = new FileCredentialStore(tmp('kc-cred'))
   vi.spyOn(store, 'read').mockResolvedValue(options.creds ?? credentials())
@@ -92,6 +94,7 @@ async function buildAdapter(options: {
     fetchFn: options.fetchFn,
     idleWarmup: options.idleWarmup,
     speedAffinity: options.speedAffinity,
+    streamSmoothing: options.streamSmoothing,
     attachments: options.attachments,
     ...(options.cacheAffinity === undefined ? {} : { cacheAffinity: options.cacheAffinity }),
   }, options.pool)
@@ -346,6 +349,42 @@ describe('kimi account-limit cooldown', () => {
     // And a timestamp far past the horizon cannot park the account for years.
     expect(accountLimitCooldownMs(JSON.stringify({ reset_at: 99_999_999_999 }), now)).toBe(30 * 24 * 60 * 60 * 1000)
     expect(accountLimitCooldownMs('You have reached your usage limit for this billing cycle.')).toBe(30 * 24 * 60 * 60 * 1000)
+  })
+})
+
+describe('KimiCodeAdapter stream smoothing scope', () => {
+  async function streamTimes(purpose?: GenerateOptions['purpose']) {
+    let now = 0
+    const waits: number[] = []
+    const { adapter } = await buildAdapter({
+      fetchFn: async () => sseResponse([
+        { choices: [{ delta: { content: 'a' } }] },
+        { choices: [{ delta: { content: 'b' } }] },
+        { choices: [{ delta: { content: 'c' } }] },
+        { choices: [{ delta: {}, finish_reason: 'stop' }] },
+      ]),
+      streamSmoothing: {
+        intervalMs: 30,
+        now: () => now,
+        wait: async (ms) => {
+          waits.push(ms)
+          now += ms
+        },
+      },
+    })
+    const times: number[] = []
+    for await (const chunk of adapter.stream(generateOptions('k3', { purpose }))) {
+      if (chunk.type === 'text-delta') times.push(now)
+    }
+    return { times, waits }
+  }
+
+  it('paces visible deltas in a main conversation', async () => {
+    expect(await streamTimes()).toEqual({ times: [0, 30, 60], waits: [30, 30] })
+  })
+
+  it('does not delay auxiliary requests', async () => {
+    expect(await streamTimes('compaction')).toEqual({ times: [0, 0, 0], waits: [] })
   })
 })
 

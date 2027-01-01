@@ -207,6 +207,7 @@ import { registerOpenCodeZenRoutes } from './host/providers/opencode-zen/routes.
 import { OPENCODE_ZEN_PROVIDER_ID, OPENCODE_ZEN_PROVIDER_NAME } from './shared/opencode-zen-contracts.ts'
 import { KimiCodeAdapter } from './host/providers/kimi-code/adapter.ts'
 import { KimiSpeedAffinity } from './host/providers/kimi-code/speed-affinity.ts'
+import { resolveKimiStreamSmoothing } from './host/providers/kimi-code/stream-smoother.ts'
 import { resolvedKimiContextWindow } from './host/providers/kimi-code/client.ts'
 import { KimiCodeAccountPool } from './host/providers/kimi-code/account-pool.ts'
 import { registerKimiCodeRoutes } from './host/providers/kimi-code/routes.ts'
@@ -2544,6 +2545,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       {
         fetchFn: modelFetch['kimi-code'],
         speedAffinity: kimiSpeedAffinity,
+        streamSmoothing: resolveKimiStreamSmoothing(),
         idleWarmup,
         attachments: ctx.attachments,
         videos: kimiVideos,

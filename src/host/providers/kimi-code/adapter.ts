@@ -103,6 +103,7 @@ import {
 import { isKimiToolArgumentGuardCode } from './tool-argument-guard.ts'
 import { MAX_REQUEST_DIAGNOSTICS, sessionCacheState } from './session-cache-state.ts'
 import type { KimiSpeedAffinity, SpeedRoute } from './speed-affinity.ts'
+import { smoothKimiCodeStream, type KimiStreamSmoothingOptions } from './stream-smoother.ts'
 import {
   createMediaFilesUploader,
   type KimiMediaFilesUploader,
@@ -725,6 +726,8 @@ export interface KimiCodeAdapterOptions {
    */
   cacheAffinity?: () => boolean
   speedAffinity?: KimiSpeedAffinity
+  /** Interactive sessions opt in; direct adapter users keep raw transport timing by default. */
+  streamSmoothing?: KimiStreamSmoothingOptions | false
   idleWarmup?: KimiIdleWarmup
 }
 
@@ -1361,14 +1364,16 @@ export class KimiCodeAdapter extends LlmAdapter {
 
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const settings = await this.settings()
+    const normalized = normalizeGenerateOptions(options)
+    const titleSideChannel = isSideChannelTitleRequest(normalized)
     // A title request on a harness that states no purpose is recognised by shape.
-    const followed = this.effortMemory.follow(options, isSideChannelTitleRequest(normalizeGenerateOptions(options)))
+    const followed = this.effortMemory.follow(options, titleSideChannel)
     const effort = followed.reasoningEffort ?? settings.defaultReasoningEffort ?? undefined
     const effectiveOptions: GenerateOptions = effort === undefined
       ? followed
       : { ...followed, reasoningEffort: ReasoningEffortId(String(effort)) }
 
-    yield* wrapStreamWithWatchdog(
+    const upstream = wrapStreamWithWatchdog(
       (watchdogSignal, activity) => this.requestStream(effectiveOptions, watchdogSignal, activity),
       options.signal,
       STREAM_IDLE_TIMEOUT_MS,
@@ -1376,6 +1381,17 @@ export class KimiCodeAdapter extends LlmAdapter {
       PROVIDER_NAME,
       STREAM_FIRST_OUTPUT_TIMEOUT_MS,
     )
+    const smoothing = titleSideChannel || isAuxiliaryRequest(normalized) ? undefined : this.options.streamSmoothing
+    if (smoothing === undefined || smoothing === false) {
+      yield* upstream
+      return
+    }
+    try {
+      yield* smoothKimiCodeStream(upstream, { ...smoothing, signal: options.signal })
+    } catch (error) {
+      if (options.signal?.aborted) throw streamFailure(error, options.signal)
+      throw error
+    }
   }
 
   private async *requestStream(
