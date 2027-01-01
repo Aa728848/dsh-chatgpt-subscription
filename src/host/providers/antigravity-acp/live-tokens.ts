@@ -82,8 +82,9 @@ function parseAcpPlannerTail(
       if (row['type'] !== 'PLANNER_RESPONSE') continue
       const inp = Number(row['input_tokens'] ?? 0)
       const cr = Number(row['cache_read_tokens'] ?? 0)
+      if (!Number.isSafeInteger(inp) || inp < 0 || !Number.isSafeInteger(cr) || cr < 0) continue
       const total = inp + cr
-      if (!Number.isFinite(total) || total <= 0) continue
+      if (!Number.isSafeInteger(total) || total <= 0) continue
       const rawAt = row['created_at']
       const parsedAt = typeof rawAt === 'string' ? Date.parse(rawAt) : Number(rawAt)
       const rowAt = Number.isFinite(parsedAt) && parsedAt > 0 ? parsedAt : undefined
@@ -107,13 +108,15 @@ export function readAcpLiveTokens(
 ): AcpLiveTokenSample | undefined {
   const live = liveSessions.get(sessionId)
   if (live === undefined || (model && live.model && live.model !== model)) return undefined
+  const freshAfterReset = (data: AcpLiveTokenSample | undefined): AcpLiveTokenSample | undefined =>
+    data !== undefined && resetAt !== undefined && data.at <= resetAt ? undefined : data
   try {
     const file = acpTranscriptPath(live.acpSessionId)
     const st = statSync(file)
     if (!st.size || (resetAt !== undefined && st.mtimeMs <= resetAt)) return undefined
     const cached = transcriptCache.get(live.acpSessionId)
     if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-      return cached.data
+      return freshAfterReset(cached.data)
     }
     let parsed = parseAcpPlannerTail(file, st.size, SMALL_TAIL_BYTES)
     if (parsed === undefined && st.size > SMALL_TAIL_BYTES) {
@@ -132,7 +135,7 @@ export function readAcpLiveTokens(
       const oldest = transcriptCache.keys().next().value
       if (oldest !== undefined) transcriptCache.delete(oldest)
     }
-    return data
+    return freshAfterReset(data)
   } catch {
     return undefined
   }

@@ -742,6 +742,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       throw error
     } finally {
       if (!handedOff) {
+        if (scope.reusable) dropAcpLiveSession(scope.id)
         queue.close()
         if (binding.acpSessionId && !restore) await closeAcpSession(client, binding.acpSessionId)
         await bridge.close().catch(() => undefined)
@@ -1417,6 +1418,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   private async release(session: BoundSession, retire = false): Promise<void> {
+    // A released process no longer owns a live prompt, including park-commit failure and dormant eviction.
+    dropAcpLiveSession(session.scope.id)
     await session.bridge.close().catch(() => undefined)
     if (retire || session.scope.generation !== this.generation) {
       await session.client.dispose().catch(() => undefined)
@@ -1553,6 +1556,7 @@ async function resolveAcpImages(
     }
   }
   for (const message of options.messages.slice(lastAnswer + 1)) {
+    if (message.role !== 'user') continue
     for (const block of message.content) {
       if (block.type !== 'image') continue
       if (!imageBlockToInline(block as unknown as Record<string, unknown>, images)?.data) {

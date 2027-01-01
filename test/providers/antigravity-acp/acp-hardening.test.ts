@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { StreamChunk, ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -22,6 +22,46 @@ const TOOL: ToolSchema = {
   name: 'read_file',
   description: 'Read a file.',
   parameters: { type: 'object', properties: {} },
+}
+
+interface AcpAdapterTestOptions {
+  readonly acpSessionId?: string
+  readonly dormantSessionLimit?: number
+  readonly failBegin?: boolean
+}
+
+function createAdapter(
+  behavior: (method: string, handlers: AcpClientHandlers) => unknown,
+  options: AcpAdapterTestOptions = {},
+) {
+  const settings = defaultAntigravityAcpSettings()
+  return new AntigravityAcpAdapter({
+    settings: { read: async () => settings } as unknown as AntigravityAcpSettingsStore,
+    loadCatalog: async () => undefined,
+    resolveLaunch: async () => ({ command: 'mock', args: ['acp'] }),
+    cwd: () => process.cwd(),
+    idleProcessLimit: 0,
+    ...(options.dormantSessionLimit === undefined ? {} : { dormantSessionLimit: options.dormantSessionLimit }),
+    ...(options.failBegin ? {
+      sessionState: {
+        readPending: async () => undefined, read: async () => undefined, begin: async () => { throw new Error('begin failed') },
+      } as never,
+    } : {}),
+    spawnClient: (_launch, _cwd, handlers) => ({
+      alive: true,
+      supportsSessionClose: true,
+      supportsSessionResume: false,
+      rebind(next: AcpClientHandlers) { handlers = next },
+      notify() {},
+      dispose: async () => {},
+      async request(method: string) {
+        if (method === 'initialize') return { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } }
+        if (method === 'session/new') return { sessionId: options.acpSessionId ?? 's1' }
+        if (method === 'session/set_config_option' || method === 'session/close') return {}
+        return behavior(method, handlers)
+      },
+    }) as unknown as AcpClient,
+  })
 }
 
 describe('ACP bridge identity, catalogue and shutdown hardening', () => {
@@ -112,31 +152,6 @@ describe('ACP model setup classification hardening', () => {
 })
 
 describe('ACP adapter image validation, executor failure and post-tool crash safety', () => {
-  function createAdapter(behavior: (method: string, handlers: AcpClientHandlers) => unknown) {
-    const settings = defaultAntigravityAcpSettings()
-    return new AntigravityAcpAdapter({
-      settings: { read: async () => settings } as unknown as AntigravityAcpSettingsStore,
-      loadCatalog: async () => undefined,
-      resolveLaunch: async () => ({ command: 'mock', args: ['acp'] }),
-      cwd: () => process.cwd(),
-      idleProcessLimit: 0,
-      spawnClient: (_launch, _cwd, handlers) => ({
-        alive: true,
-        supportsSessionClose: true,
-        supportsSessionResume: false,
-        rebind(next: AcpClientHandlers) { handlers = next },
-        notify() {},
-        dispose: async () => {},
-        async request(method: string) {
-          if (method === 'initialize') return { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } }
-          if (method === 'session/new') return { sessionId: 's1' }
-          if (method === 'session/set_config_option' || method === 'session/close') return {}
-          return behavior(method, handlers)
-        },
-      }) as unknown as AcpClient,
-    })
-  }
-
   it('rejects unreadable current-turn user image attachments before starting a session', async () => {
     const adapter = createAdapter(() => ({ stopReason: 'end_turn' }))
     try {
@@ -281,7 +296,21 @@ describe('ACP adapter image validation, executor failure and post-tool crash saf
 
 describe('ACP best-effort live context token reader', () => {
   const prevRoot = process.env.DSH_ACP_BRAIN_ROOT
+  const acpId = '11111111-2222-3333-4444-555555555555'
   let tempRoot: string | undefined
+
+  function writeLiveLog(): string {
+    tempRoot = mkdtempSync(join(tmpdir(), 'acp-live-tokens-'))
+    process.env.DSH_ACP_BRAIN_ROOT = tempRoot
+    const logDir = join(tempRoot, acpId, '.system_generated', 'logs')
+    mkdirSync(logDir, { recursive: true })
+    const logFile = join(logDir, 'transcript.jsonl')
+    writeFileSync(logFile, [
+      JSON.stringify({ type: 'OTHER', input_tokens: 999_999 }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 10_000, cache_read_tokens: 40_000, created_at: '2026-12-30T10:00:00.000Z' }),
+    ].join('\n') + '\n', 'utf8')
+    return logFile
+  }
 
   afterEach(() => {
     clearAcpLiveSessions()
@@ -294,16 +323,7 @@ describe('ACP best-effort live context token reader', () => {
   })
 
   it('reads latest PLANNER_RESPONSE tokens and integrates into RuntimeMeterCollector', () => {
-    tempRoot = mkdtempSync(join(tmpdir(), 'acp-live-tokens-'))
-    process.env.DSH_ACP_BRAIN_ROOT = tempRoot
-    const acpId = '11111111-2222-3333-4444-555555555555'
-    const logDir = join(tempRoot, acpId, '.system_generated', 'logs')
-    mkdirSync(logDir, { recursive: true })
-    const logFile = join(logDir, 'transcript.jsonl')
-    writeFileSync(logFile, [
-      JSON.stringify({ type: 'OTHER', input_tokens: 999_999 }),
-      JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 10_000, cache_read_tokens: 40_000, created_at: '2026-12-30T10:00:00.000Z' }),
-    ].join('\n') + '\n', 'utf8')
+    writeLiveLog()
 
     trackAcpLiveSession('dsh-sess-1', acpId, 'gemini-4-neon')
     const sample = readAcpLiveTokens('dsh-sess-1', 'gemini-4-neon')
@@ -325,5 +345,48 @@ describe('ACP best-effort live context token reader', () => {
 
     dropAcpLiveSession('dsh-sess-1')
     expect(readAcpLiveTokens('dsh-sess-1', 'gemini-4-neon')).toBeUndefined()
+  })
+
+  it('does not return a cached planner row that predates the compaction reset', () => {
+    const logFile = writeLiveLog()
+    const resetAt = Date.parse('2026-12-30T10:00:01.000Z')
+    utimesSync(logFile, new Date('2026-12-30T10:00:02.000Z'), new Date('2026-12-30T10:00:02.000Z'))
+    trackAcpLiveSession('dsh-reset', acpId, 'gemini-4-neon')
+    expect(readAcpLiveTokens('dsh-reset', 'gemini-4-neon')?.promptTokens).toBe(50_000)
+    expect(readAcpLiveTokens('dsh-reset', 'gemini-4-neon', resetAt)).toBeUndefined()
+  })
+
+  it('drops live tracking when prompt setup fails before handoff', async () => {
+    writeLiveLog()
+    const adapter = createAdapter(() => ({ stopReason: 'end_turn' }), { acpSessionId: acpId, failBegin: true })
+    try {
+      await expect(async () => {
+        for await (const _chunk of adapter.stream({
+          sessionId: 'dsh-begin-failure', provider: 'antigravity-acp', model: 'gemini-4-neon',
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        } as never)) {
+          // no-op
+        }
+      }).rejects.toThrow('begin failed')
+      expect(readAcpLiveTokens('dsh-begin-failure', 'gemini-4-neon')).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('drops live tracking when a completed turn cannot be parked', async () => {
+    writeLiveLog()
+    const adapter = createAdapter(() => ({ stopReason: 'end_turn' }), { acpSessionId: acpId, dormantSessionLimit: 0 })
+    try {
+      for await (const _chunk of adapter.stream({
+        sessionId: 'dsh-unparkable', provider: 'antigravity-acp', model: 'gemini-4-neon',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      } as never)) {
+        // no-op
+      }
+      expect(readAcpLiveTokens('dsh-unparkable', 'gemini-4-neon')).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+    }
   })
 })
