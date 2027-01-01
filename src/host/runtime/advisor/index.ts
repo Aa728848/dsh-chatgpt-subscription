@@ -253,11 +253,49 @@ function addUsage(left: AdvisorUsage, right: AdvisorUsage): AdvisorUsage {
   }
 }
 
+/** Non-serializable call id marker used to strip only the current in-flight consult_advisor block from transcript projection. */
+export const ADVISOR_CONSULT_CALL_ID = Symbol('advisorConsultCallId')
+
 export interface AdvisorQuestion {
   question: string
   focus?: string
   evidence?: string
   imageIds?: readonly string[]
+  readonly [ADVISOR_CONSULT_CALL_ID]?: string
+}
+
+type AdvisorTranscriptMessages = Parameters<typeof projectAdvisorTranscript>[0]
+
+function stripPendingConsultCall(
+  messages: AdvisorTranscriptMessages,
+  callId: string | undefined,
+): AdvisorTranscriptMessages {
+  if (!callId) return messages
+  const settled = messages.some((message) => {
+    const top = message as { readonly role?: unknown; readonly toolCallId?: unknown }
+    if (top.role === 'tool' && top.toolCallId === callId) return true
+    return message.content.some((block) => {
+      const record = block as { readonly type?: unknown; readonly toolCallId?: unknown }
+      return record.type === 'tool-result' && record.toolCallId === callId
+    })
+  })
+  if (settled) return messages
+  const filtered: AdvisorTranscriptMessages[number][] = []
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      const content = message.content.filter(
+        (block) => !(block.type === 'tool-call' && block.name === CONSULT_ADVISOR_TOOL_NAME && block.id === callId),
+      )
+      if (content.length !== message.content.length) {
+        if (content.some((block) => block.type !== 'reasoning')) {
+          filtered.push({ ...message, content })
+        }
+        continue
+      }
+    }
+    filtered.push(message)
+  }
+  return filtered
 }
 
 export class AdvisorService {
@@ -432,7 +470,7 @@ export class AdvisorService {
     // An unknown window is treated as the smaller one: an oversized request is lost to
     // an upstream context error before the consultation can say anything.
     const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
-    const messages = session.deriveMessages!()
+    const messages = stripPendingConsultCall(session.deriveMessages!(), args[ADVISOR_CONSULT_CALL_ID])
     const sourceSystem = advisorSourceSystem(messages)
     const language = this.languageOf()
     const directive = advisorLanguageDirective(language)
@@ -448,6 +486,16 @@ export class AdvisorService {
       ADVISOR_EVIDENCE_MAX_TOKENS,
       Math.max(0, contextTokenBudget - projectionMaxTokens - estimateAdvisorTokens(sourceSystem) - fixedSystemTokens - 1_000),
     )
+    if (args.evidence?.trim() && evidenceTokens <= 0) {
+      return {
+        result: {
+          status: 'budget-exhausted',
+          advice: '',
+          advisor: selection,
+          detail: 'No room for submitted evidence within advisor limits.',
+        },
+      }
+    }
     const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
     const question = evidence === null ? focus : `${focus}\n\n${evidence}`
     const reservedTokens = estimateAdvisorTokens([ADVISOR_SYSTEM_PROMPT, directive, focusDirective, question].join('\n')) + 512
@@ -611,8 +659,12 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
       if (args.imageIds && !args.imageIds.length) throw Error('Select one or more image IDs or omit imageIds.')
       const disabled = await service.sameModelDisabled(exec.agent)
       if (disabled !== undefined) return disabled as unknown as JsonValue
-      const submission = { ...args, question: args.question }
-      delete submission.waitSeconds
+      const submission: AdvisorQuestion = {
+        ...args,
+        question: args.question,
+        ...(typeof exec.callId === 'string' && exec.callId !== '' ? { [ADVISOR_CONSULT_CALL_ID]: exec.callId } : {}),
+      }
+      delete (submission as { waitSeconds?: unknown }).waitSeconds
       return await jobs.submit(exec.agent, submission, exec.signal) as unknown as JsonValue
     },
   }), 'independent')

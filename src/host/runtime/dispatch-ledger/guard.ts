@@ -754,7 +754,7 @@ export function createDispatchLedgerGuard(
       return dispatchDenial(
         'MANDATE_MALFORMED',
         (parsed.reason ?? 'invalid mandate header') + '. '
-        + (isDispatch ? DISPATCH_REPAIR_HINT : 'Next: repair this message header using the existing run IDs; do not dispatch a new child.'),
+        + (isDispatch ? DISPATCH_REPAIR_HINT : 'Next: repair this message header using the existing run IDs; do not dispatch a new child. For steer, include grant (null for no grant).'),
       )
     }
     const header = parsed.header

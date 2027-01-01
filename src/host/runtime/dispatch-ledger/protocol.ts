@@ -36,7 +36,7 @@ export const DISPATCH_MANDATE_PROTOCOL: string = [
   '- reviewer: review_chain, review_target (immutable ID or two full 40/64-hex Git hashes',
   '  joined by .. or ...); review_axis standards|spec only for bidirectional review.',
   '- limits: task <=4 refs (<=160 chars), boundary <=16 (<=120), followup <=8 (<=120).',
-  '  parent_mandate is null on the first run, else the latest settled run of the brief.',
+  '  parent_mandate is null on the first run, else {brief_id, run_id, idem} of the latest settled run of the brief.',
   '- report: v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, status',
   '  ready|hand_back|blocked|failed|dropped.',
   '- steer: v, kind, brief_id, run_id, idem, mandate_version, prompt_ref, policy, grant',
