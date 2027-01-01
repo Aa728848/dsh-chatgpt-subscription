@@ -13,8 +13,10 @@ export interface SwarmRunOptions {
   prereqTotalChars?: number
   stopGraceMs?: number
   routeCooldownMs?: number
+  launchStaggerMs?: number
   includePrerequisites?: boolean
   enforceReadOnly?: boolean
+  roleRoutes?: Partial<Record<SwarmRole, SwarmRoute>>
 }
 
 /** Bounded summary of one earlier attempt so a retry can build on existing work. */
@@ -26,6 +28,24 @@ export interface SwarmAttemptRecord {
   summary?: string
   error?: string
   finishedAt?: number
+}
+
+/** Compact record of a previous swarm run replaced inside the same session. */
+export interface SwarmHistoryEntry {
+  id: string
+  instanceId?: string
+  goal: string
+  stage: SwarmStage
+  done: number
+  total: number
+  failed: number
+  cancelled: number
+  verified: number
+  criteriaTotal: number
+  acceptanceSummary?: string
+  createdAt: number
+  endedAt: number
+  interruptedByRestart?: boolean
 }
 
 export interface SwarmTask {
@@ -42,4 +62,7 @@ export interface SwarmState {
   limits: { maxActiveMembers: number; maxDepth: number };
   criteria: SwarmCriterion[]; tasks: SwarmTask[]; revision: number; createdAt: number; updatedAt: number;
   acceptanceSummary?: string; acceptedAt?: number;
+  stopping?: boolean;
+  interruptedByRestart?: boolean;
+  history?: SwarmHistoryEntry[];
 }

@@ -233,6 +233,66 @@ describe('swarm chat UI', () => {
     expect(container.textContent).not.toContain('new run goal')
   })
 
+  it('shares one poller across surfaces, stops polling on terminal states, and pauses when hidden', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn(async () => Response.json({ ok: true, state: { ...STATE, stage: 'accepted' as const, acceptedAt: 10 } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const both = mount(createElement('div', null,
+      createElement(SwarmRunCard, { sessionId: 'shared-s', node: { data: { snapshot: { ...STATE, stage: 'accepted' as const } } } }),
+      createElement(SwarmSessionSection, { sessionId: 'shared-s' }),
+    ))
+    await act(async () => { await Promise.resolve() })
+    expect(both.querySelectorAll('.dsh-swarm-root')).toHaveLength(2)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows diagnostics, prerequisite-blocked badges, history, and dispatches panel actions', async () => {
+    const rich: SwarmState = {
+      ...STATE,
+      stage: 'blocked',
+      interruptedByRestart: true,
+      history: [{
+        id: 'swarm-s1', instanceId: 'prev-1', goal: 'earlier finished run', stage: 'accepted',
+        done: 2, total: 2, failed: 0, cancelled: 0, verified: 2, criteriaTotal: 2,
+        acceptanceSummary: 'previous verdict', createdAt: 1, endedAt: 10,
+      }],
+      tasks: [
+        {
+          id: 't1', title: 'Failed task', brief: 'do work', role: 'builder', dependsOn: [], writeScope: [],
+          status: 'failed', attempts: 2, partial: true, summaryEmpty: true, error: 'boom',
+          startedAt: 1000, finishedAt: 66_000,
+          priorAttempts: [{ attempt: 1, status: 'failed', error: 'first boom' }],
+        },
+        {
+          id: 't2', title: 'Downstream task', brief: 'follow up', role: 'critic', dependsOn: ['t1'], writeScope: [],
+          status: 'queued', attempts: 0,
+        },
+      ],
+    }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('api/dsh-swarm/action')) {
+        expect(init?.method).toBe('POST')
+        return Response.json({ ok: true, state: { ...rich, stage: 'planned', interruptedByRestart: false }, meta: { redispatched: true } })
+      }
+      return Response.json({ ok: true, state: rich })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const view = mount(createElement(SwarmSessionSection, { sessionId: 'diag-s' }))
+    await act(async () => { await Promise.resolve() })
+    expect(view.textContent).toContain('宿主已重启，运行中断')
+    expect(view.textContent).toContain('前置失败')
+    expect(view.textContent).toContain('部分返回')
+    expect(view.textContent).toContain('空返回')
+    expect(view.textContent).toContain('1m 05s')
+    expect(view.textContent).toContain('历史尝试 (1)')
+    expect(view.textContent).toContain('历史运行 (1)')
+    const retryBtn = [...view.querySelectorAll('button')].find(btn => btn.textContent === '重试失败项')!
+    await act(async () => { retryBtn.click(); await Promise.resolve() })
+    expect(view.textContent).toContain('已重新入队并启动后台执行。')
+  })
+
   it('installs native plus Claude-skin scoped styles, with the skin keyed off the existing body marker', async () => {
     installSwarmStyles(); document.body.setAttribute('data-dsh-claude-style', '')
     const css = document.querySelector('style[data-plugin-css="@eddyskywalker/dsh-chatgpt-subscription/swarm"]')?.textContent ?? ''

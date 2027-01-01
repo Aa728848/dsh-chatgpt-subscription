@@ -1,11 +1,18 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSwarmBoardTool as createPromptSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
 
 const createSwarmBoardTool: typeof createPromptSwarmBoardTool = (deps = {}) => createPromptSwarmBoardTool({ allowBlockingDispatch: true, ...deps })
 import { createSwarmWorkerRunner, workerPrompt, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
-import { installSwarmBoard, installSwarmReadOnlyGuard, createSwarmReadOnlyGuard } from '../../src/host/runtime/swarm/index.ts'
-import { ensureSwarmRuntimeMaps, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
+import { installSwarmBoard, installSwarmReadOnlyGuard, createSwarmReadOnlyGuard, isMutatingShellCommand } from '../../src/host/runtime/swarm/index.ts'
+import { ensureSwarmRuntimeMaps, rememberSwarmBoard, type SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
 import { touchSwarm, type SwarmState, type SwarmTask } from '../../src/host/runtime/swarm/model.ts'
+import { createSwarmBoardStore } from '../../src/host/runtime/swarm/store.ts'
+import { makeSwarmActionRoute, makeSwarmBoardRoute } from '../../src/host/runtime/swarm/routes.ts'
 
 const ROOT = { session: { id: 'root-session', header: { origin: 'user' } } }
 
@@ -671,5 +678,197 @@ describe('swarm board reliability and efficiency', () => {
     await expect(call(tool, { ...BASE_PLAN, tasks: [{ id: 'x', title: 'X', brief: 'x', timeoutMs: 100 }] })).rejects.toThrow(/timeoutMs is not supported/)
     await expect(call(tool, { ...BASE_PLAN, options: { taskTimeoutMs: 100 } })).rejects.toThrow(/automatic elapsed-time deadlines/)
     await expect(call(tool, { ...BASE_PLAN, options: { wallClockMs: 100 } })).rejects.toThrow(/automatic elapsed-time deadlines/)
+  })
+
+  it('wires enforceReadOnly, blocks mutating shell commands for read-only roles, and enforces builder writeScope', () => {
+    const registry = freshRegistry()
+    const guard = createSwarmReadOnlyGuard(registry)
+    const maps = ensureSwarmRuntimeMaps(registry)
+    maps.workerRoles.set('scout-on', { role: 'scout', taskId: 's1', enforceReadOnly: true })
+    maps.workerRoles.set('scout-off', { role: 'scout', taskId: 's2', enforceReadOnly: false })
+    maps.workerRoles.set('builder-scoped', { role: 'builder', taskId: 'b1', enforceReadOnly: true, writeScope: ['src/features/**'], cwd: '/repo' })
+
+    expect(isMutatingShellCommand('git status && git diff')).toBe(false)
+    expect(isMutatingShellCommand('npm test 2>&1')).toBe(false)
+    expect(isMutatingShellCommand('echo hi > out.txt')).toBe(true)
+    expect(isMutatingShellCommand('git checkout -- src/a.ts')).toBe(true)
+    expect(isMutatingShellCommand('Set-Content a.txt "x"')).toBe(true)
+    expect(guard({ name: 'bash', agent: { session: { id: 'scout-on' } }, args: { command: 'git status' } })).toBeUndefined()
+    expect(guard({ name: 'bash', agent: { session: { id: 'scout-on' } }, args: { command: 'rm -f src/a.ts' } })).toBeDefined()
+    expect(guard({ name: 'write', agent: { session: { id: 'scout-off' } }, args: { file_path: 'src/a.ts' } })).toBeUndefined()
+    expect(guard({ name: 'write', agent: { session: { id: 'builder-scoped' } }, args: { file_path: '/repo/src/features/a.ts' } })).toBeUndefined()
+    expect(guard({ name: 'write', agent: { session: { id: 'builder-scoped' } }, args: { file_path: '/repo/other/b.ts' } })).toBeDefined()
+  })
+
+  it('skips duplicate guard mounting when the root guard is already active', () => {
+    const registry = (globalThis as unknown as Record<PropertyKey, unknown>)[Symbol.for('@eddyskywalker/dsh-chatgpt-subscription/swarm-registry-v1')] as SwarmRegistry | undefined
+    const rootGuards: unknown[] = []
+    const presetGuards: unknown[] = []
+    const disposeRoot = installSwarmReadOnlyGuard({ tools: { guard: (g: unknown) => { rootGuards.push(g); return () => undefined } } }, registry)
+    const disposePreset = installSwarmBoard({
+      get(name: string) {
+        if (name === 'tools') return { register: () => () => undefined, guard: (g: unknown) => { presetGuards.push(g); return () => undefined } }
+        return undefined
+      },
+      logger: { info: () => undefined },
+    })
+    expect(rootGuards).toHaveLength(1)
+    expect(presetGuards).toHaveLength(0)
+    disposePreset()
+    disposeRoot()
+  })
+
+  it('reports STOPPING when dispatching a replacement while a stopped run winds down and preserves cancelled state on late stop completion', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const gate = deferred<{ summary: string }>()
+    const tool = createSwarmBoardTool({
+      registry,
+      getRoutes: () => [{ provider: 'p', model: 'm' }],
+      runWorker: () => gate.promise,
+    })
+    await call(tool, { ...BASE_PLAN, goal: 'old', tasks: [{ id: 'old', title: 'Old', brief: 'old' }], options: { stopGraceMs: 500 } })
+    const dp = call(tool, { action: 'dispatch', background: false })
+    await flush()
+    const stopRes = await call(tool, { action: 'stop' }) as { state: SwarmState }
+    const oldState = stopRes.state
+    expect(oldState.stopping).toBe(true)
+    await call(tool, { ...BASE_PLAN, goal: 'new', tasks: [{ id: 'new', title: 'New', brief: 'new' }] })
+    expect(stateBoard(registry).history).toHaveLength(1)
+    expect(stateBoard(registry).history?.[0]?.goal).toBe('old')
+    await expect(call(tool, { action: 'dispatch', background: false })).rejects.toThrow(/winding down/)
+    gate.resolve({ summary: 'late finished output' })
+    await flush()
+    const oldRes = await dp as { state: SwarmState }
+    expect(oldRes.state.tasks[0]?.status).toBe('cancelled')
+    expect(oldRes.state.tasks[0]?.summary).toContain('late finished output')
+    expect(oldRes.state.tasks[0]?.partial).toBe(true)
+    expect(oldRes.state.stopping).toBeUndefined()
+  })
+
+  it('waits for cooldown instead of hammering the pool when every route is cooling down', async () => {
+    vi.useFakeTimers()
+    const registry = freshRegistry()
+    const timestamps: number[] = []
+    let fail = true
+    const tool = createSwarmBoardTool({
+      registry,
+      getLimits: () => ({ maxActiveMembers: 3, maxDepth: 1 }),
+      getRoutes: () => [{ provider: 'p', model: 'only' }],
+      runWorker: async () => {
+        timestamps.push(Date.now())
+        if (fail) throw new Error('HTTP 429 quota exceeded')
+        return { summary: 'recovered' }
+      },
+    })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a' }, { id: 'b', title: 'B', brief: 'b' }], options: { routeCooldownMs: 1000 } })
+    await call(tool, { action: 'dispatch', background: false })
+    expect(stateBoard(registry).tasks[0]?.status).toBe('failed')
+    await call(tool, { action: 'retry' })
+    fail = false
+    const dp = call(tool, { action: 'dispatch', background: false })
+    for (let i = 0; i < 6; i += 1) {
+      await flush()
+      await vi.advanceTimersByTimeAsync(1100)
+    }
+    await dp
+    expect(stateBoard(registry).stage).toBe('review')
+    expect(timestamps.length).toBeGreaterThanOrEqual(3)
+    expect(timestamps[2]! - timestamps[0]!).toBeGreaterThanOrEqual(900)
+  })
+
+  it('detects normalized Windows/glob writeScope overlaps and evicts idle LRU boards', () => {
+    const registry = freshRegistry()
+    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: 'ok' }) })
+    return call(tool, {
+      action: 'open', goal: 'overlap check', criteria: [{ id: 'c1', text: 'ok' }],
+      tasks: [
+        { id: 'a', title: 'A', brief: 'a', role: 'builder', writeScope: ['./src\\features/**'] },
+        { id: 'b', title: 'B', brief: 'b', role: 'builder', writeScope: ['src/features/panel.ts'] },
+      ],
+    }).then((res) => {
+      const warnings = (res as { warnings?: string[] }).warnings ?? []
+      expect(warnings.some(w => w.includes('overlapping writeScope'))).toBe(true)
+      for (let i = 0; i < 6; i += 1) {
+        const s = { ...stateBoard(registry), sessionId: `s-${i}`, id: `swarm-s-${i}`, stage: 'accepted' as const }
+        rememberSwarmBoard(registry, `s-${i}`, s, 3, false)
+      }
+      expect(registry.boards.size).toBe(3)
+      expect(registry.boards.has('s-5')).toBe(true)
+      expect(registry.boards.has('s-0')).toBe(false)
+    })
+  })
+
+  it('persists boards atomically and marks in-flight runs interrupted after restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-swarm-store-'))
+    const filePath = join(dir, 'boards.json')
+    try {
+      const regA = freshRegistry()
+      const board: SwarmState = {
+        version: 1, id: 'swarm-r1', sessionId: 'r1', goal: 'persist me', stage: 'running',
+        limits: { maxActiveMembers: 2, maxDepth: 2 },
+        criteria: [{ id: 'c1', text: 'ok', verified: false }],
+        tasks: [{ id: 't1', title: 'T1', brief: 'b1', role: 'builder', dependsOn: [], writeScope: [], status: 'running', attempts: 1, summary: 'halfway' }],
+        revision: 2, createdAt: 100, updatedAt: 200,
+      }
+      regA.boards.set('r1', board)
+      const storeA = createSwarmBoardStore({ registry: regA, filePath, debounceMs: 0, now: () => 500 })
+      await storeA.flush()
+      await storeA.dispose()
+
+      const regB = freshRegistry()
+      const storeB = createSwarmBoardStore({ registry: regB, filePath, debounceMs: 0, now: () => 900 })
+      expect(await storeB.hydrate()).toBe(1)
+      const restored = regB.boards.get('r1')!
+      expect(restored.stage).toBe('blocked')
+      expect(restored.interruptedByRestart).toBe(true)
+      expect(restored.tasks[0]?.status).toBe('cancelled')
+      expect(restored.tasks[0]?.partial).toBe(true)
+      expect(restored.tasks[0]?.summary).toBe('halfway')
+      await storeB.dispose()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('enforces loopback and same-origin POST checks on the swarm action route', async () => {
+    const registry = freshRegistry()
+    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => ({ summary: 'ok' }) })
+    await call(tool, { ...BASE_PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a' }] })
+    const route = makeSwarmActionRoute(registry, () => 123)
+    const getRoute = makeSwarmBoardRoute(registry)
+
+    const invoke = async (target: typeof route, opts: { method: string; url?: string; ip?: string; host?: string; origin?: string; contentType?: string; body?: unknown }) => {
+      const chunks = opts.body === undefined ? [] : [Buffer.from(JSON.stringify(opts.body))]
+      const req = Object.assign(Readable.from(chunks), {
+        method: opts.method,
+        url: opts.url ?? '/api/dsh-swarm/action',
+        headers: {
+          host: opts.host ?? '127.0.0.1:3000',
+          ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
+          ...(opts.contentType !== undefined ? { 'content-type': opts.contentType } : {}),
+        },
+        socket: { remoteAddress: opts.ip ?? '127.0.0.1' },
+      }) as unknown as IncomingMessage
+      let status = 200
+      let text = ''
+      const res = {
+        setHeader: () => undefined,
+        writeHead: (code: number) => { status = code },
+        end: (payload?: string) => { text = payload ?? '' },
+      } as unknown as ServerResponse
+      await target.handler(req, res)
+      return { status, body: JSON.parse(text || '{}') as Record<string, unknown> }
+    }
+
+    expect((await invoke(getRoute, { method: 'GET', url: '/api/dsh-swarm/board?session=root-session' })).status).toBe(200)
+    expect((await invoke(route, { method: 'POST', origin: 'https://evil.example', contentType: 'application/json', body: { sessionId: 'root-session', action: 'stop' } })).status).toBe(403)
+    expect((await invoke(route, { method: 'POST', origin: 'http://127.0.0.1:3000', contentType: 'text/plain', body: {} })).status).toBe(415)
+    const stopped = await invoke(route, { method: 'POST', origin: 'http://127.0.0.1:3000', contentType: 'application/json', body: { sessionId: 'root-session', action: 'stop' } })
+    expect(stopped.status).toBe(200)
+    expect((stopped.body.state as SwarmState).stage).toBe('stopped')
+    const retried = await invoke(route, { method: 'POST', origin: 'http://127.0.0.1:3000', contentType: 'application/json', body: { sessionId: 'root-session', action: 'retry', dispatch: false } })
+    expect(retried.status).toBe(200)
+    expect((retried.body.state as SwarmState).stage).toBe('planned')
   })
 })

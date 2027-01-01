@@ -1,15 +1,16 @@
-/** Durable-shaped swarm board model: a lead plans, workers execute, the lead verifies criteria and accepts. */
+/** Swarm board model: a lead plans, workers execute, the lead verifies criteria and accepts. */
 import { randomUUID } from 'node:crypto'
 import type { SwarmLimits } from '../../../shared/swarm-config.ts'
 
 import type {
-  SwarmAttemptRecord, SwarmCriterion, SwarmRole, SwarmRoute, SwarmRunOptions, SwarmStage, SwarmState, SwarmTask, SwarmTaskStatus,
+  SwarmAttemptRecord, SwarmCriterion, SwarmHistoryEntry, SwarmRole, SwarmRoute, SwarmRunOptions, SwarmStage, SwarmState, SwarmTask, SwarmTaskStatus,
 } from '../../../shared/swarm-types.ts'
 export type {
-  SwarmRoute, SwarmTask, SwarmStage, SwarmTaskStatus, SwarmRole, SwarmCriterion, SwarmState, SwarmRunOptions,
+  SwarmRoute, SwarmTask, SwarmStage, SwarmTaskStatus, SwarmRole, SwarmCriterion, SwarmState, SwarmRunOptions, SwarmHistoryEntry,
 } from '../../../shared/swarm-types.ts'
 
 export const SWARM_ROLES = ['scout', 'builder', 'critic'] as const
+export const MAX_SWARM_HISTORY = 8
 
 export class SwarmError extends Error {
   readonly code: string
@@ -35,6 +36,145 @@ export function sliceBound(value: unknown, maxChars: number): string {
   return s.length <= maxChars ? s : s.slice(0, maxChars)
 }
 
+function normalizeRoute(value: unknown): SwarmRoute | undefined {
+  const r = recordOf(value)
+  if (r === undefined) return undefined
+  const provider = text(r.provider)
+  const model = text(r.model)
+  return provider === '' || model === '' ? undefined : { provider, model }
+}
+
+/** Normalize separators, dot segments, and case (Windows) so scope comparisons agree across callers. */
+export function normalizeSwarmPath(rawPath: string, caseInsensitive = process.platform === 'win32'): string {
+  const cleaned = rawPath.trim().replace(/\\/g, '/')
+  if (cleaned === '') return ''
+  const isAbs = cleaned.startsWith('/') || /^[A-Za-z]:\//.test(cleaned)
+  const drive = /^[A-Za-z]:\//.test(cleaned) ? cleaned.slice(0, 2) : ''
+  const rest = drive !== '' ? cleaned.slice(2) : cleaned
+  const parts: string[] = []
+  for (const part of rest.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop()
+      else if (!isAbs) parts.push('..')
+      continue
+    }
+    parts.push(part)
+  }
+  let normalized = drive !== ''
+    ? `${drive}/${parts.join('/')}`
+    : (isAbs ? `/${parts.join('/')}` : parts.join('/'))
+  if (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1)
+  return caseInsensitive ? normalized.toLowerCase() : normalized
+}
+
+/** Reduce a path or glob pattern to its literal directory/file prefix for overlap checks. */
+export function swarmPathScopePrefix(rawPattern: string, caseInsensitive = process.platform === 'win32'): string {
+  const norm = normalizeSwarmPath(rawPattern, caseInsensitive)
+  if (norm === '') return ''
+  const wildcardIndex = norm.search(/[*?[\]{}]/)
+  if (wildcardIndex < 0) return norm
+  const before = norm.slice(0, wildcardIndex)
+  const slashIndex = before.lastIndexOf('/')
+  if (slashIndex < 0) return ''
+  if (slashIndex === 0) return '/'
+  const prefix = before.slice(0, slashIndex)
+  return /^[A-Za-z]:$/i.test(prefix) ? `${prefix}/` : prefix
+}
+
+function globToRegExp(pattern: string, caseInsensitive: boolean): RegExp {
+  let expr = '^'
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') { expr += '(?:.*/)?'; i += 2 }
+        else { expr += '.*'; i += 1 }
+      } else {
+        expr += '[^/]*'
+      }
+    } else if (ch === '?') {
+      expr += '[^/]'
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      expr += '\\' + ch
+    } else {
+      expr += ch
+    }
+  }
+  return new RegExp(expr + '$', caseInsensitive ? 'i' : '')
+}
+
+function pathsOverlap(rawA: string, rawB: string, caseInsensitive: boolean): boolean {
+  const a = normalizeSwarmPath(rawA, caseInsensitive)
+  const b = normalizeSwarmPath(rawB, caseInsensitive)
+  if (a === '' || b === '') return false
+  if (a === b) return true
+  const preA = swarmPathScopePrefix(rawA, caseInsensitive)
+  const preB = swarmPathScopePrefix(rawB, caseInsensitive)
+  if (preA === '' || preB === '') return true
+  if (preA === preB) return true
+  const slashA = preA.endsWith('/') ? preA : `${preA}/`
+  const slashB = preB.endsWith('/') ? preB : `${preB}/`
+  return preA.startsWith(slashB) || preB.startsWith(slashA)
+}
+
+export function swarmWriteScopeOverlap(
+  scopeA: readonly string[],
+  scopeB: readonly string[],
+  caseInsensitive = process.platform === 'win32',
+): string[] {
+  const overlaps: string[] = []
+  const seen = new Set<string>()
+  for (const pa of scopeA) {
+    for (const pb of scopeB) {
+      if (!pathsOverlap(pa, pb, caseInsensitive)) continue
+      const label = normalizeSwarmPath(pa, caseInsensitive) === normalizeSwarmPath(pb, caseInsensitive)
+        ? pa
+        : `${pa} ~ ${pb}`
+      if (!seen.has(label)) { seen.add(label); overlaps.push(label) }
+    }
+  }
+  return overlaps
+}
+
+export function matchesSwarmWriteScope(
+  targetPath: string,
+  writeScope: readonly string[],
+  cwd?: string,
+  caseInsensitive = process.platform === 'win32',
+): boolean {
+  if (writeScope.length === 0) return true
+  const rawTarget = targetPath.trim()
+  if (rawTarget === '') return true
+  const candidates = new Set<string>()
+  candidates.add(normalizeSwarmPath(rawTarget, caseInsensitive))
+  if (cwd !== undefined && cwd.trim() !== '') {
+    const normCwd = normalizeSwarmPath(cwd, caseInsensitive)
+    const normTarget = normalizeSwarmPath(rawTarget, caseInsensitive)
+    if (normCwd !== '' && normTarget.startsWith(normCwd.endsWith('/') ? normCwd : `${normCwd}/`)) {
+      const rel = normTarget.slice(normCwd.endsWith('/') ? normCwd.length : normCwd.length + 1)
+      if (rel !== '') candidates.add(rel)
+    } else if (normCwd !== '' && !normTarget.startsWith('/') && !/^[a-z]:\//i.test(normTarget)) {
+      candidates.add(normalizeSwarmPath(`${normCwd}/${normTarget}`, caseInsensitive))
+    }
+  }
+  for (const entry of writeScope) {
+    const normEntry = normalizeSwarmPath(entry, caseInsensitive)
+    if (normEntry === '') continue
+    const hasGlob = /[*?[\]{}]/.test(normEntry)
+    for (const candidate of candidates) {
+      if (hasGlob) {
+        if (globToRegExp(normEntry, caseInsensitive).test(candidate)) return true
+      } else {
+        if (candidate === normEntry) return true
+        const prefix = normEntry.endsWith('/') ? normEntry : `${normEntry}/`
+        if (candidate.startsWith(prefix)) return true
+      }
+    }
+  }
+  return false
+}
+
 export interface ResolvedSwarmOptions {
   summaryChars: number
   unchangedSummaryChars: number
@@ -42,8 +182,10 @@ export interface ResolvedSwarmOptions {
   prereqTotalChars: number
   stopGraceMs: number
   routeCooldownMs: number
+  launchStaggerMs: number
   includePrerequisites: boolean
   enforceReadOnly: boolean
+  roleRoutes?: Partial<Record<SwarmRole, SwarmRoute>>
 }
 
 const DEFAULT_SWARM_OPTIONS: ResolvedSwarmOptions = {
@@ -53,6 +195,7 @@ const DEFAULT_SWARM_OPTIONS: ResolvedSwarmOptions = {
   prereqTotalChars: 18000,
   stopGraceMs: 10000,
   routeCooldownMs: 60000,
+  launchStaggerMs: 250,
   includePrerequisites: true,
   enforceReadOnly: true,
 }
@@ -60,6 +203,16 @@ const DEFAULT_SWARM_OPTIONS: ResolvedSwarmOptions = {
 /** Bounded numeric options; invalid, NaN, or infinite values fall back to defaults. */
 export function resolveSwarmOptions(raw?: SwarmRunOptions): ResolvedSwarmOptions {
   const r = recordOf(raw) ?? {}
+  const rawRoleRoutes = recordOf(r.roleRoutes)
+  let roleRoutes: Partial<Record<SwarmRole, SwarmRoute>> | undefined
+  if (rawRoleRoutes !== undefined) {
+    const collected: Partial<Record<SwarmRole, SwarmRoute>> = {}
+    for (const role of SWARM_ROLES) {
+      const route = normalizeRoute(rawRoleRoutes[role])
+      if (route !== undefined) collected[role] = route
+    }
+    if (Object.keys(collected).length > 0) roleRoutes = collected
+  }
   return {
     summaryChars: clampInt(r.summaryChars, 200, 12000, DEFAULT_SWARM_OPTIONS.summaryChars),
     unchangedSummaryChars: clampInt(r.unchangedSummaryChars, 0, 4000, DEFAULT_SWARM_OPTIONS.unchangedSummaryChars),
@@ -67,8 +220,10 @@ export function resolveSwarmOptions(raw?: SwarmRunOptions): ResolvedSwarmOptions
     prereqTotalChars: clampInt(r.prereqTotalChars, 500, 60000, DEFAULT_SWARM_OPTIONS.prereqTotalChars),
     stopGraceMs: clampInt(r.stopGraceMs, 20, 120_000, DEFAULT_SWARM_OPTIONS.stopGraceMs),
     routeCooldownMs: clampInt(r.routeCooldownMs, 1000, 1_800_000, DEFAULT_SWARM_OPTIONS.routeCooldownMs),
+    launchStaggerMs: clampInt(r.launchStaggerMs, 0, 10_000, DEFAULT_SWARM_OPTIONS.launchStaggerMs),
     includePrerequisites: typeof r.includePrerequisites === 'boolean' ? r.includePrerequisites : DEFAULT_SWARM_OPTIONS.includePrerequisites,
     enforceReadOnly: typeof r.enforceReadOnly === 'boolean' ? r.enforceReadOnly : DEFAULT_SWARM_OPTIONS.enforceReadOnly,
+    ...(roleRoutes !== undefined ? { roleRoutes } : {}),
   }
 }
 
@@ -116,6 +271,28 @@ function assertAcyclic(tasks: readonly SwarmTask[]): void {
   for (const task of tasks) visit(task.id)
 }
 
+export function computeSwarmHistoryEntry(state: SwarmState, endedAt: number): SwarmHistoryEntry {
+  const counts = countSwarm(state)
+  const verified = state.criteria.filter(item => item.verified).length
+  const entry: SwarmHistoryEntry = {
+    id: state.id,
+    ...(state.instanceId !== undefined ? { instanceId: state.instanceId } : {}),
+    goal: sliceBound(state.goal, 200),
+    stage: state.stage,
+    done: counts.done,
+    total: counts.total,
+    failed: counts.failed,
+    cancelled: counts.cancelled,
+    verified,
+    criteriaTotal: state.criteria.length,
+    createdAt: state.createdAt,
+    endedAt: state.acceptedAt ?? endedAt,
+  }
+  if (state.acceptanceSummary !== undefined) entry.acceptanceSummary = sliceBound(state.acceptanceSummary, 400)
+  if (state.interruptedByRestart === true) entry.interruptedByRestart = true
+  return entry
+}
+
 export interface OpenSwarmInput {
   goal: string; criteria: unknown; tasks: unknown; limits: SwarmLimits; now: number; sessionId: string; options?: SwarmRunOptions
 }
@@ -148,10 +325,16 @@ export function openSwarm(existing: SwarmState | undefined, input: OpenSwarmInpu
   for (const task of tasks) { if (seen.has(task.id)) throw new SwarmError('INVALID_PLAN', `duplicate task id ${task.id}`); seen.add(task.id) }
   assertAcyclic(tasks)
   const stamp = input.now
+  const priorHistory = Array.isArray(existing?.history) ? [...existing.history] : []
+  if (existing !== undefined && existing.tasks.some(task => task.attempts > 0 || task.status !== 'queued')) {
+    priorHistory.push(computeSwarmHistoryEntry(existing, stamp))
+  }
+  const history = priorHistory.slice(-MAX_SWARM_HISTORY)
   return {
     version: 1, id: `swarm-${input.sessionId || 'local'}`, instanceId: randomUUID(), sessionId: input.sessionId,
     goal, stage: 'planned', limits: { ...input.limits }, options: resolveSwarmOptions(input.options) as SwarmRunOptions, criteria, tasks,
     revision: 1, createdAt: stamp, updatedAt: stamp,
+    ...(history.length > 0 ? { history } : {}),
   }
 }
 
@@ -240,6 +423,25 @@ export function touchSwarm(state: SwarmState, now: number): SwarmState {
   return state
 }
 
+/** Mark a board left in-flight by a previous host process so UI and lead never wait forever. */
+export function markSwarmInterruptedByRestart(state: SwarmState, now: number): boolean {
+  const hasRunning = state.tasks.some(task => task.status === 'running')
+  if (!hasRunning && state.stage !== 'running' && state.stopping !== true) return false
+  delete state.stopping
+  for (const task of state.tasks) {
+    if (task.status !== 'running') continue
+    task.status = 'cancelled'
+    task.finishedAt = now
+    task.error = 'host process restarted while this worker was running; call retry to resume from existing disk progress'
+    if (typeof task.summary === 'string' && task.summary.trim() !== '') task.partial = true
+  }
+  if (state.stage !== 'accepted' && state.stage !== 'stopped') {
+    state.interruptedByRestart = true
+  }
+  touchSwarm(state, now)
+  return true
+}
+
 export function verifySwarmCriterion(state: SwarmState, criterionId: string, evidence: string, now: number, allowReplace = false): SwarmState {
   if (state.stage === 'stopped' || state.stage === 'accepted') throw new SwarmError('INVALID_STAGE', `cannot change verification for a ${state.stage} swarm`)
   const criterion = state.criteria.find(item => item.id === criterionId)
@@ -264,6 +466,8 @@ export function acceptSwarm(state: SwarmState, summary: string, now: number): Sw
   state.stage = 'accepted'
   state.acceptanceSummary = body
   state.acceptedAt = now
+  delete state.stopping
+  delete state.interruptedByRestart
   return touchSwarm(state, now)
 }
 
@@ -312,8 +516,6 @@ export function retrySwarm(state: SwarmState, input: RetrySwarmInput, now: numbe
     const draft = draftById.get(tid)
     if (draft === undefined) throw new SwarmError('UNKNOWN_TASK', `updates references unknown task ${tid}`)
     if (!targetIds.has(tid)) {
-      // An edited brief must describe work that will actually run again; otherwise old output
-      // could be accepted under a new scope without its worker ever seeing the change.
       const forceHint = draft.status === 'failed' || draft.status === 'cancelled' ? '' : ' and force:true'
       throw new SwarmError('INVALID_PLAN', `updates.${tid} targets a ${draft.status} task that is not selected for retry; include ${tid} in taskIds${forceHint} to rerun it with the new brief`)
     }
@@ -355,6 +557,7 @@ export function retrySwarm(state: SwarmState, input: RetrySwarmInput, now: numbe
     delete task.partial
     delete task.summaryEmpty
     delete task.finishedAt
+    delete task.stopReason
     requeuedIds.push(task.id)
   }
   let resetCriteriaCount = 0
@@ -366,6 +569,8 @@ export function retrySwarm(state: SwarmState, input: RetrySwarmInput, now: numbe
       if (criterion.evidence !== undefined) { criterion.previousEvidence = criterion.evidence; delete criterion.evidence }
     }
   }
+  delete state.stopping
+  delete state.interruptedByRestart
   state.stage = 'planned'
   touchSwarm(state, now)
   return { requeuedIds, updatedBriefIds, resetCriteriaCount }
@@ -375,11 +580,13 @@ export interface CompactSwarmTask {
   id: string; title: string; role: SwarmRole; status: SwarmTaskStatus; dependsOn: string[]; attempts: number;
   brief?: string; memberId?: string; route?: SwarmRoute; startedAt?: number; finishedAt?: number;
   summary?: string; error?: string; partial?: boolean; summaryEmpty?: boolean; stopReason?: string; changed?: boolean;
+  priorAttempts?: SwarmAttemptRecord[];
 }
 export interface CompactSwarmState {
   version: 1; id: string; instanceId?: string; sessionId: string; goal: string; stage: SwarmStage;
   limits: { maxActiveMembers: number; maxDepth: number }; criteria: SwarmCriterion[]; tasks: CompactSwarmTask[];
   revision: number; createdAt: number; updatedAt: number; acceptanceSummary?: string; acceptedAt?: number;
+  stopping?: boolean; interruptedByRestart?: boolean; history?: SwarmHistoryEntry[];
 }
 
 export interface SwarmSnapshotView {
@@ -421,6 +628,9 @@ export function compactSwarmState(state: SwarmState, view: SwarmSnapshotView = {
     if (task.partial === true) item.partial = true
     if (task.summaryEmpty === true) item.summaryEmpty = true
     if (task.stopReason !== undefined && task.stopReason !== 'completed') item.stopReason = task.stopReason
+    if (wantDetail && task.priorAttempts !== undefined && task.priorAttempts.length > 0) {
+      item.priorAttempts = task.priorAttempts.map(entry => ({ ...entry }))
+    }
     if (baseline !== undefined) item.changed = changed
     return item
   })
@@ -436,5 +646,8 @@ export function compactSwarmState(state: SwarmState, view: SwarmSnapshotView = {
   if (state.instanceId !== undefined) out.instanceId = state.instanceId
   if (state.acceptanceSummary !== undefined) out.acceptanceSummary = sliceBound(state.acceptanceSummary, 800)
   if (state.acceptedAt !== undefined) out.acceptedAt = state.acceptedAt
+  if (state.stopping === true) out.stopping = true
+  if (state.interruptedByRestart === true) out.interruptedByRestart = true
+  if (state.history !== undefined && state.history.length > 0) out.history = state.history.map(item => ({ ...item }))
   return out
 }

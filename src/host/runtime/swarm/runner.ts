@@ -1,7 +1,9 @@
-/** Managed worker adapter: pool routes first, then the default subagent model; worker presets follow remaining depth. */
-import { liveSubagentModelSelectionPreference, effectiveAllowedRoutes } from '../guards/subagent-model-authorization.ts'
+/** Managed worker adapter: shared Dispatch/Swarm role routes first, then the default model; read-only roles never nest. */
+import { liveSubagentModelSelectionPreference } from '../guards/subagent-model-authorization.ts'
+import type { SubagentRole, SubagentRoleModelsDto } from '../../../shared/contracts.ts'
+import { swarmRegistry } from './registry.ts'
 import { resolveSwarmOptions, sliceBound } from './model.ts'
-import type { SwarmState, SwarmTask, SwarmRoute } from './model.ts'
+import type { SwarmRole, SwarmState, SwarmTask, SwarmRoute, SwarmRunOptions } from './model.ts'
 
 export interface SwarmWorkerHooks {
   memberId?: string
@@ -20,6 +22,13 @@ export interface SwarmWorkerRequest {
 }
 export interface SwarmWorkerOutcome { memberId?: string; summary: string; stopReason?: string; error?: string; partial?: boolean; summaryEmpty?: boolean }
 export type SwarmWorkerRunner = (request: SwarmWorkerRequest) => Promise<SwarmWorkerOutcome>
+
+/** Shared with Dispatch role settings: builder->executor, scout->optimizer, critic->reviewer. */
+export const SWARM_ROLE_TO_SUBAGENT_ROLE: Record<SwarmRole, SubagentRole> = {
+  builder: 'executor',
+  scout: 'optimizer',
+  critic: 'reviewer',
+}
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
@@ -62,19 +71,51 @@ export function defaultSubagentRoute(agent: unknown): SwarmRoute | undefined {
   return normalizedRoute(header?.provider !== undefined ? header : options)
 }
 
-/** Pool routes win while non-empty; an empty/disabled pool falls back to the default subagent setting. */
+/** Fallback route ignores the cold-spawn pool: use the default subagent model, or inherit the parent route. */
 export function resolveSwarmRoutes(host: unknown, agent: unknown): SwarmRoute[] {
-  const preference = liveSubagentModelSelectionPreference(host, defaultSubagentRoute(agent))
-  let routes: readonly SwarmRoute[] | undefined
-  if (preference !== undefined) {
-    const sessions = safeGet(host, 'sessions')
-    try { routes = effectiveAllowedRoutes(agent as never, preference, sessions as never, 'session') } catch { routes = undefined }
-    if (routes === undefined || routes.length === 0) routes = preference.allowedModels
-    const pool = dedupeRoutes(routes ?? [])
-    if (pool.length > 0) return pool
-  }
-  const fallback = normalizedRoute(preference?.defaultModel) ?? defaultSubagentRoute(agent)
+  const parentRoute = defaultSubagentRoute(agent)
+  const preference = liveSubagentModelSelectionPreference(host, parentRoute)
+  const fallback = normalizedRoute(preference?.defaultModel) ?? parentRoute
   return fallback === undefined ? [] : [fallback]
+}
+
+/** Use shared role bindings (Dispatch + Swarm) first, then the default subagent model; never consult the cold-spawn pool. */
+export function resolveSwarmRoleRoutes(
+  host: unknown,
+  agent: unknown,
+  role: SwarmRole,
+  options?: SwarmRunOptions,
+  roleModelsSource?: () => Readonly<SubagentRoleModelsDto> | undefined,
+): SwarmRoute[] {
+  const parentRoute = defaultSubagentRoute(agent)
+  const preference = liveSubagentModelSelectionPreference(host, parentRoute)
+  const defaultModel = normalizedRoute(preference?.defaultModel)
+  const fallback = defaultModel ?? parentRoute
+  const roleModels = roleModelsSource !== undefined
+    ? roleModelsSource()
+    : (swarmRegistry().roleModelsSource?.() ?? preference?.roleModels)
+  const mappedRole = SWARM_ROLE_TO_SUBAGENT_ROLE[role]
+  const boundRoleRoute = normalizedRoute(roleModels?.[mappedRole])
+
+  const authorized = new Set<string>()
+  if (fallback !== undefined) authorized.add(routeKey(fallback))
+  if (defaultModel !== undefined) authorized.add(routeKey(defaultModel))
+  if (roleModels !== undefined) {
+    for (const candidate of Object.values(roleModels)) {
+      const normalized = normalizedRoute(candidate)
+      if (normalized !== undefined) authorized.add(routeKey(normalized))
+    }
+  }
+
+  const preferred: SwarmRoute[] = []
+  const override = normalizedRoute(options?.roleRoutes?.[role])
+  if (override !== undefined && (authorized.has(routeKey(override)) || preference === undefined)) {
+    preferred.push(override)
+  }
+  if (boundRoleRoute !== undefined) {
+    preferred.push(boundRoleRoute)
+  }
+  return dedupeRoutes([...preferred, ...(fallback !== undefined ? [fallback] : [])])
 }
 
 function outputText(output: unknown): string {
@@ -97,16 +138,26 @@ export function delegationDepthOf(agent: unknown): number {
   return Math.max(integerDepth(header?.delegationDepth), integerDepth(options?.subagentDepth))
 }
 
-/** Only a launched swarm lead receives the policy preset; exhausted workers get the plain direct preset. */
-export function workerPreset(childDepth: number, state: SwarmState): { agentPreset: 'swarm' | 'direct'; nestedAllowed: boolean } {
-  const nestedAllowed = childDepth < state.limits.maxDepth
+/** Only builder workers with remaining depth may open nested swarms; read-only roles always run direct. */
+export function workerPreset(childDepth: number, state: SwarmState, role: SwarmRole = 'builder'): { agentPreset: 'swarm' | 'direct'; nestedAllowed: boolean } {
+  const nestedAllowed = role === 'builder' && childDepth < state.limits.maxDepth
   return { agentPreset: nestedAllowed ? 'swarm' : 'direct', nestedAllowed }
 }
 
-function roleBoundaryOf(role: SwarmTask['role']): string {
-  if (role === 'scout') return 'Role boundary (SCOUT, read-only): Do not create, edit, move, or delete files (write tools may be blocked by policy). Put all findings in your final message — downstream tasks receive that text, not report files.'
-  if (role === 'critic') return 'Role boundary (CRITIC, read-only review): Do not modify implementation files or apply fixes yourself. Return prioritized findings in your final message with severity, file:line, and concrete failure scenarios, plus what you verified.'
-  return 'Role boundary (BUILDER): Implement only your assigned scope inside writeScope and run relevant checks before reporting.'
+function roleBoundaryOf(role: SwarmTask['role'], enforceReadOnly: boolean): string {
+  if (role === 'scout') {
+    return enforceReadOnly
+      ? 'Role boundary (SCOUT, read-only): Do not create, edit, move, or delete files (write tools and mutating shell commands are blocked by policy). Put all findings in your final message — downstream tasks receive that text, not report files.'
+      : 'Role boundary (SCOUT, read-only intent): Prefer not to modify project files. Put all findings in your final message — downstream tasks receive that text.'
+  }
+  if (role === 'critic') {
+    return enforceReadOnly
+      ? 'Role boundary (CRITIC, read-only review): Do not modify implementation files or apply fixes yourself (write tools and mutating shell commands are blocked by policy). Return prioritized findings in your final message with severity, file:line, and concrete failure scenarios, plus what you verified.'
+      : 'Role boundary (CRITIC, read-only review intent): Prefer not to modify implementation files. Return prioritized findings in your final message with severity, file:line, and concrete failure scenarios, plus what you verified.'
+  }
+  return enforceReadOnly
+    ? 'Role boundary (BUILDER): Implement only your assigned scope inside writeScope (out-of-scope file writes are blocked by policy) and run relevant checks before reporting.'
+    : 'Role boundary (BUILDER): Implement only your assigned scope inside writeScope and run relevant checks before reporting.'
 }
 
 function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
@@ -125,8 +176,6 @@ function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
     const body = dep.summary !== undefined && dep.summary.trim() !== ''
       ? dep.summary
       : (dep.error !== undefined ? `(no summary; error: ${dep.error})` : '(no summary text)')
-    // The total budget is shared across every prerequisite; never borrow extra characters
-    // for a later summary after the earlier ones have spent it.
     const textOut = sliceBound(body, Math.min(opts.prereqSummaryChars, remaining))
     lines.push(head, textOut)
     remaining -= textOut.length
@@ -137,8 +186,9 @@ function prerequisiteLines(task: SwarmTask, state: SwarmState): string[] {
 
 /** Prompt carries role boundaries, upstream digests, and prior retry context; output contract stays compact and self-contained. */
 export function workerPrompt(task: SwarmTask, state: SwarmState, nestedAllowed = false): string {
+  const opts = resolveSwarmOptions(state.options)
   const role = nestedAllowed
-    ? 'You are a worker for the parent swarm and also the lead of any nested swarm you open in your own session. Use the assigned brief as the already-clarified scope: do not interview the user. With remaining depth you may call swarm_board inside your own session. When the assigned task has at least two genuinely independent deliverables or investigation directions with disjoint write scopes, split those slices in a nested swarm instead of running them as one serial chain; do not open a nested swarm merely to fill idle slots and never mutate or accept the parent swarm. Keep nesting within the remaining configured depth; leaf workers must execute directly.'
+    ? 'You are a worker for the parent swarm and also the lead of any nested swarm you open in your own session. Use the assigned brief as the already-clarified scope: do not interview the user. With remaining depth you may call swarm_board inside your own session. When the assigned task has at least two genuinely independent deliverables with disjoint write scopes, split those slices in a nested swarm instead of running them as one serial chain; do not open a nested swarm merely to fill idle slots and never mutate or accept the parent swarm. Keep nesting within the remaining configured depth; leaf workers must execute directly.'
     : 'You are a worker, not a lead. The swarm policy is disabled for this task and swarm_board is not available. Perform the task directly with your own tools and do not delegate or spawn another swarm or subagent.'
   const relevant = task.criteriaIds !== undefined && task.criteriaIds.length > 0
     ? state.criteria.filter(item => task.criteriaIds!.includes(item.id))
@@ -165,14 +215,16 @@ export function workerPrompt(task: SwarmTask, state: SwarmState, nestedAllowed =
     if (last.summary !== undefined) lines.push(`Partial progress already reached:${'\n'}${sliceBound(last.summary, 3000)}`)
     lines.push('Check files and artifacts this attempt already produced on disk first; continue from existing progress instead of redoing finished work.')
   }
-  lines.push('', roleBoundaryOf(task.role), role)
+  lines.push('', roleBoundaryOf(task.role, opts.enforceReadOnly), role)
   lines.push(task.role === 'builder'
     ? "Do not overwrite files outside your write scope. Keep other workers' edits intact."
-    : 'Keep other workers\' files intact; read-only roles must not edit project files.')
+    : "Keep other workers' files intact; read-only roles must not edit project files.")
   if (process.platform === 'win32') {
     lines.push('Environment tip: on Windows in code mode, shell inside code_run is tools.win_bash (tools.pwsh/tools.bash may be absent); list tools once with code_tools_list if unsure rather than retrying a missing name.')
   }
-  lines.push('Return a compact, self-contained result: what you changed or found, exact file/evidence paths and line references, commands/checks run and their results, and any remaining risk. Only the swarm lead can verify criteria or accept it.')
+  lines.push(task.role === 'builder'
+    ? 'Return a compact, self-contained result: what you changed or found, exact file/evidence paths and line references, commands/checks run and their results, and any remaining risk. If evidence exceeds your summary budget, write detailed logs to a non-code artifact inside writeScope and cite its path. Only the swarm lead can verify criteria or accept it.'
+    : 'Return a compact, self-contained result: put key conclusions and exact file:line references first (within your summary budget), followed by commands/checks run and their results, and any remaining risk. Only the swarm lead can verify criteria or accept it.')
   return lines.join('\n')
 }
 
@@ -188,7 +240,7 @@ export function createSwarmWorkerRunner(host: unknown, _fallbackRootSession?: st
     }
     if (subagents.getProvider('spawn') === undefined) throw new Error('swarm worker unavailable: the managed "spawn" subagent provider is not registered')
     const childDepth = delegationDepthOf(agent) + 1
-    const { agentPreset, nestedAllowed } = workerPreset(childDepth, state)
+    const { agentPreset, nestedAllowed } = workerPreset(childDepth, state, task.role)
     const started = await subagents.startActivation({
       provider: 'spawn',
       label: `swarm:${task.id}`,

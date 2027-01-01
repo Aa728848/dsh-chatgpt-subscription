@@ -2,7 +2,10 @@
 import { type SwarmRegistry, swarmRegistry } from './registry.ts'
 
 const MAX_OWNER_HOPS = 32
-const EVIDENCE_REWORK = 'Evidence check rejected your closing report because required sections are missing:'
+const DIGEST_SOURCE_KINDS = new Set(['thread-digest', 'agent-digest'])
+const DIGEST_SOURCE_FORMS = new Set(['digest'])
+const EVIDENCE_REWORK_SOURCE_KINDS = new Set(['evidence-rework'])
+const EVIDENCE_REWORK_TEXT = 'Evidence check rejected your closing report because required sections are missing:'
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
@@ -40,33 +43,57 @@ function belongsTo(registry: SwarmRegistry, workerId: string, ownerId: string): 
   return false
 }
 
-function bulletNamesWorker(line: string, workerId: string, label: string): boolean {
-  for (const candidate of [workerId, workerId.slice(0, 8), label]) {
-    if (candidate.length === 0 || !line.startsWith(`- ${candidate}`)) continue
-    const rest = line.slice(2 + candidate.length)
-    if (rest === '' || /^[\s:\[(]/.test(rest)) return true
+function ownedWorkersOf(ownerId: string, registry: SwarmRegistry): Array<{ workerId: string; shortId: string; label: string }> {
+  const records = registry.workerSessions
+  if (records === undefined || ownerId === '') return []
+  const owned: Array<{ workerId: string; shortId: string; label: string }> = []
+  for (const [workerId, record] of records) {
+    if (!belongsTo(registry, workerId, ownerId)) continue
+    owned.push({ workerId, shortId: workerId.slice(0, 8), label: record.label })
   }
-  return false
+  return owned
+}
+
+function bulletNamesWorker(line: string, candidate: string): boolean {
+  if (candidate.length === 0 || !line.startsWith(`- ${candidate}`)) return false
+  const rest = line.slice(2 + candidate.length)
+  return rest === '' || /^[\s:\[(]/.test(rest)
+}
+
+/** Prefer structured source metadata; fall back to the legacy thread-digest header text. */
+function isDigestMessage(message: Record<string, unknown>, text: string): boolean {
+  const source = recordOf(message.source)
+  const kind = typeof source?.kind === 'string' ? source.kind : ''
+  const form = typeof source?.form === 'string' ? source.form : ''
+  if (DIGEST_SOURCE_KINDS.has(kind) || DIGEST_SOURCE_FORMS.has(form)) return true
+  return text.trimStart().startsWith('[Thread digest:')
 }
 
 /** The external agents panel groups unrelated threads globally; only its swarm-only digest is redundant here. */
-function isSwarmOnlyDigest(text: string, ownerId: string, registry: SwarmRegistry): boolean {
-  if (!text.trimStart().startsWith('[Thread digest:')) return false
-  const records = registry.workerSessions
-  if (records === undefined) return false
+function isSwarmOnlyDigest(message: Record<string, unknown>, text: string, ownerId: string, registry: SwarmRegistry): boolean {
+  if (!isDigestMessage(message, text)) return false
+  const owned = ownedWorkersOf(ownerId, registry)
+  if (owned.length === 0) return false
   let total = 0
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (!line.startsWith('- ') || line === '- none') continue
     total += 1
     let swarm = false
-    for (const [workerId, record] of records) {
-      if (!belongsTo(registry, workerId, ownerId)) continue
-      if (bulletNamesWorker(line, workerId, record.label)) { swarm = true; break }
+    for (const worker of owned) {
+      if (bulletNamesWorker(line, worker.workerId) || bulletNamesWorker(line, worker.shortId) || bulletNamesWorker(line, worker.label)) {
+        swarm = true
+        break
+      }
     }
     if (!swarm) return false
   }
   return total > 0
+}
+
+function isEvidenceRework(sourceKind: string, text: string): boolean {
+  if (EVIDENCE_REWORK_SOURCE_KINDS.has(sourceKind)) return true
+  return (sourceKind === 'agent-message' || sourceKind === 'user') && text.includes(EVIDENCE_REWORK_TEXT)
 }
 
 function isSuppressed(ownerId: string, message: Record<string, unknown>, registry: SwarmRegistry): boolean {
@@ -79,8 +106,8 @@ function isSuppressed(ownerId: string, message: Record<string, unknown>, registr
   const text = textOf(message)
   // The agents panel may ask a finished member for a second evidence report. Swarm workers
   // already return their evidence to the board, so such a late follow-up must not restart them.
-  if (records.has(ownerId) && (kind === 'agent-message' || kind === 'user') && text.includes(EVIDENCE_REWORK)) return true
-  return isSwarmOnlyDigest(text, ownerId, registry)
+  if (records.has(ownerId) && isEvidenceRework(kind, text)) return true
+  return isSwarmOnlyDigest(message, text, ownerId, registry)
 }
 
 interface PreStepDecisionLike {
@@ -114,9 +141,7 @@ export function installSwarmContinuationGuard(host: unknown, registry: SwarmRegi
             return record !== undefined && isSuppressed(ownerId, record, registry)
           })
           // Synthetic runtime context is appended after pre-step listeners run. It must not
-          // revive a turn, or a completed tool-less step waiting to end, whose only claimed
-          // input was a redundant swarm notification. Dropping it is safe because runtime
-          // context is an uncommitted projection and is regenerated on the next real step.
+          // revive a turn whose only claimed input was a redundant swarm notification.
           if (allSuppressed) return { kind: 'enter', messages: [] }
         }
         const messages = decision.messages as unknown[]
@@ -125,11 +150,6 @@ export function installSwarmContinuationGuard(host: unknown, registry: SwarmRegi
           return record === undefined || !isSuppressed(ownerId, record, registry)
         })
         if (kept.length === messages.length) return decision
-        // A rejected step ends the whole turn. That is wrong when the lead is already
-        // continuing after a tool result and a late member notice is the only next-step
-        // input: it would discard the completed tool work and leave the swarm wake spent.
-        // An empty first batch already opens no model step in every supported host, while
-        // an empty later batch keeps the current turn alive with its existing tool history.
         return { ...decision, messages: kept }
       } catch {
         return decision

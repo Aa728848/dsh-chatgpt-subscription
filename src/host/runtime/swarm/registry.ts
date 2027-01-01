@@ -1,5 +1,6 @@
-/** Process-wide live swarm boards shared by the preset-scoped tool and the host read route. */
+/** Process-wide live swarm boards shared by the preset-scoped tool and the host routes. */
 import type { SwarmLimits } from '../../../shared/swarm-config.ts'
+import type { SubagentRoleModelsDto } from '../../../shared/contracts.ts'
 import type { SwarmRole, SwarmState } from './model.ts'
 
 export interface SwarmRouteHealth {
@@ -12,6 +13,9 @@ export interface SwarmWorkerRoleRecord {
   role: SwarmRole
   taskId: string
   instanceId?: string
+  enforceReadOnly?: boolean
+  writeScope?: readonly string[]
+  cwd?: string
 }
 
 /** A member this runtime started. Retained after settlement so delayed host notices can be recognized. */
@@ -28,21 +32,36 @@ export interface SwarmTaskControl {
 }
 
 export interface SwarmActiveRun {
+  instanceId?: string
+  stopping?: boolean
   tasks: Map<string, SwarmTaskControl>
+}
+
+export interface SwarmSessionAgentEntry {
+  agent: unknown
+  /** Optional callback to relaunch a retried board using the host tool's configured runner and routes. */
+  redispatch?: () => boolean
 }
 
 export interface SwarmRegistry {
   readonly boards: Map<string, SwarmState>
   readonly controllers: Map<string, AbortController>
   limitsSource?: () => SwarmLimits
+  roleModelsSource?: () => Readonly<SubagentRoleModelsDto> | undefined
   runSettledSource?: (sessionId: string) => void
   routeHealth?: Map<string, SwarmRouteHealth>
   workerRoles?: Map<string, SwarmWorkerRoleRecord>
   workerSessions?: Map<string, SwarmWorkerSessionRecord>
   runs?: Map<string, SwarmActiveRun>
+  sessionAgents?: Map<string, SwarmSessionAgentEntry>
+  rootGuardCount?: number
+  persistSource?: () => void
 }
 
 const REGISTRY_KEY = Symbol.for('@eddyskywalker/dsh-chatgpt-subscription/swarm-registry-v1')
+
+export const MAX_RETAINED_BOARDS = 256
+const MAX_RETAINED_WORKER_SESSIONS = 4096
 
 /** Lazily attach runtime-only maps so tests can pass minimal {boards, controllers} registries. */
 export function ensureSwarmRuntimeMaps(registry: SwarmRegistry): {
@@ -50,20 +69,21 @@ export function ensureSwarmRuntimeMaps(registry: SwarmRegistry): {
   workerRoles: Map<string, SwarmWorkerRoleRecord>
   workerSessions: Map<string, SwarmWorkerSessionRecord>
   runs: Map<string, SwarmActiveRun>
+  sessionAgents: Map<string, SwarmSessionAgentEntry>
 } {
   registry.routeHealth ??= new Map<string, SwarmRouteHealth>()
   registry.workerRoles ??= new Map<string, SwarmWorkerRoleRecord>()
   registry.workerSessions ??= new Map<string, SwarmWorkerSessionRecord>()
   registry.runs ??= new Map<string, SwarmActiveRun>()
+  registry.sessionAgents ??= new Map<string, SwarmSessionAgentEntry>()
   return {
     routeHealth: registry.routeHealth,
     workerRoles: registry.workerRoles,
     workerSessions: registry.workerSessions,
     runs: registry.runs,
+    sessionAgents: registry.sessionAgents,
   }
 }
-
-const MAX_RETAINED_WORKER_SESSIONS = 4096
 
 /** Remember a worker before its result can arrive. A bounded tail is enough for late notifications. */
 export function rememberSwarmWorker(registry: SwarmRegistry, memberId: string, ownerSessionId: string, taskId: string): void {
@@ -77,6 +97,33 @@ export function rememberSwarmWorker(registry: SwarmRegistry, memberId: string, o
   }
 }
 
+/** Insert or refresh a board with LRU eviction; live boards are never evicted. */
+export function rememberSwarmBoard(
+  registry: SwarmRegistry,
+  sessionId: string,
+  state: SwarmState,
+  maxBoards = MAX_RETAINED_BOARDS,
+  persist = true,
+): void {
+  const boards = registry.boards
+  boards.delete(sessionId)
+  boards.set(sessionId, state)
+  if (boards.size > maxBoards) {
+    for (const [id, candidate] of boards) {
+      if (boards.size <= maxBoards) break
+      if (id === sessionId) continue
+      if (registry.controllers.has(id) || candidate.tasks.some(task => task.status === 'running')) continue
+      boards.delete(id)
+      registry.sessionAgents?.delete(id)
+    }
+  }
+  if (persist) scheduleSwarmPersist(registry)
+}
+
+export function scheduleSwarmPersist(registry: SwarmRegistry): void {
+  try { registry.persistSource?.() } catch { /* persistence is best-effort */ }
+}
+
 export function swarmRegistry(): SwarmRegistry {
   const holder = globalThis as unknown as Record<PropertyKey, unknown>
   let value = holder[REGISTRY_KEY] as SwarmRegistry | undefined
@@ -88,6 +135,8 @@ export function swarmRegistry(): SwarmRegistry {
       workerRoles: new Map<string, SwarmWorkerRoleRecord>(),
       workerSessions: new Map<string, SwarmWorkerSessionRecord>(),
       runs: new Map<string, SwarmActiveRun>(),
+      sessionAgents: new Map<string, SwarmSessionAgentEntry>(),
+      rootGuardCount: 0,
     }
     holder[REGISTRY_KEY] = value
   }
@@ -112,5 +161,15 @@ export function setSwarmRunSettledSource(source: ((sessionId: string) => void) |
   registry.runSettledSource = source
   return () => {
     if (registry.runSettledSource === source) registry.runSettledSource = previous
+  }
+}
+
+/** Reuse the plugin's existing subagentRoleModels map for swarm role routing. */
+export function setSwarmRoleModelsSource(source: (() => Readonly<SubagentRoleModelsDto> | undefined) | undefined): () => void {
+  const registry = swarmRegistry()
+  const previous = registry.roleModelsSource
+  registry.roleModelsSource = source
+  return () => {
+    if (registry.roleModelsSource === source) registry.roleModelsSource = previous
   }
 }

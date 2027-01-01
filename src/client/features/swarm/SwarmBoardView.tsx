@@ -1,8 +1,9 @@
-/** Shared swarm visual: the chat artifact renders the progress overview, while the session panel adds member details. */
+/** Shared swarm visual: the chat artifact renders the progress overview, while the session panel adds details and controls. */
 import { useId, useState } from 'react'
 import type { SwarmRoute, SwarmStage, SwarmState, SwarmTask, SwarmTaskStatus } from '../../../shared/swarm-types.ts'
 import { zh, type SwarmLocaleKey } from './locales.ts'
 import { SwarmEmblem, SwarmIcon, SwarmPattern } from './SwarmIcons.tsx'
+import type { SwarmPanelAction, SwarmPanelActionResult } from './useSwarmBoardState.ts'
 
 type Translate = (key: SwarmLocaleKey) => string
 
@@ -32,20 +33,43 @@ function roleKey(role: SwarmTask['role']): SwarmLocaleKey {
 function routeText(route: SwarmRoute | undefined, t: Translate): string {
   return route === undefined ? t('noRoute') : route.provider + '/' + route.model
 }
-
 function taskNumber(index: number): string {
   return String(index + 1).padStart(2, '0')
+}
+function formatDuration(startedAt: number | undefined, finishedAt: number | undefined): string | undefined {
+  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined
+  const end = typeof finishedAt === 'number' && Number.isFinite(finishedAt) ? finishedAt : Date.now()
+  const seconds = Math.max(0, Math.floor((end - startedAt) / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const remSec = seconds % 60
+  if (minutes < 60) return `${minutes}m ${String(remSec).padStart(2, '0')}s`
+  const hours = Math.floor(minutes / 60)
+  const remMin = minutes % 60
+  return `${hours}h ${String(remMin).padStart(2, '0')}m`
 }
 
 function summarizeTasks(tasks: SwarmTask[]) {
   const members = new Map(tasks.map((task, i) => [task.id, { number: taskNumber(i), status: task.status }]))
   const counts = { queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }
   const waiting = new Set<string>()
+  const blockedByPrereq = new Set<string>()
   for (const task of tasks) {
     counts[task.status]++
-    if (task.status === 'queued' && task.dependsOn.some(id => members.get(id)?.status !== 'done')) waiting.add(task.id)
+    if (task.status === 'queued') {
+      const hasFailedPrereq = task.dependsOn.some(id => {
+        const st = members.get(id)?.status
+        return st === 'failed' || st === 'cancelled'
+      })
+      if (hasFailedPrereq) {
+        blockedByPrereq.add(task.id)
+        waiting.add(task.id)
+      } else if (task.dependsOn.some(id => members.get(id)?.status !== 'done')) {
+        waiting.add(task.id)
+      }
+    }
   }
-  return { ...counts, members, waiting }
+  return { ...counts, members, waiting, blockedByPrereq }
 }
 
 function Progress({ done, total, t }: { done: number; total: number; t: Translate }) {
@@ -64,12 +88,38 @@ function Progress({ done, total, t }: { done: number; total: number; t: Translat
   )
 }
 
-function MemberDetail({ selected, t }: { selected: SwarmTask; t: Translate }) {
+function MemberDetail({
+  selected,
+  t,
+  stopping,
+  busy,
+  onAction,
+}: {
+  selected: SwarmTask
+  t: Translate
+  stopping: boolean
+  busy: boolean
+  onAction?: (input: SwarmPanelAction) => Promise<SwarmPanelActionResult>
+}) {
+  const elapsed = formatDuration(selected.startedAt, selected.finishedAt)
   return (
     <section className="dsh-swarm-detail" aria-live="polite">
       <div className="dsh-swarm-detail-head">
         <strong>{selected.title}</strong>
-        <span data-status={selected.status}>{t(statusKey(selected.status))}</span>
+        <div className="dsh-swarm-detail-tags">
+          {selected.partial === true ? <span className="dsh-swarm-badge" data-tone="warn">{t('partialBadge')}</span> : null}
+          {selected.summaryEmpty === true ? <span className="dsh-swarm-badge" data-tone="warn">{t('emptySummaryBadge')}</span> : null}
+          <span data-status={selected.status}>{t(statusKey(selected.status))}</span>
+          {onAction !== undefined && selected.status === 'running' && !stopping ? (
+            <button
+              type="button"
+              className="dsh-swarm-action-btn"
+              data-tone="danger"
+              disabled={busy}
+              onClick={() => { void onAction({ action: 'cancel_task', taskId: selected.id }) }}
+            >{t('actionCancelTask')}</button>
+          ) : null}
+        </div>
       </div>
       <dl>
         <div><dt>{t('brief')}</dt><dd>{selected.brief}</dd></div>
@@ -77,6 +127,11 @@ function MemberDetail({ selected, t }: { selected: SwarmTask; t: Translate }) {
         {selected.writeScope.length > 0 ? <div><dt>{t('writeScope')}</dt><dd>{selected.writeScope.join(', ')}</dd></div> : null}
         <div><dt>{t('route')}</dt><dd>{routeText(selected.route, t)}</dd></div>
         {selected.memberId !== undefined ? <div><dt>{t('memberId')}</dt><dd>{selected.memberId}</dd></div> : null}
+        {elapsed !== undefined ? <div><dt>{t('duration')}</dt><dd>{elapsed}</dd></div> : null}
+        {selected.attempts > 1 ? <div><dt>{t('attempts')}</dt><dd>{selected.attempts}</dd></div> : null}
+        {selected.stopReason !== undefined && selected.stopReason !== 'completed' ? (
+          <div><dt>{t('stopReason')}</dt><dd>{selected.stopReason}</dd></div>
+        ) : null}
       </dl>
       {selected.error !== undefined ? <p className="dsh-swarm-error"><b>{t('error')}：</b>{selected.error}</p> : null}
       {selected.summary !== undefined ? (
@@ -86,6 +141,22 @@ function MemberDetail({ selected, t }: { selected: SwarmTask; t: Translate }) {
         </details>
       ) : selected.status === 'running' ? (
         <p className="dsh-swarm-awaiting">{t('awaitingSummary')}</p>
+      ) : null}
+      {selected.priorAttempts !== undefined && selected.priorAttempts.length > 0 ? (
+        <details className="dsh-swarm-summary dsh-swarm-history-attempts">
+          <summary>{t('priorAttempts')} ({selected.priorAttempts.length})<SwarmIcon name="chevron" /></summary>
+          <ul>
+            {selected.priorAttempts.map((item, idx) => (
+              <li key={`${item.attempt}-${idx}`}>
+                <strong>{format(t('attemptEntry'), { attempt: item.attempt })}</strong>
+                {item.status !== undefined ? <span> · {t(statusKey(item.status))}</span> : null}
+                {item.route !== undefined ? <span> · {routeText(item.route, t)}</span> : null}
+                {item.error !== undefined ? <p className="dsh-swarm-error">{item.error}</p> : null}
+                {item.summary !== undefined ? <p>{item.summary}</p> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </section>
   )
@@ -120,9 +191,25 @@ function CriteriaList({ criteria, detailed, t }: { criteria: SwarmState['criteri
   )
 }
 
-export interface SwarmBoardViewProps { readonly state: SwarmState; readonly t?: Translate; readonly detailed?: boolean }
+export interface SwarmBoardViewProps {
+  readonly state: SwarmState
+  readonly t?: Translate
+  readonly detailed?: boolean
+  readonly busy?: boolean
+  readonly actionError?: string
+  readonly actionMessage?: string
+  readonly onAction?: (input: SwarmPanelAction) => Promise<SwarmPanelActionResult>
+}
 
-export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: SwarmBoardViewProps) {
+export function SwarmBoardView({
+  state,
+  t = key => zh[key],
+  detailed = true,
+  busy = false,
+  actionError,
+  actionMessage,
+  onAction,
+}: SwarmBoardViewProps) {
   const [pickedId, setPickedId] = useState<string | undefined>(undefined)
   const [expanded, setExpanded] = useState(true)
   const overviewId = useId()
@@ -131,7 +218,11 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
     ? tasks.find(task => task.id === pickedId) ?? tasks.find(task => task.status === 'failed')
       ?? tasks.find(task => task.status === 'running') ?? tasks[0]
     : undefined
-  const { queued, running, done, failed, cancelled, waiting, members } = summarizeTasks(tasks)
+  const { queued, running, done, failed, cancelled, waiting, blockedByPrereq, members } = summarizeTasks(tasks)
+  const stopping = state.stopping === true
+  const canStop = detailed && onAction !== undefined && !stopping && (stage === 'running' || stage === 'blocked' || stage === 'planned')
+  const canRetry = detailed && onAction !== undefined && !stopping && running === 0 && stage !== 'accepted' && (failed > 0 || cancelled > 0)
+
   return (
     <div className="dsh-swarm-board" data-detailed={detailed} data-stage={stage}>
       <header className="dsh-swarm-artifact-head">
@@ -143,6 +234,8 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
             {stage === 'accepted' ? <SwarmIcon name="check" /> : stage === 'blocked' ? <SwarmIcon name="alert" /> : <i />}
             {t(stageKey(stage))}
           </span>
+          {stopping ? <span className="dsh-swarm-badge" data-tone="warn">{t('stopping')}</span> : null}
+          {state.interruptedByRestart === true ? <span className="dsh-swarm-badge" data-tone="danger">{t('restarted')}</span> : null}
           <Progress done={done} total={tasks.length} t={t} />
           {!detailed ? (
             <button
@@ -163,8 +256,40 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
                 {waiting.size > 0 ? ` (${format(t('dependencyWaitCount'), { waiting: waiting.size })})` : null}
               </span>
             ) : null}
+            {blockedByPrereq.size > 0 ? (
+              <span data-status="failed">{format(t('blockedByPrereqCount'), { blocked: blockedByPrereq.size })}</span>
+            ) : null}
             {cancelled > 0 ? <span>{format(t('cancelledCount'), { cancelled })}</span> : null}
           </div>
+        ) : null}
+        {(canStop || canRetry) ? (
+          <div className="dsh-swarm-actions">
+            {canRetry ? (
+              <button
+                type="button"
+                className="dsh-swarm-action-btn"
+                disabled={busy}
+                onClick={() => { void onAction!({ action: 'retry' }) }}
+              >{t('actionRetry')}</button>
+            ) : null}
+            {canStop ? (
+              <button
+                type="button"
+                className="dsh-swarm-action-btn"
+                data-tone="danger"
+                disabled={busy}
+                onClick={() => { void onAction!({ action: 'stop' }) }}
+              >{t('actionStop')}</button>
+            ) : null}
+          </div>
+        ) : null}
+        {detailed && actionError !== undefined ? (
+          <p className="dsh-swarm-action-feedback dsh-swarm-error">{t('actionFailed')}：{actionError}</p>
+        ) : null}
+        {detailed && actionMessage !== undefined ? (
+          <p className="dsh-swarm-action-feedback">
+            {t(actionMessage === 'redispatched' ? 'actionRedispatchedHint' : 'actionQueuedHint')}
+          </p>
         ) : null}
       </header>
 
@@ -177,6 +302,9 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
           <div className="dsh-swarm-grid">
             {tasks.map((task, index) => {
               const previous = task.dependsOn.map(id => members.get(id)?.number ?? id).join(', ')
+              const isPrereqBlocked = blockedByPrereq.has(task.id)
+              const labelKey: SwarmLocaleKey = waiting.has(task.id) ? 'waitingTask' : statusKey(task.status)
+              const elapsed = detailed ? formatDuration(task.startedAt, task.finishedAt) : undefined
               const content = (
                 <>
                   <span className="dsh-swarm-hex">{taskNumber(index)}</span>
@@ -184,7 +312,12 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
                     <span className="dsh-swarm-cell-title">{task.title}</span>
                     <span className="dsh-swarm-cell-meta">
                       <span>{t(roleKey(task.role))}</span>
-                      <span className="dsh-swarm-task-status">{t(waiting.has(task.id) ? 'waitingTask' : statusKey(task.status))}</span>
+                      <span className="dsh-swarm-task-status">{t(labelKey)}</span>
+                      {isPrereqBlocked ? <span className="dsh-swarm-badge" data-tone="danger">{t('blockedByPrereq')}</span> : null}
+                      {detailed && task.partial === true ? <span className="dsh-swarm-badge" data-tone="warn">{t('partialBadge')}</span> : null}
+                      {detailed && task.summaryEmpty === true ? <span className="dsh-swarm-badge" data-tone="warn">{t('emptySummaryBadge')}</span> : null}
+                      {detailed && task.attempts > 1 ? <span>×{task.attempts}</span> : null}
+                      {elapsed !== undefined ? <span>{elapsed}</span> : null}
                       {previous ? (
                         <span className="dsh-swarm-dependency" title={`${t('dependsOn')}: ${previous}`}>
                           <SwarmIcon name="dependency" /><span className="dsh-swarm-sr">{t('dependsOn')}: </span>{previous}
@@ -197,14 +330,20 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
               return detailed ? (
                 <button
                   key={task.id} type="button" className="dsh-swarm-cell" data-status={task.status}
+                  data-prereq-blocked={isPrereqBlocked || undefined}
                   aria-pressed={selected?.id === task.id} title={task.title} onClick={() => { setPickedId(task.id) }}
                 >{content}</button>
               ) : (
-                <div key={task.id} className="dsh-swarm-cell" data-status={task.status} title={task.title}>{content}</div>
+                <div
+                  key={task.id} className="dsh-swarm-cell" data-status={task.status}
+                  data-prereq-blocked={isPrereqBlocked || undefined} title={task.title}
+                >{content}</div>
               )
             })}
           </div>
-          {selected !== undefined ? <MemberDetail key={selected.id} selected={selected} t={t} /> : null}
+          {selected !== undefined ? (
+            <MemberDetail key={selected.id} selected={selected} t={t} stopping={stopping} busy={busy} onAction={onAction} />
+          ) : null}
         </section>
 
         <CriteriaList criteria={criteria} detailed={detailed} t={t} />
@@ -214,6 +353,23 @@ export function SwarmBoardView({ state, t = key => zh[key], detailed = true }: S
           <h4>{t('acceptanceVerdict')}</h4>
           <p>{state.acceptanceSummary}</p>
         </section>
+      ) : null}
+      {detailed && state.history !== undefined && state.history.length > 0 ? (
+        <details className="dsh-swarm-history">
+          <summary>{t('history')} ({state.history.length})<SwarmIcon name="chevron" /></summary>
+          <ul>
+            {[...state.history].reverse().map((item, idx) => (
+              <li key={item.instanceId ?? `${item.id}-${idx}`}>
+                <div className="dsh-swarm-history-head">
+                  <strong>{item.goal}</strong>
+                  <span>{t(stageKey(item.stage))}</span>
+                </div>
+                <small>{format(t('historyMeta'), { done: item.done, total: item.total, verified: item.verified, criteria: item.criteriaTotal })}</small>
+                {item.acceptanceSummary !== undefined ? <p>{item.acceptanceSummary}</p> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </div>
   )

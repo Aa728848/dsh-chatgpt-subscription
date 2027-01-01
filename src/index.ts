@@ -370,9 +370,10 @@ import {
   installReversePreset,
   installSwarmPreset,
 } from './host/runtime/presets/agent-preset.ts'
-import { makeSwarmBoardRoute } from './host/runtime/swarm/routes.ts'
+import { makeSwarmActionRoute, makeSwarmBoardRoute } from './host/runtime/swarm/routes.ts'
+import { attachSwarmBoardPersistence } from './host/runtime/swarm/store.ts'
 import { installSwarmContinuationGuard, installSwarmReadOnlyGuard } from './host/runtime/swarm/index.ts'
-import { setSwarmLimitsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
+import { setSwarmLimitsSource, setSwarmRoleModelsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
 import { normalizeSwarmLimits } from './shared/swarm-config.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
 import {
@@ -1108,7 +1109,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const store = createPlatformTokenStore()
   const preferences = registerPreferenceStore(ctx.settings)
   ctx.effect(() => setSwarmLimitsSource(() => normalizeSwarmLimits(preferences.status())), 'dsh-chatgpt-subscription: swarm limits')
+  ctx.effect(() => setSwarmRoleModelsSource(() => preferences.status().subagentRoleModels), 'dsh-chatgpt-subscription: swarm role models')
   ctx.effect(() => ctx.webServer.register(makeSwarmBoardRoute()), 'dsh-chatgpt-subscription: swarm board route')
+  ctx.effect(() => ctx.webServer.register(makeSwarmActionRoute()), 'dsh-chatgpt-subscription: swarm action route')
+  ctx.effect(() => attachSwarmBoardPersistence(swarmRegistry()).dispose, 'dsh-chatgpt-subscription: swarm board persistence')
   // 回退文档在加载路径外读取；文件落地前用出厂默认，读取失败无害。
   void preferences.hydrate().catch(() => undefined)
 

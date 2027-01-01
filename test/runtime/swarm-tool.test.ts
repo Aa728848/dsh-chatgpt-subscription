@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createSwarmBoardTool as createPromptSwarmBoardTool } from '../../src/host/runtime/swarm/tool.ts'
 
 const createSwarmBoardTool: typeof createPromptSwarmBoardTool = (deps = {}) => createPromptSwarmBoardTool({ allowBlockingDispatch: true, ...deps })
-import { createSwarmWorkerRunner, resolveSwarmRoutes, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
+import { createSwarmWorkerRunner, resolveSwarmRoleRoutes, resolveSwarmRoutes, type SwarmWorkerRunner } from '../../src/host/runtime/swarm/runner.ts'
 import type { SwarmRegistry } from '../../src/host/runtime/swarm/registry.ts'
 import type { SwarmState } from '../../src/shared/swarm-types.ts'
 
@@ -100,7 +100,7 @@ describe('swarm board', () => {
     const tool = createSwarmBoardTool({ registry, getRoutes: () => [], runWorker: async () => ({ summary: 'never' }) })
     await expect(call(tool, { ...PLAN, tasks: [{ id: 'a', title: 'A', brief: 'a', dependsOn: ['b'] }, { id: 'b', title: 'B', brief: 'b', dependsOn: ['a'] }] })).rejects.toThrow(/cycle/)
     await call(tool, PLAN)
-    await expect(call(tool, { action: 'dispatch', background: false })).rejects.toThrow(/configure the default subagent model/)
+    await expect(call(tool, { action: 'dispatch', background: false })).rejects.toThrow(/configure a role model or the default subagent model/)
   })
 
   it('does not expose blocking dispatch to prompt-facing callers', async () => {
@@ -148,9 +148,9 @@ describe('swarm board', () => {
 })
 
 describe('production worker adapter', () => {
-  it('takes only ranked pool routes and forwards the swarm depth to managed activation', async () => {
+  it('ignores the cold-spawn pool and falls back from default subagent model to the parent route', async () => {
     let captured: Record<string, unknown> | undefined
-    const pool = { defaultRoute: () => ({ provider: 'pool-a', model: 'one' }), allowedRoutes: () => [{ provider: 'pool-a', model: 'one' }, { provider: 'pool-b', model: 'two' }] }
+    const pool = { defaultRoute: () => ({ provider: 'default', model: 'chosen' }), allowedRoutes: () => [{ provider: 'pool-a', model: 'one' }, { provider: 'pool-b', model: 'two' }] }
     const host = { get(name: string) {
       if (name === 'subagentModelSelection') return pool
       if (name === 'sessions') return { get: () => undefined }
@@ -159,23 +159,65 @@ describe('production worker adapter', () => {
     } }
     const agent = { session: { id: 'root', header: { origin: 'user' } }, model: { current: () => ({ provider: 'main', model: 'main' }) } }
     const routes = resolveSwarmRoutes(host, agent)
-    expect(routes).toEqual([{ provider: 'pool-a', model: 'one' }, { provider: 'pool-b', model: 'two' }])
+    expect(routes).toEqual([{ provider: 'default', model: 'chosen' }])
     const state: SwarmState = { version: 1, id: 'swarm-root', sessionId: 'root', goal: 'goal', stage: 'running', limits: { maxActiveMembers: 2, maxDepth: 3 }, criteria: [{ id: 'c', text: 'criterion', verified: false }], tasks: [], revision: 1, createdAt: 1, updatedAt: 1 }
-    const task: SwarmState['tasks'][number] = { id: 't1', title: 'Inspect', brief: 'inspect files', role: 'scout', dependsOn: [], writeScope: ['src'], status: 'running', attempts: 1 }
-    const outcome = await createSwarmWorkerRunner(host)({ agent, task, state, route: routes[1]!, signal: new AbortController().signal })
+    const task: SwarmState['tasks'][number] = { id: 't1', title: 'Build slice', brief: 'implement files', role: 'builder', dependsOn: [], writeScope: ['src'], status: 'running', attempts: 1 }
+    const outcome = await createSwarmWorkerRunner(host)({ agent, task, state, route: routes[0]!, signal: new AbortController().signal })
     expect(outcome).toEqual({ memberId: 'child-42', summary: 'verified by worker', stopReason: 'completed' })
     expect(captured?.['provider']).toBe('spawn')
     expect(captured?.['delivery']).toBe('caller')
     expect(captured?.['maxDepth']).toBe(3)
-    expect(captured?.['agentOptions']).toEqual({ provider: 'pool-b', model: 'two' })
+    expect(captured?.['agentOptions']).toEqual({ provider: 'default', model: 'chosen' })
     const prompt = (captured?.['prompt'] as Array<{ text: string }>)[0]!.text
     expect(captured?.['agentPreset']).toBe('swarm')
     expect(prompt).toContain('may call swarm_board inside your own session')
     expect(prompt).toContain('never mutate or accept the parent swarm')
     expect(prompt).toContain('Write scope: src')
+
+    // Read-only roles never receive the swarm preset even when nesting depth remains.
+    const scoutTask: SwarmState['tasks'][number] = { id: 's1', title: 'Inspect', brief: 'read src', role: 'scout', dependsOn: [], writeScope: [], status: 'running', attempts: 1 }
+    await createSwarmWorkerRunner(host)({ agent, task: scoutTask, state, route: routes[0]!, signal: new AbortController().signal })
+    expect(captured?.['agentPreset']).toBe('direct')
+    expect((captured?.['prompt'] as Array<{ text: string }>)[0]!.text).toContain('swarm_board is not available')
   })
 
-  it('uses the default subagent model when the pool is empty and inherits the parent route when no default is set', () => {
+  it('routes roles via shared Dispatch/Swarm role bindings, ignores the cold-spawn pool, and rejects unlisted overrides', () => {
+    const agent = { session: { id: 'root', header: { origin: 'user' } }, model: { current: () => ({ provider: 'parent', model: 'live' }) } }
+    const host = { get(name: string) {
+      if (name === 'subagentModelSelection') return {
+        enabled: true,
+        allowedRoutes: () => [{ provider: 'pool-a', model: 'one' }, { provider: 'pool-b', model: 'two' }],
+        defaultRoute: () => ({ provider: 'default', model: 'base' }),
+      }
+      if (name === 'sessions') return { get: () => undefined }
+      return undefined
+    } }
+    const roleSource = () => ({
+      executor: { provider: 'exec', model: 'strong' },
+      optimizer: { provider: 'fast', model: 'mini' },
+      reviewer: { provider: 'review', model: 'strict' },
+    })
+    expect(resolveSwarmRoleRoutes(host, agent, 'builder', undefined, roleSource)).toEqual([
+      { provider: 'exec', model: 'strong' },
+      { provider: 'default', model: 'base' },
+    ])
+    expect(resolveSwarmRoleRoutes(host, agent, 'scout', undefined, roleSource)[0]).toEqual({ provider: 'fast', model: 'mini' })
+    expect(resolveSwarmRoleRoutes(host, agent, 'critic', undefined, roleSource)[0]).toEqual({ provider: 'review', model: 'strict' })
+    // Unbound role falls back directly to the default subagent model, never the cold-spawn pool.
+    expect(resolveSwarmRoleRoutes(host, agent, 'scout', undefined, () => ({}))).toEqual([
+      { provider: 'default', model: 'base' },
+    ])
+    // Neither an unlisted model nor a cold-spawn-only model can override role routing.
+    expect(resolveSwarmRoleRoutes(host, agent, 'builder', { roleRoutes: { builder: { provider: 'evil', model: 'unlisted' } } }, roleSource)[0])
+      .toEqual({ provider: 'exec', model: 'strong' })
+    expect(resolveSwarmRoleRoutes(host, agent, 'builder', { roleRoutes: { builder: { provider: 'pool-a', model: 'one' } } }, roleSource)[0])
+      .toEqual({ provider: 'exec', model: 'strong' })
+    // Overrides naming another configured role/default route are honored.
+    expect(resolveSwarmRoleRoutes(host, agent, 'builder', { roleRoutes: { builder: { provider: 'default', model: 'base' } } }, roleSource)[0])
+      .toEqual({ provider: 'default', model: 'base' })
+  })
+
+  it('uses the default subagent model and inherits the parent route when no default is set, ignoring the cold-spawn pool', () => {
     const agent = { session: { id: 'root', header: { origin: 'user' } }, model: { current: () => ({ provider: 'parent', model: 'live' }) } }
     const hostWith = (poolRoutes: unknown, defaultRoute?: unknown) => ({ get(name: string) {
       if (name === 'subagentModelSelection') return { allowedRoutes: () => poolRoutes, defaultRoute: () => defaultRoute }
@@ -183,10 +225,10 @@ describe('production worker adapter', () => {
       return undefined
     } })
     expect(resolveSwarmRoutes(hostWith([{ provider: 'pool', model: 'only' }], { provider: 'default', model: 'chosen' }), agent))
-      .toEqual([{ provider: 'pool', model: 'only' }])
+      .toEqual([{ provider: 'default', model: 'chosen' }])
     expect(resolveSwarmRoutes(hostWith([], { provider: 'default', model: 'chosen' }), agent))
       .toEqual([{ provider: 'default', model: 'chosen' }])
-    expect(resolveSwarmRoutes(hostWith([], undefined), agent)).toEqual([{ provider: 'parent', model: 'live' }])
+    expect(resolveSwarmRoutes(hostWith([{ provider: 'pool', model: 'only' }], undefined), agent)).toEqual([{ provider: 'parent', model: 'live' }])
     expect(resolveSwarmRoutes({ get: () => undefined }, agent)).toEqual([{ provider: 'parent', model: 'live' }])
   })
 

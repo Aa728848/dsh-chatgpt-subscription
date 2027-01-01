@@ -135,6 +135,26 @@ button.dsh-swarm-cell[aria-pressed=true] {border-color:var(--dsh-swarm-brand);ba
 .dsh-swarm-summary p,.dsh-swarm-verdict p,.dsh-swarm-detail p {margin-top:5px;white-space:pre-wrap}
 .dsh-swarm-error {color:var(--dsh-swarm-bad)}
 .dsh-swarm-verdict {padding:14px var(--pad);border-top:1px solid var(--dsh-swarm-line)}
+.dsh-swarm-badge {display:inline-flex;align-items:center;padding:2px 8px;border-radius:16px;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--dsh-swarm-muted) 14%,transparent);color:var(--dsh-swarm-muted)}
+.dsh-swarm-badge[data-tone=warn] {background:color-mix(in srgb,var(--dsh-swarm-warn) 14%,transparent);color:var(--dsh-swarm-warn)}
+.dsh-swarm-badge[data-tone=danger] {background:color-mix(in srgb,var(--dsh-swarm-bad) 14%,transparent);color:var(--dsh-swarm-bad)}
+.dsh-swarm-detail-tags {display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.dsh-swarm-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dsh-swarm-action-btn {appearance:none;cursor:pointer;font:500 12px/1.3 var(--dsw-font-family,sans-serif);padding:4px 10px;border-radius:8px;border:1px solid var(--dsh-swarm-border);background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsh-swarm-ink);transition:background-color .15s ease,border-color .15s ease}
+.dsh-swarm-action-btn[data-tone=danger] {color:var(--dsh-swarm-bad);border-color:color-mix(in srgb,var(--dsh-swarm-bad) 45%,transparent)}
+.dsh-swarm-action-btn:hover:not(:disabled) {background:var(--dsw-alias-interactive-bg-hover,var(--dsh-swarm-line))}
+.dsh-swarm-action-btn:disabled {opacity:.55;cursor:not-allowed}
+.dsh-swarm-action-feedback {margin-top:6px;font-size:12px;color:var(--dsh-swarm-muted)}
+.dsh-swarm-cell[data-prereq-blocked=true] {border-color:color-mix(in srgb,var(--dsh-swarm-bad) 40%,transparent)}
+.dsh-swarm-task-status[data-blocked=true] {color:var(--dsh-swarm-bad);font-weight:600}
+.dsh-swarm-history-attempts ul,.dsh-swarm-history ul {list-style:none;display:grid;gap:8px;margin-top:8px}
+.dsh-swarm-history-attempts li,.dsh-swarm-history li {padding:8px 10px;border-radius:9px;border:1px solid var(--dsh-swarm-line);background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,transparent) 55%,transparent);font-size:12px}
+.dsh-swarm-history {padding:12px var(--pad);border-top:1px solid var(--dsh-swarm-line)}
+.dsh-swarm-history>summary {font-weight:600;font-size:12px;color:var(--dsh-swarm-muted)}
+.dsh-swarm-history-head {display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.dsh-swarm-history-head span {flex:none;color:var(--dsh-swarm-muted)}
+.dsh-swarm-history li small {display:block;color:var(--dsh-swarm-muted);margin-top:2px}
+.dsh-swarm-history li p {margin-top:4px;white-space:pre-wrap}
 
 @container dsh-swarm (min-width: 900px) {
   .dsh-swarm-board {--pad:22px}

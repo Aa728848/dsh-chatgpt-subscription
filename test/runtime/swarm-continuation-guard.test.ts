@@ -93,4 +93,15 @@ describe('swarm continuation guard', () => {
     // that the next real step can project again.
     expect(await step('lead', [lateNotice, runtimeContext], 2, [lateNotice])).toEqual({ kind: 'enter', messages: [] })
   })
+
+  it('prefers structured source metadata for digest and rework notices', async () => {
+    const registry = freshRegistry()
+    rememberSwarmWorker(registry, 'worker-struct', 'lead', 'a')
+    const { step } = harness(registry)
+    const structuredDigest = message('Completed:\n- worker-struct: ok', { kind: 'thread-digest' })
+    const structuredRework = message('please add missing sections', { kind: 'evidence-rework' })
+
+    expect(await step('lead', [structuredDigest])).toEqual({ kind: 'enter', messages: [] })
+    expect(await step('worker-struct', [structuredRework])).toEqual({ kind: 'enter', messages: [] })
+  })
 })
