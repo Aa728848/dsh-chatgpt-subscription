@@ -13,6 +13,10 @@ export interface CacheWarmupProjectionLog {
   readonly outputChars: number
   readonly omittedChars: number
   readonly warmup?: boolean
+  readonly maxChars?: number
+  readonly acpCounterStatus?: 'unreported' | 'baseline' | 'observed' | 'reset'
+  readonly acpReadDelta?: number
+  readonly acpWriteDelta?: number
 }
 
 export interface CacheWarmupPageLog {

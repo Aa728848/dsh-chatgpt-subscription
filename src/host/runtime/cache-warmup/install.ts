@@ -465,6 +465,14 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       inputChars: projected.metrics.inputChars,
       outputChars: projected.metrics.outputChars,
       omittedChars: projected.metrics.omittedChars,
+      ...(route.provider === 'antigravity-acp'
+        ? {
+            maxChars: budget.maxChars,
+            ...(budget.acpCounterStatus === undefined ? {} : { acpCounterStatus: budget.acpCounterStatus }),
+            ...(budget.acpReadDelta === undefined ? {} : { acpReadDelta: budget.acpReadDelta }),
+            ...(budget.acpWriteDelta === undefined ? {} : { acpWriteDelta: budget.acpWriteDelta }),
+          }
+        : {}),
       ...(metrics.warmup === undefined ? {} : { warmup: metrics.warmup }),
     })
 

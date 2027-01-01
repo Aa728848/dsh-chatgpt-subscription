@@ -2,6 +2,7 @@
 // 收紧或放开都不得改写已进入历史的 preview。
 
 import { CACHE_WARMUP_DEFAULTS, type PreviewBudget } from './contracts.ts'
+import { acpPreviewBudget } from './acp-counters.ts'
 import {
   cacheWarmupHitRatio,
   cacheWarmupUsageReports,
@@ -32,6 +33,7 @@ export function cacheWarmupBudget(
   provider?: string,
   model?: string,
 ): PreviewBudget {
+  if (provider === 'antigravity-acp') return acpPreviewBudget(sessionId, model, now)
   try {
     if (typeof sessionId !== 'string' || sessionId.trim() === '') return { ...WARMUP_BUDGET }
     if (cacheWarmupModelChanged(sessionId, provider, model)) return { ...WARMUP_BUDGET }

@@ -1,6 +1,7 @@
 // adapter 在 finally 路径调用，本层永不抛出；坏输入只降级为中性返回值。
 
 import { CACHE_WARMUP_DEFAULTS, type CacheWarmupUsage } from './contracts.ts'
+import { resetAcpCountersForTests } from './acp-counters.ts'
 
 export interface CacheWarmupUsageState {
   sessionId: string
@@ -226,6 +227,7 @@ export function resetCacheWarmupForTests(): void {
   try {
     registry.clear()
     versions.clear()
+    resetAcpCountersForTests()
   } catch {
     // 清不掉也不该让测试之外的世界受影响。
   }

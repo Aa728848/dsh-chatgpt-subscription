@@ -37,6 +37,9 @@ export { projectToolResult, defaultPreviewBudget } from './projection.ts'
 export { cacheWarmupBudget, cacheWarmupSnapshot } from './budget.ts'
 export type { CacheWarmupDurableHint, CacheWarmupSnapshot, CacheWarmupUsageTotals } from './budget.ts'
 
+export { acpPreviewBudget, clearAcpCounters, observeAcpCounters, resetAcpCountersForTests } from './acp-counters.ts'
+export type { AcpCounterSample, AcpCounterStatus, AcpCounterTurnContext } from './acp-counters.ts'
+
 export {
   cacheWarmupHitRatio,
   cacheWarmupUsageReports,
