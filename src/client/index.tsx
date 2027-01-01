@@ -571,6 +571,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       useSubCalls: createUseCodeRunSubCalls(sessionsService, sessionId),
       useProgramCallsOpen,
       accessory: renderHostDisclosureAccessory(),
+      fallbackLoadImage: imageLoader(ctx, sessionId),
     }),
   }, CodeRunToolView))
   // DSH 0.2.3-alpha.4+ session island: running advisor reviews and long media tasks on the collapsed capsule.

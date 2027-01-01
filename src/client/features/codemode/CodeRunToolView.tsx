@@ -2,12 +2,24 @@
 
 import { Fragment, useCallback, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { zh, type LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
+import type { ImageLoader } from '../../providers/codex-chatgpt/CodexImageToolView.tsx'
+import { extractCodeRunPreviewImages, supportsInlinePreviewImages } from './code-run-images.ts'
 import { SHIKI_TOKEN_COLORS, tokenizeCodeLines, type CodeLanguage } from './highlight.ts'
 import { formatCodeRunActivityTitle, type CodeRunSubCallActivity } from './sub-call-activity.ts'
 
 export interface CodeRunBlockContent {
   readonly type?: string
   readonly text?: string
+  readonly attachment?: unknown
+}
+
+export interface CodeRunSubCall {
+  readonly name?: string
+  readonly isError?: boolean
+  readonly content?: readonly CodeRunBlockContent[]
+  readonly meta?: unknown
+  readonly call?: { readonly name?: string } | null
+  readonly subCalls?: readonly CodeRunSubCall[]
 }
 
 export interface CodeRunBlock {
@@ -31,13 +43,18 @@ export interface CodeRunBlock {
     readonly complete?: (key: string) => boolean
   }
   readonly meta?: unknown
-  readonly subCalls?: readonly { readonly name?: string; readonly call?: { readonly name?: string } | null }[]
+  readonly subCalls?: readonly CodeRunSubCall[]
 }
 
 export interface CodeRunDisclosure {
   readonly expanded: boolean
   readonly toggle: () => void
 }
+
+export type CodeRunFactorySlotRenderer = (
+  name: string,
+  props: Record<string, unknown>,
+) => ReactNode
 
 export interface CodeRunToolViewProps {
   readonly callId?: string
@@ -49,6 +66,10 @@ export interface CodeRunToolViewProps {
   readonly useProgramCallsOpen?: (() => boolean) | undefined
   readonly inspect?: (() => void) | undefined
   readonly accessory?: ReactNode
+  readonly renderFactorySlot?: CodeRunFactorySlotRenderer | undefined
+  readonly loadImage?: ImageLoader | undefined
+  readonly fallbackLoadImage?: ImageLoader | undefined
+  readonly supportsInlineImages?: boolean | undefined
   readonly t?: ((key: LocaleKey) => string) | undefined
 }
 
@@ -252,6 +273,26 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
 
   const errorLine = state === 'error' && outputText !== null ? firstLine(outputText) : null
   const summaryText = errorLine ?? (description !== '' ? description : (block.callId ?? ''))
+  const inlineImagesSupported = props.supportsInlineImages ?? supportsInlinePreviewImages()
+  const previewImages = useMemo(
+    () => (
+      !groupOpen && state !== 'error' && state !== 'stopped' && inlineImagesSupported
+        ? extractCodeRunPreviewImages(block)
+        : []
+    ),
+    [block, groupOpen, inlineImagesSupported, state],
+  )
+  const effectiveLoadImage = props.loadImage ?? props.fallbackLoadImage
+  const previewNode = previewImages.length > 0
+    && typeof props.renderFactorySlot === 'function'
+    && typeof effectiveLoadImage === 'function'
+    ? props.renderFactorySlot('conversation.images.content', {
+      images: previewImages,
+      loadImage: effectiveLoadImage,
+      align: 'start',
+      inline: true,
+    })
+    : undefined
 
   const highlightedLines = useMemo(
     () => (sourceOpen && sourceText !== null ? tokenizeCodeLines(sourceText, language) : null),
@@ -299,7 +340,12 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
       data-subcall-count={activityHeader.count > 0 ? String(activityHeader.count) : undefined}
     >
       {a11yStatus !== null && <span className="dshc-code-visually-hidden">{a11yStatus}</span>}
-      <div className="dshc-code-header" data-disclosure-header data-has-accessory={props.accessory != null ? '' : undefined}>
+      <div
+        className="dshc-code-header"
+        data-disclosure-header
+        data-has-accessory={props.accessory != null ? '' : undefined}
+        data-has-preview={previewNode != null ? '' : undefined}
+      >
         <div
           className="dshc-code-row"
           data-disclosure-row
@@ -336,6 +382,7 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
           </span>
         </div>
         {props.accessory != null && <span className="dshc-code-accessory" data-disclosure-accessory="">{props.accessory}</span>}
+        {previewNode != null && <span className="dshc-code-preview">{previewNode}</span>}
       </div>
 
       {sourceOpen && (

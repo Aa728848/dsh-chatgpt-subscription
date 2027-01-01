@@ -35,6 +35,13 @@ export const CODEMODE_CSS = `
   min-width: 0;
 }
 
+.dshc-code-preview {
+  flex: none;
+  margin-left: 8px;
+  display: inline-flex;
+  align-items: center;
+}
+
 .dshc-code-row {
   flex: 1 1 auto;
   position: relative;
