@@ -28,6 +28,9 @@ export interface PreviewBudget {
   warmup: boolean
   consecutiveHits: number
   hitRatio: number
+  acpCounterStatus?: 'unreported' | 'baseline' | 'observed' | 'reset'
+  acpReadDelta?: number
+  acpWriteDelta?: number
 }
 
 export interface CacheWarmupUsage {

@@ -12,6 +12,7 @@ import { defaultResolveContextWindow, defaultResolveReservedOutputTokens, readPr
 import { readDshContextPressure } from '../context-pressure.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { defaultEstimateContextTokens, estimateContextTokensFromChars } from '../deepseek-v41-flash/state-anchor.ts'
+import { readAcpLiveTokens } from '../../providers/antigravity-acp/live-tokens.ts'
 
 export { defaultResolveContextWindow, defaultResolveReservedOutputTokens } from '../compaction/pressure.ts'
 export { readDshContextPressure, type DshContextPressureSample } from '../context-pressure.ts'
@@ -39,6 +40,8 @@ export interface MeterSessionState {
   /** Estimated output growth after the latest API usage report's request began. */
   postReportToolChars: number
   usageBaseline?: CacheWarmupUsage
+  acpLiveAt?: number
+  acpLivePostChars?: number
   /** Reports started before this instant predate the last compaction and cannot anchor context. */
   contextResetAt?: number
   pendingLargeOutput: boolean
@@ -169,6 +172,8 @@ export class RuntimeMeterCollector {
     state.observedToolChars = 0
     state.postReportToolChars = 0
     state.usageBaseline = undefined
+    state.acpLiveAt = undefined
+    state.acpLivePostChars = 0
     state.contextResetAt = resetAt
     state.lastEmittedBand = 0
     state.pendingLargeOutput = false
@@ -243,7 +248,30 @@ export class RuntimeMeterCollector {
     // Without DSH's pressure view, API prompt usage is the measured baseline. The
     // text estimate covers only final root tool output after that request began;
     // historical raw results are never counted again.
-    const reportedContextTokens = dshPressure?.contextTokens ?? (reportIsCurrent && reportPromptTokens !== undefined
+    let reported = reportIsCurrent && reportPromptTokens !== undefined
+    if (dshPressure?.contextTokens === undefined && route.provider === 'antigravity-acp') {
+      const acpLive = readAcpLiveTokens(sessionId, route.model, state.contextResetAt)
+      if (
+        acpLive !== undefined
+        && (
+          !reported
+          || acpLive.at > (latestReport?.at ?? 0)
+          || (!(latestReport !== undefined && latestReport.cacheReadTokens > 0) && acpLive.promptTokens >= (latestReport?.inputTokens ?? 0))
+        )
+      ) {
+        reportPromptTokens = acpLive.promptTokens
+        if (acpLive.cacheHitRatio !== undefined) cacheHitRatio = acpLive.cacheHitRatio
+        if (state.acpLiveAt !== acpLive.at) {
+          state.acpLiveAt = acpLive.at
+          state.acpLivePostChars = pendingToolChars
+        } else {
+          state.acpLivePostChars = (state.acpLivePostChars ?? 0) + pendingToolChars
+        }
+        state.postReportToolChars = state.acpLivePostChars
+        reported = true
+      }
+    }
+    const reportedContextTokens = dshPressure?.contextTokens ?? (reported && reportPromptTokens !== undefined
       ? reportPromptTokens + estimateContextTokensFromChars(state.postReportToolChars)
       : undefined)
     const contextTokens = reportedContextTokens ?? estimatedTokens

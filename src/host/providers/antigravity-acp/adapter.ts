@@ -89,6 +89,8 @@ import {
 } from './turn-engine.ts'
 import { isBridgeToolCall, permissionOption } from './tool-policy.ts'
 import { ToolActivity } from './tool-activity.ts'
+import { clearAcpLiveSessions, dropAcpLiveSession, trackAcpLiveSession } from './live-tokens.ts'
+import { clearAcpCounters, observeAcpCounters } from '../../runtime/cache-warmup/acp-counters.ts'
 
 /** Retry policy: transport faults are worth another attempt; a refusal or an auth wall is not. */
 const RETRY_POLICY = resolveRetryPolicy({
@@ -403,6 +405,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   async forgetConversations(): Promise<void> {
     this.generation++
     this.receipts.clear()
+    clearAcpLiveSessions()
     this.epoch.abort()
     this.epoch = new AbortController()
     this.lastRecovery = undefined
@@ -421,6 +424,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
   async dispose(): Promise<void> {
     this.receipts.clear()
+    clearAcpLiveSessions()
     this.lifetime.abort()
     await Promise.all([this.pool.drain(true),
       ...[...this.dormant.values()].map(entry => this.closeDormant(entry, true)),
@@ -471,7 +475,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const directory = this.options.cwd?.(owner || undefined) ?? process.cwd()
     const toolMode = !auxiliary && allowsNativeTools(settings) ? (settings.autoMode ? 'auto' : 'cooperative') : 'bridge'
     const scope = sessionScope(projected, id, directory, launch, generation, reusable, toolMode)
-    const images = await resolveRequestImages(options, this.options.attachments, signal)
+    const images = await resolveAcpImages(options, this.options.attachments, signal)
     const effort = options.reasoningEffort === undefined
       ? settings.defaultReasoningEffort ?? undefined
       : String(options.reasoningEffort)
@@ -724,6 +728,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         usageCursor: parked ? parked.usageCursor : restore ? null : { outputTokens: 0, thoughtTokens: 0 },
         sessionsUsed: parked ? parked.sessionsUsed : (warm?.sessions ?? 0) + 1,
       }
+      if (scope.reusable && (!parked || parked.model !== turn.model || parked.interrupted)) {
+        clearAcpCounters(scope.id)
+      }
       await this.startPrompt(turn, prompt.blocks, signal, binding)
       this.running.add(turn)
       if (turn.parkable) this.live.set(scope.id, turn)
@@ -735,6 +742,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       throw error
     } finally {
       if (!handedOff) {
+        if (scope.reusable) dropAcpLiveSession(scope.id)
         queue.close()
         if (binding.acpSessionId && !restore) await closeAcpSession(client, binding.acpSessionId)
         await bridge.close().catch(() => undefined)
@@ -987,6 +995,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           const type = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : ''
           if (type === 'process_exit') {
             const detail = asRecord(update.detail)
+            const report = turn.toolActivity.snapshot()
+            if (report.bridge || report.native || report.unknown || report.truncated) {
+              throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
+            }
             throw acpError(
               'ACP_PROMPT_INTERRUPTED',
               `(code ${String(detail?.code ?? 'null')}, signal ${String(detail?.signal ?? 'none')}).`,
@@ -1068,6 +1080,20 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             turn.parkable = false
             throw acpError('ACP_UNCONFIRMED_TOOL_RESULT')
           }
+          const visibleText = chunks
+            .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+            .map((chunk) => chunk.text)
+            .join('')
+            .trim()
+          let terminalFailure: { code: string; message: string } | undefined
+          if (settled.stopReason === 'end_turn' && /^⚠️?\s*failed to construct executor:/i.test(visibleText)) {
+            terminalFailure = {
+              code: 'ACP_PROFILE_INVALID',
+              message: 'Antigravity could not construct the requested tool executor for this session.',
+            }
+            turn.parkable = false
+            turn.settled = { status: 'rejected', error: acpError('ACP_PROFILE_INVALID') }
+          }
           if (settled.usage !== undefined && !yieldedUsage) {
             yieldedUsage = true
             yield* emit({ type: 'usage', usage: settled.usage })
@@ -1076,9 +1102,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           finished = true
           yield* emit({
             type: 'finish',
-            reason: settled.status === 'cancelled'
-              ? { kind: 'aborted', failure: { code: 'ABORTED', message: 'Antigravity ACP turn was cancelled.' } }
-              : { kind: settled.stopReason === 'max_tokens' ? 'max-tokens' : 'stop' },
+            reason: terminalFailure !== undefined
+              ? { kind: 'error', failure: terminalFailure }
+              : settled.status === 'cancelled'
+                ? { kind: 'aborted', failure: { code: 'ABORTED', message: 'Antigravity ACP turn was cancelled.' } }
+                : { kind: settled.stopReason === 'max_tokens' ? 'max-tokens' : 'stop' },
           })
           break
         }
@@ -1116,6 +1144,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   ): Promise<void> {
     this.checkScope(turn.scope, signal)
     const state = this.options.sessionState
+    if (turn.scope.reusable) trackAcpLiveSession(turn.scope.id, turn.acpSessionId, turn.model)
     if (turn.parkable && state !== undefined) {
       await state.begin(turn.scope.id, {
         identity: turn.scope.identity,
@@ -1200,6 +1229,19 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         stopReason,
         ...(usage === undefined ? {} : { usage }),
       }
+      if (turn.scope.reusable && turn.scope.generation === this.generation) {
+        observeAcpCounters(
+          {
+            sessionId: turn.scope.id,
+            acpSessionId: turn.acpSessionId,
+            model: turn.model,
+            generation: turn.scope.generation,
+            compacted: turn.queue.compacted,
+          },
+          stopReason === 'cancelled' ? undefined : sample,
+          this.now(),
+        )
+      }
       if (sample !== undefined && turn.scope.reusable && turn.scope.generation === this.generation) {
         const at = this.now()
         // The status card receives ACP's own counters, not the per-step
@@ -1215,6 +1257,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         }
       }
     } catch (error) {
+      if (turn.scope.reusable && turn.scope.generation === this.generation) clearAcpCounters(turn.scope.id)
       turn.usageCursor = null
       turn.settled = promptFailure(error)
     } finally {
@@ -1237,7 +1280,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     turn.queue.close()
     turn.bridge.suspend()
     if (!turn.settled) {
-      if (turn.surfaced.size || turn.toolActivity.bridge) turn.parkable = false
+      const activity = turn.toolActivity.snapshot()
+      if (turn.surfaced.size || activity.bridge || activity.native || activity.unknown || activity.truncated) {
+        turn.parkable = false
+      }
       this.cancelTurn(turn)
     }
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -1292,6 +1338,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         await this.options.sessionState?.settle(id, turn.turnId, keep ? 'keep' : 'discard').catch(() => undefined)
       }
     }
+    dropAcpLiveSession(turn.scope.id)
     await closeAcpSession(turn.client, turn.acpSessionId)
     await this.release(turn, !outcome || outcome.status === 'interrupted' || (!turn.scope.reusable && !turn.scope.auxiliary))
   }
@@ -1363,6 +1410,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     this.dormant.delete(entry.scope.id)
     clearTimeout(entry.timer)
     if (!preserve) {
+      dropAcpLiveSession(entry.scope.id)
       await closeAcpSession(entry.client, entry.acpSessionId)
       await this.options.sessionState?.delete(entry.scope.id, entry.acpSessionId).catch(() => undefined)
     }
@@ -1370,6 +1418,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   private async release(session: BoundSession, retire = false): Promise<void> {
+    // A released process no longer owns a live prompt, including park-commit failure and dormant eviction.
+    dropAcpLiveSession(session.scope.id)
     await session.bridge.close().catch(() => undefined)
     if (retire || session.scope.generation !== this.generation) {
       await session.client.dispose().catch(() => undefined)
@@ -1491,6 +1541,32 @@ function collectArrivals(
  * output, so silently ignoring them would answer a different request. `maxTokens` stays
  * accepted because it only bounds an answer the caller still reads in full.
  */
+async function resolveAcpImages(
+  options: GenerateOptions,
+  attachments: AttachmentImageReader | undefined,
+  signal: AbortSignal,
+): Promise<ResolvedRequestImages> {
+  const images = await resolveRequestImages(options, attachments, signal)
+  checkActive(signal)
+  let lastAnswer = -1
+  for (let i = options.messages.length - 1; i >= 0; i -= 1) {
+    if (options.messages[i]?.role === 'assistant') {
+      lastAnswer = i
+      break
+    }
+  }
+  for (const message of options.messages.slice(lastAnswer + 1)) {
+    if (message.role !== 'user') continue
+    for (const block of message.content) {
+      if (block.type !== 'image') continue
+      if (!imageBlockToInline(block as unknown as Record<string, unknown>, images)?.data) {
+        throw new LlmError('ACP cannot read the current image. Check the attachment before retrying.', 'INVALID_REQUEST')
+      }
+    }
+  }
+  return images
+}
+
 function assertNoSamplingControls(options: GenerateOptions): void {
   const unsupported: string[] = []
   if (options.temperature !== undefined) unsupported.push('temperature')

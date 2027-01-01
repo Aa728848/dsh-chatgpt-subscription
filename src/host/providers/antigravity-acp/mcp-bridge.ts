@@ -167,6 +167,7 @@ export class McpBridge {
     this.receipts?.cancel()
     this.onWork = undefined
     this.parked.clear()
+    for (const wake of [...this.waiters]) wake()
     this.rpcOutcomes.clear()
     for (const callId of this.pendingResponses.keys()) {
       this.settle(callId, { text: 'This DSH tool turn has ended.', isError: true })
@@ -273,7 +274,14 @@ export class McpBridge {
     const server = this.server
     this.server = undefined
     if (server === undefined) return
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await new Promise<void>((resolve) => {
+      const deadline = setTimeout(() => server.closeAllConnections(), 1_000)
+      deadline.unref()
+      server.close(() => {
+        clearTimeout(deadline)
+        resolve()
+      })
+    })
   }
 
   /** Responses parked on their MCP request, keyed by call id. */
@@ -385,6 +393,7 @@ export class McpBridge {
   }
 
   private async handleToolCall(id: unknown, params: unknown, response: ServerResponse): Promise<void> {
+    if (response.destroyed || response.closed || response.writableEnded || response.socket?.destroyed) return
     const record = typeof params === 'object' && params !== null && !Array.isArray(params)
       ? params as Record<string, unknown>
       : {}
@@ -556,8 +565,21 @@ function shortenedName(name: string): string {
 
 /** Keep names legal after agy adds its longest `mcp_dsh-bridge_<8 hex>_` prefix. */
 function exposeTools(tools: readonly ToolSchema[]): ExposedTool[] {
-  const eligible = tools.slice(0, BRIDGE_MAX_TOOLS).filter((definition) =>
-    Buffer.byteLength(JSON.stringify(definition.parameters ?? {}), 'utf8') <= BRIDGE_MAX_TOOL_BYTES)
+  const eligible = tools
+  const originalNames = new Set<string>()
+  const budget = BRIDGE_MAX_TOOLS * BRIDGE_MAX_TOOL_BYTES
+  let bytes = 0
+  for (const definition of tools) {
+    const key = definition.name
+    if (typeof key !== 'string' || !key.trim() || originalNames.has(key)) {
+      throw new Error(`Invalid or duplicate ACP tool name: ${String(key)}`)
+    }
+    originalNames.add(key)
+    bytes += Buffer.byteLength(JSON.stringify(definition), 'utf8')
+    if (bytes > budget) {
+      throw new Error(`ACP tool catalogue exceeds ${budget} bytes at ${key}. Reduce the tool set before starting a session.`)
+    }
+  }
   const reserved = new Set(eligible.filter((tool) => EXPOSED_NAME_PATTERN.test(tool.name)).map((tool) => tool.name))
   const candidates = new Map(eligible.map((tool) => [tool, shortenedName(tool.name)]))
   const candidateCounts = new Map<string, number>()
@@ -622,6 +644,7 @@ function jsonRpcError(id: unknown, code: number, message: string): Record<string
 }
 
 function respond(response: ServerResponse, status: number, body: unknown): void {
+  if (response.destroyed || response.closed || response.writableEnded || response.socket?.destroyed) return
   if (response.headersSent) {
     response.end()
     return

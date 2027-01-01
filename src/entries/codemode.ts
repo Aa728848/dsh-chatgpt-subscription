@@ -163,7 +163,50 @@ function loadLegacyNativeToolExecutor(ctx: unknown): LegacyNativeToolExecutorCto
   }
 }
 
+let cachedToolsPipelineSync: ToolsPipelineModuleLike | undefined
+
+function loadToolsPipelineSync(ctx: unknown): ToolsPipelineModuleLike | undefined {
+  if (cachedToolsPipelineSync !== undefined) return cachedToolsPipelineSync
+  const roots = new Set<string>()
+  contextBaseDirs(ctx, roots)
+  for (const dir of candidatePackageRoots()) roots.add(dir)
+  const tryRequire = (req: NodeRequire): ToolsPipelineModuleLike | undefined => {
+    try {
+      const mod = req(TOOLS_PIPELINE_PACKAGE) as Record<string, unknown>
+      if (typeof mod?.['ToolExecutionPipeline'] === 'function' && typeof mod?.['executeToolBatch'] === 'function') {
+        return {
+          ToolExecutionPipeline: mod['ToolExecutionPipeline'] as ToolsPipelineModuleLike['ToolExecutionPipeline'],
+          executeToolBatch: mod['executeToolBatch'] as ToolsPipelineModuleLike['executeToolBatch'],
+        }
+      }
+    } catch {
+      // Falls back to async import() when synchronous require(esm) is unavailable or module uses TLA.
+    }
+    return undefined
+  }
+  for (const rootDir of roots) {
+    try {
+      const found = tryRequire(createRequire(join(rootDir, 'package.json')))
+      if (found !== undefined) {
+        cachedToolsPipelineSync = found
+        return found
+      }
+    } catch {
+    }
+  }
+  try {
+    const found = tryRequire(createRequire(import.meta.url))
+    if (found !== undefined) {
+      cachedToolsPipelineSync = found
+      return found
+    }
+  } catch {
+  }
+  return undefined
+}
+
 async function loadToolsPipeline(ctx: unknown): Promise<ToolsPipelineModuleLike | undefined> {
+  if (cachedToolsPipelineSync !== undefined) return cachedToolsPipelineSync
   if (cachedToolsPipelinePromise !== undefined) return cachedToolsPipelinePromise
   cachedToolsPipelinePromise = (async (): Promise<ToolsPipelineModuleLike | undefined> => {
     const roots = new Set<string>()
@@ -1273,9 +1316,14 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   }
 
   if (typeof tools.setRoot === 'function') {
-    void loadToolsPipeline(ctx).then((mod) => {
-      if (mod !== undefined) rootPipelineModule = mod
-    })
+    // Preload ToolExecutionPipeline synchronously before setRoot() so code_run's
+    // description never drifts between Call 0 and Call 1 (preserving KV cache & ACP scope identity).
+    rootPipelineModule = loadToolsPipelineSync(ctx)
+    if (rootPipelineModule === undefined) {
+      void loadToolsPipeline(ctx).then((mod) => {
+        if (mod !== undefined) rootPipelineModule = mod
+      })
+    }
     let probingSetRoot = false
     rootRegistry = createCodemodeRootRegistry(rules, {
       view: (names, sourceView) => resolveCatalogView(sourceView, scopeKey, names),

@@ -6,7 +6,7 @@ export function isBridgeToolCall(record: Record<string, unknown> | undefined, br
   const owner = bridge.registeredName
   if (!owner || !record || !bridge.hasTools) return false
   const alias = owner.replace('-', '_')
-  const name = record.name ?? ''
+  const name = record.name === undefined ? '' : record.name
   if (typeof name !== 'string') return false
   const prefix = [owner, alias].map(id => 'mcp_' + id + '_').find(p => name.startsWith(p))
   if (!prefix && name !== '' && name !== 'call_mcp_tool') return false

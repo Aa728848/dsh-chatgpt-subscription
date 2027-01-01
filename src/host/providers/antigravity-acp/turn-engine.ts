@@ -38,17 +38,20 @@ export async function configureModel(
           || failure.code === 'ACP_METHOD_UNSUPPORTED' || failure.code === 'ACP_UPSTREAM_BLOCKED') {
           throw failure
         }
-        const message = (error instanceof Error ? error.message : '').slice(0, 512)
+        const message = (error instanceof Error ? error.message : '').slice(0, 2_048)
+        if (UPSTREAM_DECLINED.test(message)) {
+          throw acpError('ACP_UPSTREAM_BLOCKED')
+        }
         if ((error instanceof AcpError && error.code === undefined)
-          || /\b(?:EOF|EPIPE|ECONNRESET|timeout|timed out)\b/i.test(message)) {
+          || /\b(?:EOF|EPIPE|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|timeout|timed out|deadline exceeded|connection (?:reset|closed|refused)|network is unreachable|no such host|bad gateway|service unavailable|502|503|504)\b|failed to (?:get|load) (?:model config|load code assist)/i.test(message)) {
           throw acpError('ACP_MODEL_CATALOG_UNAVAILABLE')
         }
-        const lower = message.toLowerCase()
+        const lower = message.slice(0, 512).toLowerCase()
         if (lower.includes('unknown model') || lower.includes('unsupported model') || lower.includes('invalid model')
           || (lower.includes('model') && (lower.includes('not found') || lower.includes('not supported') || lower.includes('does not exist')))) {
           throw new LlmError('Antigravity rejected the selected model.', 'UNSUPPORTED_OPTION')
         }
-        if (!modelIdsOf(session).length) throw acpError('ACP_MODEL_CATALOG_UNAVAILABLE')
+        if (!hasCompleteModelCatalog(session)) throw acpError('ACP_MODEL_CATALOG_UNAVAILABLE')
         throw new LlmError(`Antigravity ACP rejected model "${value}".`, 'UNSUPPORTED_OPTION')
       }
       if (error instanceof AcpError && error.code === undefined) throw failure
@@ -183,6 +186,27 @@ export function asLlmError(error: unknown): LlmError {
   // code names the one thing the user can act on (retry vs install).
   if (/ENOENT|not found|cannot find/i.test(message)) return acpError('ACP_BINARY_UNAVAILABLE', message)
   return acpError('ACP_DISCONNECTED', message)
+}
+
+function hasCompleteModelCatalog(session: Record<string, unknown> | undefined): boolean {
+  const rawOptions = session?.configOptions
+  if (Array.isArray(rawOptions)) {
+    const catalogs = rawOptions.filter((entry) => asRecord(entry)?.id === 'model')
+    if (catalogs.length === 1) {
+      const options = asRecord(catalogs[0])?.options
+      return Array.isArray(options)
+        && options.length > 0
+        && options.every((option) => {
+          const record = asRecord(option)
+          return typeof record?.value === 'string'
+            && record.value.trim().length > 0
+            && record.group === undefined
+            && record.options === undefined
+        })
+    }
+    if (catalogs.length > 1) return false
+  }
+  return modelIdsOf(session).length > 0
 }
 
 function modelIdsOf(session: Record<string, unknown> | undefined): string[] {

@@ -2474,7 +2474,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       const settings = await antigravityAcpSettings.read()
       return resolveAcpBinary(settings.binaryPath, {
         download: options.download !== false,
-        fetchFn: (input, init) => proxyFetchFor('antigravity-acp')(input, init),
+        fetchFn: (input, init) => {
+          acpProxy()
+          return proxyFetchFor('antigravity-acp')(input, init)
+        },
       })
     })
     const resolveAntigravityLaunch = async (options: { download?: boolean } = {}) => {

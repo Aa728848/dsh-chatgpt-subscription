@@ -490,6 +490,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     }
     const events = eventsOf(session)
     const facts = finalFacts(events, turn, capped)
+    const diagnostics = requestDiagnostics(events, turn, facts)
+    if (!facts.text.trim() && !facts.hasTools && diagnostics.provider === 'antigravity-acp') return
     const handedBack = HANDOFF_STATUS.test(facts.text)
     const delegatedSession = isSubagentSession(session)
     const acceptanceItems = observeAcceptanceConditions(state.goals, events)
@@ -519,7 +521,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         version: 2, turn, category, taskLine, asked: facts.asked,
         ...(blocker === undefined ? {} : { blocker }),
         openTodoSettlements: state.openTodoSettlements, reminders: state.reminders, remindersWithTools: state.remindersWithTools,
-        acceptanceStatus, acceptanceItems, waitingOn, diagnostics: requestDiagnostics(events, turn, facts),
+        acceptanceStatus, acceptanceItems, waitingOn, diagnostics,
       }
       scheduleRecord(session, TURN_SETTLEMENT_RECORD, record, `turn-settlement: could not append session record for ${id}`)
       options.logger?.info?.(`turn-settlement: session ${id} turn ${turn} ${category}${blocker === undefined ? '' : ` blocker=${blocker}`}`)

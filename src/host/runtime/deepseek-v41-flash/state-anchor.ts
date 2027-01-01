@@ -617,7 +617,34 @@ export function defaultEstimateContextTokens(agent: unknown, observedChars: numb
   if (dshPressure?.contextTokens !== undefined) return dshPressure.contextTokens
   let chars = Number.isFinite(observedChars) && observedChars > 0 ? observedChars : 0
   if (isRecord(agent) && isRecord(agent['session'])) {
-    const session = agent['session'] as { events?: readonly SessionEventLike[]; snapshotEvents?: () => readonly SessionEventLike[] }
+    const session = agent['session'] as {
+      deriveMessages?: () => readonly { content?: unknown }[]
+      events?: readonly SessionEventLike[]
+      snapshotEvents?: () => readonly SessionEventLike[]
+    }
+    if (typeof session.deriveMessages === 'function') {
+      try {
+        const derived = session.deriveMessages()
+        if (Array.isArray(derived)) {
+          let derivedChars = 0
+          for (const message of derived) {
+            const content = message?.content
+            if (typeof content === 'string') {
+              derivedChars += content.length
+            } else if (Array.isArray(content)) {
+              for (const block of content) {
+                if (!isRecord(block)) continue
+                if (typeof block['text'] === 'string') derivedChars += block['text'].length
+                else if (typeof block['arguments'] === 'string') derivedChars += block['arguments'].length
+              }
+            }
+          }
+          return estimateContextTokensFromChars(Math.max(chars, derivedChars))
+        }
+      } catch {
+        // Fall back to event-log estimation if deriveMessages throws on an older host.
+      }
+    }
     let events: readonly SessionEventLike[] | undefined
     if (Array.isArray(session.events)) {
       events = session.events
