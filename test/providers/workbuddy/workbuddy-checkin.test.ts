@@ -226,6 +226,228 @@ describe('WorkBuddy check-in service', () => {
   })
 })
 
+
+describe('WorkBuddy international check-in', () => {
+  async function addIntlManaged(dir: string, uid = 'intl-1'): Promise<ReturnType<typeof createWorkBuddyStore>> {
+    const store = createWorkBuddyStore(dir)
+    await store.addManaged({
+      accessToken: `token-${uid}`,
+      refreshToken: `rt-${uid}`,
+      expiresAt: Date.now() + 3_600_000,
+      region: 'intl',
+      domain: 'www.workbuddy.ai',
+      backend: 'https://www.workbuddy.ai',
+      uid,
+      nickname: uid,
+      sourceFile: '',
+      sourceMtimeMs: 0,
+      source: 'managed',
+    })
+    return store
+  }
+
+  async function readOnlyEntry(dir: string): Promise<Record<string, any>> {
+    const raw = JSON.parse(await fs.readFile(path.join(dir, 'checkin-state.json'), 'utf8')) as { accounts: Record<string, Record<string, unknown>> }
+    return Object.values(raw.accounts)[0] ?? {}
+  }
+
+  it('signs an international plugin-managed account via the official /v2 paths and Electron UA', async () => {
+    const dir = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-1' })
+    const store = await addIntlManaged(dir)
+    const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body?: string }> = []
+    const fetchFn = (async (url: any, init: any) => {
+      calls.push({ url: String(url), method: init?.method, headers: init?.headers, body: init?.body })
+      if (String(url).endsWith(CHECKIN_STATUS_PATH)) {
+        return jsonResponse({ code: 0, data: { active: true, today_checked_in: false, daily_credit: 25 } })
+      }
+      if (String(url).endsWith(CHECKIN_PATH)) {
+        return jsonResponse({ code: 0, msg: 'OK', data: { credit: 25, streak_days: 1 } })
+      }
+      throw new Error('unexpected url ' + String(url))
+    }) as unknown as typeof fetch
+    const service = makeService(dir, { fetch: { urls: [], fetchFn }, store })
+    await service.tick()
+
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://www.workbuddy.ai/v2/billing/meter/checkin-activity-status',
+      'https://www.workbuddy.ai/v2/billing/meter/daily-checkin',
+    ])
+    for (const call of calls) {
+      expect(call.method).toBe('POST')
+      expect(call.body).toBe('{}')
+      expect(call.headers['authorization']).toBe('Bearer token-intl-1')
+      expect(call.headers['x-user-id']).toBe('intl-1')
+      expect(call.headers['x-domain']).toBe('www.workbuddy.ai')
+      expect(call.headers['origin']).toBeUndefined()
+      expect(call.headers['accept-language']).toBeUndefined()
+      expect(call.headers['x-requested-with']).toBeUndefined()
+      expect(call.headers['user-agent']).toBe(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+        + 'WorkBuddyAI/5.13.4 workbuddy-ai/5.13.4 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36',
+      )
+    }
+    expect((await service.summary())).toMatchObject({ totalAccounts: 1, doneToday: 1, failedToday: 0, skippedToday: 0 })
+    const entry = await readOnlyEntry(dir)
+    expect(entry).toMatchObject({ done: true, streakDays: 1, totalCredits: 25 })
+  })
+
+  it('runs CN and international managed accounts together while skipping all desktop accounts', async () => {
+    const dir = await makeAuthDir() // desktop CN file uid-1
+    await fs.writeFile(path.join(dir, 'workbuddy-desktop-intl.info'), JSON.stringify({
+      account: { uid: 'desk-intl', nickname: 'desk-intl', type: 'personal' },
+      auth: { accessToken: 'desk-intl-at', refreshToken: 'r', expiresAt: Date.now() + 3_600_000, domain: 'www.workbuddy.ai' },
+    }), 'utf8')
+    const store = await addIntlManaged(dir)
+    await store.addManaged(credentialsForManagedCn('uid-m1'))
+    const hosts: string[] = []
+    const fetchFn = (async (url: any) => {
+      const u = String(url)
+      if (u.endsWith(CHECKIN_STATUS_PATH)) return jsonResponse({ code: 0, data: { active: true, today_checked_in: false } })
+      if (u.endsWith(CHECKIN_PATH)) { hosts.push(new URL(u).host); return jsonResponse({ code: 0, data: { credit: 25 } }) }
+      throw new Error('unexpected url ' + u)
+    }) as unknown as typeof fetch
+    const service = makeService(dir, { fetch: { urls: [], fetchFn }, store })
+    await service.tick()
+    expect(hosts.sort()).toEqual(['copilot.tencent.com', 'www.workbuddy.ai'])
+    expect(await service.summary()).toMatchObject({ totalAccounts: 2, doneToday: 2, failedToday: 0 })
+  })
+
+  function credentialsForManagedCn(uid: string) {
+    return {
+      accessToken: `at-${uid}`, refreshToken: `rt-${uid}`, expiresAt: Date.now() + 3_600_000,
+      region: 'cn' as const, domain: 'copilot.tencent.com', backend: 'https://copilot.tencent.com',
+      uid, nickname: uid, sourceFile: '', sourceMtimeMs: 0, source: 'managed' as const,
+    }
+  }
+
+  it('reads today_credit (not daily_credit) on an already-signed day and never claims twice', async () => {
+    const dir = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-1' })
+    const store = await addIntlManaged(dir)
+    let claimCalls = 0
+    const log = makeFetch({
+      status: { code: 0, data: { active: true, today_checked_in: true, today_credit: 25, daily_credit: 100 } },
+    })
+    const wrapped: typeof fetch = (async (url: any, init: any) => {
+      if (String(url).endsWith(CHECKIN_PATH)) claimCalls += 1
+      return log.fetchFn(url, init)
+    }) as unknown as typeof fetch
+    const service = makeService(dir, { fetch: { urls: [], fetchFn: wrapped }, store })
+    await service.tick()
+    expect(claimCalls).toBe(0)
+    expect((await service.summary()).doneToday).toBe(1)
+    expect((await readOnlyEntry(dir)).totalCredits).toBe(25)
+  })
+
+  it('treats code 1001 and code 10001 Already checked in today as idempotent success', async () => {
+    const dir1 = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-1' })
+    const store1 = await addIntlManaged(dir1)
+    let statusOnlyCalls = 0
+    const s1 = makeService(dir1, {
+      store: store1,
+      fetch: { urls: [], fetchFn: (async (url: any) => {
+        statusOnlyCalls += 1
+        expect(String(url).endsWith(CHECKIN_STATUS_PATH)).toBe(true)
+        return new Response(JSON.stringify({ code: 1001, msg: '今天已签到，请明天再来' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }) as unknown as typeof fetch },
+    })
+    await s1.tick()
+    expect(statusOnlyCalls).toBe(1)
+    expect(await s1.summary()).toMatchObject({ doneToday: 1, failedToday: 0 })
+
+    const dir2 = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-2' })
+    const store2 = await addIntlManaged(dir2, 'intl-2')
+    let claimHits = 0
+    const s2 = makeService(dir2, {
+      store: store2,
+      fetch: { urls: [], fetchFn: (async (url: any) => {
+        if (String(url).endsWith(CHECKIN_STATUS_PATH)) return jsonResponse({ code: 0, data: { active: true, today_checked_in: false, daily_credit: 25 } })
+        claimHits += 1
+        return new Response(JSON.stringify({ code: 10001, msg: 'Already checked in today' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }) as unknown as typeof fetch },
+    })
+    await s2.tick()
+    await s2.tick()
+    expect(claimHits).toBe(1)
+    expect(await s2.summary()).toMatchObject({ doneToday: 1, failedToday: 0 })
+  })
+
+  it('never blind-claims when status fails and parks 41000 / 10001 enterprise / 1002 without retry', async () => {
+    const dirFail = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-1' })
+    const storeFail = await addIntlManaged(dirFail)
+    let failClaims = 0
+    const fService = makeService(dirFail, {
+      store: storeFail,
+      fetch: { urls: [], fetchFn: (async (url: any) => {
+        if (String(url).endsWith(CHECKIN_PATH)) failClaims += 1
+        return new Response(JSON.stringify({ msg: 'gateway timeout' }), { status: 504, headers: { 'content-type': 'application/json' } })
+      }) as unknown as typeof fetch },
+    })
+    for (let i = 0; i < 5; i += 1) await fService.tick()
+    expect(failClaims).toBe(0)
+    expect(await fService.summary()).toMatchObject({ doneToday: 0, failedToday: 1 })
+
+    for (const [code, msg] of [[41000, '活动未开始或已结束'], [10001, '企业账号不支持该操作'], [1002, 'not eligible']] as const) {
+      const dir = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-1' })
+      const store = await addIntlManaged(dir)
+      let claimHits = 0
+      let statusHits = 0
+      const service = makeService(dir, {
+        store,
+        fetch: { urls: [], fetchFn: (async (url: any) => {
+          if (String(url).endsWith(CHECKIN_STATUS_PATH)) {
+            statusHits += 1
+            return jsonResponse({ code: 0, data: { active: true, today_checked_in: false } })
+          }
+          claimHits += 1
+          return new Response(JSON.stringify({ code, msg }), { status: 400, headers: { 'content-type': 'application/json' } })
+        }) as unknown as typeof fetch },
+      })
+      await service.tick()
+      await service.tick()
+      expect({ statusHits, claimHits }).toEqual({ statusHits: 1, claimHits: 1 })
+      expect(await service.summary()).toMatchObject({ doneToday: 0, skippedToday: 1, failedToday: 0 })
+    }
+  })
+
+  it('falls back to non-/v2 paths only on HTTP 404 and never on 401', async () => {
+    const dir = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-1' })
+    const store = await addIntlManaged(dir)
+    const paths: string[] = []
+    const service = makeService(dir, {
+      store,
+      fetch: { urls: [], fetchFn: (async (url: any) => {
+        const p = new URL(String(url)).pathname
+        paths.push(p)
+        if (p.startsWith('/v2/')) return new Response('not found', { status: 404 })
+        if (p.endsWith('checkin-activity-status')) return jsonResponse({ code: 0, data: { active: true, today_checked_in: false } })
+        return jsonResponse({ code: 0, data: { credit: 25 } })
+      }) as unknown as typeof fetch },
+    })
+    await service.tick()
+    expect(paths).toEqual([
+      '/v2/billing/meter/checkin-activity-status',
+      '/billing/meter/checkin-activity-status',
+      '/v2/billing/meter/daily-checkin',
+      '/billing/meter/daily-checkin',
+    ])
+    expect((await service.summary()).doneToday).toBe(1)
+
+    const dir401 = await makeAuthDir({ domain: 'www.workbuddy.ai', uid: 'intl-9' })
+    const store401 = await addIntlManaged(dir401, 'intl-9')
+    const p401: string[] = []
+    const s401 = makeService(dir401, {
+      store: store401,
+      fetch: { urls: [], fetchFn: (async (url: any) => {
+        p401.push(new URL(String(url)).pathname)
+        return new Response('<html>401</html>', { status: 401 })
+      }) as unknown as typeof fetch },
+    })
+    await s401.tick()
+    expect(p401).toEqual(['/v2/billing/meter/checkin-activity-status'])
+    expect(await s401.summary()).toMatchObject({ doneToday: 0, skippedToday: 1, failedToday: 0 })
+  })
+})
+
 /** A settings file in a private directory; the scheduler preferences live in it. */
 async function makeSettings(): Promise<FileModelSettingsStore> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wb-checkin-set-'))
