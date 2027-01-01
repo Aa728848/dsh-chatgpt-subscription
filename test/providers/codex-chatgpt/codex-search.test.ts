@@ -155,4 +155,24 @@ describe('createCodexSearchProvider', () => {
       expect(caught.message).toBe('ChatGPT subscription credentials are required for Codex search. (DPAPI credential read failed)')
     })
   })
+
+  it('declares multilingual description and rejects image search with WEB_IMAGE_SEARCH_UNSUPPORTED without calling fetch', async () => {
+    const credentials = vi.fn(async () => ({ accessToken: 'secret', expiresAt: Date.now() + 10_000 }))
+    const fetchFn = vi.fn()
+    const provider = createCodexSearchProvider({ credentials } as never, { fetchFn: fetchFn as never })
+
+    expect(provider.title).toBe('Codex Subscription')
+    expect(provider.description.en).toContain('image search')
+    expect(provider.description.zh).toContain('不支持图片搜索')
+    expect(provider.description.ru.length).toBeGreaterThan(0)
+
+    await expect(provider.searchImages?.({ query: 'cats' })).rejects.toMatchObject({
+      code: 'WEB_IMAGE_SEARCH_UNSUPPORTED',
+    })
+    await expect(provider.searchImages?.({ image: { kind: 'bytes', data: new Uint8Array([1, 2, 3]) } })).rejects.toMatchObject({
+      code: 'WEB_IMAGE_SEARCH_UNSUPPORTED',
+    })
+    expect(fetchFn).not.toHaveBeenCalled()
+    expect(credentials).not.toHaveBeenCalled()
+  })
 })

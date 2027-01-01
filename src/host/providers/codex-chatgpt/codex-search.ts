@@ -19,17 +19,36 @@ export interface CodexSearchProviderOptions {
 
 const DEFAULT_SEARCH_MODEL = 'gpt-5.6-luna'
 
+const CODEX_IMAGE_SEARCH_UNSUPPORTED_MESSAGE = 'Image search is not supported by the Codex subscription search provider (codex-subscription). Guide the user to switch the Search provider to an image-search-capable provider such as DeepSeek Search API in Web search and fetch settings, or switch back to DSH search in Subscription Hub. Only the user should change the provider.'
+
+const CODEX_SEARCH_DESCRIPTION = {
+  en: 'Web text search powered by your ChatGPT subscription credentials. Does not support image search.',
+  zh: '使用 ChatGPT 订阅凭据进行网页文本搜索，不支持图片搜索。',
+  ru: 'Веб-поиск текста через учётные данные подписки ChatGPT. Поиск изображений не поддерживается.',
+} as const
+
+interface CodexSearchProvider extends WebSearchProvider {
+  readonly title: string
+  readonly description: typeof CODEX_SEARCH_DESCRIPTION
+  searchImages?(request: unknown, signal?: AbortSignal): Promise<never>
+}
+
 export function createCodexSearchProvider(
   oauth: OAuthService,
   options: CodexSearchProviderOptions = {},
-): WebSearchProvider {
+): CodexSearchProvider {
   const fetchFn = options.fetchFn ?? fetch
   const model = options.model ?? DEFAULT_SEARCH_MODEL
   const idFactory = options.idFactory ?? randomUUID
 
   return {
     id: CODEX_SEARCH_PROVIDER_ID,
+    title: 'Codex Subscription',
+    description: CODEX_SEARCH_DESCRIPTION,
     available: () => true,
+    searchImages(): Promise<never> {
+      return Promise.reject(new WebError(CODEX_IMAGE_SEARCH_UNSUPPORTED_MESSAGE, 'WEB_IMAGE_SEARCH_UNSUPPORTED'))
+    },
     async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
       const query = request.query.trim()
       if (query === '') return { sources: [], truncated: false }
