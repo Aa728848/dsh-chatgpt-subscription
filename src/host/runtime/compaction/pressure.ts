@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { isFiberReady } from '../../common/fiber-lifecycle.ts'
 import { readServiceName, readServicesRegistry, serviceOf, type ServiceImplLike } from '../guards/cache-guard-shared.ts'
 import type { DshPressurePolicy } from '../compaction-gate.ts'
 
@@ -81,7 +82,7 @@ export function readPressurePolicy(agent: unknown, route: Route): DshPressurePol
       if (name !== undefined && name !== 'compaction') continue
       const entryCtx = isRecord(entry['ctx']) ? entry['ctx'] : undefined
       const entryFiber = entryCtx !== undefined && isRecord(entryCtx['fiber']) ? entryCtx['fiber'] : undefined
-      if (entryFiber !== undefined && (entryFiber['isReady'] === false || entryFiber['_disposed'] === true)) continue
+      if (isFiberReady(entryFiber) === false) continue
       const cfg = configOfCompactionService(entry['value'] ?? entry['impl'])
       if (cfg === undefined) continue
       if (name === undefined && !Array.isArray(cfg.modelPolicies) && typeof cfg.thresholdRatio !== 'number') continue

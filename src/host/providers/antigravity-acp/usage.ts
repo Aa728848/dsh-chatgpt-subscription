@@ -33,9 +33,9 @@ function count(value: unknown): number | undefined {
 
 /**
  * Read the fields ACP actually returned, preserving every absent value as absent. `cachedReadTokens`
- * and `cachedWriteTokens` stay on this sample for the status card. They are deliberately not copied
- * into {@link TokenUsage}: DSH adds those fields to its context-pressure sum, and ACP may report them
- * cumulatively.
+ * and `cachedWriteTokens` stay on this sample for the status card and are not copied into
+ * {@link TokenUsage} here: ACP may report them cumulatively. The adapter can attach a verified
+ * single-request cache-read split from the CLI transcript when settling a turn.
  */
 export function readAcpUsage(raw: Record<string, unknown>): AcpUsageSample | undefined {
   const inputTokens = count(raw.inputTokens)
@@ -57,9 +57,10 @@ export function readAcpUsage(raw: Record<string, unknown>): AcpUsageSample | und
 
 /**
  * Turn one cumulative ACP sample into this step's usage. Only output-shaped counters are normalized.
- * `inputTokens` stays per-request, which is the shape observed on agy and the only input count DSH can
- * use for context pressure. `totalTokens` is omitted because its scope cannot be reconciled with the
- * normalized output; DSH reconstructs what it needs from the buckets.
+ * `inputTokens` is copied as returned; the adapter replaces it, and adds cache reads, with the
+ * verified single-request transcript split when one is available, because `session/prompt` may sum
+ * uncached input across internal steps. `totalTokens` is omitted because its scope cannot be
+ * reconciled with the normalized output; DSH reconstructs what it needs from the buckets.
  */
 export function normalizeAcpUsage(
   sample: AcpUsageSample,

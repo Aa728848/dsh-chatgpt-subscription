@@ -156,4 +156,31 @@ describe('per-route pressure budgets', () => {
       await root.fiber.dispose()
     }
   })
+
+  it('ignores isolated compaction services until their providing fiber is active', async () => {
+    const root = new Context()
+    let agentCtx: Context | undefined
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    root.plugin(function preset(ctx) {
+      ctx.plugin(function agent(c) { agentCtx = c })
+      ctx.isolate('compaction').plugin(async function loadingCompaction(c) {
+        c.provide('compaction' as never, {
+          engine: { config: { thresholdRatio: 0.42, modelPolicies: [] } },
+        } as never)
+        await hold
+      })
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    try {
+      expect(readPressurePolicy({ ctx: agentCtx }, route)).toBeUndefined()
+      release()
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(readPressurePolicy({ ctx: agentCtx }, route)?.thresholdRatio).toBe(0.42)
+    } finally {
+      release()
+      await root.fiber.dispose()
+    }
+  })
 })
