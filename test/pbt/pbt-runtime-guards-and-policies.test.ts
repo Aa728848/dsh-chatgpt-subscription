@@ -4,7 +4,7 @@
  * goal-intake/state-anchor/observation-tagger/reasoning-seed, subagent model
  * authorization & route audit, cache-wait & cache-warmup projection,
  * compaction-gate, advisor tool-visibility, codemode transport/discovery,
- * no-answer-resume, progress-updates nudge, presets & preset-sync,
+ * no-answer-resume, presets & preset-sync,
  * compaction-prompt, plan-mode / plan-mode-pipeline, tool-result-pruner,
  * and widget-board line-quota normalizers.
  */
@@ -85,7 +85,6 @@ import {
 } from '../../src/host/runtime/codemode/transport.ts'
 import { namespaceOfName } from '../../src/host/runtime/codemode/discovery.ts'
 import { resolveNoAnswerResumeOptions } from '../../src/host/runtime/no-answer-resume/index.ts'
-import { counterSessionIdOf, stepKeyOf } from '../../src/host/runtime/progress-updates/nudge.ts'
 import { DISPATCH_PRESET, resolveDispatchPreset } from '../../src/host/runtime/presets/agent-preset.ts'
 import { reconcilePackageNames, reconcilePreset } from '../../src/host/runtime/presets/preset-sync.ts'
 import {
@@ -535,16 +534,12 @@ describe('Runtime Guards & Policies (PBT)', () => {
     })
   })
 
-  it('PROVES no-answer-resume options, nudge keys, dispatch preset wiring, preset-sync, compaction-prompt, plan-mode, pruner & widget-board quota normalizers hold invariants', () => {
+  it('PROVES no-answer-resume options, dispatch preset wiring, preset-sync, compaction-prompt, plan-mode, pruner & widget-board quota normalizers hold invariants', () => {
     // no-answer-resume rejects invalid budgets
     const nar = resolveNoAnswerResumeOptions()
     expect(nar.maxResumes).toBeGreaterThanOrEqual(1)
     expect(() => resolveNoAnswerResumeOptions({ maxResumes: 0 })).toThrow()
     expect(() => resolveNoAnswerResumeOptions({ maxResumes: -1 })).toThrow()
-
-    // progress-updates nudge helpers are deterministic
-    expect(counterSessionIdOf({ id: 's1' })).toBe('s1')
-    expect(stepKeyOf({ session: { header: { id: 's1' } } }, { stateOf: () => ({ lastStepStartSeq: 3 }) })).toBe('step:3')
 
     // Dispatch preset includes codemode & exposes native consult_advisor, does not crash on absent optional packages
     expect(DISPATCH_PRESET.id).toBe('dispatch')

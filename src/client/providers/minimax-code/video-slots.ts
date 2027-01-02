@@ -1,6 +1,5 @@
 /** 本线路用到的槽位声明与浏览器侧服务面。 `tool.call.toolview` 不在这里重复声明：它由本插件已安装的 ui-tool 合并进
- * `SlotMap`，同一格写两次形状不同就是编译错误。 这与 `../progress-updates/contracts.ts` 对 `sidebar.right.pane.tab`
- * 的处理一致。
+ * `SlotMap`，同一格写两次形状不同就是编译错误。
  */
 
 /** 一份 `DocumentPreviewDefinition` 在运行期的形状（宿主 `document/registry.ts` 同形）。 */

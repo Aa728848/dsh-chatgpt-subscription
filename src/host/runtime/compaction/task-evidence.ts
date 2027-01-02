@@ -11,7 +11,7 @@ export interface TaskFacts {
 type Observation = { key: string; label: string; kind: 'file' | 'check' | 'failure'; passed: boolean }
 const writers = new Set(['write', 'edit', 'apply_patch', 'notebook_edit'])
 const shells = new Set(['bash', 'win_bash', 'pwsh', 'shell', 'run_command'])
-const reports = new Set(['todo_write', 'progress_update', 'update_goal', 'create_goal'])
+const reports = new Set(['todo_write', 'update_goal', 'create_goal'])
 
 export function excerpt(value: string, limit: number): string {
   const text = value.slice(0, limit + 1).replace(/[\u0000-\u001f]+/g, ' ').trim()

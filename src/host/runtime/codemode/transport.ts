@@ -26,8 +26,6 @@ const TRANSPORT_TOOL_TIMEOUT_MS = 600_000
 // 放宽到任意 consult_advisor 引用：解构、方括号或换行调用也要触发延长。
 const ADVISOR_CALL_PATTERN = /\bconsult_advisor\b/
 
-const PROGRESS_UPDATE_TOOL = 'progress_update'
-
 export const ESCALATION_TARGETS = Object.freeze(['workspace-write', 'danger-full-access'] as const)
 export type EscalationTargetMode = (typeof ESCALATION_TARGETS)[number]
 
@@ -731,8 +729,6 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       const nestedSignal = markNested(runController.signal) ?? runController.signal
       const toolBaseSignal = markNested(AbortSignal.any([exec.signal, runController.signal])) ?? nestedSignal
       const programSignal = markNested(AbortSignal.any([exec.signal, runController.signal, workspaceController.signal])) ?? nestedSignal
-      // 融合参数里救回来的简报先补发：模型本来就想「说完这段再跑这段」。
-      if (input.narration !== undefined) await forwardNarration(host, input.narration, exec, nestedSignal)
       const owner = host.stateOwner(exec.agent)
       let maxSubCalls: number = rules.options.maxSubCalls
       let attempts = 0
@@ -1583,10 +1579,6 @@ const FILE_TOOL_NAMES: readonly string[] = Object.freeze([
 
 const DIRECT_META_KEYS: ReadonlySet<string> = new Set(['description', 'desc', 'summary'])
 
-const NARRATION_TITLE_KEY = 'title'
-
-const NARRATION_MESSAGE_KEY = 'message'
-
 const METADATA_ONLY_KEYS: ReadonlySet<string> = new Set([
   'description', 'desc', 'summary', 'timeoutMs', 'timeout_ms',
 ])
@@ -1596,16 +1588,10 @@ const MISSING_CODE_WINDOW_ALERT = 3
 
 const RAW_EXCERPT_LIMIT = 120
 
-interface Narration {
-  readonly title: string
-  readonly message: string
-}
-
 type ArgumentsOrigin = 'object' | 'json' | 'fused' | 'spliced' | 'bare'
 
 interface ParsedArguments {
   readonly record: Record<string, unknown>
-  readonly narration?: Narration
   readonly origin: ArgumentsOrigin
   readonly raw: string
 }
@@ -1616,7 +1602,6 @@ interface TransportInput {
   timeoutMs?: number
   rawSandboxPermissions?: unknown
   rawJustification?: unknown
-  narration?: Narration
 }
 
 interface DirectShellCall {
@@ -1629,7 +1614,6 @@ interface DirectFileCall {
   readonly record: Record<string, unknown>
   readonly description?: string
   readonly raw: string
-  readonly narration?: Narration
 }
 
 interface MetadataOnlyCall {
@@ -1701,14 +1685,6 @@ function codeOf(record: Record<string, unknown>): string | undefined {
     return content
   }
   return undefined
-}
-
-function narrationOf(record: Record<string, unknown>): Narration | undefined {
-  const title = stringOf(record[NARRATION_TITLE_KEY])
-  const message = stringOf(record[NARRATION_MESSAGE_KEY])
-  if (title === undefined && message === undefined) return undefined
-  const lead = title ?? message!.slice(0, 40)
-  return { title: lead, message: message ?? title! }
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -1828,7 +1804,6 @@ function directFileCallOf(args: unknown): DirectFileCall | undefined {
     record,
     ...description === undefined ? {} : { description },
     raw: parsed.raw,
-    ...parsed.narration === undefined ? {} : { narration: parsed.narration },
   }
 }
 
@@ -1887,7 +1862,6 @@ function readFileArguments(direct: DirectFileCall): TransportInput {
   return {
     code: '',
     description: direct.description ?? 'Run a file tool',
-    ...direct.narration === undefined ? {} : { narration: direct.narration },
   }
 }
 
@@ -1968,38 +1942,25 @@ function parseArguments(args: unknown): ParsedArguments {
   if (trimmed.length === 0) throw invalidArgumentsError(args, raw)
 
   const parsed = tryJson(trimmed)
-  if (isRecord(parsed)) {
-    const narration = narrationOf(parsed)
-    return { record: parsed, origin: 'json', raw, ...narration === undefined ? {} : { narration } }
-  }
+  if (isRecord(parsed)) return { record: parsed, origin: 'json', raw }
   if (Array.isArray(parsed)) {
     const hit = parsed.find((entry) => isRecord(entry) && codeOf(entry) !== undefined)
-    if (isRecord(hit)) {
-      const narration = narrationOf(hit)
-      return { record: hit, origin: 'json', raw, ...narration === undefined ? {} : { narration } }
-    }
+    if (isRecord(hit)) return { record: hit, origin: 'json', raw }
   }
 
-  // 融合形态：模型把两次调用的参数连写了。挑**最后一个**装了源码的对象，前面那段当简报。
+  // 融合形态：模型把两次调用的参数连写了。挑**最后一个**装了源码的对象。
   const fragments = topLevelJsonObjects(trimmed)
   let chosen: Record<string, unknown> | undefined
-  let narration: Narration | undefined
   for (const fragment of fragments) {
     const value = tryJson(fragment)
     if (!isRecord(value)) continue
-    if (codeOf(value) !== undefined) {
-      chosen = value
-      narration ??= narrationOf(value)
-      continue
-    }
-    narration ??= narrationOf(value)
+    if (codeOf(value) !== undefined) chosen = value
   }
   if (chosen !== undefined) {
     return {
       record: chosen,
       origin: fragments.length > 1 ? 'fused' : 'json',
       raw,
-      ...narration === undefined ? {} : { narration },
     }
   }
 
@@ -2093,12 +2054,11 @@ function readArguments(args: unknown): TransportInput {
   const record = parsed.record
   const code = codeOf(record)
   if (code === undefined) throw missingCodeError(record, parsed.raw)
-  // `description` 是界面卡片标题与回放的可读性来源；模型漏发时按「summary → 简报标题 →
-  // 源码首行」兜底，而不是把整段程序退回去重写——回退的成本远高于自动兜底。
+  // `description` 是界面卡片标题与回放的可读性来源；模型漏发时按「summary → 源码首行」
+  // 兜底，而不是把整段程序退回去重写——回退的成本远高于自动兜底。
   const description = stringOf(record['description'])?.trim()
     ?? stringOf(record['desc'])?.trim()
     ?? stringOf(record['summary'])?.trim()
-    ?? parsed.narration?.title
     ?? descriptionFromCode(code)
   const timeoutMs = record['timeoutMs']
   if (timeoutMs !== undefined) {
@@ -2114,33 +2074,6 @@ function readArguments(args: unknown): TransportInput {
     ...timeoutMs === undefined ? {} : { timeoutMs },
     ...rawSandboxPermissions === undefined ? {} : { rawSandboxPermissions },
     ...rawJustification === undefined ? {} : { rawJustification },
-    ...parsed.narration === undefined ? {} : { narration: parsed.narration },
-  }
-}
-
-async function forwardNarration(
-  host: CodemodeHost,
-  narration: Narration,
-  exec: TransportExecution,
-  signal: AbortSignal,
-): Promise<void> {
-  try {
-    if (!host.catalog().some((entry) => entry.name === PROGRESS_UPDATE_TOOL)) return
-    await host.callTool({
-      name: PROGRESS_UPDATE_TOOL,
-      args: { title: narration.title, message: narration.message },
-      // `:ptc:0`：程序自己的子调用从 `:ptc:1` 起编号，两者不会撞车。
-      callId: String(exec.callId) + NESTED_CALL_ID_MARKER + '0',
-      signal,
-      agent: exec.agent,
-      toolSet: exec.toolSet,
-      ...(exec.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
-      ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
-      ...(exec.token === undefined ? {} : { token: exec.token }),
-      ...(executionHostOf(exec) === undefined ? {} : { environment: executionHostOf(exec), host: executionHostOf(exec) }),
-    })
-  } catch {
-    // 见函数文档：简报是界面提示，不是运行结果。
   }
 }
 

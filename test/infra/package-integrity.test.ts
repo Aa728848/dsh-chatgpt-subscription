@@ -51,11 +51,9 @@ describe('Package Integrity & BOM Checks', () => {
     }>
     const rows = patch[0]?.insert ?? []
     const mainRow = rows.find((row) => row.id === 'dsh-chatgpt-subscription')
-    const progressRow = rows.find((row) => row.id === 'dsh-chatgpt-subscription-progress-updates')
 
     // DSH's dsh-client-modules only treats an exact package specifier as a client source.
     expect(mainRow?.name).toBe(pkg.name)
-    expect(progressRow?.name).toBe(`${pkg.name}/plugin-progress-updates`)
 
     const rootExport = pkg.exports['.']
     const rootDefault = typeof rootExport === 'string' ? rootExport : rootExport?.default

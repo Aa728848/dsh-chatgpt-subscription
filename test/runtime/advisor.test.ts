@@ -15,7 +15,6 @@ import { firstAvailableAdvisorRoute } from '../../src/host/runtime/advisor/catal
 import { advisorSourceSystem, estimateAdvisorTranscript, projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
 import { AdvisorUsageLedger } from '../../src/host/runtime/advisor/usage-ledger.ts'
 import { requestAdvisor, type AdvisorLlm } from '../../src/host/runtime/advisor/request.ts'
-import { createLanguageNotice } from '../../src/host/runtime/progress-updates/prompt.ts'
 import { createCodemodeRootRegistry } from '../../src/host/runtime/codemode/executor.ts'
 import { DISABLED_VIEW } from '../../src/host/runtime/codemode/scope.ts'
 import { buildCodemodeSectionText, createRules } from '../../src/host/runtime/codemode/rules.ts'
@@ -1362,7 +1361,7 @@ describe('AdvisorService', () => {
     expect(system.length).toBeLessThan(20_000)
   })
 
-  it('writes advice in the progress-update language and follows the user in auto mode', async () => {
+  it('writes advice in the configured language and follows the user in auto mode', async () => {
     const selections = store()
     await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
     let language: 'auto' | 'zh' | 'en' | 'ru' = 'auto'
@@ -2267,7 +2266,7 @@ describe('requestAdvisor', () => {
 describe('projectAdvisorTranscript', () => {
   it('drops language notices by host source without filtering identical user text', () => {
     const noticeText = 'Progress update output language override: write every update in Chinese.'
-    const notice = createLanguageNotice(noticeText, 'progress update language: zh')
+    const notice = { ...user(noticeText), source: { kind: 'progress-updates-language' } } as never
     const task = user('Review the dispatch plan.')
     const humanWithSameWords = user(noticeText)
     const result = projectAdvisorTranscript([notice, task, humanWithSameWords], {

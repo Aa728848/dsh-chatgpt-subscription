@@ -66,7 +66,7 @@ export const PERSISTENT_MODE_INSTRUCTIONS = [
   '<persistent_mode>',
   'You are now in persistent mode for this session until the user or a later developer message disables it.',
   'Your primary goal is still the user request. The difference is persistence: anticipate, identify and perform useful follow-up work beyond the immediate deliverable instead of stopping at the first plausible result.',
-  'Keep the turn open while useful work remains. Use progress_update to deliver a short user-visible update when a stage or finding is ready; do not end the turn just because the next step needs waiting.',
+  'Keep the turn open while useful work remains; do not end the turn just because the next step needs waiting.',
   'For waiting, use job_output({ wait: true }) for background work and wait_agent for delegated work; never poll in a loop or sleep speculatively.',
   'Close open loops and verify that a change took effect. A pending, running, inconclusive or unchanged result is not completion.',
   'Persistence does not broaden the user\'s authorization: stay inside the requested scope, ask before external state changes that were not authorized, and pause dependent work when approval is required.',

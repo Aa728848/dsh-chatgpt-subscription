@@ -10,7 +10,6 @@ import { resolveDispatchPreset, resolveReversePreset, TOOL_DOCUMENT_PACKAGE, TOO
 import { apply as applyPlanModePipeline } from '../../src/entries/plan-mode-pipeline.ts'
 import { PlanModeController } from '../../src/entries/plan-mode.ts'
 import { createDispatchLedgerTool } from '../../src/host/runtime/dispatch-ledger/tool.ts'
-import { createProgressUpdateTool } from '../../src/host/runtime/progress-updates/tool.ts'
 import { createCacheWarmupResultTool } from '../../src/host/runtime/cache-warmup/result-tool.ts'
 import { createReverseTool } from '../../src/host/runtime/reverse/tool.ts'
 import { derivesFromTool, withToolEnvironment } from '../../src/host/common/tool-environment-compat.ts'
@@ -165,9 +164,6 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
 
     const ledgerTool = createDispatchLedgerTool({ getState: () => undefined, readConfig: () => ({ enabled: true }) } as never)
     expect((ledgerTool as { environment?: string }).environment).toBe('independent')
-
-    const progressTool = createProgressUpdateTool({ isEnabled: () => true })
-    expect((progressTool as { environment?: string }).environment).toBe('independent')
 
     const warmupTool = createCacheWarmupResultTool({
       store: {} as never,

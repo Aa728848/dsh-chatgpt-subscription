@@ -1,7 +1,7 @@
 import type { ReasoningSeedTarget } from '../../../shared/reasoning-seed-models.ts'
 import type { ModelStateAnchorSetting, RuntimeMeterMode, ScaffoldingMode } from '../../../shared/runtime-meter.ts'
 
-/** Connects this plugin's Config fields to the shared settings form; names must match `src/index.ts` exactly. The profile entry id varies by install shape, so the mirror's `describe()` finds the entry whose value carries `progressUpdates`. */
+/** Connects this plugin's Config fields to the shared settings form; names must match `src/index.ts` exactly. The profile entry id varies by install shape, so the mirror's `describe()` finds the entry carrying known runtime keys. */
 
 export interface ConfigFormSnapshot<T> {
   status: 'loading' | 'ready' | 'unavailable'
@@ -20,10 +20,6 @@ interface ConfigForm<T> {
 
 /** Names must match `src/index.ts` exactly. */
 export interface ProgressUpdatesSettingsValues {
-  progressUpdates?: boolean
-  progressUpdatesNudgeThreshold?: number
-  /** The three literals are repeated here because the browser bundle must not import host types. */
-  progressUpdatesLanguage?: 'auto' | 'zh' | 'en' | 'ru'
   cacheWarmup?: boolean
   /** Missing key reads as on, matching the host default. */
   cacheWarmupAllProviders?: boolean
@@ -101,9 +97,6 @@ export interface ProgressUpdatesSettingsValues {
   pollingLoopGuard?: boolean
 }
 
-/** The three output-language values, repeated locally for typing. */
-export type ProgressUpdatesLanguage = NonNullable<ProgressUpdatesSettingsValues['progressUpdatesLanguage']>
-
 /** The three compaction decision modes, repeated locally for typing. */
 export type CompactDecisionModeOption = NonNullable<ProgressUpdatesSettingsValues['compactDecisionMode']>
 
@@ -111,9 +104,6 @@ export type CompactDecisionModeOption = NonNullable<ProgressUpdatesSettingsValue
 export type OpenModelsStateAnchorOption = NonNullable<ProgressUpdatesSettingsValues['openModelsStateAnchor']>
 
 export type ProgressUpdatesField =
-  | 'progressUpdates'
-  | 'progressUpdatesNudgeThreshold'
-  | 'progressUpdatesLanguage'
   | 'cacheWarmup'
   | 'cacheWarmupAllProviders'
   | 'cacheWarmupRetrieval'
@@ -212,10 +202,11 @@ function isConfigForms(value: unknown): value is ConfigFormsFace {
   return typeof face.get === 'function' && typeof face.describe === 'function'
 }
 
-/** Claim by key, not row id: aggregate installs add a family prefix, while `progressUpdates` is stable. */
-function isProgressSection(value: unknown): boolean {
+/** Claim by key, not row id: aggregate installs add a family prefix, while these runtime fields stay stable. */
+function isPluginSection(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  return 'progressUpdates' in (value as Record<string, unknown>)
+  const record = value as Record<string, unknown>
+  return 'advisorFeatureEnabled' in record || 'cacheWarmup' in record
 }
 
 /** No form service means undefined, so the caller renders read-only instead of a switch that cannot save. */
@@ -246,7 +237,7 @@ export function createProgressSettingsForm(ctx: { get(name: string): unknown }):
   const resolve = (): string => {
     const served = servedEntries()
     if (served === undefined || served.length === 0) return PROGRESS_SETTINGS_ENTRY_IDS[0]!
-    const claimed = served.find((entry) => isProgressSection(entry.value))
+    const claimed = served.find((entry) => isPluginSection(entry.value))
     if (claimed !== undefined) return claimed.ns
     const byName = PROGRESS_SETTINGS_ENTRY_IDS.find((id) => served.some((entry) => entry.ns === id))
     return byName ?? served[0]!.ns

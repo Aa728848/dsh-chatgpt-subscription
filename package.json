@@ -40,7 +40,6 @@
       "default": "./lib/launcher.js"
     },
     "./plugin": "./lib/launcher.js",
-    "./plugin-progress-updates": "./lib/launcher-progress-updates.js",
     "./api": {
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
@@ -51,12 +50,6 @@
     },
     "./package.json": "./package.json",
     "./presets/*": "./presets/*",
-    "./progress-updates": {
-      "types": "./lib/types/entries/progress-updates.d.ts",
-      "default": "./lib/progress-updates.js"
-    },
-    "./progress-updates/locale/*.json": "./locale/progress-updates/*.json",
-    "./progress-updates/icon": "./assets/progress-updates.svg",
     "./plan-mode-pipeline": {
       "types": "./lib/types/entries/plan-mode-pipeline.d.ts",
       "default": "./lib/plan-mode-pipeline.js"
@@ -186,7 +179,6 @@
     "widgets",
     "cordis.patch.yml",
     "README.md",
-    "lib/progress-updates.js",
     "locale",
     "lib/*.js"
   ],

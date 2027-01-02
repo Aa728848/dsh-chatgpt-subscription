@@ -111,8 +111,6 @@ export interface ScaffoldingDecision {
   readonly keepHardGuards: true
   /** Model-specific static discipline sections and periodic state anchors. */
   readonly allowModelCognitiveCrutches: boolean
-  /** Periodic progress_update nudge reminders. */
-  readonly allowProgressNudge: boolean
   /** Turn-settlement proactive completion/question steering. */
   readonly allowTurnSettlementSteering: boolean
   /** Objective append-only trailing resource meter. */
@@ -151,7 +149,6 @@ export function resolveScaffoldingDecision(input: ScaffoldingPolicyInput): Scaff
     return {
       keepHardGuards: true,
       allowModelCognitiveCrutches: false,
-      allowProgressNudge: false,
       allowTurnSettlementSteering: false,
       allowRuntimeMeter: input.meterMode !== 'off',
       matchedModelProfile,
@@ -164,7 +161,6 @@ export function resolveScaffoldingDecision(input: ScaffoldingPolicyInput): Scaff
     return {
       keepHardGuards: true,
       allowModelCognitiveCrutches: true,
-      allowProgressNudge: true,
       allowTurnSettlementSteering: true,
       allowRuntimeMeter: input.meterMode !== 'off',
       matchedModelProfile,
@@ -180,7 +176,6 @@ export function resolveScaffoldingDecision(input: ScaffoldingPolicyInput): Scaff
   return {
     keepHardGuards: true,
     allowModelCognitiveCrutches: !stripCognitiveLayer,
-    allowProgressNudge: !stripCognitiveLayer,
     allowTurnSettlementSteering: !stripCognitiveLayer,
     allowRuntimeMeter: input.meterMode !== 'off',
     matchedModelProfile,

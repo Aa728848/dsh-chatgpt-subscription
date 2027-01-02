@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CHECKPOINT_GUIDANCE } from '../../src/host/common/progress-guidance.ts'
-import { progressSectionText } from '../../src/host/runtime/progress-updates/prompt.ts'
 import {
   OPEN_MODEL_PROGRESS_PREFIX,
   OPEN_MODEL_PROFILES,
@@ -191,7 +190,7 @@ describe('Kimi K3.2 Flash static discipline tail section', () => {
     const host = createFakeHost()
     const off = installOpenModelDiscipline(host.ctx)
     const scope = makeAgent('kimi-code', 'k3.2-flash', 'existing-progress')
-    for (const text of [CHECKPOINT_GUIDANCE, progressSectionText()()]) {
+    for (const text of [CHECKPOINT_GUIDANCE]) {
       const section = { name: 'behavior:progress-updates', text }
       const run = () => host.runWaterfall('system-prompt/assemble', [{}, { scope }], () => ({ sections: [section] }))
       const result = await run()

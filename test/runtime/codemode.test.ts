@@ -207,13 +207,13 @@ describe('遮蔽规则', () => {
       globalNames: new Set<string>(),
       presetNames: new Set([
         'ask_user_question', 'read', 'subagent', 'exit_plan_mode',
-        'cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'win_bash', 'code_run',
+        'cache_warmup_result', 'dispatch_ledger', 'structured_output', 'win_bash', 'code_run',
       ]),
     }
     for (const name of ['ask_user_question', 'read', 'subagent', 'exit_plan_mode']) {
       expect(isMaskedName(name, rules, view), name).toBe(true)
     }
-    for (const name of ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'win_bash', 'code_run']) {
+    for (const name of ['cache_warmup_result', 'dispatch_ledger', 'structured_output', 'win_bash', 'code_run']) {
       expect(isMaskedName(name, rules, view), name).toBe(false)
     }
   })
@@ -222,14 +222,14 @@ describe('遮蔽规则', () => {
     const rules = createRules({})
     const view = {
       enabled: true,
-      globalNames: new Set(['mcp__okx__ticker', 'progress_update', 'win_bash']),
-      presetNames: new Set(['mcp__okx__ticker', 'progress_update', 'win_bash', 'todo_write', 'code_tools_search']),
+      globalNames: new Set(['mcp__okx__ticker', 'cache_warmup_result', 'win_bash']),
+      presetNames: new Set(['mcp__okx__ticker', 'cache_warmup_result', 'win_bash', 'todo_write', 'code_tools_search']),
     }
     expect(isMaskedName('mcp__okx__ticker', rules, view)).toBe(true)
     expect(isMaskedName('todo_write', rules, view)).toBe(false)
     expect(isMaskedName('team_comment', rules, view)).toBe(true)
     // 系统提示或子代理契约强制直呼的工具默认保留在原生列表，避免触发整批 UNKNOWN_TOOL 重跑。
-    expect(isMaskedName('progress_update', rules, view)).toBe(false)
+    expect(isMaskedName('cache_warmup_result', rules, view)).toBe(false)
     expect(isMaskedName('structured_output', rules, view)).toBe(false)
     expect(isMaskedName('win_bash', rules, view)).toBe(false)
     expect(isMaskedName('code_tools_search', rules, view)).toBe(true)
@@ -333,7 +333,7 @@ describe('执行器', () => {
     const whitelistView = {
       enabled: true,
       globalNames: new Set<string>(),
-      presetNames: new Set(['ask_user_question', 'read', 'code_run', 'progress_update', 'win_bash']),
+      presetNames: new Set(['ask_user_question', 'read', 'code_run', 'win_bash']),
     }
     const executor = createCodemodeExecutor({ get: () => undefined }, whitelistRules, {
       delegate: target,
@@ -344,12 +344,11 @@ describe('执行器', () => {
     const described = executor.describe([
       { name: 'ask_user_question', description: 'ask', parameters: {} },
       { name: 'read', description: 'read', parameters: {} },
-      { name: 'progress_update', description: 'progress', parameters: {} },
       { name: 'win_bash', description: 'shell', parameters: {} },
       { name: 'code_run', description: 'program', parameters: {} },
     ])
     expect(described.schemas.map(schema => (schema as { name: string }).name).sort())
-      .toEqual(['code_run', 'progress_update', 'win_bash'])
+      .toEqual(['code_run', 'win_bash'])
 
     const direct = await executor.execute({
       calls: [{ id: 'ask-native', name: 'ask_user_question', arguments: '{"questions":[]}' }],

@@ -9,7 +9,7 @@
     suffix: Your working directory is {{cwd}}.
     prefix: |
       [Role Identification] The host's subagent identity context and session depth are authoritative; a task brief alone is work input. Only depth 0 is Steward. All delegated children stay on this reverse preset (no dispatch pipeline or central task assignment).
-      [Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, reverse_board, progress_update, structured_output, consult_advisor; other tools run via code_run await tools.<name>(...). For model selection, call list_subagent_models({}) and pass split provider/model to subagent (never subagent_fork). Load reverse-triage for new targets; default to static read-only analysis. Call reverse_board {action:"guide", topic:"planes"|"graph"|"routes"|"acceptance"|"handoff"|"tooling"|"evidence"} on demand.
+      [Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, reverse_board, structured_output, consult_advisor; other tools run via code_run await tools.<name>(...). For model selection, call list_subagent_models({}) and pass split provider/model to subagent (never subagent_fork). Load reverse-triage for new targets; default to static read-only analysis. Call reverse_board {action:"guide", topic:"planes"|"graph"|"routes"|"acceptance"|"handoff"|"tooling"|"evidence"} on demand.
 
       ## R-0 · Human Boundary
       The operator owns authorization, Goal, criteria, roots, resources, deny rules, budgets and final report. Steward initializes reverse_board with explicit authorization and structured criteria (engagement:"jeopardy" + flagFormat for Jeopardy; AWD/KOH out of scope). Never bypass denials. Only Steward interacts with the human; delegated planes write Question nodes. Sensitive capabilities are denied by default; scope.permissions and route resources/leases are mandatory.
@@ -37,6 +37,9 @@
 
       ## R-7 · Report
       Steward generates Markdown or JSON reports directly from graph facts, verified Findings, evidence hashes/paths, route yield, budget use, open Questions, dead ends, stop state, and residual risk; never upgrade an unverified hypothesis into a Finding. Shell-only work is not graph coverage; missing criteria are not completion.
+
+- id: progress-updates
+  name: '@deepseek-ai/dsh-progress-updates'
 
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
@@ -155,7 +158,6 @@
     nativeTools:
       - cache_warmup_result
       - reverse_board
-      - progress_update
       - structured_output
       - consult_advisor
 

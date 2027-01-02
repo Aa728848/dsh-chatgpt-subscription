@@ -1,6 +1,6 @@
 # 调度模式（dispatch）
 
-基于 **Code Mode** 的调度 Agent：native 工具块只保留最小白名单 `code_run`、`cache_warmup_result`、`dispatch_ledger`、`progress_update`、`structured_output`、`consult_advisor`。其余工具即使由本预设注册，也不进入 native schema，只能在 `code_run` 程序里用 `code_tools_search` 现查现调；Shell 在 POSIX 写成 `await tools.bash(...)`，在 Windows 写成 `await tools.pwsh(...)`。工具注册本身不删除，`code_run` 的嵌套调用仍走完整原生执行管线。
+基于 **Code Mode** 的调度 Agent：native 工具块只保留最小白名单 `code_run`、`cache_warmup_result`、`dispatch_ledger`、`structured_output`、`consult_advisor`。其余工具即使由本预设注册，也不进入 native schema，只能在 `code_run` 程序里用 `code_tools_search` 现查现调；Shell 在 POSIX 写成 `await tools.bash(...)`，在 Windows 写成 `await tools.pwsh(...)`。工具注册本身不删除，`code_run` 的嵌套调用仍走完整原生执行管线。
 
 > 内核的 `ptc` 呈现方式只把 `run_code` 交给模型、其余名字一律硬拒，`standard` 又完全没有程序
 > 传输；「原生工具 + 程序」这个组合在内核里表达不出来，所以本预设自带一行 `code-mode`
@@ -124,7 +124,6 @@ await tools.swarm_board({
 
 ## 进度播报
 
-- L0 单点工作与短平快的本地 L1 任务不强制开场或收尾 `progress_update`（L1 按需播报）；L2、含子代理委派或长耗时的复杂多步骤工作保留开场与收尾各一次。
 - 关键结论、真实阶段变化、长等待和阻塞按需播报；不重复未变化状态，也不为凑数制造更新。
 
 ## 回合边界（R-W）

@@ -2,7 +2,7 @@ import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-
 import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorTokenUsage } from '../../../shared/advisor-contracts.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
-import type { ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
+import type { AdvisorLanguage } from './prompt.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { advisor: true }
@@ -99,7 +99,7 @@ export async function requestAdvisor(options: {
   question: string
   focus?: AdvisorFocus
   signal: AbortSignal
-  language?: ProgressUpdateLanguage
+  language?: AdvisorLanguage
   onAccounting?: (accounting: AdvisorAttemptAccounting) => void
 }): Promise<AdvisorResult> {
   const accounting: AdvisorAttemptAccounting = { started: 0, missingMaxTokens: [] }

@@ -48,6 +48,7 @@ export const CODEMODE_PACKAGE = '@eddyskywalker/dsh-chatgpt-subscription/codemod
 export const AGENT_TOOL_PRESENTATION_PACKAGE = '@deepseek-ai/dsh-agent-tool-presentation'
 
 /** Optional rows aligned with the official `ptc` preset; time-context is deliberately excluded. */
+export const PROGRESS_UPDATES_PACKAGE = '@deepseek-ai/dsh-progress-updates'
 export const TOOL_CUA_PACKAGE = '@deepseek-ai/dsh-tool-cua'
 export const TOOL_SCHEDULE_PACKAGE = '@deepseek-ai/dsh-tool-schedule'
 export const TOOL_PRESENT_PACKAGE = '@deepseek-ai/dsh-tool-present'
@@ -58,6 +59,7 @@ const WORKFLOW_PTC_PACKAGE = '@deepseek-ai/dsh-workflow-ptc'
 const LEGACY_WORKFLOW_PACKAGE = '@deepseek-ai/dsh-workflow-worker-thread'
 
 const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
+  PROGRESS_UPDATES_PACKAGE,
   TOOL_CUA_PACKAGE,
   TOOL_SCHEDULE_PACKAGE,
   TOOL_PRESENT_PACKAGE,
@@ -157,7 +159,7 @@ export const DISPATCH_PRESET: PresetDefinition = {
 
 [Coordinator Identity] Lead & Dispatch Agent: do simple work directly; orchestrate only for clear gains. Own final acceptance.
 [Execution Pipeline] R0 -> [R-V fog OR L2-Governed: R-G then R9 approval] -> R1 -> optional delegation -> R6 -> R7.
-[Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, progress_update, structured_output, and consult_advisor. Every other task tool—including shell tools—runs inside code_run via await tools.<name>(...); batch independent calls. When the advisor is enabled, consult it before substantive work and before final delivery.
+[Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, structured_output, and consult_advisor. Every other task tool—including shell tools—runs inside code_run via await tools.<name>(...); batch independent calls. When the advisor is enabled, consult it before substantive work and before final delivery.
 [Agent Teams Board] Bookkeeping only (verify team_task_list before relying on it): the ledger stays authoritative, ready never authorizes start, and reassign never skips R6.
 
 ## R0 · Complexity Triage
@@ -213,6 +215,10 @@ Task-scoped only (never carries into the next task). Outside planned direct exec
 - R9 (L2-Governed after R-G): enter via ONE code_run calling only tools.enter_plan_mode; next step explore read-only and draft a decision-complete plan; submit via ONE code_run calling only tools.exit_plan_mode. leave_plan_mode only on explicit abandon; pull guide topic "plan".
 `,
       },
+    },
+    {
+      id: 'progress-updates',
+      name: PROGRESS_UPDATES_PACKAGE,
     },
     {
       id: 'agent-instructions',
@@ -387,7 +393,7 @@ Task-scoped only (never carries into the next task). Outside planned direct exec
       config: {
         nativeToolsOnly: true,
         compactSection: true,
-        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
+        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'structured_output', 'consult_advisor'],
       },
     },
     { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
@@ -410,6 +416,7 @@ export const DIRECT_PRESET_ID = 'direct'
 
 const DIRECT_ROW_IDS: readonly string[] = [
   'persona',
+  'progress-updates',
   'agent-instructions',
   'tool-bash',
   'tool-pwsh',
@@ -468,7 +475,6 @@ function derivePreset(
 const REVERSE_NATIVE_TOOLS: readonly string[] = [
   'cache_warmup_result',
   'reverse_board',
-  'progress_update',
   'structured_output',
   'consult_advisor',
 ]
@@ -477,6 +483,7 @@ const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-
 
 const REVERSE_ROW_IDS: readonly string[] = [
   'persona',
+  'progress-updates',
   'agent-instructions',
   'tool-bash',
   'tool-pwsh',

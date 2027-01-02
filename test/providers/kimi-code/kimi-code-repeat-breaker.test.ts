@@ -274,10 +274,10 @@ describe('Kimi 重复刹车：规范键', () => {
 })
 
 describe('Kimi 重复刹车：豁免工具', () => {
-  it('进展更新与待办更新不计入连击', () => {
+  it('协调类工具与待办更新不计入连击', () => {
     const breaker = createKimiRepeatBreaker()
     for (let index = 0; index < 20; index += 1) {
-      expect(breaker.recordAfterExecute('s', 'progress_update', { title: 'x' })).toBeUndefined()
+      expect(breaker.recordAfterExecute('s', 'dispatch_ledger', { title: 'x' })).toBeUndefined()
       expect(breaker.recordAfterExecute('s', 'todo_write', { todos: [] })).toBeUndefined()
       expect(breaker.recordAfterExecute('s', 'ask_user_question', { questions: [] })).toBeUndefined()
       expect(breaker.recordAfterExecute('s', 'present', { files: [] })).toBeUndefined()
@@ -288,7 +288,7 @@ describe('Kimi 重复刹车：豁免工具', () => {
     const breaker = createKimiRepeatBreaker()
     breaker.recordAfterExecute('s', 'read', { path: 'a' })
     breaker.recordAfterExecute('s', 'read', { path: 'a' })
-    expect(breaker.recordAfterExecute('s', 'progress_update', { title: 'x' })).toBeUndefined()
+    expect(breaker.recordAfterExecute('s', 'dispatch_ledger', { title: 'x' })).toBeUndefined()
     expect(breaker.recordAfterExecute('s', 'read', { path: 'a' })).toBe(REMINDER_TEXT_1)
   })
 })

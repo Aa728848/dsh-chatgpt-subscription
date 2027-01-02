@@ -17,10 +17,9 @@
 
 ## 1. Profile 插件配置（`cordis.patch.yml`）
 
-安装插件后，DSH Web Profile（默认位于 `$DSH_HOME/profiles/web/cordis.patch.yml`）包含两条加载行：
+安装插件后，DSH Web Profile（默认位于 `$DSH_HOME/profiles/web/cordis.patch.yml`）包含一条加载行：
 
-- `id: dsh-chatgpt-subscription`：核心宿主与全部供应线路入口；
-- `id: dsh-chatgpt-subscription-progress-updates`：「进展更新」独立组件入口（可在 Web 插件管理页单独启停）。
+- `id: dsh-chatgpt-subscription`：核心宿主与全部供应线路入口。
 
 > **重要**：Cordis 的 patch 层按 `id` **整体替换**对应条目的 `config` 对象。所有配置字段均声明在核心行 `id: dsh-chatgpt-subscription` 上；修改时请将需要的字段合并在同一 `config:` 块内。
 
@@ -44,9 +43,6 @@
     noAnswerResume: {}                    # 开启无答案/无工具空结束自动续跑；设为 false 关闭
     reasoningCollapseGuard: false         # 推理复读塌缩熔断（默认关闭；传 {} 或参数对象开启）
     codexStreamIdleTimeoutMs: 120000      # Codex 流式传输空闲超时毫秒数
-    progressUpdates: true                 # 启用 progress_update 进展汇报（热生效）
-    progressUpdatesNudgeThreshold: 24     # 连续多少步工具调用未汇报时温和提醒（1–50，热生效）
-    progressUpdatesLanguage: auto         # auto | zh | en | ru（热生效）
     advisorFeatureEnabled: true           # 是否加载本插件内置顾问；关闭后重载插件或重启生效
     advisorEnabled: false                 # 新对话默认关闭顾问；单个对话可在输入栏顾问弹层单独覆盖
     advisorProvider: ''                   # 新对话默认顾问 Provider
@@ -110,9 +106,6 @@
 | `noAnswerResume` | `object \| false` | `{}`（开启） | 重载插件 | 模型未输出正文也未调工具即结束时自动续跑；新宿主队列有未消费输入时优先唤醒已有队列，否则补发续跑提示 |
 | `reasoningCollapseGuard` | `GuardOptions \| false` | `false`（关闭） | 重载插件 | 字面 + 语义双信号连续越线时切断退化推理流并续跑 |
 | `codexStreamIdleTimeoutMs` | 正整数（ms） | `120000` | 重载插件 | Codex Responses 流式传输活动空闲超时 |
-| `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 控制进展展示与催促；工具声明和可见时的系统段保持稳定，关闭时返回未展示 |
-| `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 委派树合并计数，有步号时按发出会话去重；子代理达到阈值只待主代理下一次有效工作步处理，不催子代理、不唤醒空闲会话 |
-| `progressUpdatesLanguage` | `'auto' \| 'zh' \| 'en' \| 'ru'` | `'auto'` | **热生效（volatile）** | 进展汇报输出语言 |
 | `promptInjectionEnabled` | `boolean` | `false` | **热生效（volatile）** | 提示词注入总开关；主插件直接注册系统提示词分节，无需安装扩展 |
 | `promptInjectionText` | `string` | `''` | **热生效（volatile）** | 用户自行填写并注入系统提示词的正文；留空不注入，主插件不内置任何提示词 |
 | `promptInjectionExcludePresets` | `string` | `''` | **热生效（volatile）** | 按预设 ID 排除提示词注入（逗号分隔；大小写不敏感）；设置页以当前 profile 的实时预设列表勾选保存，并保留无法识别的旧值。留空表示不排除；有排除项但无法识别当前预设时保守不注入 |

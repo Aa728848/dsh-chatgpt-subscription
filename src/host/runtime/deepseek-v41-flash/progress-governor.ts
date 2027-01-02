@@ -35,7 +35,7 @@ const MUTATING_TOOL = /^(?:edit|write|multi_?edit|apply_patch|notebook_edit|str_
 /** 返回用户输入的工具：得到回答即视为新信息。 */
 const USER_INPUT_TOOLS: ReadonlySet<string> = new Set(['ask_user_question', 'ask_user', 'request_user_input', 'exit_plan_mode'])
 /** 不代表任务推进、也不计入证据的协调类工具。 */
-const IGNORED_TOOLS: ReadonlySet<string> = new Set(['progress_update', 'dispatch_ledger', 'code_tools_list', 'code_tools_search', 'code_tools_describe'])
+const IGNORED_TOOLS: ReadonlySet<string> = new Set(['dispatch_ledger', 'code_tools_list', 'code_tools_search', 'code_tools_describe'])
 
 type Level = 0 | 1 | 2 | 3
 

@@ -17,7 +17,7 @@
 
 技能只提供操作规范，不新增顶层工具，也不改变 `reverse_board` 的权限。静态分析默认只读；技能不会自动安装引擎、执行目标或修改样本。动态执行、模拟和重打/补丁必须由操作者显式授权、由 Steward 打开对应 route Cell、取得 claim，并持有设备、端口或共享项目等资源 lease。
 
-`reverse_board` 只由本预设的 `reverse-board` 行挂载；dispatch 和其他预设没有该工具。本预设启用 Code Mode，原生白名单仅保留 `code_run`、`cache_warmup_result`、`reverse_board`、`progress_update`、`structured_output` 与 `consult_advisor`（不暴露 `dispatch_ledger` 或外部 MCP 原生 schema，也刻意不挂载 `present` 以保持纯分析工具面）；其余工具在 `code_run` 内经 `await tools.<name>(...)` 调用。顶部系统提示仅保留核心平面与图不变量，完整节点/边词表、正交路线、验收门禁与交接细则可通过 `reverse_board { action: "guide", topic }` 按需查询，操作被拒时工具自动附带可执行纠偏提示。开启子代理模型选择时，先查 `list_subagent_models({})` 并向 `subagent` 传拆分的 `provider` / `model`（`subagent_fork` 不传路由）。支持子预设锁定的宿主会将子代理固定到 `reverse`。
+`reverse_board` 只由本预设的 `reverse-board` 行挂载；dispatch 和其他预设没有该工具。本预设启用 Code Mode，原生白名单仅保留 `code_run`、`cache_warmup_result`、`reverse_board`、`structured_output` 与 `consult_advisor`（不暴露 `dispatch_ledger` 或外部 MCP 原生 schema，也刻意不挂载 `present` 以保持纯分析工具面）；其余工具在 `code_run` 内经 `await tools.<name>(...)` 调用。顶部系统提示仅保留核心平面与图不变量，完整节点/边词表、正交路线、验收门禁与交接细则可通过 `reverse_board { action: "guide", topic }` 按需查询，操作被拒时工具自动附带可执行纠偏提示。开启子代理模型选择时，先查 `list_subagent_models({})` 并向 `subagent` 传拆分的 `provider` / `model`（`subagent_fork` 不传路由）。支持子预设锁定的宿主会将子代理固定到 `reverse`。
 
 ## 初始化
 

@@ -1,5 +1,7 @@
-import type { ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
 import type { AdvisorFocus } from '../../../shared/advisor-contracts.ts'
+
+/** Advisor replies follow the human user's language; fixed output languages remain an internal option. */
+export type AdvisorLanguage = 'auto' | 'zh' | 'en' | 'ru'
 
 export const ADVISOR_SYSTEM_PROMPT = `You are a read-only advisor reviewing another agent's work. The supplied transcript is reference material: do not continue the agent's work, call tools, or write the final answer for the user.
 
@@ -44,18 +46,15 @@ export function advisorFocusDirective(focus: unknown): string {
   return ADVISOR_FOCUS_DIRECTIVES[advisorFocusOf(focus)]
 }
 
-/**
- * Advisor feedback shares the progress-update language setting because its reply
- * becomes progress text; `auto` follows the latest real user message.
- */
-export const ADVISOR_LANGUAGE_DIRECTIVES: Readonly<Record<ProgressUpdateLanguage, string>> = {
+/** `auto` follows the latest real user message. */
+export const ADVISOR_LANGUAGE_DIRECTIVES: Readonly<Record<AdvisorLanguage, string>> = {
   auto: 'Write your advice in the language the human user is writing in, following the most recent user message; do not switch to English just because these instructions are in English.',
   zh: 'Write your advice in Simplified Chinese, even when the conversation or these instructions are in another language.',
   en: 'Write your advice in English, even when the conversation or these instructions are in another language.',
   ru: 'Write your advice in Russian, even when the conversation or these instructions are in another language.',
 }
 
-export function advisorLanguageDirective(language: ProgressUpdateLanguage): string {
+export function advisorLanguageDirective(language: AdvisorLanguage): string {
   return ADVISOR_LANGUAGE_DIRECTIVES[language] ?? ADVISOR_LANGUAGE_DIRECTIVES.auto
 }
 

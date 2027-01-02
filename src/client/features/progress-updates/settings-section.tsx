@@ -14,7 +14,7 @@ import {
 import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedNameMemory } from './reasoning-seed-catalog.ts'
 import { parsePromptInjectionIdList, togglePromptInjectionPresetExcluded, type PromptInjectionPresetOption } from '../../../shared/prompt-injection.ts'
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
-import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
+import { fallbackTranslate, type CopySeat } from './locales.ts'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import { IDLE_WARMUP_DEFAULTS } from '../../../shared/kimi-code-idle.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
@@ -32,12 +32,10 @@ import type {
   OpenModelsStateAnchorOption,
   ProgressSettingsForm,
   ProgressUpdatesField,
-  ProgressUpdatesLanguage,
   ProgressUpdatesSettingsValues,
 } from './settings-binding.ts'
 
 export interface ProgressUpdatesSettingsInjected {
-  openPanel: () => void
   settings?: ProgressSettingsForm
   loadReasoningSeedRoutes?: (options?: {
     readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
@@ -50,16 +48,7 @@ export interface ProgressUpdatesSettingsInjected {
   updateCredentialStorage?: CredentialStorageUpdater
 }
 
-export interface SettingsShellProps {
-  close: () => void
-}
-
-export type ProgressUpdatesSettingsProps = ProgressUpdatesSettingsInjected & SettingsShellProps & CopySeat
-
-/** Threshold range, matching the host schema `min(1).max(50)`. */
-export const NUDGE_THRESHOLD_MIN = 1
-export const NUDGE_THRESHOLD_MAX = 50
-export const NUDGE_THRESHOLD_DEFAULT = 24
+export type ProgressUpdatesSettingsProps = ProgressUpdatesSettingsInjected & CopySeat
 
 /** 0 means no limit, matching the host schema default. */
 export const COMPACT_THRESHOLD_DEFAULT = 0
@@ -106,33 +95,6 @@ function SearchMark(): ReactNode {
     >
       <circle cx="7" cy="7" r="4.5" />
       <path d="M10.5 10.5L14 14" />
-    </svg>
-  )
-}
-
-function ProgressMark(): ReactNode {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 14.5 8.5 10l3 3L16 8" />
-      <path d="M12.4 8H16v3.6" />
-    </svg>
-  )
-}
-
-function ThresholdMark(): ReactNode {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 6h12M4 10h8M4 14h5" />
-    </svg>
-  )
-}
-
-function LanguageMark(): ReactNode {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="10" cy="10" r="7" />
-      <path d="M3 10h14" />
-      <ellipse cx="10" cy="10" rx="3.2" ry="7" />
     </svg>
   )
 }
@@ -270,15 +232,6 @@ function MediaToolsMark(): ReactNode {
       <rect x="3" y="3.5" width="14" height="13" rx="2" />
       <circle cx="7" cy="7.2" r="1.2" />
       <path d="m4.5 14 3.6-3.4 2.2 2 2.1-2.1 3.1 3.5M11.5 5.5l3 2-3 2Z" />
-    </svg>
-  )
-}
-
-function PanelMark(): ReactNode {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="4.5" width="14" height="11" rx="2" />
-      <path d="M12 4.5v11" />
     </svg>
   )
 }
@@ -527,7 +480,7 @@ function CardRow(props: {
 
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
   const {
-    openPanel, close, settings, loadReasoningSeedRoutes, loadPromptInjectionPresets,
+    settings, loadReasoningSeedRoutes, loadPromptInjectionPresets,
     loadContextBreakdown, updateCompactAfterTurn, loadCredentialStorage, updateCredentialStorage, t,
   } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
@@ -540,9 +493,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   )
 
   type SettingsFailureRow =
-    | 'enabled'
-    | 'threshold'
-    | 'language'
     | 'cacheWarmup'
     | 'cacheWarmupAllProviders'
     | 'retrieval'
@@ -584,7 +534,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     | 'advisorRetry'
   const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; each opens from the main list and returns there.
-  const [detailView, setDetailView] = useState<'progress' | 'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | 'credentialStorage' | null>(null)
+  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'promptInjection' | 'cache' | 'execution' | 'tools' | 'scaffolding' | 'contextInspector' | 'credentialStorage' | null>(null)
   // Main-list filter; it also matches setting names inside each subpage.
   const [settingsQuery, setSettingsQuery] = useState('')
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
@@ -660,7 +610,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const value = snapshot.value ?? {}
   // No form channel, no answer yet, or a non-writable document: read-only.
   const writable = settings !== undefined && snapshot.status === 'ready' && snapshot.writable
-  const enabled = value.progressUpdates !== false
   const promptInjectionEnabled = value.promptInjectionEnabled === true
   const promptInjectionTextValue = typeof value.promptInjectionText === 'string' ? value.promptInjectionText : ''
   const promptInjectionExcludePresetsValue = typeof value.promptInjectionExcludePresets === 'string' ? value.promptInjectionExcludePresets : ''
@@ -744,20 +693,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     ? value.advisorTimeoutMs : ADVISOR_LIMITS.timeout.fallback
   const advisorRetry = typeof value.advisorMaxRetries === 'number'
     ? value.advisorMaxRetries : ADVISOR_LIMITS.retries.fallback
-  const threshold = typeof value.progressUpdatesNudgeThreshold === 'number'
-    ? value.progressUpdatesNudgeThreshold
-    : NUDGE_THRESHOLD_DEFAULT
-  // Only three values are legal; an old config without the key means auto, the host default.
-  const language: ProgressUpdatesLanguage = value.progressUpdatesLanguage === 'zh'
-    || value.progressUpdatesLanguage === 'en'
-    || value.progressUpdatesLanguage === 'ru'
-    ? value.progressUpdatesLanguage
-    : 'auto'
-
-  // Keep the typed draft while the host has not accepted it, then resync when the host value changes.
-  const [draft, setDraft] = useState(() => String(threshold))
-  useEffect(() => { setDraft(String(threshold)) }, [threshold])
-
   // Missing key = 0 (no limit); 1000000 / 100K / 1M are accepted.
   const compactThreshold = typeof value.compactAfterTasksThreshold === 'number'
     ? value.compactAfterTasksThreshold
@@ -906,13 +841,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     ])
   }
 
-  const editThreshold = (raw: string): void => {
-    setDraft(raw)
-    const parsed = Number(raw)
-    if (!Number.isSafeInteger(parsed) || parsed < NUDGE_THRESHOLD_MIN || parsed > NUDGE_THRESHOLD_MAX) return
-    write('threshold', 'progressUpdatesNudgeThreshold', parsed)
-  }
-
   /** While typing, only the draft changes, so every keystroke does not write and trigger K/M echoing. */
   const editCompactThreshold = (raw: string): void => {
     setCompactThresholdDraft(raw)
@@ -928,20 +856,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     setCompactThresholdDraft(formatCapacity(parsed))
     if (parsed === compactThreshold) return
     write('compactThreshold', 'compactAfterTasksThreshold', parsed)
-  }
-
-  const open = (): void => {
-    // Open the panel before closing settings; the reverse order drops panel focus with the closing shell.
-    try {
-      openPanel()
-    } catch {
-      // With no right sidebar the open call throws; the settings page must not fail with it.
-    }
-    try {
-      close()
-    } catch {
-      // The shell's close callback is missing or stale; the button still performed an open.
-    }
   }
 
   const catalogTargetKeys = new Set(reasoningSeedCatalog.routes.map((route) => reasoningSeedTargetKey(route)))
@@ -983,7 +897,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     'completionCheck', 'completionQuestionCheck', 'completionBlockerMarkers',
   ])
   const toolsFailure = failureIn(['teamPolicyCacheGuard', 'mediaTools'])
-  const progressFailure = failureIn(['enabled', 'threshold', 'language'])
 
   const renderScaffoldingRows = (): ReactNode => (
     <>
@@ -1694,116 +1607,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       </CardRow>
     </>
   )
-
-  if (detailView === 'progress') {
-    return (
-      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-progress-detail">
-        <div className="dsh-progress-detail-head">
-          <button
-            type="button"
-            className="dsh-progress-detail-back"
-            data-dsh-part="settings-progress-back"
-            onClick={() => { setDetailView(null) }}
-          >
-            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
-            {translate('settingsGroupBack')}
-          </button>
-          <h3 className="dsh-progress-detail-title">{translate('settingsEnabledName')}</h3>
-          <p className="dsh-progress-hint">{translate('settingsProgressDetailHint')}</p>
-        </div>
-
-        <div className="dsh-progress-cards dsh-progress-cards-detail">
-          <CardRow
-            part="settings-row-enabled"
-            brand="#4d6bfe"
-            mark={<ProgressMark />}
-            name={translate('settingsEnabledName')}
-            note={unavailable
-              ?? (failure?.row === 'enabled' ? failure.text : translate('settingsEnabledNote'))}
-            danger={failure?.row === 'enabled' || unavailable !== undefined}
-            enabled={enabled}
-          >
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
-              aria-label={translate('settingsEnabledName')}
-              className="dsh-progress-switch"
-              data-dsh-part="settings-switch"
-              disabled={!writable}
-              onClick={() => { write('enabled', 'progressUpdates', !enabled) }}
-            />
-          </CardRow>
-
-          <CardRow
-            part="settings-row-threshold"
-            brand="#2f9e6e"
-            mark={<ThresholdMark />}
-            name={translate('settingsThresholdName')}
-            note={failure?.row === 'threshold' ? failure.text : translate('settingsThresholdNote')}
-            danger={failure?.row === 'threshold'}
-          >
-            <input
-              type="number"
-              inputMode="numeric"
-              min={NUDGE_THRESHOLD_MIN}
-              max={NUDGE_THRESHOLD_MAX}
-              step={1}
-              className="dsh-progress-number"
-              data-dsh-part="settings-threshold"
-              aria-label={translate('settingsThresholdName')}
-              value={draft}
-              disabled={!writable}
-              onChange={(event) => { editThreshold(event.target.value) }}
-              onBlur={() => { setDraft(String(threshold)) }}
-            />
-          </CardRow>
-
-          <CardRow
-            part="settings-row-language"
-            brand="#c26d2f"
-            mark={<LanguageMark />}
-            name={translate('settingsLanguageName')}
-            note={failure?.row === 'language' ? failure.text : translate('settingsLanguageNote')}
-            danger={failure?.row === 'language'}
-          >
-            <select
-              className="dsh-progress-select"
-              data-dsh-part="settings-language"
-              aria-label={translate('settingsLanguageName')}
-              value={language}
-              disabled={!writable}
-              onChange={(event) => { write('language', 'progressUpdatesLanguage', event.target.value) }}
-            >
-              <option value="auto">{translate('settingsLanguageAuto')}</option>
-              <option value="zh">{translate('settingsLanguageZh')}</option>
-              <option value="en">{translate('settingsLanguageEn')}</option>
-              {/* Forced language, not UI language: 'auto' follows the conversation, while this is for Russian output in another UI language. */}
-              <option value="ru">{translate('settingsLanguageRu')}</option>
-            </select>
-          </CardRow>
-
-          <CardRow
-            part="settings-row-panel"
-            brand="#7c6aef"
-            mark={<PanelMark />}
-            name={translate('settingsPanelName')}
-            note={translate('settingsPanelNote')}
-          >
-            <button
-              type="button"
-              className="dsh-progress-open"
-              data-dsh-part="settings-open"
-              onClick={open}
-            >
-              {translate('settingsOpen')}
-            </button>
-            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
-          </CardRow>
-        </div>
-      </div>
-    )
-  }
 
   if (detailView === 'scaffolding') {
     return (
@@ -2525,21 +2328,6 @@ if (detailView === 'advisor') {
       action: translate('settingsContextInspect'),
       onOpen: () => { setDetailView('contextInspector') },
       subKeys: [],
-    },
-    {
-      section: 'interaction',
-      part: 'settings-row-progress-group',
-      configurePart: 'settings-progress-configure',
-      brand: '#4d6bfe',
-      mark: <ProgressMark />,
-      name: translate('settingsEnabledName'),
-      note: progressFailure ?? translate('settingsProgressGroupNote'),
-      danger: progressFailure !== undefined,
-      enabled,
-      chips: onOffChip(enabled),
-      action: translate('settingsGroupConfigure'),
-      onOpen: () => { setDetailView('progress') },
-      subKeys: ['settingsThresholdName', 'settingsLanguageName', 'settingsPanelName'],
     },
     {
       section: 'interaction',

@@ -18,7 +18,6 @@ export const DEFAULT_HIDDEN_PREFIXES: readonly string[] = Object.freeze(['mcp__'
 export const DEFAULT_NATIVE_TOOLS: readonly string[] = Object.freeze([
   'cache_warmup_result',
   'dispatch_ledger',
-  'progress_update',
   'structured_output',
   'win_bash',
 ])

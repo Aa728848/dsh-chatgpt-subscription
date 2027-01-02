@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { progressSectionText } from '../../src/host/runtime/progress-updates/prompt.ts'
+import { CHECKPOINT_GUIDANCE } from '../../src/host/common/progress-guidance.ts'
 import type { GenerateOptions } from '../../src/host/common/llm-compat.ts'
 import {
   GPT_63_ENGINEERING_GUIDANCE,
@@ -17,9 +17,9 @@ describe('GPT engineering guidance profiles', () => {
     const base = 'custom instructions'
     const complete = appendGptEngineeringGuidance(base, TOOLS, model)
     expect(appendGptEngineeringGuidance(complete, TOOLS, model)).toBe(complete)
-    const progress = progressSectionText()()
+    const progress = CHECKPOINT_GUIDANCE
     const withSection = appendGptEngineeringGuidance(progress, TOOLS, model)
-    expect(withSection).not.toContain(GPT_PROGRESS_GUIDANCE)
+    expect(withSection.split(GPT_PROGRESS_GUIDANCE)).toHaveLength(2)
     expect(withSection.startsWith(progress)).toBe(true)
     expect(appendGptEngineeringGuidance(withSection, TOOLS, model)).toBe(withSection)
     const withHost = appendGptEngineeringGuidance(GPT_PROGRESS_GUIDANCE, TOOLS, model)

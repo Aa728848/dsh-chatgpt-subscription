@@ -24,7 +24,6 @@
 │   ├── index.ts                     # 核心宿主入口（32 条线路接线、工具注册、全局守卫、Config）
 │   ├── compat.ts                    # 跨层常量与插件版本标识（PLUGIN_VERSION）
 │   ├── entries/                     # 独立构建的子入口（打包为 lib/<name>.js）
-│   │   ├── progress-updates.ts      # ./progress-updates（进展汇报独立组件）
 │   │   ├── plan-mode-pipeline.ts    # ./plan-mode-pipeline（enter/leave_plan_mode）
 │   │   ├── plan-mode.ts             # ./plan-mode（尾部一次性投递的计划模式服务）
 │   │   ├── tool-result-pruner.ts    # ./tool-result-pruner（缓存感知的工具结果修剪器）
@@ -57,7 +56,6 @@
 │   │       ├── no-answer-resume/    # 空轮次自动续跑
 │   │       ├── open-models/         # 开源模型分代身份（identity.ts）与可选优化画像
 │   │       ├── presets/             # dispatch / reverse / direct 预设注册、同步与残留清理
-│   │       ├── progress-updates/    # progress_update 宿主服务与存储
 │   │       ├── reasoning-collapse-guard/ # 双信号推理塌缩熔断器
 │   │       ├── reverse/             # reverse 预设的图/前沿事件存储、策略与模板
 │   │       ├── swarm/               # 蜂窝状态机、独立调度器、受管 worker 适配与只读看板路由
@@ -71,14 +69,13 @@
 │   │   ├── hub/                     # 订阅服务总览页、品牌图标与一键更新检查
 │   │   ├── common/                  # 共享号池/单 Key/OAuth 设置卡、hooks、API 客户端、模型勾选表与基础语言包
 │   │   ├── providers/<line>/        # 32 条线路的独立设置页、API 封装与输入框额度胶囊
-│   │   ├── features/                # 跨线路界面特性（advisor、codemode、compact-after-turn、dispatch-ledger、mermaid、progress-updates、session-island、session-quota、subagent 等）
+│   │   ├── features/                # 跨线路界面特性（advisor、codemode、compact-after-turn、dispatch-ledger、mermaid、progress-updates（运行增强设置页）、session-island、session-quota、subagent 等）
 │   │   └── locales-ru/              # 俄语语言包（40 个文件，含 base-line.ts 与 index.ts）
 │   └── shared/                      # Host 与 Client 共享的无副作用纯类型与 DTO 契约（含 single-key-contracts.ts）
 ├── config/                          # 拆分后的 TypeScript 配置（tsconfig.host.json / tsconfig.client.json）
-├── assets/                          # 包内 SVG 图标（icon.svg、progress-updates.svg）
+├── assets/                          # 包内 SVG 图标（icon.svg 等）
 ├── presets/                         # 随包分发的 Agent Preset（dispatch / reverse / direct / swarm）
 ├── widgets/line-flip/               # 随包分发的「线路额度」双面翻转看板组件
-├── locale/progress-updates/         # 进展更新组件元数据多语言包（zh / en / ru）
 ├── scripts/                         # 维护脚本、CPU 微基准（benchmark.ts）与在线探针（probes/）
 ├── test/                            # 离线 Vitest 套件（providers / runtime / client / infra / pbt）
 ├── docs/                            # 核心参考文档、近期单线接入记录与历史归档（archive/）
@@ -95,9 +92,6 @@
 | `./client` | `lib/client.js` | Web 界面插件包（通过 `window.__ModuleLoader__` 注入） |
 | `./package.json` | `package.json` | 包元数据导出 |
 | `./presets/*` | `presets/*` | 随包 Agent Preset 静态资源（`dispatch` / `reverse` / `direct` / `swarm`） |
-| `./progress-updates` | `lib/progress-updates.js` | `cordis.patch.yml` 第二加载行（可在插件管理页独立开关） |
-| `./progress-updates/locale/*.json` | `locale/progress-updates/*.json` | 进展更新组件元数据多语言包 |
-| `./progress-updates/icon` | `assets/progress-updates.svg` | 进展更新组件图标 |
 | `./plan-mode-pipeline` | `lib/plan-mode-pipeline.js` | 调度模式 `planning` 组挂载的 `enter_plan_mode` / `leave_plan_mode` |
 | `./plan-mode` | `lib/plan-mode.js` | 保护前缀缓存的计划模式指引尾部投递版 |
 | `./tool-result-pruner` | `lib/tool-result-pruner.js` | 自动跳过前缀缓存计费线路的工具结果修剪器 |
@@ -111,10 +105,10 @@
 
 ## 2. 同包多组件与 `volatile` 配置接线
 
-为什么 `progressUpdates`、`planModePipeline`、`dispatchExecutionGuard`、`cacheWarmup` 等设置字段全部声明在核心入口 `src/index.ts` 的 `Config` 上，而不是各自拆到子入口？
+为什么 `planModePipeline`、`dispatchExecutionGuard`、`cacheWarmup` 等设置字段全部声明在核心入口 `src/index.ts` 的 `Config` 上，而不是各自拆到子入口？
 
 - DSH Profile 的 `cordis.patch.yml` 按条目 `id` **整行覆盖** `config`；若把既有用户已经写进核心行的字段迁移到子行，旧 patch 会将子行配置抹回默认值，造成「面板显示开启、实际未生效」的配置撕裂。
-- 这些字段在 Schemastery schema 中标记了 `.volatile()`：宿主设置面板保存时直接更新内存中的活引用（`Volatile<T>`），核心入口通过 `attachProgressSettings` / `attachPlanModePipelineSettings` 将读取闭包移交给子入口，**无需重挂任何插件行，下一步模型调用即刻生效**。
+- 这些字段在 Schemastery schema 中标记了 `.volatile()`：宿主设置面板保存时直接更新内存中的活引用（`Volatile<T>`），核心入口通过 `attachPlanModePipelineSettings` 将读取闭包移交给子入口，**无需重挂任何插件行，下一步模型调用即刻生效**。
 - `mediaTools` 同样留在核心 Config，并标记为 `volatile` 以允许共享设置表单保存；`apply` 只在注册时读取一次，不订阅活引用：它控制 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE（`relayone`）图像/视频、Sub2API 生图/编辑与 Grok Imagine 图像/视频共 **17 个**媒体工具的注册。工具 schema 是 Kimi 前缀缓存的稳定输入，因此只在插件重载或重启时改变工具表，不使用执行期拒绝或动态 `{ when }` 冒充关闭。默认 `true` 保持旧部署的工具表不变；实际切换后，既有 Kimi 会话会有一次可诊断的 `tools` 前缀重建，随后保持稳定。
 
 ---
@@ -207,7 +201,7 @@
 - **共享客户端组件与 API 层（`src/client/common/`）**：提供 `createLineApi` / `createStrictEnvelopeApi`（`line-api.ts`）、`base-line-locales.ts`（俄语对应 `src/client/locales-ru/base-line.ts`）、`ApiKeyLineSection` / `useApiKeyLineSection` / `ApiKeyComposerQuota`、`OAuthPoolLineSection` / `useOAuthPoolSection`、`PooledApiLineSection` / `usePooledApiSection`、`useSubscriptionPoolSection`、`DeviceOAuthSectionParts`、`KeyPoolLineSection`、`SimplePoolSection`、`AccountPoolSection`、`ModelChecklist`、`ContextWindowEditor`、`LineProxySection` 与 `ComposerQuotaBadge`。
 - **输入框额度胶囊（`conversation.input.right`）**：按当前会话选中的模型自动展示对应线路的剩余额度、余额或真实缓存指标；无公开数据时保持隐藏，不伪造百分比。
 - **多媒体工具视图与命令**：`codex_image_generate` 生图预览卡，`minimax_generate_video` 视频卡片、右侧栏文档预览器及 `/video` 斜杠命令参数表单。
-- **进展更新面板、顾问弹层与 Mermaid 图表观察器**（自动将代码块安全渲染为交互图表）。
+- **顾问弹层与 Mermaid 图表观察器**（自动将代码块安全渲染为交互图表）。
 - **全栈三语国际化（`zh` / `en` / `ru`）**：
   - 客户端共 **37 个**强类型 `LocaleNamespaceMap` 命名空间（`src/client/locales-ru/` 包含对应词典与 `base-line.ts` / `index.ts`）；
   - 客户端通过 `installHostLocaleMirror` 将当前激活语言同步至宿主 `POST /api/dsh-chatgpt-subscription/i18n/locale`，使宿主侧的 `providerInfo()` 显示名、号池报错、登录引导与限流文案同步支持中文、英文与俄文（`src/host/common/i18n/{en,ru}.ts` 由 TypeScript 编译期强制对齐 `zh.ts` 的全部键集合）。
@@ -249,7 +243,7 @@
 
 `update-staging.ts` 从配置解析出的 registry 下载精确版本元数据与 tarball，以元数据的 SHA 完整性值（优先 SRI，仅缺少它时用 sha1）校验字节；压缩与解压大小设有上限，tar 只接受普通文件，拒绝链接、重复路径、绝对路径、盘符和 `..`。解包后必须匹配固定包名、版本、`lib/launcher.js` 主入口、`lib/index.js` 和声明的 DSH bundle patch。先在 `$DSH_HOME/storages/dsh-chatgpt-subscription-update` 写完整版本目录与归档，最后原子发布 `pending.json`；旧 `pending.json` 不存在或格式错误时启动包装器只加载已安装版本。
 
-`cordis.patch.yml` 的主行必须使用精确包名，不能用子路径：DSH 的 `dsh-client-modules` 只把精确包名根行识别为客户端来源，子路径会在扫描前被过滤，导致整个浏览器界面不加载。包根导出的稳定入口是 `lib/launcher.js`，进度更新行使用 `./plugin-progress-updates` 包装器；`./plugin` 保留为启动器别名，兼容已安装的 2.11.0 配置，旧 API 导出移到 `./api`（`lib/index.js`）。DSH 重启导入主包装器时，它读取已验证暂存并尝试加载暂存入口；导入失败则回退已安装版本并写 `last-boot.json`。导入成功后将版本文件逐项临时文件替换到已安装目录，最后写 `package.json`、`lib/launcher.js` 并清除指针；复制失败会保留指针供下次启动重试，当前运行仍使用已加载的暂存版本。协调器下次启动若读到 `restart-required` 且实际版本已等于目标，就把结果改为 `updated`；若读到启动回退报告，则记录失败并隔离该目标。
+`cordis.patch.yml` 的主行必须使用精确包名，不能用子路径：DSH 的 `dsh-client-modules` 只把精确包名根行识别为客户端来源，子路径会在扫描前被过滤，导致整个浏览器界面不加载。包根导出的稳定入口是 `lib/launcher.js`；`./plugin` 保留为启动器别名，兼容已安装的 2.11.0 配置，旧 API 导出移到 `./api`（`lib/index.js`）。DSH 重启导入主包装器时，它读取已验证暂存并尝试加载暂存入口；导入失败则回退已安装版本并写 `last-boot.json`。导入成功后将版本文件逐项临时文件替换到已安装目录，最后写 `package.json`、`lib/launcher.js` 并清除指针；复制失败会保留指针供下次启动重试，当前运行仍使用已加载的暂存版本。协调器下次启动若读到 `restart-required` 且实际版本已等于目标，就把结果改为 `updated`；若读到启动回退报告，则记录失败并隔离该目标。
 
 `update-settings.ts` 将用户设置与有界运行状态分文件原子保存；`update-check.ts` 只负责 HTTP 同源/输入校验、DTO 映射和路由注册。手动、启动与六小时周期任务共享 `Symbol.for` 进程队列。状态包含 boot id、操作 id、实际 registry、兼容要求与 quarantine；下载或校验失败不关闭自动更新，也不影响正在运行的版本，同一 registry+版本会被隔离到出现更新的 latest 为止；真实事务中断或结果未知仍按保守路径关闭自动重试。测试必须注入下载器、时钟与临时存储，覆盖完整性拒绝、路径安全、失败隔离、重启接管、回退和 UI 一致状态，不得访问真实 npm 或更新真实 profile。
 

@@ -3,5 +3,3 @@
 - insert:
     - id: dsh-chatgpt-subscription
       name: '@eddyskywalker/dsh-chatgpt-subscription'
-    - id: dsh-chatgpt-subscription-progress-updates
-      name: '@eddyskywalker/dsh-chatgpt-subscription/plugin-progress-updates'

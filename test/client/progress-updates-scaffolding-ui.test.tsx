@@ -114,14 +114,12 @@ const SAMPLE_BREAKDOWN: ContextBreakdownResponseDto = {
   },
 }
 
-describe('进展更新一级 + 二级分组 UI', () => {
+describe('运行增强设置页一级 + 二级分组 UI', () => {
   it('一级页面按组展示脚手架与度量、上下文透视入口，点击进入二级页并可读写与返回', async () => {
     const form = fakeForm()
     await act(async () => {
       root.render(createElement(ProgressUpdatesSettingsSection, {
-        openPanel: () => {},
-        close: () => {},
-        settings: form,
+                        settings: form,
       }))
     })
 
@@ -210,7 +208,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
   it('滚动压缩开关读取已保存的关闭值', async () => {
     const form = fakeForm({ rollingCompaction: false })
     await act(async () => {
-      root.render(createElement(ProgressUpdatesSettingsSection, { openPanel: () => {}, close: () => {}, settings: form }))
+      root.render(createElement(ProgressUpdatesSettingsSection, { settings: form }))
     })
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-configure"]')!.click() })
     const rollingSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-rolling-compaction-switch"]')!
@@ -225,7 +223,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
       await act(async () => root.unmount())
       root = createRoot(container)
       await act(async () => {
-        root.render(createElement(ProgressUpdatesSettingsSection, { openPanel: () => {}, close: () => {}, settings: form }))
+        root.render(createElement(ProgressUpdatesSettingsSection, { settings: form }))
       })
       await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-configure"]')!.click() })
       return container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-compact-decision-mode"]')!
@@ -330,9 +328,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
   async function openInspectorWith(response: ContextBreakdownResponseDto): Promise<void> {
     await act(async () => {
       root.render(createElement(ProgressUpdatesSettingsSection, {
-        openPanel: () => {},
-        close: () => {},
-        settings: fakeForm(),
+                        settings: fakeForm(),
         loadContextBreakdown: async () => response,
       }))
     })
@@ -432,9 +428,7 @@ describe('进展更新一级 + 二级分组 UI', () => {
 
     await act(async () => {
       root.render(createElement(ProgressUpdatesSettingsSection, {
-        openPanel: () => {},
-        close: () => {},
-        settings: form,
+                        settings: form,
         loadContextBreakdown,
         updateCompactAfterTurn,
       }))

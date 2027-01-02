@@ -101,7 +101,6 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
     })
     expect(minimal.keepHardGuards).toBe(true)
     expect(minimal.allowModelCognitiveCrutches).toBe(false)
-    expect(minimal.allowProgressNudge).toBe(false)
     expect(minimal.allowTurnSettlementSteering).toBe(false)
     expect(minimal.allowRuntimeMeter).toBe(true)
     expect(minimal.matchedModelProfile).toBe(true)
@@ -113,7 +112,6 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
     })
     expect(full.keepHardGuards).toBe(true)
     expect(full.allowModelCognitiveCrutches).toBe(true)
-    expect(full.allowProgressNudge).toBe(true)
     expect(full.allowRuntimeMeter).toBe(false)
   })
 
@@ -127,7 +125,6 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
     })
     expect(directAdaptive.directPreset).toBe(true)
     expect(directAdaptive.matchedModelProfile).toBe(false)
-    expect(directAdaptive.allowProgressNudge).toBe(false)
     expect(directAdaptive.allowModelCognitiveCrutches).toBe(false)
     expect(directAdaptive.allowRuntimeMeter).toBe(true)
 
@@ -141,7 +138,6 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
     expect(frontierInDispatch.matchedModelProfile).toBe(false)
     expect(frontierInDispatch.capabilityTier).toBe('frontier')
     expect(frontierInDispatch.effectiveCapabilityTier).toBe('frontier')
-    expect(frontierInDispatch.allowProgressNudge).toBe(false)
     expect(frontierInDispatch.allowTurnSettlementSteering).toBe(false)
     expect(frontierInDispatch.allowModelCognitiveCrutches).toBe(false)
 
@@ -153,7 +149,6 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
       presetId: 'dispatch',
     })
     expect(standardInDispatch.capabilityTier).toBe('standard')
-    expect(standardInDispatch.allowProgressNudge).toBe(true)
 
     const unknownModel = resolveScaffoldingDecision({
       mode: 'adaptive',
@@ -164,7 +159,6 @@ describe('WS-1: scaffolding-policy 分层退场', () => {
     })
     expect(unknownModel.capabilityTier).toBeUndefined()
     expect(unknownModel.effectiveCapabilityTier).toBe('standard')
-    expect(unknownModel.allowProgressNudge).toBe(true)
   })
 
   it('支持 volatile 引用和裸值解析热配置', () => {

@@ -15,7 +15,7 @@ import {
   ADVISOR_EVIDENCE_MAX_TOKENS, ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
   advisorFocusDirective, advisorFocusOf, advisorLanguageDirective, estimateAdvisorTokens, formatAdvisorEvidence,
 } from './prompt.ts'
-import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
+import type { AdvisorLanguage } from './prompt.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { advisorSourceSystem, estimateAdvisorTranscript, projectAdvisorTranscript, type AdvisorTranscriptProjection } from './transcript.ts'
@@ -147,7 +147,6 @@ export interface AdvisorHostConfig {
   advisorMaxRetries?: unknown
   advisorContextTokenBudget?: unknown
   advisorSessionTokenBudget?: unknown
-  progressUpdatesLanguage?: unknown
 }
 
 interface AdvisorSessionRegistry {
@@ -179,13 +178,6 @@ function routeOf(config: AdvisorHostConfig): AdvisorRoute | null {
   if (provider === '' || model === '') return null
   const reasoningEffort = value(config.advisorReasoningEffort, 'auto').trim()
   return { provider, model, ...(reasoningEffort === '' || reasoningEffort === 'auto' ? {} : { reasoningEffort }) }
-}
-
-function progressLanguageOf(config: AdvisorHostConfig): ProgressUpdateLanguage {
-  const language = value(config.progressUpdatesLanguage, 'auto')
-  return typeof language === 'string' && (PROGRESS_UPDATE_LANGUAGES as readonly string[]).includes(language)
-    ? language as ProgressUpdateLanguage
-    : 'auto'
 }
 
 function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
@@ -229,7 +221,7 @@ interface PreparedConsultation {
   retryTokenBudget?: number
   timeoutMs: number
   maxRetries: number
-  language: ProgressUpdateLanguage
+  language: AdvisorLanguage
   focusKind: ReturnType<typeof advisorFocusOf>
   budgetSessionId: string
   chargeId: string
@@ -302,13 +294,13 @@ export class AdvisorService {
   private readonly imageReader: Pick<AttachmentImageSource, 'readImage'> | undefined
   readonly selections: AdvisorSelectionStore
   private readonly llm: AdvisorLlm
-  private readonly languageOf: () => ProgressUpdateLanguage
+  private readonly languageOf: () => AdvisorLanguage
   private readonly ledger: AdvisorUsageLedger
 
   constructor(
     selections: AdvisorSelectionStore,
     llm: AdvisorLlm,
-    languageOf: () => ProgressUpdateLanguage = () => 'auto',
+    languageOf: () => AdvisorLanguage = () => 'auto',
     imageReader?: Pick<AttachmentImageSource, 'readImage'>,
   ) {
     this.imageReader = imageReader
@@ -608,7 +600,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET),
   }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
-  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config), { readImage: (ref, signal) => ctx.attachments.readImage(ref, signal) })
+  const service = new AdvisorService(store, ctx.llm, () => 'auto', { readImage: (ref, signal) => ctx.attachments.readImage(ref, signal) })
   const jobs = advisorJobs(ctx, service, store.filePath + '.acp-jobs.sqlite')
   const visibility = createAdvisorVisibility(store)
   const unmasked = new Map<string, AdvisorAgent>()

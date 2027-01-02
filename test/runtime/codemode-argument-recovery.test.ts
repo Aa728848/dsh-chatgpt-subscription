@@ -48,57 +48,18 @@ async function runTransport(
 }
 
 describe('参数容错：两段拼接', () => {
-  it('救回第二段的程序，并把第一段当简报补发', async () => {
+  it('救回最后一段的程序，忽略前面的非程序对象', async () => {
     const fused = JSON.stringify({ title: '已定位：竞态在 apply 时', message: '现在改 session-faces' })
       + JSON.stringify({ code: 'return 1', description: 'fix the race' })
     const { output, probe } = await runTransport(fused)
     expect(probe.programs).toEqual(['return 1'])
-    expect(probe.progress).toEqual([{ title: '已定位：竞态在 apply 时', message: '现在改 session-faces' }])
+    expect(probe.progress).toEqual([])
     expect(probe.titles[0]).toBe('fix the race')
     expect(output.result).toBe('ok')
   })
 
-  it('先执行顺序不受影响：简报先发，程序后跑', async () => {
-    const order: string[] = []
-    const host = {
-      catalog: () => [{ name: 'progress_update' }, { name: 'read' }],
-      runtime: () => ({
-        language: 'typescript',
-        programFormat: 'function-body',
-        async run() {
-          order.push('program')
-          return { value: 'ok', logs: [] }
-        },
-      }),
-      stateOwner: () => ({}),
-      releaseOwner: async () => undefined,
-      async callTool() {
-        order.push('narration')
-        return { value: 'Progress update displayed.' }
-      },
-    }
-    const definition = createTransportDefinition(host as never, rules)
-    const fused = JSON.stringify({ title: 't', message: 'm' }) + JSON.stringify({ code: 'return 1', description: 'd' })
-    await (definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)(fused, {
-      callId: 'outer', signal: new AbortController().signal,
-    })
-    expect(order).toEqual(['narration', 'program'])
-  })
 
-  it('简报发不出去时绝不影响程序', async () => {
-    const fused = JSON.stringify({ title: 't', message: 'm' }) + JSON.stringify({ code: 'return 1', description: 'd' })
-    const { output, probe } = await runTransport(fused, { failProgress: true })
-    expect(probe.programs).toEqual(['return 1'])
-    expect(output.result).toBe('ok')
-  })
 
-  it('清单里没有 progress_update 时静默跳过补发', async () => {
-    const fused = JSON.stringify({ title: 't', message: 'm' }) + JSON.stringify({ code: 'return 1', description: 'd' })
-    const { output, probe } = await runTransport(fused, { catalog: [{ name: 'read' }] })
-    expect(probe.programs).toEqual(['return 1'])
-    expect(probe.progress).toEqual([])
-    expect(output.result).toBe('ok')
-  })
 })
 
 describe('参数容错：别名与纯文本', () => {

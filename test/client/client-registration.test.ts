@@ -11,7 +11,6 @@ import { PROVIDER_BRANDS } from '../../src/client/hub/brand-icons.tsx'
 import { apply, inject } from '../../src/client/index.tsx'
 import { zh } from '../../src/client/providers/codex-chatgpt/locales.ts'
 import { CODE_RUN_TOOL_NAME } from '../../src/client/features/codemode/tool-name.ts'
-import { SESSION_SECTION_ID } from '../../src/client/features/progress-updates/session-section.tsx'
 import { SESSION_QUOTA_ADAPTERS } from '../../src/client/features/session-quota/adapters.ts'
 
 declare global {
@@ -365,10 +364,6 @@ describe('client registration', () => {
       'tool.call.toolview',
       'sidebar.right.tab.document',
       'conversation.session.panel.section',
-      'tool.call.toolview',
-      'sidebar.right.pane.tab',
-      'sidebar.right.pane.tab.title',
-      'conversation.session.panel.section',
       'settings.section',
       'conversation.session.panel.section',
       'conversation.session.panel.section.actions',
@@ -378,15 +373,6 @@ describe('client registration', () => {
       expect.objectContaining({ name: 'settings.section', id: 'subscription-hub', order: 45 }),
       expect.objectContaining({ name: 'settings.section', id: 'progress-updates', order: 150 }),
     ])
-    const progressSessionSection = registrations.find((registration) =>
-      registration.name === 'conversation.session.panel.section' && registration.id === SESSION_SECTION_ID)
-    expect(progressSessionSection).toEqual(expect.objectContaining({
-      name: 'conversation.session.panel.section',
-      id: SESSION_SECTION_ID,
-      order: 320,
-      locale: 'dsh-progress-updates',
-    }))
-    expect(typeof progressSessionSection?.label).toBe('function')
     expect(registrations.filter((registration) => registration.name === 'conversation.input.right')).toEqual([
       expect.objectContaining({ name: 'conversation.input.right', id: 'codex-subscription-quota', order: 35 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'command-code-quota', order: 37 }),
@@ -434,7 +420,6 @@ describe('client registration', () => {
       expect.objectContaining({ key: 'subagent' }),
       expect.objectContaining({ key: 'subagent_fork' }),
       expect.objectContaining({ key: 'list_subagent_models' }),
-      expect.objectContaining({ key: 'progress_update' }),
     ])
     // Priority must stay below the host's occupied keys, or the whole client plugin rolls back.
     expect(registrations.filter((registration) => registration.name === 'tool.call.toolview'

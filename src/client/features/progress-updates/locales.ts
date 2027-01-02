@@ -637,6 +637,21 @@ export const dictionaries = {
 
 export type ProgressUpdatesLocaleKey = keyof typeof zh
 
+export type CopySeat = {
+  t?: (key: ProgressUpdatesLocaleKey) => string
+}
+
+export function interpolate(template: string, params?: Record<string, unknown>): string {
+  if (params === undefined) return template
+  let text = template
+  for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, String(value))
+  return text
+}
+
+export function fallbackTranslate(key: string, params?: Record<string, unknown>): string {
+  return interpolate((zh as Record<string, string>)[key] ?? key, params)
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     'dsh-progress-updates': ProgressUpdatesLocaleKey

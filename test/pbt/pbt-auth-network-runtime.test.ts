@@ -59,9 +59,6 @@ import {
   QODER_GUARD_DEFAULT_MAX_CONCURRENCY,
   QODER_GUARD_DEFAULT_WAIT_MS,
 } from '../../src/host/providers/qoder/traffic-guard.ts'
-import { progressUpdatesProjection } from '../../src/host/runtime/progress-updates/projection.ts'
-import { MAX_UPDATES } from '../../src/host/runtime/progress-updates/store.ts'
-import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
 import { PLUGIN_VERSION } from '../../src/compat.ts'
 
 function fakeReq(host?: string, origin?: string): IncomingMessage {
@@ -414,7 +411,7 @@ describe('Auth, Network, Proxy & Runtime Guards (PBT)', () => {
     )
   })
 
-  it('PROVES Kimi tool-argument guard codes/limits, Qoder traffic-guard defaults, progressUpdatesProjection PTC fold, and PLUGIN_VERSION sync', () => {
+  it('PROVES Kimi tool-argument guard codes/limits, Qoder traffic-guard defaults, and PLUGIN_VERSION sync', () => {
     expect(isKimiToolArgumentGuardCode(TOOL_ARGUMENT_BYTES_EXCEEDED_CODE)).toBe(true)
     expect(isKimiToolArgumentGuardCode(TOOL_ARGUMENT_REPEATED_KEY_CODE)).toBe(true)
     expect(isKimiToolArgumentGuardCode('OTHER')).toBe(false)
@@ -426,39 +423,6 @@ describe('Auth, Network, Proxy & Runtime Guards (PBT)', () => {
     expect(repairAskUserQuestionArgumentWhitespace('other_tool', raw)).toBe(raw)
     expect(QODER_GUARD_DEFAULT_MAX_CONCURRENCY).toBe(2)
     expect(QODER_GUARD_DEFAULT_WAIT_MS).toBe(2_000)
-
-    // progressUpdatesProjection folds both native tool/call and PTC tool/ptc-dispatch, strips blank titles, and enforces MAX_UPDATES
-    const proj = progressUpdatesProjection()
-    assertProperty(
-      arb.array(
-        arb.record({
-          ptc: arb.boolean(),
-          title: arb.oneOf(arb.constant(''), arb.constant('   '), arb.ident(1, 10)),
-          message: arb.ident(1, 20),
-        }),
-        { minLength: 1, maxLength: 12 },
-      ),
-      (items) => {
-        let st = proj.init({ id: 'sess-p' }, 0)
-        items.forEach((item, i) => {
-          const seq = i + 1
-          const time = 1_700_000_000_000 + seq * 100
-          const payload = { title: item.title, message: item.message }
-          st = proj.apply(st, item.ptc
-            ? { type: 'tool/ptc-dispatch', seq, time, data: { name: NOTIFY_USER_TOOL, arguments: payload } }
-            : { type: 'tool/call', seq, time, data: { name: NOTIFY_USER_TOOL, arguments: JSON.stringify(payload) } })
-        })
-        expect(st.updates.length).toBe(Math.min(items.length, MAX_UPDATES))
-        const tail = items.slice(-st.updates.length)
-        st.updates.forEach((u, i) => {
-          expect(u.message).toBe(tail[i]!.message)
-          expect(u.source).toBe('sess-p')
-          const trimmed = tail[i]!.title.trim()
-          expect(u.title).toBe(trimmed === '' ? undefined : trimmed)
-        })
-      },
-      { numRuns: 50, seed: 5015 },
-    )
 
     // PLUGIN_VERSION in src/compat.ts always equals package.json version
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { version: string }

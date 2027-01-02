@@ -1,6 +1,7 @@
 import { createToolResultMessage, type ContentBlock, type Message } from '@deepseek-ai/dsh-llm'
 import { ADVISOR_SOURCE_SYSTEM_CLOSE, ADVISOR_SOURCE_SYSTEM_OPEN, estimateAdvisorTokens } from './prompt.ts'
-import { LANGUAGE_NOTICE_SOURCE_KIND } from '../progress-updates/prompt.ts'
+/** Persisted by removed progress-update language overrides; never replayed into advice. */
+const LEGACY_PROGRESS_LANGUAGE_NOTICE_SOURCE_KIND = 'progress-updates-language'
 
 export interface AdvisorTranscriptProjection {
   imageCount?: number
@@ -69,7 +70,8 @@ export function advisorSourceSystem(input: readonly Message[]): string {
 }
 
 function isProgressLanguageNotice(message: Message): boolean {
-  return message.role === 'user' && message.source?.kind === LANGUAGE_NOTICE_SOURCE_KIND
+  const source = message.source as { kind?: unknown } | undefined
+  return message.role === 'user' && source?.kind === LEGACY_PROGRESS_LANGUAGE_NOTICE_SOURCE_KIND
 }
 
 /**

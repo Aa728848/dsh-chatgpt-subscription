@@ -45,7 +45,7 @@ describe('运行增强的全局凭据存储设置', () => {
     })
     await act(async () => {
       root.render(createElement(ProgressUpdatesSettingsSection, {
-        openPanel: () => {}, close: () => {}, settings: form(), loadCredentialStorage: load, updateCredentialStorage: update,
+        settings: form(), loadCredentialStorage: load, updateCredentialStorage: update,
       }))
     })
     await act(async () => {})
@@ -76,7 +76,7 @@ describe('运行增强的全局凭据存储设置', () => {
     const update = vi.fn(async () => ({ mode: 'credentials' as const, backend: 'credentials' as const, encrypted: false }))
     await act(async () => {
       root.render(createElement(ProgressUpdatesSettingsSection, {
-        openPanel: () => {}, close: () => {}, settings: form(), loadCredentialStorage: load, updateCredentialStorage: update,
+        settings: form(), loadCredentialStorage: load, updateCredentialStorage: update,
       }))
     })
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-credential-storage-configure"]')!.click() })

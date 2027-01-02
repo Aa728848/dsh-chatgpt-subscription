@@ -1101,7 +1101,7 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
 
     const tracker = createReadOnlySpinTracker()
     expect(tracker.observe('read')).toBe(1)
-    expect(tracker.observe('progress_update')).toBe(1)
+    expect(tracker.observe('dispatch_ledger')).toBe(1)
     expect(tracker.observe('grep')).toBe(2)
     expect(tracker.observe('edit')).toBe(0)
     expect(renderReadOnlySpinReminder(6)).toContain('6 consecutive read-only')

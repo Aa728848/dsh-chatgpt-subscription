@@ -88,7 +88,6 @@ const TOOL_ACTIVITY_MAP: Readonly<Record<string, CodeRunSubCallActivity>> = {
   job_list: 'tasks',
   job_output: 'tasks',
   job_stop: 'tasks',
-  progress_update: 'tasks',
   skill: 'skills',
   load_skill: 'skills',
   present: 'deliverables',

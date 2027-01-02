@@ -3,11 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { modelTrialArm } from './host/common/model-trial.ts'
 import { installModelExperiment } from './host/runtime/model-experiment.ts'
 export { modelExperimentTarget } from './host/runtime/model-experiment.ts'
-import { attachProgressSettings } from './entries/progress-updates.ts'
 import { attachPlanModePipelineSettings, resolvePlanModePipelineEnabled } from './entries/plan-mode-pipeline.ts'
-import { resolveProgressUpdatesSettings } from './host/runtime/progress-updates/index.ts'
-import type { ProgressUpdateLanguage } from './host/runtime/progress-updates/prompt.ts'
-import { NUDGE_THRESHOLD as PROGRESS_NUDGE_THRESHOLD } from './host/runtime/progress-updates/store.ts'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { dshHomeDir } from './host/common/home.ts'
@@ -592,16 +588,6 @@ interface Volatile<T> {
  * profile 里的普通值见 ConfigInput。
  */
 export interface Config {
-  /**
-   * 进展更新总开关，默认开启。volatile 使设置保存后原地生效。
-   * 字段留在核心行而非独立 loader 行：profile patch 按行 id 替换整行 config，搬走会抹掉
-   * 用户已写的配置。工具、提示词与催促都挂在插件行，任何线路可用。
-   */
-  progressUpdates?: Volatile<boolean>
-  /** 连续这么多轮有工具调用却没有进展更新时提醒一次；默认 24。 */
-  progressUpdatesNudgeThreshold?: Volatile<number>
-  /** 输出语言：auto 跟随对话（默认）、zh、en、ru。 */
-  progressUpdatesLanguage?: Volatile<ProgressUpdateLanguage>
   advisorFeatureEnabled?: Volatile<boolean>
   advisorEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
@@ -772,9 +758,6 @@ export interface ConfigInput {
   subagentModelScope?: 'session' | 'preference'
   reasoningCollapseGuard?: GuardOptions | false
   noAnswerResume?: NoAnswerResumeOptions | false
-  progressUpdates?: boolean
-  progressUpdatesNudgeThreshold?: number
-  progressUpdatesLanguage?: ProgressUpdateLanguage
   advisorFeatureEnabled?: boolean
   advisorEnabled?: boolean
   advisorProvider?: string
@@ -848,12 +831,6 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('推理复读熔断器；传入配置对象开启，false 关闭。'),
   noAnswerResume: z.union([z.object({}), z.const(false)]).default({})
     .description('在回合无回答且无工具调用结束时自动续跑；设 false 关闭。'),
-  progressUpdates: z.boolean().default(true).volatile()
-    .description('允许 Agent 在执行过程中汇报阶段进展并在侧栏展示。'),
-  progressUpdatesNudgeThreshold: z.number().step(1).min(1).max(50).default(PROGRESS_NUDGE_THRESHOLD).volatile()
-    .description('连续工具调用达到该轮数仍未汇报进展时发出提醒。'),
-  progressUpdatesLanguage: z.union([z.const('auto'), z.const('zh'), z.const('en'), z.const('ru')]).default('auto').volatile()
-    .description('进展更新的输出语言：auto 跟随对话语言。'),
   advisorFeatureEnabled: z.boolean().default(true).volatile()
     .description('启用本插件的内置顾问；关闭后重载插件或重启生效。'),
   advisorEnabled: z.boolean().default(false).volatile()
@@ -1096,10 +1073,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   } catch (error) {
     ctx.logger.warn('[dsh-chatgpt-subscription] team board sweep skipped: ' + String(error))
   }
-
-  // 进展更新实现在自己的 loader 行上，开关声明在这里；两行挂载顺序不定，因此先挂的一方
-  // 等待另一方交付。
-  attachProgressSettings(() => resolveProgressUpdatesSettings(pluginConfig))
 
   // 计划模式管线在 preset 行上，开关声明在这里；递交读取函数而非值，每次读 volatile 引用。
   attachPlanModePipelineSettings(() => resolvePlanModePipelineEnabled(pluginConfig))

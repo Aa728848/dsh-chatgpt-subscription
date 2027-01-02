@@ -88,7 +88,6 @@ export function createExactRepeatTracker(): ExactRepeatTracker {
 
 /** Coordination calls that must not break or inflate an action streak. */
 export const TOOL_RUNAWAY_EXEMPT_TOOLS: readonly string[] = Object.freeze([
-  'progress_update',
   'todo_write',
   'ask_user_question',
   'enter_plan_mode',

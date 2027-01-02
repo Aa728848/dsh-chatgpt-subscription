@@ -500,6 +500,14 @@ describe('rows the installation cannot mount', () => {
     expect(bundled).toContain(`- id: present\n  name: '${PRESENT}'`)
   })
 
+  const PROGRESS = '@deepseek-ai/dsh-progress-updates'
+  const PROGRESS_ROW = `- id: progress-updates\n  name: '${PROGRESS}'\n`
+
+  it('disables the official progress prompt where the harness predates it', () => {
+    expect(reconcilePreset(PROGRESS_ROW, () => false)).toBe(`${PROGRESS_ROW}  disabled: true\n`)
+    expect(reconcilePreset(PROGRESS_ROW, name => name === PROGRESS)).toBe(PROGRESS_ROW)
+  })
+
   const LEGACY_LIST_AGENTS = '@deepseek-ai/dsh-tool-subagent-control/list-agents'
   const LEGACY_LIST_AGENTS_ROW = `    - id: tool-subagent-list-agents\n      name: '${LEGACY_LIST_AGENTS}'\n`
 
@@ -559,12 +567,14 @@ describe('rows the installation cannot mount', () => {
 
 describe('the bundled composition against the package sets harness generations ship', () => {
   const PRESENT = '@deepseek-ai/dsh-tool-present'
+  const PROGRESS = '@deepseek-ai/dsh-progress-updates'
   const WORKFLOW_BEFORE_RENAME = '@deepseek-ai/dsh-workflow-worker-thread'
 
   const GENERATIONS: readonly { label: string; lacks: readonly string[] }[] = [
     { label: 'one shipping every referenced package', lacks: [] },
     { label: '0.1.6, which renamed the workflow engine', lacks: [WORKFLOW_BEFORE_RENAME] },
     { label: 'one older than the `present` tool', lacks: [PRESENT] },
+    { label: 'one older than the progress prompt', lacks: [PROGRESS] },
     { label: 'one missing both', lacks: [WORKFLOW_BEFORE_RENAME, PRESENT] },
   ]
 

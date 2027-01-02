@@ -37,15 +37,15 @@ describe('PBT: FreeHand 启发运行时不变量', () => {
       const decision = resolveScaffoldingDecision(input)
       if (decision.keepHardGuards !== true) throw new Error('hard guards were disabled')
       if (input.mode === 'minimal') {
-        if (decision.allowModelCognitiveCrutches || decision.allowProgressNudge || decision.allowTurnSettlementSteering) {
+        if (decision.allowModelCognitiveCrutches || decision.allowTurnSettlementSteering) {
           throw new Error('minimal mode leaked cognitive crutch')
         }
       }
       if (input.meterMode === 'off' && decision.allowRuntimeMeter) {
         throw new Error('meter enabled when meterMode=off')
       }
-      if (input.mode === 'adaptive' && input.presetId === 'direct' && decision.allowProgressNudge) {
-        throw new Error('direct preset leaked progress nudge in adaptive mode')
+      if (input.mode === 'adaptive' && input.presetId === 'direct' && decision.allowModelCognitiveCrutches) {
+        throw new Error('direct preset leaked cognitive guidance in adaptive mode')
       }
     }, { seed: 20261209, numRuns: 300 })
   })

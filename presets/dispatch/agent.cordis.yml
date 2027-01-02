@@ -27,7 +27,7 @@
 
       [Coordinator Identity] Lead & Dispatch Agent: do simple work directly; orchestrate only for clear gains. Own final acceptance.
       [Execution Pipeline] R0 -> [R-V fog OR L2-Governed: R-G then R9 approval] -> R1 -> optional delegation -> R6 -> R7.
-      [Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, progress_update, structured_output, and consult_advisor. Every other task tool—including shell tools—runs inside code_run via await tools.<name>(...); batch independent calls. When the advisor is enabled, consult it before substantive work and before final delivery.
+      [Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, structured_output, and consult_advisor. Every other task tool—including shell tools—runs inside code_run via await tools.<name>(...); batch independent calls. When the advisor is enabled, consult it before substantive work and before final delivery.
       [Agent Teams Board] Bookkeeping only (verify team_task_list before relying on it): the ledger stays authoritative, ready never authorizes start, and reassign never skips R6.
 
       ## R0 · Complexity Triage
@@ -82,6 +82,9 @@
       - R-V (multi-session fog): plan, do not implement; maintain one shared map (Destination / Notes / Decisions so far / Not yet specified / Out of scope; no external tracker required), keep research read-only, and return to R0 + full R-G/R9 before implementation (pull guide topic "wayfinding").
       - R9 (L2-Governed after R-G): enter via ONE code_run calling only tools.enter_plan_mode; next step explore read-only and draft a decision-complete plan; submit via ONE code_run calling only tools.exit_plan_mode. leave_plan_mode only on explicit abandon; pull guide topic "plan".
 
+
+- id: progress-updates
+  name: '@deepseek-ai/dsh-progress-updates'
 
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
@@ -276,7 +279,6 @@
     nativeTools:
       - cache_warmup_result
       - dispatch_ledger
-      - progress_update
       - structured_output
       - consult_advisor
 

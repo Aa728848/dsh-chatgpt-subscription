@@ -18,6 +18,7 @@ import {
   resolveDirectPreset,
   resolveReversePreset,
   PRESET_REGISTRY_PACKAGE,
+  PROGRESS_UPDATES_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
   installDispatchPreset,
   resolveDispatchPreset,
@@ -142,6 +143,7 @@ describe('the dispatch definition', () => {
     const ids = DISPATCH_PRESET.plugins.map(row => row.id)
     expect(ids).toEqual([
       'persona',
+      'progress-updates',
       'agent-instructions',
       'tool-bash',
       'tool-pwsh',
@@ -173,6 +175,7 @@ describe('the dispatch definition', () => {
     const names = DISPATCH_PRESET.plugins.map(row => row.name)
     expect(names).toEqual([
       '@deepseek-ai/dsh-persona',
+      '@deepseek-ai/dsh-progress-updates',
       '@deepseek-ai/dsh-agent-instructions',
       '@deepseek-ai/dsh-tool-bash',
       '@deepseek-ai/dsh-tool-pwsh',
@@ -198,6 +201,27 @@ describe('the dispatch definition', () => {
       '@eddyskywalker/dsh-chatgpt-subscription/swarm-board',
     ])
     expect(names).not.toContain('@deepseek-ai/dsh-time-context')
+  })
+
+  it('mounts the official progress prompt in all three presets when the harness ships it', () => {
+    const expected = { id: 'progress-updates', name: PROGRESS_UPDATES_PACKAGE }
+    for (const preset of [DISPATCH_PRESET, REVERSE_PRESET, DIRECT_PRESET]) {
+      expect(preset.plugins.find(row => row.id === expected.id)).toEqual(expected)
+    }
+    for (const preset of [
+      resolveDispatchPreset(() => true),
+      resolveReversePreset(() => true),
+      resolveDirectPreset(() => true),
+    ]) {
+      expect(preset.plugins.find(row => row.id === expected.id)).toEqual(expected)
+    }
+    for (const preset of [
+      resolveDispatchPreset(specifier => specifier !== PROGRESS_UPDATES_PACKAGE),
+      resolveReversePreset(specifier => specifier !== PROGRESS_UPDATES_PACKAGE),
+      resolveDirectPreset(specifier => specifier !== PROGRESS_UPDATES_PACKAGE),
+    ]) {
+      expect(preset.plugins.some(row => row.id === expected.id)).toBe(false)
+    }
   })
 
   it('names the group rows and their nested rows as the bundle does', () => {
@@ -306,11 +330,11 @@ describe('the dispatch definition', () => {
       config: {
         nativeToolsOnly: true,
         compactSection: true,
-        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
+        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'structured_output', 'consult_advisor'],
       },
     })
     const yml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).toContain("    nativeToolsOnly: true\n    compactSection: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output\n      - consult_advisor")
+    expect(yml).toContain("    nativeToolsOnly: true\n    compactSection: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - structured_output\n      - consult_advisor")
     expect(yml).not.toContain('      - win_bash')
     const personaPrefix = (rowById('persona').config as { prefix: string }).prefix
     expect(personaPrefix).toContain('including shell tools')
@@ -327,6 +351,7 @@ describe('the dispatch definition', () => {
   it('strips persona.config.suffix on >=0.2.1 where @deepseek-ai/dsh-working-directory replaces {{cwd}}', async () => {
     expect(resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       || specifier === '@deepseek-ai/dsh-tool-executor-native'
+      || specifier === '@deepseek-ai/dsh-progress-updates'
       || specifier === '@deepseek-ai/dsh-tool-schedule'
       || specifier === '@deepseek-ai/dsh-tool-cua'
       || specifier === '@deepseek-ai/dsh-tool-present'
@@ -413,7 +438,7 @@ describe('the dispatch definition', () => {
         config: {
           nativeToolsOnly: true,
           compactSection: true,
-          nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
+          nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'structured_output', 'consult_advisor'],
         },
       })
       expect(codemode.plugins.find(row => row.id === 'tool-executor-ptc')).toBeUndefined()
@@ -495,6 +520,7 @@ describe('declaring the preset to the running harness', () => {
     expect(installDispatchPreset(pre021Host.host, specifier => specifier === PRESET_REGISTRY_PACKAGE
       || specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       || specifier === '@deepseek-ai/dsh-tool-executor-native'
+      || specifier === '@deepseek-ai/dsh-progress-updates'
       || specifier === '@deepseek-ai/dsh-tool-schedule'
       || specifier === '@deepseek-ai/dsh-tool-cua'
       || specifier === '@deepseek-ai/dsh-tool-present'
@@ -897,6 +923,7 @@ describe('the reverse definition', () => {
     const ids = REVERSE_PRESET.plugins.map(row => row.id)
     expect(ids).toEqual([
       'persona',
+      'progress-updates',
       'agent-instructions',
       'tool-bash',
       'tool-pwsh',
@@ -924,7 +951,7 @@ describe('the reverse definition', () => {
       config: {
         nativeToolsOnly: true,
         compactSection: true,
-        nativeTools: ['cache_warmup_result', 'reverse_board', 'progress_update', 'structured_output', 'consult_advisor'],
+        nativeTools: ['cache_warmup_result', 'reverse_board', 'structured_output', 'consult_advisor'],
       },
     })
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'persona')?.config)
