@@ -332,12 +332,17 @@ describe('FileResultReferenceStore 字节安全分页', () => {
     const reference = await store.put({ sessionId: 'session-a', content })
     const totalBytes = Buffer.byteLength(content, 'utf8')
 
-    expect((await storeError(store.page({ sessionId: 'session-a', refId: reference.refId, offset: 1 }))).code).toBe(
-      'OFFSET_INVALID',
-    )
-    expect(
-      (await storeError(store.page({ sessionId: 'session-a', refId: reference.refId, offset: totalBytes + 1 }))).code,
-    ).toBe('OFFSET_OUT_OF_RANGE')
+    const invalidStart = await storeError(store.page({ sessionId: 'session-a', refId: reference.refId, offset: 1 }))
+    expect(invalidStart.code).toBe('OFFSET_INVALID')
+    expect(invalidStart.message).toContain('retry at byte offset 0')
+
+    const invalidMid = await storeError(store.page({ sessionId: 'session-a', refId: reference.refId, offset: 5 }))
+    expect(invalidMid.code).toBe('OFFSET_INVALID')
+    expect(invalidMid.message).toContain('retry at byte offset 3')
+
+    const outOfRange = await storeError(store.page({ sessionId: 'session-a', refId: reference.refId, offset: totalBytes + 1 }))
+    expect(outOfRange.code).toBe('OFFSET_OUT_OF_RANGE')
+    expect(outOfRange.message).toContain(`0..${totalBytes}`)
     const end = await store.page({ sessionId: 'session-a', refId: reference.refId, offset: totalBytes })
     expect(end.content).toBe('')
     expect(end.complete).toBe(true)
