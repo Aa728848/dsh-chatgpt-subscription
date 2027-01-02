@@ -1810,6 +1810,12 @@ describe('H. 精简思考示范供应商图标', () => {
     expect(html).toContain('data:image/svg+xml;base64')
     expect(html).not.toContain('dsh-progress-seed-provider-mark')
   })
+
+  it('MiniMax Code 使用线路图标而不是首字母', () => {
+    const html = renderToStaticMarkup(createElement(SeedProviderIcon, { provider: 'minimax-code', name: 'MiniMax Code（编程订阅）' }))
+    expect(html).toContain('<svg')
+    expect(html).not.toContain('dsh-progress-seed-provider-mark')
+  })
 })
 
 describe('I. 提示词注入设置', () => {
