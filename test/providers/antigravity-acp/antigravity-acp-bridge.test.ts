@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { McpBridge } from '../../../src/host/providers/antigravity-acp/mcp-bridge.ts'
+import { ReceiptHistory, ToolReceipts } from '../../../src/host/providers/antigravity-acp/receipts.ts'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 
 const TOOLS: ToolSchema[] = [
@@ -318,6 +319,82 @@ describe('McpBridge', () => {
       })
       expect(answered.json).toMatchObject({ result: { isError: true } })
     } finally {
+      await bridge.close()
+    }
+  })
+
+  it('keeps gateway receipt descriptions, blocked errors, and dsh_call polling consistent without exposing bare dsh_wait_result', async () => {
+    const history = new ReceiptHistory()
+    const bridge = new McpBridge(TOOLS)
+    bridge.receipts = new ToolReceipts('scope-gw', history)
+    const meta = bridge.configureSystemPrompt(true)
+    const append = (meta as { _meta: { antigravity: { systemPrompt: { append: string } } } })._meta.antigravity.systemPrompt.append
+    expect(append).toContain('call dsh_call with tool="dsh_wait_result" and arguments={"receipt":"ID"}')
+    expect(append).not.toContain('call dsh_wait_result')
+
+    const descriptor = await bridge.start()
+    try {
+      const token = descriptor.headers[0]!.value
+      const listed = await rpc(descriptor.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      const advertised = (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
+      expect(advertised).toHaveLength(1)
+      expect(advertised[0]!.name).toBe('dsh_call')
+      expect(advertised[0]!.description).toContain('call dsh_call with tool="dsh_wait_result" and arguments={"receipt":"ID"}')
+      expect(advertised[0]!.description).not.toContain('call dsh_wait_result')
+      expect(bridge.accepts('dsh_call')).toBe(true)
+      expect(bridge.accepts('dsh_wait_result')).toBe(false)
+
+      const receipt = 'acp-6e0bc2bb98c3c5e8'
+      const finish = bridge.receipts.park(receipt)
+      const blocked = await rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'dsh_call', arguments: { tool: 'read_file', arguments: { path: 'a.txt' } } },
+      })
+      const blockedText = (blocked.json as { result: { content: { text: string }[]; isError: boolean } }).result
+      expect(blockedText.isError).toBe(true)
+      expect(blockedText.content[0]!.text).toContain(`call dsh_call with tool="dsh_wait_result" and arguments={"receipt":"${receipt}"}`)
+      expect(blockedText.content[0]!.text).not.toContain('call dsh_wait_result')
+
+      const waitCall = rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'dsh_call', arguments: { tool: 'dsh_wait_result', arguments: { receipt } } },
+      })
+      finish({ text: 'settled-via-gateway', isError: false })
+      expect(await waitCall).toMatchObject({
+        json: { result: { content: [{ type: 'text', text: 'settled-via-gateway' }] } },
+      })
+    } finally {
+      history.clear()
+      await bridge.close()
+    }
+  })
+
+  it('keeps non-gateway receipt tools/list and direct dsh_wait_result lookup unchanged', async () => {
+    const history = new ReceiptHistory()
+    const bridge = new McpBridge(TOOLS)
+    bridge.receipts = new ToolReceipts('scope-direct', history)
+    const descriptor = await bridge.start()
+    try {
+      const token = descriptor.headers[0]!.value
+      const listed = await rpc(descriptor.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      const advertised = (listed.json as { result: { tools: { name: string; description: string }[] } }).result.tools
+      const waitTool = advertised.find((tool) => tool.name === 'dsh_wait_result')
+      expect(waitTool).toBeDefined()
+      expect(waitTool!.description).toContain('call dsh_wait_result with the returned receipt')
+      expect(bridge.accepts('dsh_wait_result')).toBe(true)
+
+      const receipt = 'acp-1111222233334444'
+      const finish = bridge.receipts.park(receipt)
+      const waitCall = rpc(descriptor.url, token, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'dsh_wait_result', arguments: { receipt } },
+      })
+      finish({ text: 'settled-direct', isError: false })
+      expect(await waitCall).toMatchObject({
+        json: { result: { content: [{ type: 'text', text: 'settled-direct' }] } },
+      })
+    } finally {
+      history.clear()
       await bridge.close()
     }
   })

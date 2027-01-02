@@ -71,4 +71,34 @@ describe('ACP result receipts', () => {
     expect(history.find('one', 'test')).toBeUndefined()
     expect(receipts.outstanding).toBe(false)
   })
+
+  it('formats gateway receipt instructions with dsh_call while preserving direct instructions for non-gateway', async () => {
+    vi.useFakeTimers()
+    const history = new ReceiptHistory()
+    const receipts = new ToolReceipts('one', history)
+    const id = 'acp-6e0bc2bb98c3c5e8'
+    const finish = receipts.park(id)
+    try {
+      const directPending = receipts.pending(id)
+      expect(directPending.text).toContain('call dsh_wait_result with the returned receipt')
+      expect(directPending.text).not.toContain('call dsh_call')
+
+      const gatewayPending = receipts.pending(id, true)
+      expect(gatewayPending.text).toContain('DSH_PENDING receipt=acp-6e0bc2bb98c3c5e8.')
+      expect(gatewayPending.text).toContain('call dsh_call with tool="dsh_wait_result" and arguments={"receipt":"acp-6e0bc2bb98c3c5e8"}')
+      expect(gatewayPending.text).not.toContain('call dsh_wait_result')
+
+      const gatewayBlocked = receipts.blocked(true)
+      expect(gatewayBlocked.isError).toBe(true)
+      expect(gatewayBlocked.text).toContain('call dsh_call with tool="dsh_wait_result" and arguments={"receipt":"acp-6e0bc2bb98c3c5e8"}')
+      expect(gatewayBlocked.text).not.toContain('call dsh_wait_result')
+
+      const polled = receipts.poll({ receipt: id }, response(), true)
+      await vi.advanceTimersByTimeAsync(75_000)
+      expect(await polled).toEqual(gatewayPending)
+    } finally {
+      finish(outcome)
+      history.clear()
+    }
+  })
 })
