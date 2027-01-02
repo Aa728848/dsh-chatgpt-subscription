@@ -4,6 +4,7 @@ import type { ToolCallOutcome } from './mcp-bridge.ts'
 
 export const WAIT_TOOL = 'dsh_wait_result'
 export const WAIT_DESCRIPTION = 'For DSH_PENDING, call dsh_wait_result with the returned receipt. Repeat only the lookup until completion. Do not repeat the original action.'
+export const WAIT_GATEWAY_DESCRIPTION = 'For DSH_PENDING, call dsh_call with tool="dsh_wait_result" and arguments={"receipt":"ID"}. Repeat only the lookup until completion. Do not repeat the original action.'
 export const WAIT_SCHEMA = {
   type: 'object', properties: { receipt: { type: 'string' } }, required: ['receipt'], additionalProperties: false,
 }
@@ -138,12 +139,15 @@ export class ToolReceipts {
     }
   }
 
-  pending(id: string): ToolCallOutcome {
-    return { text: 'DSH_PENDING receipt=' + id + '. ' + WAIT_DESCRIPTION, isError: false }
+  pending(id: string, gateway = false): ToolCallOutcome {
+    const instruction = gateway
+      ? `For DSH_PENDING, call dsh_call with tool="${WAIT_TOOL}" and arguments={"receipt":${JSON.stringify(id)}}. Repeat only the lookup until completion. Do not repeat the original action.`
+      : WAIT_DESCRIPTION
+    return { text: 'DSH_PENDING receipt=' + id + '. ' + instruction, isError: false }
   }
 
-  blocked(): ToolCallOutcome {
-    return failure('No new action started. ' + this.pending(this.active.keys().next().value!).text)
+  blocked(gateway = false): ToolCallOutcome {
+    return failure('No new action started. ' + this.pending(this.active.keys().next().value!, gateway).text)
   }
 
   park(id: string): (result: ToolCallOutcome) => void {
@@ -158,7 +162,7 @@ export class ToolReceipts {
     }
   }
 
-  async poll(args: unknown, response: ServerResponse): Promise<ToolCallOutcome> {
+  async poll(args: unknown, response: ServerResponse, gateway = false): Promise<ToolCallOutcome> {
     const input = asRecord(args)
     const id = input?.receipt
     const invalid = failure('Unknown or expired receipt. Inspect the original action before continuing; do not repeat it.')
@@ -181,7 +185,7 @@ export class ToolReceipts {
         if (response.destroyed || response.closed) finish()
       })
     }
-    if (entry !== undefined && this.active.get(id) === entry) return this.pending(id)
+    if (entry !== undefined && this.active.get(id) === entry) return this.pending(id, gateway)
     return this.history.lookup(this.scope, id)
   }
 }

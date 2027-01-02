@@ -6,7 +6,7 @@
  * bearer token, bound to 127.0.0.1 only, `Host` validated, browser `Origin` refused, `POST /mcp` only, and a 1 MiB body cap. A caller that fails any of those is answered 403/413 and never reaches a tool.
  */
 
-import { ToolReceipts, WAIT_DESCRIPTION, WAIT_SCHEMA, WAIT_TOOL } from './receipts.ts'
+import { ToolReceipts, WAIT_DESCRIPTION, WAIT_GATEWAY_DESCRIPTION, WAIT_SCHEMA, WAIT_TOOL } from './receipts.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -196,7 +196,7 @@ export class McpBridge {
     const entries = [
       `Use the ${GATEWAY_TOOL_NAME} MCP tool for every DSH action. Pass the exact original tool name in "tool" and an object in "arguments". The following entries are the complete DSH catalogue; do not truncate or infer missing schemas.`,
     ]
-    if (this.receipts) entries.push(WAIT_DESCRIPTION + ' Use dsh_call with tool="dsh_wait_result" and arguments={"receipt":"ID"}.')
+    if (this.receipts) entries.push(WAIT_GATEWAY_DESCRIPTION)
     let used = Buffer.byteLength(entries.join('\n\n')) + 2
     for (const tool of this.exposed) {
       const entry = [
@@ -375,7 +375,7 @@ export class McpBridge {
         return {
           tools: this.gateway ? [{
             name: GATEWAY_TOOL_NAME,
-            description: 'Call any DSH tool from the complete session catalogue by its original name.' + (this.receipts ? ' ' + WAIT_DESCRIPTION : ''),
+            description: 'Call any DSH tool from the complete session catalogue by its original name.' + (this.receipts ? ' ' + WAIT_GATEWAY_DESCRIPTION : ''),
             inputSchema: GATEWAY_SCHEMA,
           }] : [...this.exposed.map((tool) => ({
             name: tool.exposedName,
@@ -404,7 +404,7 @@ export class McpBridge {
         ? exposedName === GATEWAY_TOOL_NAME && request?.tool === WAIT_TOOL
         : exposedName === WAIT_TOOL
       if (lookup || this.receipts.outstanding) {
-        const outcome = lookup ? await this.receipts.poll(request?.arguments, response) : this.receipts.blocked()
+        const outcome = lookup ? await this.receipts.poll(request?.arguments, response, this.gateway) : this.receipts.blocked(this.gateway)
         this.sendOutcome(id, response, outcome)
         return
       }
@@ -482,7 +482,7 @@ export class McpBridge {
         if (response.destroyed || response.writableEnded || !this.pendingResponses.has(callId)) return
         response.off('close', disconnect)
         this.pendingResponses.set(callId, receipts.park(callId))
-        resolve(receipts.pending(callId))
+        resolve(receipts.pending(callId, this.gateway))
       }, 100_000)
       handoff?.unref()
       const disconnect = () => {
