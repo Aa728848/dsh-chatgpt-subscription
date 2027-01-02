@@ -4,7 +4,7 @@ import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
-import { DEFAULT_SWARM_LIMITS, SWARM_BOARD_TOOL_NAME, type SwarmLimits } from '../../../shared/swarm-config.ts'
+import { SWARM_BOARD_TOOL_NAME, type SwarmLimits } from '../../../shared/swarm-config.ts'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { chooseWorkerRoute } from '../collaboration.ts'
 import { defaultOrchestration, type OrchestrationSettings } from '../../../shared/orchestration.ts'
@@ -16,7 +16,7 @@ import {
   type SwarmActiveRun, type SwarmRegistry, type SwarmRouteHealth,
 } from './registry.ts'
 import {
-  delegationDepthOf, resolveSwarmRoleRoutes, resolveSwarmRoutes, createSwarmWorkerRunner,
+  delegationDepthOf, resolveSubagentLimits, resolveSwarmRoleRoutes, resolveSwarmRoutes, createSwarmWorkerRunner,
   type SwarmWorkerHooks, type SwarmWorkerOutcome, type SwarmWorkerRunner,
 } from './runner.ts'
 import {
@@ -224,6 +224,7 @@ function computeNextAction(state: SwarmState, run?: SwarmDispatchRunSummary): st
     return `Next: do NOT loop dispatch — it makes no progress while dependencies failed/cancelled (failed: ${failed.join(',') || 'none'}; cancelled: ${cancelled.join(',') || 'none'}; blocked queued: ${blockedOn.map(b => b.taskId).join(',') || 'none'}). Inspect error/summary (full:true or taskIds for full text), then call retry with updates to narrow briefs.`
   }
   if (counts.running > 0) return 'Next: workers are still running on the background queue. End your turn now and do not wait or poll; the queue will wake this session once after all dependent waves settle. Do not dispatch again; use cancel_task to stop one stuck worker.'
+  if (counts.queued > 0 && state.limits.maxDepth === 0) return 'Next: delegation is disabled. Complete the remaining work directly; do not redispatch.'
   if (counts.queued > 0 && counts.done < counts.total) return 'Next: call dispatch once to start all currently ready waves on the background queue. Do not dispatch again while workers run; use status only if you need an on-demand snapshot.'
   return 'Next: all tasks are done. Inspect actual artifacts and checks yourself, verify each criterion with concrete evidence, then accept.'
 }
@@ -237,7 +238,7 @@ function snapshotPayload(state: SwarmState, view: SwarmSnapshotView = {}, extras
     state: compactSwarmState(state, view),
     counts: countSwarm(state),
     holds: handoffs(state).holds,
-    limitsSource: 'swarm',
+    limitsSource: 'subagent',
     stage: state.stage,
     nextAction: computeNextAction(state, extras.run),
   }
@@ -347,7 +348,7 @@ export function retrySwarmBoard(
 
 async function dispatchSwarm(options: {
   state: SwarmState; registry: SwarmRegistry; sessionId: string; agent: unknown; signal: AbortSignal;
-  runner: SwarmWorkerRunner; getTaskRoutes: (role: SwarmRole) => SwarmRoute[]; now: () => number
+  runner: SwarmWorkerRunner; getTaskRoutes: (role: SwarmRole) => SwarmRoute[]; now: () => number; limits: () => SwarmLimits
 }): Promise<{ state: SwarmState; baseline: BaselineMap; run: SwarmDispatchRunSummary; cancelled: boolean; reason?: string }> {
   const { state, registry, sessionId, agent, signal, runner, getTaskRoutes, now } = options
   if (state.stage === 'accepted' || state.stage === 'stopped') {
@@ -388,8 +389,9 @@ async function dispatchSwarm(options: {
   const opts = resolveSwarmOptions(state.options)
   const parent = maps.workerSessions.get(sessionId)
   const inherited = parent && maps.runs.get(parent.ownerSessionId)?.budget
-  const budget = inherited ?? { active: 0, limit: state.limits.maxActiveMembers }
+  const budget = inherited ?? { active: 0 }
   const owner = maps.workerRoles.get(sessionId)
+  const depth = Math.max(owner?.depth ?? 0, delegationDepthOf(agent))
   const ancestorScopes = [...(owner?.ancestorScopes ?? [])]
   if (owner?.writeScope?.length && owner.enforceReadOnly !== false) ancestorScopes.push(owner.writeScope)
   const controller = new AbortController()
@@ -572,7 +574,7 @@ async function dispatchSwarm(options: {
         task.memberId = hooks.memberId
         maps.workerRoles.set(hooks.memberId, {
           role: task.role,
-          depth: (owner?.depth ?? delegationDepthOf(agent)) + 1,
+          depth: depth + 1,
           taskId: task.id,
           instanceId: state.instanceId,
           enforceReadOnly: opts.enforceReadOnly,
@@ -614,7 +616,11 @@ async function dispatchSwarm(options: {
 
   try {
     while (true) {
-      while (!controller.signal.aborted && active.size < effectiveLimit && budget.active < budget.limit) {
+      while (!controller.signal.aborted) {
+        // Re-sample before each admission, including after pacing or a dependency wave. Existing workers finish normally.
+        state.limits = options.limits()
+        if (!rateLimitedMode) effectiveLimit = state.limits.maxActiveMembers
+        if (depth >= state.limits.maxDepth || budget.active >= state.limits.maxActiveMembers || active.size >= effectiveLimit) break
         const next = readySwarmTasks(state)[0]
         if (next === undefined) break
         const taskRoutes = getTaskRoutes(next.role).filter(r => r !== undefined && r.provider !== '' && r.model !== '')
@@ -710,34 +716,37 @@ function wakeSwarmLead(agent: unknown, state: SwarmState, run?: SwarmDispatchRun
 export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
   const registry = deps.registry ?? swarmRegistry()
   const now = deps.now ?? (() => Date.now())
-  const limits = (): SwarmLimits => deps.getLimits?.() ?? registry.limitsSource?.() ?? DEFAULT_SWARM_LIMITS
+  const limits = deps.getLimits ?? (() => resolveSubagentLimits(deps.host))
   const routesFor = (agent: unknown, role: SwarmRole, options?: SwarmState['options']): SwarmRoute[] => {
     if (deps.getRoutes !== undefined) return deps.getRoutes(agent, role, options)
     return deps.host !== undefined ? resolveSwarmRoleRoutes(deps.host, agent, role, options, () => registry.roleModelsSource?.(), registry.orchestrationSource?.()) : resolveSwarmRoutes(undefined, agent)
   }
   const runner = deps.runWorker ?? (deps.host === undefined ? undefined : createSwarmWorkerRunner(deps.host))
 
-  const checkPhase = (sessionId: string, agent: unknown): void => {
+  const checkPhase = (sessionId: string, agent: unknown): SwarmLimits => {
     const parent = registry.workerSessions?.get(sessionId)
     if (!parent && (isDelegatedCaller(agent, deps.host) || delegationDepthOf(agent) > 0)) {
       throw new SwarmError('FORBIDDEN', 'Only the Dispatch lead may start a swarm. Next: hand back to the lead.')
     }
     if (planActiveOfAgent(deps.host, agent)) throw new SwarmError('FORBIDDEN', 'Plan Mode is read-only. Next: obtain approval before starting a swarm.')
+    const current = limits()
+    if (current.maxDepth === 0) throw new SwarmError('FORBIDDEN', 'Subagent nesting depth is zero. Next: handle this task directly without delegation.')
     if (!parent) {
       if (!registry.controllers.has(sessionId) && hasRunningChildSubagent(agent, deps.host)) throw new SwarmError('BUSY', 'Ordinary delegation is still active. Next: finish and verify it before starting a swarm.')
-      return
+      return current
     }
     const run = registry.runs?.get(parent.ownerSessionId)
     const owner = registry.workerRoles?.get(sessionId)
     const parentBoard = registry.boards.get(parent.ownerSessionId)
     if (!run || run.stopping || !parentBoard || (owner?.role !== 'builder' && owner?.role !== 'uiux') || owner.instanceId !== run.instanceId
-      || parentBoard.instanceId !== run.instanceId || (owner.depth ?? delegationDepthOf(agent)) >= parentBoard.limits.maxDepth
+      || parentBoard.instanceId !== run.instanceId || Math.max(owner.depth ?? 0, delegationDepthOf(agent)) >= current.maxDepth
       || run.tasks.get(owner.taskId)?.activeMemberId() !== sessionId) {
       throw new SwarmError('FORBIDDEN', 'This member cannot start a new swarm. Next: report to the parent lead.')
     }
-    if (run.budget && run.budget.active >= run.budget.limit) {
+    if (run.budget && run.budget.active >= current.maxActiveMembers) {
       throw new SwarmError('BUSY', 'Tree member budget is full. Next: do this slice directly inside your existing writeScope; do not wait for a slot.')
     }
+    return current
   }
 
   const startBackgroundDispatch = (sessionId: string, state: SwarmState, agent: unknown): boolean => {
@@ -754,7 +763,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
     if (!canStart) return false
     const running = dispatchSwarm({
       state, registry, sessionId, agent, signal: new AbortController().signal, runner,
-      getTaskRoutes: (role) => routesFor(agent, role, state.options), now,
+      getTaskRoutes: (role) => routesFor(agent, role, state.options), now, limits,
     })
     const announce = (run?: SwarmDispatchRunSummary): void => {
       if (!isCurrentBoard(registry, sessionId, state)) return
@@ -830,7 +839,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
         return { ok: true, topic, guide: SWARM_GUIDES[topic], preferences }
       }
       if (action === 'open') {
-        checkPhase(sessionId, exec.agent)
+        const current = checkPhase(sessionId, exec.agent)
         const existing = registry.boards.get(sessionId)
         if (existing !== undefined && existing.stage !== 'stopped'
           && (registry.controllers.has(sessionId) || existing.tasks.some(task => task.status === 'running'))) {
@@ -842,7 +851,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
         const strategy = options.strategy && options.strategy !== 'auto' ? options.strategy : configured
         if (strategy === 'tournament' && prefs.competition === 'off') throw new SwarmError('INVALID_PLAN', 'Competition disabled. Next: choose a non-competitive strategy.')
         const state = openSwarm(existing, {
-          goal: typeof args.goal === 'string' ? args.goal : '', criteria: args.criteria, tasks: args.tasks, limits: limits(), candidateLimit: prefs.candidateLimit,
+          goal: typeof args.goal === 'string' ? args.goal : '', criteria: args.criteria, tasks: args.tasks, limits: current, candidateLimit: prefs.candidateLimit,
           options: { ...options, strategy, enforceReadOnly: true } as SwarmState['options'], now: now(), sessionId,
         })
         rememberSwarmBoard(registry, sessionId, state)
@@ -929,7 +938,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
           }
           const result = await dispatchSwarm({
             state, registry, sessionId, agent: exec.agent, signal: execSignal, runner,
-            getTaskRoutes: (role) => routesFor(exec.agent, role, state.options), now,
+            getTaskRoutes: (role) => routesFor(exec.agent, role, state.options), now, limits,
           })
           return render(result)
         }
@@ -945,7 +954,7 @@ export function createSwarmBoardTool(deps: SwarmToolDeps = {}): ToolDefinition {
         if (!canStart) {
           const result = await dispatchSwarm({
             state, registry, sessionId, agent: exec.agent, signal: execSignal, runner,
-            getTaskRoutes: (role) => routesFor(exec.agent, role, state.options), now,
+            getTaskRoutes: (role) => routesFor(exec.agent, role, state.options), now, limits,
           })
           return render(result)
         }

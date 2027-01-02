@@ -97,8 +97,8 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
   const [poolOpen, setPoolOpen] = useState(true)
   const poolRef = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
-    if (state.invalid) setPoolOpen(true)
-  }, [state.invalid])
+    if (state.modelPoolInvalid) setPoolOpen(true)
+  }, [state.modelPoolInvalid])
   const discardRef = useRef(props.discard)
   discardRef.current = props.discard
   useEffect(() => () => {
@@ -219,6 +219,41 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
   return (
     <div className="dsh-subagent-form" data-dsh-plugin="subagent" data-dsh-part="subagent-form">
       {!state.writable ? <p className="dsh-subagent-readonly-notice" role="status">{t('readOnly')}</p> : null}
+
+      {state.limitsAvailable && (
+        <section className="dsh-subagent-section" data-dsh-part="subagent-limits" aria-labelledby={headingId + '-limits'}>
+          <div className="dsh-subagent-section-head">
+            <h3 className="dsh-subagent-heading" id={headingId + '-limits'}>{t('limitsTitle')}</h3>
+            <p className="dsh-subagent-hint">{t('limitsDescription')}</p>
+          </div>
+          <div className="dsh-subagent-limits-grid">
+            {(['maxActiveSubagents', 'maxDepth'] as const).map(field => {
+              const depth = field === 'maxDepth'
+              const id = headingId + '-' + field
+              const limit = state[field]
+              const label = t(depth ? 'subagentMaxDepth' : 'subagentMaxActive')
+              return (
+                <div key={field} className="dsh-subagent-field">
+                  <div className="dsh-subagent-field-head">
+                    <label className="dsh-subagent-label dsh-subagent-label-group" htmlFor={id}>{label}</label>
+                    {(limit.overridden || limit.invalid) && (
+                      <button type="button" className="dsh-subagent-reset-link" disabled={disabled}
+                        aria-label={`${t('reset')}: ${label}`} onClick={() => props.resetLimit(field)}>{t('reset')}</button>
+                    )}
+                  </div>
+                  <input id={id} className="dsh-subagent-input" type="number" min={depth ? 0 : 1} step={1}
+                    data-dsh-part={depth ? 'plugin-config-subagent-depth' : 'plugin-config-subagent-capacity'}
+                    disabled={disabled} value={limit.value} aria-invalid={limit.invalid} aria-describedby={id + '-hint'}
+                    onChange={event => props.editLimit(field, event.target.value)} />
+                  {limit.invalid
+                    ? <p id={id + '-hint'} className="dsh-subagent-invalid" role="alert">{t(depth ? 'subagentDepthInvalid' : 'subagentCapacityInvalid')}</p>
+                    : <p id={id + '-hint'} className="dsh-subagent-hint">{t(depth ? 'subagentDepthHelp' : 'subagentCapacityHelp')}</p>}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
         <section className="dsh-subagent-section" aria-labelledby={modelsHeadingId}>
           <div className="dsh-subagent-section-head">
@@ -536,7 +571,7 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
                       ? <p className="dsh-subagent-notice">{t('subagentModelSelectionEmpty')}</p>
                       : null}
 
-                  {state.invalid
+                  {state.modelPoolInvalid
                     ? <p className="dsh-subagent-invalid" role="alert">{t('subagentModelPerTargetRequired')}</p>
                     : null}
                 </div>

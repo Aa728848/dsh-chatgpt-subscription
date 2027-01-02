@@ -1,5 +1,9 @@
-/** Swarm/honeycomb limits are plugin-owned and never read the host-wide subagent limits. */
 export const SWARM_BOARD_TOOL_NAME = 'swarm_board' as const
+
+/** Host defaults for deployments that do not expose the live subagent settings yet. */
+export const DEFAULT_SUBAGENT_LIMITS = { maxActiveSubagents: 8, maxDepth: 1 } as const
+
+/** Legacy preference storage only; these bounds do not constrain the host's delegation settings. */
 export const SWARM_DEFAULT_MAX_ACTIVE_MEMBERS = 6
 export const SWARM_DEFAULT_MAX_DEPTH = 2
 export const SWARM_MAX_ACTIVE_MEMBERS_CEILING = 32
@@ -22,15 +26,4 @@ export function isValidSwarmMaxActiveMembers(value: unknown): value is number {
 /** Depth counts the root at 0: 1 means the lead may start workers, 2 lets those workers delegate once more. */
 export function isValidSwarmMaxDepth(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= SWARM_MAX_DEPTH_CEILING
-}
-
-export function normalizeSwarmLimits(source?: { swarmMaxActiveMembers?: unknown; swarmMaxDepth?: unknown }): SwarmLimits {
-  return {
-    maxActiveMembers: isValidSwarmMaxActiveMembers(source?.swarmMaxActiveMembers)
-      ? source!.swarmMaxActiveMembers as number
-      : DEFAULT_SWARM_LIMITS.maxActiveMembers,
-    maxDepth: isValidSwarmMaxDepth(source?.swarmMaxDepth)
-      ? source!.swarmMaxDepth as number
-      : DEFAULT_SWARM_LIMITS.maxDepth,
-  }
 }

@@ -4,6 +4,7 @@ import type { OrchestrationSettings } from '../../../shared/orchestration.ts'
 import { liveSubagentModelSelectionPreference } from '../guards/subagent-model-authorization.ts'
 import type { SubagentRole, SubagentRoleModelsDto } from '../../../shared/contracts.ts'
 import { swarmRegistry } from './registry.ts'
+import { DEFAULT_SUBAGENT_LIMITS, type SwarmLimits } from '../../../shared/swarm-config.ts'
 import { resolveSwarmOptions, sliceBound } from './model.ts'
 import { EVIDENCE_GUIDE } from './handoff.ts'
 import type { SwarmRole, SwarmState, SwarmTask, SwarmRoute, SwarmRunOptions } from './model.ts'
@@ -41,6 +42,28 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
 function safeGet(host: unknown, name: string): unknown {
   try { return (host as { get?: (name: string) => unknown })?.get?.(name) } catch { return undefined }
 }
+
+/** Use the same live service as ordinary delegation. Older services expose only the configuration fields. */
+export function resolveSubagentLimits(host: unknown): SwarmLimits {
+  const service = safeGet(host, 'subagents') as {
+    maxActiveSubagents?: number
+    resolveMaxDepth?: () => number | undefined
+    config?: Record<string, unknown>
+  } | undefined
+  const configured = (key: string): unknown => {
+    const field = service?.config?.[key]
+    const cell = recordOf(field)
+    return typeof cell?.get === 'function' ? cell.get() : field
+  }
+  const active = service?.maxActiveSubagents ?? configured('maxActiveSubagents') ?? DEFAULT_SUBAGENT_LIMITS.maxActiveSubagents
+  const depth = service?.resolveMaxDepth?.() ?? configured('maxDepth') ?? DEFAULT_SUBAGENT_LIMITS.maxDepth
+  if (typeof active !== 'number' || !Number.isSafeInteger(active) || active < 1
+    || typeof depth !== 'number' || !Number.isSafeInteger(depth) || depth < 0 || Object.is(depth, -0)) {
+    throw new Error('Invalid subagent limits. Next: check concurrency and nesting depth in Subagent settings.')
+  }
+  return { maxActiveMembers: active, maxDepth: depth }
+}
+
 function normalizedRoute(value: unknown): SwarmRoute | undefined {
   const route = recordOf(value)
   if (route === undefined) return undefined

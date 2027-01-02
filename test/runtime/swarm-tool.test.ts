@@ -23,7 +23,7 @@ const PLAN = {
 }
 
 describe('swarm board', () => {
-  it('runs only its own concurrency, rotates the subagent pool, and reserves acceptance for the lead', async () => {
+  it('respects the admission limit, rotates the subagent pool, and reserves acceptance for the lead', async () => {
     const registry = freshRegistry()
     let active = 0
     let peak = 0
@@ -48,7 +48,7 @@ describe('swarm board', () => {
     expect(routes).toEqual(['pool-a/one', 'pool-b/two', 'pool-a/one'])
     expect(dispatched.state.tasks.map(task => task.status)).toEqual(['done', 'done', 'done'])
     expect(dispatched.state.stage).toBe('review')
-    expect(dispatched.limitsSource).toBe('swarm')
+    expect(dispatched.limitsSource).toBe('subagent')
     await expect(call(tool, { action: 'verify', criterionId: 'c1', evidence: 'vitest passed' })).resolves.toBeTruthy()
     await expect(call(tool, { action: 'verify', criterionId: 'c1', evidence: 'rewritten later' })).rejects.toThrow(/already verified/)
     await expect(call(tool, { action: 'accept', summary: 'partial' })).rejects.toThrow(/lead verification is missing for c2/)
@@ -61,17 +61,68 @@ describe('swarm board', () => {
     await expect(call(tool, { action: 'verify', criterionId: 'c1', evidence: 'late edit' })).rejects.toThrow(/cannot change verification/) 
   })
 
-  it('uses the plugin-owned limits source rather than any global subagent capacity', async () => {
+  it('uses the host capacity and reads plain or volatile settings on older runtimes', async () => {
     const registry = freshRegistry()
-    registry.limitsSource = () => ({ maxActiveMembers: 1, maxDepth: 4 })
+    const host = { get: (key: string) => key === 'subagents' ? { config: { maxActiveSubagents: 1, maxDepth: { get: () => 4 } } } : undefined }
     let peak = 0, active = 0
-    const tool = createSwarmBoardTool({ registry, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => {
+    const tool = createSwarmBoardTool({ registry, host, getRoutes: () => [{ provider: 'p', model: 'm' }], runWorker: async () => {
       active += 1; peak = Math.max(peak, active); await new Promise(resolve => setTimeout(resolve, 3)); active -= 1; return { summary: 'ok' }
     } })
     const opened = await call(tool, { ...PLAN, tasks: PLAN.tasks.slice(0, 2) }) as { state: SwarmState }
     expect(opened.state.limits).toEqual({ maxActiveMembers: 1, maxDepth: 4 })
     await call(tool, { action: 'dispatch', background: false })
     expect(peak).toBe(1)
+  })
+
+  it('reads live host limits again before dispatch, including zero and values beyond legacy swarm bounds', async () => {
+    const registry = freshRegistry()
+    let depth = 5
+    const activations: Record<string, unknown>[] = []
+    const service = {
+      maxActiveSubagents: 40, resolveMaxDepth: () => depth, getProvider: () => ({}),
+      async startActivation(spec: Record<string, unknown>) {
+        activations.push(spec)
+        return { childId: 'child', result: Promise.resolve({ stopReason: 'completed', output: 'ok' }) }
+      },
+    }
+    const host = { get: (key: string) => key === 'subagents' ? service : undefined }
+    const tool = createSwarmBoardTool({ registry, host, getRoutes: () => [{ provider: 'p', model: 'm' }] })
+    const opened = await call(tool, { ...PLAN, tasks: [PLAN.tasks[1]] }) as { state: SwarmState }
+    expect(opened.state.limits).toEqual({ maxActiveMembers: 40, maxDepth: 5 })
+    depth = 0
+    await expect(call(tool, PLAN)).rejects.toThrow(/depth is zero/)
+    await expect(call(tool, { action: 'dispatch' })).rejects.toThrow(/depth is zero/)
+    expect(activations).toHaveLength(0)
+    depth = 1
+    service.maxActiveSubagents = 1
+    const result = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
+    expect(result.state.limits).toEqual({ maxActiveMembers: 1, maxDepth: 1 })
+    expect(activations).toMatchObject([{ agentPreset: 'direct', maxDepth: 1 }])
+  })
+
+  it('rechecks capacity and depth between waves without cancelling existing work', async () => {
+    const registry = freshRegistry()
+    const service = { maxActiveSubagents: 2, resolveMaxDepth: () => 2 }
+    const started: string[] = []
+    const tool = createSwarmBoardTool({
+      registry, host: { get: (key: string) => key === 'subagents' ? service : undefined },
+      getRoutes: () => [{ provider: 'p', model: 'm' }],
+      runWorker: async ({ task }) => {
+        started.push(task.id)
+        if (task.id === 't2') service.resolveMaxDepth = () => 0
+        return { summary: 'ok' }
+      },
+    })
+    await call(tool, PLAN)
+    const paused = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
+    expect(started).toEqual(['t1', 't2'])
+    expect(paused.state.tasks.map(t => t.status)).toEqual(['done', 'done', 'queued'])
+    service.resolveMaxDepth = () => 1
+    service.maxActiveSubagents = 1
+    const resumed = await call(tool, { action: 'dispatch', background: false }) as { state: SwarmState }
+    expect(resumed.state.stage).toBe('review')
+    expect(resumed.state.limits).toEqual({ maxActiveMembers: 1, maxDepth: 1 })
+    expect(started).toEqual(['t1', 't2', 't3'])
   })
 
   it('surfaces a blocked member, retries only after explicit action, and refuses premature acceptance', async () => {

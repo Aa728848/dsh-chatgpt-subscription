@@ -209,12 +209,12 @@ describe('subagent role model selectors', () => {
     controller.dispose()
   })
 
-  it('shows only model assignment and saves model changes without strategy controls', async () => {
+  it('shows shared limits and saves model changes without strategy controls', async () => {
     const savePreferences = vi.fn(async (_patch: SubagentModelPreferencesPatch) => {})
     const { controller, face } = await renderCard({ roles: { executor: ROUTES[0]! }, savePreferences })
     expect(container.querySelector('[data-dsh-part="orchestration"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="swarm-model-settings"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="subagent-limits"]')).toBeNull()
+    expect(container.querySelectorAll('[data-dsh-part="subagent-limits"] input')).toHaveLength(2)
     expect(container.querySelectorAll('[role=tab]')).toHaveLength(0)
     const group = container.querySelector<HTMLElement>('[data-dsh-part="subagent-role-models"]')!
     expect(group.tagName).toBe('DIV')
@@ -528,7 +528,7 @@ describe('subagent role model selectors', () => {
       subagentRoleModels: Partial<Record<SubagentRole, SubagentModelRoute>>
     }
     expect(loadedBackup.subagentRoleModels).toEqual(roles)
-    await act(async () => { face.editLimit('maxDepth', '2') })
+    await act(async () => { face.toggleAllowParentFork() })
     expect(face.store.getSnapshot().dirty).toBe(true)
     await clickSave()
     expect(fetchMock).toHaveBeenCalledTimes(2)

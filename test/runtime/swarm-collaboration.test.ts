@@ -132,7 +132,8 @@ describe('managed Dispatch and Swarm collaboration', () => {
       return { summary: 'ok' }
     }
     const taskDef = (id: string) => task(id, 'builder')
-    const tool = createSwarmBoardTool({ registry, runWorker: runner, host: {}, allowBlockingDispatch: true, getLimits: () => ({ maxActiveMembers: 2, maxDepth: 2 }) })
+    const host = { get: (key: string) => key === 'subagents' ? { maxActiveSubagents: 2, resolveMaxDepth: () => 2 } : undefined }
+    const tool = createSwarmBoardTool({ registry, runWorker: runner, host, allowBlockingDispatch: true })
     const run = (args: Record<string, unknown>, agent: unknown) => (tool as unknown as { execute(a: unknown, e: unknown): Promise<unknown> }).execute(args, { agent })
     await run({ ...plan, tasks: [{ ...taskDef('parent'), writeScope: ['src/safe'] }] }, lead)
     await run(dispatch, lead)
@@ -172,7 +173,7 @@ describe('managed Dispatch and Swarm collaboration', () => {
     const { call, board, registry } = fixture(async ({ task, state }) => {
       prompts.push(workerPrompt(task, state, false))
       return { summary: 'interface delivered' }
-    })
+    }, { get: (key: string) => key === 'subagents' ? { maxActiveSubagents: 8, resolveMaxDepth: () => 2 } : undefined })
     const ui = { ...task('ui', 'uiux'), writeScope: ['src/ui'] }
     await call({ ...plan, tasks: [ui] })
     expect(workerPreset(1, board(), 'uiux')).toEqual({ agentPreset: 'dispatch', nestedAllowed: true })

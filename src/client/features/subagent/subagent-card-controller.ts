@@ -1,4 +1,4 @@
-/** State for the subagent settings card. The form Save writes host limits, model selection and plugin model preferences together; the two swarm limits validate and autosave independently so a tab switch never drops them. */
+/** The shared Save action commits host delegation limits and model drafts. Legacy swarm preferences are not runtime limits. */
 
 import { ROUTE_PREFIX } from '../../../compat.ts'
 import { defaultOrchestration, parseOrchestration, type OrchestrationSettings } from '../../../shared/orchestration.ts'
@@ -10,7 +10,7 @@ import {
 } from '../../../shared/contracts.ts'
 import type { SnapshotStore } from '../../providers/codex-chatgpt/store.ts'
 import {
-  DEFAULT_SWARM_LIMITS, isValidSwarmMaxActiveMembers, isValidSwarmMaxDepth,
+  DEFAULT_SUBAGENT_LIMITS, DEFAULT_SWARM_LIMITS, isValidSwarmMaxActiveMembers, isValidSwarmMaxDepth,
   type SwarmLimits,
 } from '../../../shared/swarm-config.ts'
 
@@ -59,6 +59,9 @@ export interface SubagentLimitField {
 
 export interface SubagentSettingsState {
   available: boolean
+  limitsAvailable: boolean
+  limitsOnly: boolean
+  modelPoolInvalid: boolean
   writable: boolean
   dirty: boolean
   invalid: boolean
@@ -928,14 +931,14 @@ private enabled(): boolean {
     this.failed = false
   }
 
-private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void {
+  private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void {
     if (this.saving) return
     if (field === 'maxDepth') {
       this.draftDepth = text
-      this.draftDepthCleared = text.trim() === ''
+      this.draftDepthCleared = false
     } else {
       this.draftActive = text
-      this.draftActiveCleared = text.trim() === ''
+      this.draftActiveCleared = false
     }
     this.failed = false
     this.publish()
@@ -946,8 +949,8 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     const snapshot = this.limits.getSnapshot()
     const base = snapshot.base
     const fallback = field === 'maxDepth'
-      ? readNumber(base, 'maxDepth', 1)
-      : readNumber(base, 'maxActiveSubagents', 8)
+      ? readNumber(base, 'maxDepth', DEFAULT_SUBAGENT_LIMITS.maxDepth)
+      : readNumber(base, 'maxActiveSubagents', DEFAULT_SUBAGENT_LIMITS.maxActiveSubagents)
     if (field === 'maxDepth') {
       this.draftDepth = String(fallback)
       this.draftDepthCleared = true
@@ -1324,10 +1327,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     return [...keys].filter(key => !known.has(key))
   }
 
-/** One save writes all three stores. */
   private async save(): Promise<void> {
-    if (this.disposed || this.saving) return
-    if (this.disposed || this.saving) return
     const state = this.store.getSnapshot()
     if (this.disposed || this.saving || !state.available || !state.writable || !state.dirty || state.invalid) return
     const desiredEnabled = this.enabled()
@@ -1344,7 +1344,8 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     this.saving = true
     this.failed = false
     this.publish()
-    try {
+    // Limit-only edits must not rewrite model preferences from an unavailable or stale catalog.
+    const saveModels = async (): Promise<void> => {
       // Plugin preferences: default list, per-primary patches (`null` deletes a key), role routes, and fork policy.
       const initial = this.currentOverrides()
       const patch: Record<string, SubagentModelRoute[] | null> = {}
@@ -1440,8 +1441,11 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
           }
         }
       }
+    }
 
-      if (state.maxDepth.invalid || state.maxActiveSubagents.invalid) throw new Error('invalid limits')
+    try {
+      if (!state.limitsOnly) await saveModels()
+      if (this.disposed || generation !== this.saveGeneration) return
       const limitsSnapshot = this.limits.getSnapshot()
       const limitsOps: SubagentFormOp[] = []
       if (this.draftDepthCleared) {
@@ -1450,7 +1454,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
         }
       } else if (this.draftDepth !== undefined) {
         const nextDepth = parseLimit(this.draftDepth, 0)
-        if (nextDepth !== undefined && nextDepth !== readNumber(limitsSnapshot.value, 'maxDepth', nextDepth)) {
+        if (nextDepth !== undefined && nextDepth !== readNumber(limitsSnapshot.value, 'maxDepth', DEFAULT_SUBAGENT_LIMITS.maxDepth)) {
           limitsOps.push({ op: 'set', path: ['maxDepth'], value: nextDepth })
         }
       }
@@ -1460,17 +1464,20 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
         }
       } else if (this.draftActive !== undefined) {
         const nextActive = parseLimit(this.draftActive, 1)
-        if (nextActive !== undefined && nextActive !== readNumber(limitsSnapshot.value, 'maxActiveSubagents', nextActive)) {
+        if (nextActive !== undefined && nextActive !== readNumber(limitsSnapshot.value, 'maxActiveSubagents', DEFAULT_SUBAGENT_LIMITS.maxActiveSubagents)) {
           limitsOps.push({ op: 'set', path: ['maxActiveSubagents'], value: nextActive })
         }
       }
-      if (limitsOps.length > 0 && limitsSnapshot.status === 'ready') {
+      if (limitsOps.length > 0) {
+        if (limitsSnapshot.status !== 'ready' || !limitsSnapshot.writable) throw new Error('Subagent settings are unavailable.')
         if (typeof this.limits.mutate === 'function') {
           const accepted = await this.limits.mutate(limitsOps, limitsSnapshot.revision)
           if (accepted === false) throw new Error('The deployment rejected the subagent limits.')
-        } else if (typeof this.limits.set === 'function') {
+        } else {
           for (const op of limitsOps) {
-            if (op.op === 'set') await this.limits.set(op.path[0]!, op.value)
+            if (op.op !== 'set' || !await this.limits.set?.(op.path[0]!, op.value)) {
+              throw new Error('The deployment rejected the subagent limits.')
+            }
           }
         }
       }
@@ -1487,7 +1494,7 @@ private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void 
     }
   }
 
-private limitField(
+  private limitField(
     field: 'maxDepth' | 'maxActiveSubagents',
     minimum: number,
     fallback: number,
@@ -1516,12 +1523,10 @@ private limitField(
     const modelSnapshot = this.modelSelection.getSnapshot()
     const limitsAvailable = limitsSnapshot.status === 'ready'
     const modelsAvailable = modelSnapshot.status === 'ready'
-    const maxDepth = this.limitField('maxDepth', 0, 1)
-    const maxActive = this.limitField('maxActiveSubagents', 1, 8)
+    const maxDepth = this.limitField('maxDepth', 0, DEFAULT_SUBAGENT_LIMITS.maxDepth)
+    const maxActive = this.limitField('maxActiveSubagents', 1, DEFAULT_SUBAGENT_LIMITS.maxActiveSubagents)
     const swarmMaxActiveMembers = this.swarmLimitField('maxActiveMembers')
     const swarmMaxDepth = this.swarmLimitField('maxDepth')
-    const desiredSwarmActive = this.desiredSwarmLimit('maxActiveMembers')
-    const desiredSwarmDepth = this.desiredSwarmLimit('maxDepth')
     const enabled = this.enabled()
     const allowParentModel = this.allowParentModel()
     const hasHostAllowParentModel = this.hasHostAllowParentModel()
@@ -1562,10 +1567,10 @@ private limitField(
     const activePersistedOverridden = userHas(limitsSnapshot.user, 'maxActiveSubagents')
     const depthDirty = this.draftDepthCleared
       ? depthPersistedOverridden
-      : (this.draftDepth !== undefined && maxDepth.value !== String(readNumber(limitsSnapshot.value, 'maxDepth', 1)))
+      : (this.draftDepth !== undefined && maxDepth.value !== String(readNumber(limitsSnapshot.value, 'maxDepth', DEFAULT_SUBAGENT_LIMITS.maxDepth)))
     const activeDirty = this.draftActiveCleared
       ? activePersistedOverridden
-      : (this.draftActive !== undefined && maxActive.value !== String(readNumber(limitsSnapshot.value, 'maxActiveSubagents', 8)))
+      : (this.draftActive !== undefined && maxActive.value !== String(readNumber(limitsSnapshot.value, 'maxActiveSubagents', DEFAULT_SUBAGENT_LIMITS.maxActiveSubagents)))
     const limitsDirty = depthDirty || activeDirty
     const currentSwarm = this.currentSwarmLimits()
     const swarmDirty = (this.draftSwarmActive !== undefined && this.draftSwarmActive.trim() !== String(currentSwarm.maxActiveMembers))
@@ -1575,8 +1580,10 @@ private limitField(
     const emptyDefault = desiredDefault.length === 0 && !desiredDefaultFork && !(hasHostAllowParentModel && allowParentModel)
     const emptyOverride = Object.entries(desiredOverrides).some(([target, list]) =>
       list.length === 0 && !(desiredForkOverrides[target] ?? desiredDefaultFork) && !(hasHostAllowParentModel && allowParentModel))
-    const invalid = maxDepth.invalid || maxActive.invalid || swarmMaxActiveMembers.invalid || swarmMaxDepth.invalid
-      || (enabled && (emptyDefault || emptyOverride))
+    const otherDirty = swarmDirty || modelsDirty || roleModelsDirty || policyDirty
+    const limitsOnly = limitsDirty && !otherDirty
+    const modelPoolInvalid = !limitsOnly && enabled && (emptyDefault || emptyOverride)
+    const invalid = maxDepth.invalid || maxActive.invalid || swarmMaxActiveMembers.invalid || swarmMaxDepth.invalid || modelPoolInvalid
 
     const defaultModelUncovered: string[] = []
     if (enabled && desiredDefaultModel !== undefined) {
@@ -1592,8 +1599,9 @@ private limitField(
     const activeForkOverridden = this.activeTarget !== GLOBAL_TARGET && desiredForkOverrides[this.activeTarget] !== undefined
     return {
       available: limitsAvailable || modelsAvailable,
+      limitsAvailable, limitsOnly, modelPoolInvalid,
       writable: (limitsAvailable ? limitsSnapshot.writable : true) && (modelsAvailable ? modelSnapshot.writable : true),
-      dirty: limitsDirty || swarmDirty || modelsDirty || roleModelsDirty || policyDirty,
+      dirty: limitsDirty || otherDirty,
       invalid,
       saving: this.saving,
       failed: this.failed,

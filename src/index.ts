@@ -370,8 +370,7 @@ import { makeSwarmActionRoute, makeSwarmBoardRoute } from './host/runtime/swarm/
 import { attachSwarmBoardPersistence } from './host/runtime/swarm/store.ts'
 import { installSwarmContinuationGuard, installSwarmReadOnlyGuard } from './host/runtime/swarm/index.ts'
 import { defaultOrchestration } from './shared/orchestration.ts'
-import { setOrchestrationSource, setSwarmLimitsSource, setSwarmRoleModelsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
-import { normalizeSwarmLimits } from './shared/swarm-config.ts'
+import { setOrchestrationSource, setSwarmRoleModelsSource, setSwarmRunSettledSource, swarmRegistry } from './host/runtime/swarm/registry.ts'
 import { installPollingLoopGuard } from './host/runtime/guards/polling-loop-guard.ts'
 import {
   defaultResolveContextWindow,
@@ -1083,8 +1082,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   const store = createPlatformTokenStore()
   const preferences = registerPreferenceStore(ctx.settings)
-  // Non-model controls are intentionally not exposed; use safe built-in budgets.
-  ctx.effect(() => setSwarmLimitsSource(() => normalizeSwarmLimits({})), 'dsh-chatgpt-subscription: swarm limits')
   ctx.effect(() => setSwarmRoleModelsSource(() => preferences.status().subagentRoleModels), 'dsh-chatgpt-subscription: swarm role models')
   // Collaboration is automatic by product design; stored mode/strategy fields are legacy and ignored.
   ctx.effect(() => setOrchestrationSource(() => defaultOrchestration()), 'dsh-chatgpt-subscription: orchestration')

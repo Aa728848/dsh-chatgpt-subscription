@@ -1,5 +1,4 @@
 /** Process-wide live swarm boards shared by the preset-scoped tool and the host routes. */
-import type { SwarmLimits } from '../../../shared/swarm-config.ts'
 import type { SubagentRoleModelsDto } from '../../../shared/contracts.ts'
 import type { OrchestrationSettings } from '../../../shared/orchestration.ts'
 import type { SwarmRole, SwarmState } from './model.ts'
@@ -35,7 +34,7 @@ export interface SwarmTaskControl {
 }
 
 export interface SwarmActiveRun {
-  budget?: { active: number; limit: number }
+  budget?: { active: number }
   instanceId?: string
   stopping?: boolean
   tasks: Map<string, SwarmTaskControl>
@@ -50,7 +49,6 @@ export interface SwarmSessionAgentEntry {
 export interface SwarmRegistry {
   readonly boards: Map<string, SwarmState>
   readonly controllers: Map<string, AbortController>
-  limitsSource?: () => SwarmLimits
   orchestrationSource?: () => OrchestrationSettings
   roleModelsSource?: () => Readonly<SubagentRoleModelsDto> | undefined
   runSettledSource?: (sessionId: string) => void
@@ -147,16 +145,6 @@ export function swarmRegistry(): SwarmRegistry {
   }
   ensureSwarmRuntimeMaps(value)
   return value
-}
-
-/** The plugin owns this provider; the swarm tool never reads the host-wide subagent limits. */
-export function setSwarmLimitsSource(source: (() => SwarmLimits) | undefined): () => void {
-  const registry = swarmRegistry()
-  const previous = registry.limitsSource
-  registry.limitsSource = source
-  return () => {
-    if (registry.limitsSource === source) registry.limitsSource = previous
-  }
 }
 
 /** Let wait-time cache maintenance release its timer as soon as the whole swarm queue drains. */

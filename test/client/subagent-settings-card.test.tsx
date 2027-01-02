@@ -138,12 +138,12 @@ describe('subagent settings card', () => {
     controller.dispose()
   })
 
-  it('renders only model settings and the shared footer without manual strategy or limit controls', async () => {
+  it('renders one shared pair of limits alongside models without manual strategy controls', async () => {
     const { controller } = await renderCard()
     expect(container.querySelector('[data-dsh-part="subagent-form"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="plugin-config-subagent-depth"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="plugin-config-subagent-capacity"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="subagent-limits"]')).toBeNull()
+    expect(container.querySelector<HTMLInputElement>('[data-dsh-part="plugin-config-subagent-depth"]')?.value).toBe('1')
+    expect(container.querySelector<HTMLInputElement>('[data-dsh-part="plugin-config-subagent-capacity"]')?.value).toBe('4')
+    expect(container.querySelectorAll('[data-dsh-part="subagent-limits"] input')).toHaveLength(2)
     expect(container.querySelector('[data-dsh-part="orchestration"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="swarm-model-settings"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="subagent-enabled-switch"]')?.getAttribute('aria-checked')).toBe('true')
@@ -154,6 +154,47 @@ describe('subagent settings card', () => {
     expect(select.options[1]!.value).toBe('codex-chatgpt/gpt-5.6-sol')
     expect(container.querySelectorAll('[data-dsh-part="subagent-model"]')).toHaveLength(3)
     expect((container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).disabled).toBe(true)
+    controller.dispose()
+  })
+
+  it('saves one pair of host limits, including depth zero, without rewriting model preferences', async () => {
+    const { controller, limits, models, savePreferences } = await renderCard()
+    const depth = container.querySelector<HTMLInputElement>('[data-dsh-part="plugin-config-subagent-depth"]')!
+    const active = container.querySelector<HTMLInputElement>('[data-dsh-part="plugin-config-subagent-capacity"]')!
+    const save = container.querySelector<HTMLButtonElement>('[data-dsh-part="subagent-save"]')!
+    const edit = (input: HTMLInputElement, value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await edit(active, '0')
+    await edit(depth, '1.5')
+    expect(save.disabled).toBe(true)
+    expect(container.textContent).toContain(zh.subagentCapacityInvalid)
+    expect(container.textContent).toContain(zh.subagentDepthInvalid)
+    expect(container.textContent).not.toContain(zh.subagentModelPerTargetRequired)
+    await edit(active, '40')
+    await edit(depth, '0')
+    expect(limits.writes).toHaveLength(0)
+    expect(save.disabled).toBe(false)
+    await act(async () => { save.click() })
+    expect(limits.writes).toEqual([{ revision: 1, ops: [
+      { op: 'set', path: ['maxDepth'], value: 0 },
+      { op: 'set', path: ['maxActiveSubagents'], value: 40 },
+    ] }])
+    expect(savePreferences).not.toHaveBeenCalled()
+    expect(models.writes).toHaveLength(0)
+    expect(save.disabled).toBe(true)
+    controller.dispose()
+  })
+
+  it('keeps rejected limit edits visible and restores the shared values on discard', async () => {
+    const { controller, limits, face } = await renderCard()
+    limits.mutate = async () => false
+    await act(async () => { face.editLimit('maxDepth', '5') })
+    await act(async () => { face.save() })
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: true, failed: true, maxDepth: { value: '5' } })
+    await act(async () => { face.discard() })
+    expect(face.store.getSnapshot()).toMatchObject({ dirty: false, failed: false, maxDepth: { value: '1' } })
     controller.dispose()
   })
 
