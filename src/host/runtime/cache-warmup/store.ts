@@ -148,10 +148,18 @@ function pageText(args: {
     throw new CacheWarmupStoreError('offset must be a non-negative integer byte offset', 'OFFSET_OUT_OF_RANGE')
   }
   if (offset > totalBytes) {
-    throw new CacheWarmupStoreError(`offset ${offset} is past the ${totalBytes}-byte result`, 'OFFSET_OUT_OF_RANGE')
+    throw new CacheWarmupStoreError(
+      `offset ${offset} is past the ${totalBytes}-byte result (valid range: 0..${totalBytes})`,
+      'OFFSET_OUT_OF_RANGE',
+    )
   }
   if (offset < totalBytes && (buffer[offset]! & 0xc0) === 0x80) {
-    throw new CacheWarmupStoreError('offset is not on a UTF-8 character boundary', 'OFFSET_INVALID')
+    let aligned = offset
+    while (aligned > 0 && (buffer[aligned]! & 0xc0) === 0x80) aligned -= 1
+    throw new CacheWarmupStoreError(
+      `offset ${offset} is not on a UTF-8 character boundary (${totalBytes} bytes); retry at byte offset ${aligned}`,
+      'OFFSET_INVALID',
+    )
   }
 
   const escapedMode = usesEscapedNewlines(text)

@@ -612,9 +612,15 @@ export function modelSwitchNoticeText(message: unknown): string | undefined {
   return text.length > 0 ? text : undefined
 }
 
-export function defaultEstimateContextTokens(agent: unknown, observedChars: number): number {
-  const dshPressure = readDshContextPressure(agent)
-  if (dshPressure?.contextTokens !== undefined) return dshPressure.contextTokens
+export function defaultEstimateContextTokens(
+  agent: unknown,
+  observedChars: number,
+  options?: { readonly skipDshPressure?: boolean },
+): number {
+  const dshPressure = options?.skipDshPressure ? undefined : readDshContextPressure(agent)
+  if (typeof dshPressure?.contextTokens === 'number' && dshPressure.contextTokens > 0) {
+    return dshPressure.contextTokens
+  }
   let chars = Number.isFinite(observedChars) && observedChars > 0 ? observedChars : 0
   if (isRecord(agent) && isRecord(agent['session'])) {
     const session = agent['session'] as {

@@ -1,6 +1,7 @@
 /**
  * Read-only best-effort live context token reader for active Antigravity ACP turns.
- * Never mutates ACP prompts, fingerprints, or billing/cache-warmup counters.
+ * Reads the latest PLANNER_RESPONSE split so meter readings and turn settlement
+ * reflect single-request context occupancy rather than cumulative turn totals.
  */
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
@@ -14,6 +15,8 @@ const ACP_UUID_PATTERN = /^[0-9a-f-]{36}$/i
 
 export interface AcpLiveTokenSample {
   readonly promptTokens: number
+  readonly inputTokens: number
+  readonly cacheReadTokens: number
   readonly cacheHitRatio?: number
   readonly at: number
 }
@@ -59,11 +62,20 @@ function acpTranscriptPath(acpSessionId: string): string {
   return join(root, acpSessionId, '.system_generated', 'logs', 'transcript.jsonl')
 }
 
+export function acpTranscriptSize(acpSessionId: string): number {
+  if (!ACP_UUID_PATTERN.test(acpSessionId)) return 0
+  try {
+    return statSync(acpTranscriptPath(acpSessionId)).size
+  } catch {
+    return 0
+  }
+}
+
 function parseAcpPlannerTail(
   file: string,
   size: number,
   bytes: number,
-): { promptTokens: number; cacheHitRatio?: number; rowAt?: number } | undefined {
+): { promptTokens: number; inputTokens: number; cacheReadTokens: number; cacheHitRatio?: number; rowAt?: number } | undefined {
   const take = Math.min(size, bytes)
   const buf = Buffer.alloc(take)
   const fd = openSync(file, 'r')
@@ -91,6 +103,8 @@ function parseAcpPlannerTail(
       const ratio = Number.isFinite(cr) && cr >= 0 ? Math.min(1, Math.max(0, cr / total)) : undefined
       return {
         promptTokens: Math.round(total),
+        inputTokens: Math.round(inp),
+        cacheReadTokens: Math.round(cr),
         ...(ratio === undefined ? {} : { cacheHitRatio: ratio }),
         ...(rowAt === undefined ? {} : { rowAt }),
       }
@@ -126,6 +140,8 @@ export function readAcpLiveTokens(
       ? undefined
       : {
           promptTokens: parsed.promptTokens,
+          inputTokens: parsed.inputTokens,
+          cacheReadTokens: parsed.cacheReadTokens,
           ...(parsed.cacheHitRatio === undefined ? {} : { cacheHitRatio: parsed.cacheHitRatio }),
           at: parsed.rowAt ?? st.mtimeMs,
         }
