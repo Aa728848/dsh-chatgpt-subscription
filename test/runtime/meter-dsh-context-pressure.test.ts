@@ -96,4 +96,92 @@ describe('runtime meter DSH context pressure', () => {
     }))
     expect(defaultEstimateContextTokens(agent, 100_000)).toBe(14_000)
   })
+
+  it('does not let zero DSH pressure short-circuit session message estimation', () => {
+    const agent = {
+      session: {
+        id: 'meter-zero-fallback',
+        deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(17_500) }] }],
+      },
+      ctx: {
+        get: (name: string) => name === 'sessionProjections'
+          ? { getProjections: () => ({ values: { contextPressure: { pressureTokens: 0, projectedTokens: 0, contextWindow: 128_000 } } }) }
+          : undefined,
+      },
+    }
+    expect(defaultEstimateContextTokens(agent, 0)).toBe(5000)
+  })
+
+  it('preserves non-ACP DSH pressure over latestReport so cache-write tokens are not undercounted', () => {
+    const sessionId = 'meter-claude-cache-write'
+    recordCacheWarmupUsage({
+      sessionId, provider: 'claude-api', model: 'claude-opus-4-6',
+      inputTokens: 10, cacheReadTokens: 0, outputTokens: 200, totalTokens: 210, at: 4900,
+    })
+    const agent = {
+      session: { id: sessionId, header: { id: sessionId }, deriveMessages: () => [] },
+      options: { provider: 'claude-api', model: 'claude-opus-4-6' },
+      ctx: {
+        get: (name: string) => name === 'sessionProjections'
+          ? { getProjections: () => ({ values: { contextPressure: { projectedTokens: 80_010, contextWindow: 200_000 } } }) }
+          : undefined,
+      },
+    }
+    const collector = new RuntimeMeterCollector({ now: () => 5000, resolveContextWindow: () => 200_000 })
+    const sample = collector.sampleForPreStep(agent)!.snapshot
+    expect(sample.contextTokens).toBe(80_010)
+    expect(sample.at).toBe(5000)
+  })
+
+  it('falls back to prototype-safe session estimates and drops stale cache/drift after compaction', () => {
+    const sessionId = 'meter-post-compaction-proto'
+    recordCacheWarmupUsage({
+      sessionId, provider: 'kimi-code', model: 'k3',
+      inputTokens: 10_000, cacheReadTokens: 290_000, outputTokens: 500, totalTokens: 300_500,
+      driftCause: 'stale-drift', at: 1000,
+    })
+    class PrototypeAgent {
+      private readonly pressure: number | undefined
+      private readonly chars: number
+      constructor(pressure: number | undefined, chars: number) {
+        this.pressure = pressure
+        this.chars = chars
+      }
+      get session() {
+        const chars = this.chars
+        return {
+          id: sessionId,
+          header: { id: sessionId },
+          deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(chars) }] }],
+        }
+      }
+      get options() {
+        return { provider: 'kimi-code', model: 'k3' }
+      }
+      get ctx() {
+        const p = this.pressure
+        if (p === undefined) return undefined
+        return {
+          get: (name: string) => name === 'sessionProjections'
+            ? { getProjections: () => ({ values: { contextPressure: { projectedTokens: p, contextWindow: 1_048_576 } } }) }
+            : undefined,
+        }
+      }
+    }
+
+    const collector = new RuntimeMeterCollector({ now: () => 5000, resolveContextWindow: () => 1_048_576 })
+    const pre = collector.sampleForPreStep(new PrototypeAgent(undefined, 175_000))!.snapshot
+    expect(pre.contextTokens).toBe(300_000)
+    expect(pre.driftCause).toBe('stale-drift')
+
+    collector.onCompactionEnd(sessionId)
+
+    const zeroSample = collector.sampleForPreStep(new PrototypeAgent(0, 175_000))!.snapshot
+    expect(zeroSample.contextTokens).toBe(50_000)
+    expect(zeroSample.cacheHitRatio).toBeUndefined()
+    expect(zeroSample.driftCause).toBeUndefined()
+
+    const staleSpikeSample = collector.sampleForPreStep(new PrototypeAgent(579_000, 175_000))!.snapshot
+    expect(staleSpikeSample.contextTokens).toBe(50_000)
+  })
 })

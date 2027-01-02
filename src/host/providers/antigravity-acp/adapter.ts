@@ -89,7 +89,7 @@ import {
 } from './turn-engine.ts'
 import { isBridgeToolCall, permissionOption } from './tool-policy.ts'
 import { ToolActivity } from './tool-activity.ts'
-import { clearAcpLiveSessions, dropAcpLiveSession, trackAcpLiveSession } from './live-tokens.ts'
+import { acpTranscriptSize, clearAcpLiveSessions, dropAcpLiveSession, readAcpLiveTokens, trackAcpLiveSession } from './live-tokens.ts'
 import { clearAcpCounters, observeAcpCounters } from '../../runtime/cache-warmup/acp-counters.ts'
 
 /** Retry policy: transport faults are worth another attempt; a refusal or an auth wall is not. */
@@ -1208,6 +1208,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
   private async sendPrompt(turn: LiveTurn, blocks: AcpPromptBlock[]): Promise<void> {
     const startedAt = this.now()
+    const transcriptSizeBefore = turn.scope.reusable ? acpTranscriptSize(turn.acpSessionId) : 0
     try {
       const send = (prompt: AcpPromptBlock[]) => turn.client.request('session/prompt', { sessionId: turn.acpSessionId, prompt })
       // Only this verified CLI implements replacement while a bridge tool is open.
@@ -1223,7 +1224,25 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       if (turn.queue.compacted) turn.usageCursor = null
       const normalized = sample === undefined ? undefined : normalizeAcpUsage(sample, turn.usageCursor)
       if (normalized !== undefined) turn.usageCursor = normalized.cursor
-      const usage = normalized?.usage
+      let usage = normalized?.usage
+      if (
+        usage !== undefined
+        && turn.scope.reusable
+        && turn.scope.generation === this.generation
+        && acpTranscriptSize(turn.acpSessionId) > transcriptSizeBefore
+      ) {
+        // ACP session/prompt sums uncached input across internal steps and omits cache reads.
+        // Substitute the last single-request split when the transcript grew during this prompt.
+        const floorAt = Math.floor(startedAt / 1000) * 1000 - 1
+        const liveEnd = readAcpLiveTokens(turn.scope.id, turn.model, floorAt)
+        if (liveEnd !== undefined) {
+          usage = {
+            ...usage,
+            inputTokens: liveEnd.inputTokens,
+            cacheReadTokens: liveEnd.cacheReadTokens,
+          }
+        }
+      }
       turn.settled = {
         status: stopReason === 'cancelled' ? 'cancelled' : 'completed',
         stopReason,

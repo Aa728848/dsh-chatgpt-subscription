@@ -176,7 +176,7 @@ export function readServiceName(record: ServiceImplLike): string | undefined {
 
 const CORDIS_SERVICES_SYMBOL = Symbol.for('cordis.services')
 
-function readServicesRegistry(target: Record<string | symbol, unknown>): Record<string, unknown> | undefined {
+export function readServicesRegistry(target: Record<string | symbol, unknown>): Record<string, unknown> | undefined {
   const modern = target[CORDIS_SERVICES_SYMBOL]
   if (isObjectRecord(modern)) return modern
   const legacy = target['reflect']

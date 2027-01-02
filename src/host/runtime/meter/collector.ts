@@ -214,7 +214,7 @@ export class RuntimeMeterCollector {
     let cacheHitRatio: number | undefined
     let reportPromptTokens: number | undefined
     let driftCause: string | undefined
-    if (latestReport !== undefined) {
+    if (reportIsCurrent && latestReport !== undefined) {
       const denom = latestReport.inputTokens + latestReport.cacheReadTokens
       if (denom > 0) {
         cacheHitRatio = cacheWarmupHitRatio(latestReport)
@@ -225,10 +225,19 @@ export class RuntimeMeterCollector {
       }
     }
 
+    const rawDshTokens = dshPressure?.contextTokens
+    const dshPositive = typeof rawDshTokens === 'number' && Number.isFinite(rawDshTokens) && rawDshTokens > 0
     let estimatedTokens: number | undefined
-    if (dshPressure?.contextTokens === undefined) {
+    if (!dshPositive || state.contextResetAt !== undefined) {
       try {
-        const est = this.estimateContextTokens(agent, 0)
+        const est = state.contextResetAt !== undefined && this.estimateContextTokens === defaultEstimateContextTokens
+          ? defaultEstimateContextTokens(agent, 0, { skipDshPressure: true })
+          : this.estimateContextTokens(
+              state.contextResetAt !== undefined && isRecord(agent)
+                ? Object.create(agent, { ctx: { value: undefined, enumerable: true, configurable: true } })
+                : agent,
+              0,
+            )
         if (Number.isFinite(est) && est > 0) estimatedTokens = Math.round(est)
       } catch {
         estimatedTokens = undefined
@@ -249,16 +258,18 @@ export class RuntimeMeterCollector {
     // text estimate covers only final root tool output after that request began;
     // historical raw results are never counted again.
     let reported = reportIsCurrent && reportPromptTokens !== undefined
-    if (dshPressure?.contextTokens === undefined && route.provider === 'antigravity-acp') {
+    let acpLiveApplied = false
+    if (route.provider === 'antigravity-acp') {
       const acpLive = readAcpLiveTokens(sessionId, route.model, state.contextResetAt)
       if (
         acpLive !== undefined
         && (
           !reported
           || acpLive.at > (latestReport?.at ?? 0)
-          || (!(latestReport !== undefined && latestReport.cacheReadTokens > 0) && acpLive.promptTokens >= (latestReport?.inputTokens ?? 0))
+          || !(latestReport !== undefined && latestReport.cacheReadTokens > 0)
         )
       ) {
+        acpLiveApplied = true
         reportPromptTokens = acpLive.promptTokens
         if (acpLive.cacheHitRatio !== undefined) cacheHitRatio = acpLive.cacheHitRatio
         if (state.acpLiveAt !== acpLive.at) {
@@ -271,9 +282,29 @@ export class RuntimeMeterCollector {
         reported = true
       }
     }
-    const reportedContextTokens = dshPressure?.contextTokens ?? (reported && reportPromptTokens !== undefined
+    // Do not report a fabricated 0% cache hit ratio on ACP when neither live transcript
+    // nor a cache-bearing usage report is available.
+    if (
+      route.provider === 'antigravity-acp'
+      && !acpLiveApplied
+      && !(reportIsCurrent && latestReport !== undefined && latestReport.cacheReadTokens > 0)
+    ) {
+      cacheHitRatio = undefined
+    }
+    const dshStaleAfterReset = state.contextResetAt !== undefined
+      && !reported
+      && estimatedTokens !== undefined
+      && estimatedTokens > 0
+      && dshPositive
+      && rawDshTokens > estimatedTokens * 4
+    const dshReported = dshPositive && !dshStaleAfterReset
+    const reportedContextTokens = acpLiveApplied && reportPromptTokens !== undefined
       ? reportPromptTokens + estimateContextTokensFromChars(state.postReportToolChars)
-      : undefined)
+      : dshReported
+        ? rawDshTokens
+        : (reported && reportPromptTokens !== undefined
+            ? reportPromptTokens + estimateContextTokensFromChars(state.postReportToolChars)
+            : undefined)
     const contextTokens = reportedContextTokens ?? estimatedTokens
 
     const contextWindow = dshPressure?.contextWindow
@@ -302,7 +333,7 @@ export class RuntimeMeterCollector {
       ...(driftCause === undefined ? {} : { driftCause }),
       step: state.step,
       elapsedMs: Math.max(0, now - state.turnStartedAt),
-      at: dshPressure?.contextTokens !== undefined
+      at: acpLiveApplied || dshReported
         ? now
         : (reportIsCurrent && latestReport !== undefined ? latestReport.at : now),
     }

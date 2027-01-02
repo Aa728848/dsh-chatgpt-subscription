@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { resolveModelCapabilityTier } from '../../src/host/common/model-capability-tier.ts'
 import { resolveEffectiveCacheTtl } from '../../src/host/common/cache-liveness.ts'
 import { matchOpenModelFamily } from '../../src/host/runtime/open-models/identity.ts'
@@ -104,5 +105,55 @@ describe('per-route pressure budgets', () => {
     expect(readPressurePolicy({ ctx: { get: () => { throw new Error() } } }, route)).toBeUndefined()
     expect(readPressurePolicy({ ctx: { get: () => ({ config }) } }, { provider, model: model + '-preview' }))
       .toEqual({ thresholdRatio: 0.75, headroomTokens: 25_000, retainRatio: 0.16, deductsOutputReservation: true })
+  })
+
+  it('penetrates isolated Cordis compaction groups within the same preset without leaking across presets', async () => {
+    const root = new Context()
+    let ptcAgentCtx: Context | undefined
+    let stdAgentCtx: Context | undefined
+    let bareAgentCtx: Context | undefined
+
+    root.plugin(function presetPtc(ctx) {
+      ctx.plugin(function ptcAgent(c) { ptcAgentCtx = c })
+      ctx.isolate('compaction').plugin(function ptcCompaction(c) {
+        c.provide('compaction' as never, {
+          engine: {
+            config: {
+              thresholdRatio: 0.9,
+              modelPolicies: [
+                { provider: 'antigravity-acp', model: 'gemini-4-neon', thresholdRatio: 0.75 },
+                { provider: 'sub2api', model: 'group/deepseek-v4.1-flash', thresholdRatio: 0.4291534423828125 },
+              ],
+            },
+          },
+        } as never)
+      })
+    })
+    root.plugin(function presetStd(ctx) {
+      ctx.plugin(function stdAgent(c) { stdAgentCtx = c })
+      ctx.isolate('compaction').plugin(function stdCompaction(c) {
+        c.provide('compaction' as never, {
+          engine: { config: { thresholdRatio: 0.9, modelPolicies: [] } },
+        } as never)
+      })
+    })
+    root.plugin(function presetBare(ctx) {
+      ctx.plugin(function bareAgent(c) { bareAgentCtx = c })
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    try {
+      expect(ptcAgentCtx!.get('compaction' as never)).toBeUndefined()
+      expect(readPressurePolicy({ ctx: ptcAgentCtx }, { provider: 'antigravity-acp', model: 'gemini-4-neon' })?.thresholdRatio)
+        .toBe(0.75)
+      expect(readPressurePolicy({ ctx: ptcAgentCtx }, { provider: 'sub2api', model: 'group/deepseek-v4.1-flash' })?.thresholdRatio)
+        .toBe(0.4291534423828125)
+      expect(readPressurePolicy({ ctx: stdAgentCtx }, { provider: 'antigravity-acp', model: 'gemini-4-neon' })?.thresholdRatio)
+        .toBe(0.9)
+      expect(readPressurePolicy({ ctx: bareAgentCtx }, { provider: 'antigravity-acp', model: 'gemini-4-neon' }))
+        .toBeUndefined()
+    } finally {
+      await root.fiber.dispose()
+    }
   })
 })

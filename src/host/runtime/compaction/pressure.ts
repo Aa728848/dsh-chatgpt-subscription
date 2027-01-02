@@ -1,16 +1,99 @@
 import { isRecord } from '../../common/json-utils.ts'
-import { serviceOf } from '../guards/cache-guard-shared.ts'
+import { readServiceName, readServicesRegistry, serviceOf, type ServiceImplLike } from '../guards/cache-guard-shared.ts'
 import type { DshPressurePolicy } from '../compaction-gate.ts'
 
 type Route = { readonly provider?: string | undefined; readonly model?: string | undefined }
 
-/** Read the agent realm. Its modelPolicies.find also exposes the Kimi/MiniMax defaults. */
+function configOfCompactionService(service: unknown): Record<string, unknown> | undefined {
+  const engine = isRecord(service) && isRecord(service.engine) ? service.engine : service
+  return isRecord(engine) && isRecord(engine.config) ? engine.config : undefined
+}
+
+function parentFiberOf(fiber: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(fiber)) return undefined
+  const parent = fiber['parent']
+  if (!isRecord(parent)) return undefined
+  // Cordis stores the parent Context on `fiber.parent`; walk `parent.fiber` to avoid Context proxy traps.
+  const next = 'fiber' in parent && isRecord(parent['fiber']) ? parent['fiber'] : parent
+  return next === fiber ? undefined : next
+}
+
+/**
+ * Read the agent realm's compaction policy, penetrating `isolate: { compaction: true }`
+ * preset groups while respecting Fiber-tree scope locality so sibling presets never leak policies.
+ */
 export function readPressurePolicy(agent: unknown, route: Route): DshPressurePolicy | undefined {
   try {
-    const service = serviceOf(isRecord(agent) ? agent.ctx : undefined, 'compaction')
-    const engine = isRecord(service) && isRecord(service.engine) ? service.engine : service
-    const config = isRecord(engine) && isRecord(engine.config) ? engine.config : undefined
-    return config ? pressurePolicyOf(config, route) : undefined
+    const ctx = isRecord(agent) ? agent.ctx : undefined
+    const directConfig = configOfCompactionService(serviceOf(ctx, 'compaction'))
+    if (directConfig !== undefined) return pressurePolicyOf(directConfig, route)
+    if (!isRecord(ctx)) return undefined
+    const registry = readServicesRegistry(ctx)
+    const store = registry !== undefined && isRecord(registry['store'])
+      ? (registry['store'] as Record<symbol, unknown>)
+      : undefined
+    if (store === undefined) return undefined
+
+    const agentFiber = isRecord(ctx['fiber']) ? ctx['fiber'] : undefined
+    const agentChain: Record<string, unknown>[] = []
+    if (agentFiber !== undefined) {
+      let cur: Record<string, unknown> | undefined = agentFiber
+      for (let i = 0; cur !== undefined && i < 32; i += 1) {
+        agentChain.push(cur)
+        cur = parentFiberOf(cur)
+      }
+    }
+    const agentDepthMap = new Map<Record<string, unknown>, number>()
+    for (let i = 0; i < agentChain.length; i += 1) {
+      agentDepthMap.set(agentChain[i]!, agentChain.length - 1 - i)
+    }
+
+    const scopeScore = (candFiber: unknown): { tier: number; depth: number } => {
+      if (agentFiber === undefined) return { tier: 1, depth: 0 }
+      if (!isRecord(candFiber)) return { tier: -1, depth: 0 }
+      let cur: Record<string, unknown> | undefined = candFiber
+      for (let i = 0; cur !== undefined && i < 32; i += 1) {
+        if (cur === agentFiber) return { tier: 3, depth: agentChain.length - 1 }
+        const sharedDepth = agentDepthMap.get(cur)
+        if (sharedDepth !== undefined) {
+          if (sharedDepth > 0) return { tier: 2, depth: sharedDepth }
+          // Sharing only the root fiber means a sibling preset; reject cross-preset leakage.
+          return { tier: agentChain.length > 1 ? -1 : 2, depth: 0 }
+        }
+        cur = parentFiberOf(cur)
+      }
+      return { tier: -1, depth: 0 }
+    }
+
+    const matchesRoute = (cfg: Record<string, unknown>): boolean => Boolean(
+      route.provider
+      && route.model
+      && Array.isArray(cfg.modelPolicies)
+      && cfg.modelPolicies.some(row => isRecord(row) && row.provider === route.provider && row.model === route.model),
+    )
+
+    let bestConfig: Record<string, unknown> | undefined
+    let bestRank = -1
+    for (const sym of Object.getOwnPropertySymbols(store)) {
+      const entry = store[sym]
+      if (!isRecord(entry)) continue
+      const name = readServiceName(entry as ServiceImplLike)
+      if (name !== undefined && name !== 'compaction') continue
+      const entryCtx = isRecord(entry['ctx']) ? entry['ctx'] : undefined
+      const entryFiber = entryCtx !== undefined && isRecord(entryCtx['fiber']) ? entryCtx['fiber'] : undefined
+      if (entryFiber !== undefined && (entryFiber['isReady'] === false || entryFiber['_disposed'] === true)) continue
+      const cfg = configOfCompactionService(entry['value'] ?? entry['impl'])
+      if (cfg === undefined) continue
+      if (name === undefined && !Array.isArray(cfg.modelPolicies) && typeof cfg.thresholdRatio !== 'number') continue
+      const { tier, depth } = scopeScore(entryFiber)
+      if (tier < 0) continue
+      const rank = tier * 1024 + depth * 4 + (matchesRoute(cfg) ? 1 : 0)
+      if (rank > bestRank) {
+        bestRank = rank
+        bestConfig = cfg
+      }
+    }
+    return bestConfig !== undefined ? pressurePolicyOf(bestConfig, route) : undefined
   } catch {
     // Older or disposing agents may no longer expose a readable engine.
     return undefined

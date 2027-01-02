@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { StreamChunk, ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -17,6 +17,7 @@ import {
   trackAcpLiveSession,
 } from '../../../src/host/providers/antigravity-acp/live-tokens.ts'
 import { RuntimeMeterCollector } from '../../../src/host/runtime/meter/collector.ts'
+import { recordCacheWarmupUsage } from '../../../src/host/runtime/cache-warmup/usage.ts'
 
 const TOOL: ToolSchema = {
   name: 'read_file',
@@ -327,7 +328,12 @@ describe('ACP best-effort live context token reader', () => {
 
     trackAcpLiveSession('dsh-sess-1', acpId, 'gemini-4-neon')
     const sample = readAcpLiveTokens('dsh-sess-1', 'gemini-4-neon')
-    expect(sample).toMatchObject({ promptTokens: 50_000, cacheHitRatio: 0.8 })
+    expect(sample).toMatchObject({
+      promptTokens: 50_000,
+      inputTokens: 10_000,
+      cacheReadTokens: 40_000,
+      cacheHitRatio: 0.8,
+    })
     expect(readAcpLiveTokens('dsh-sess-1', 'other-model')).toBeUndefined()
 
     const collector = new RuntimeMeterCollector({
@@ -372,6 +378,121 @@ describe('ACP best-effort live context token reader', () => {
     } finally {
       await adapter.dispose()
     }
+  })
+
+  it('replaces cumulative ACP prompt usage with the final single-request transcript split only when transcript grew', async () => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'acp-live-settle-'))
+    process.env.DSH_ACP_BRAIN_ROOT = tempRoot
+    const logDir = join(tempRoot, acpId, '.system_generated', 'logs')
+    mkdirSync(logDir, { recursive: true })
+    const logFile = join(logDir, 'transcript.jsonl')
+
+    let turnNumber = 0
+    const adapter = createAdapter((method) => {
+      if (method !== 'session/prompt') return {}
+      turnNumber += 1
+      if (turnNumber === 1) {
+        const wholeSec = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+        appendFileSync(
+          logFile,
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            input_tokens: 2372,
+            cache_read_tokens: 430_975,
+            created_at: wholeSec,
+          }) + '\n',
+          'utf8',
+        )
+        return {
+          stopReason: 'end_turn',
+          usage: { inputTokens: 850_216, outputTokens: 1200, cachedReadTokens: 15_000_000 },
+        }
+      }
+      // Second turn finishes without flushing a new transcript row: stale Turn 1 tokens must not bleed.
+      return {
+        stopReason: 'end_turn',
+        usage: { inputTokens: 9999, outputTokens: 1350 },
+      }
+    }, { acpSessionId: acpId })
+
+    try {
+      const turn1Usage: Extract<StreamChunk, { type: 'usage' }>[] = []
+      for await (const chunk of adapter.stream({
+        sessionId: 'dsh-acp-settle',
+        provider: 'antigravity-acp',
+        model: 'gemini-4-neon',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'turn 1' }] }],
+      } as never)) {
+        if (chunk.type === 'usage') turn1Usage.push(chunk)
+      }
+      expect(turn1Usage).toHaveLength(1)
+      expect(turn1Usage[0]!.usage).toMatchObject({
+        inputTokens: 2372,
+        cacheReadTokens: 430_975,
+        outputTokens: 1200,
+      })
+
+      const turn2Usage: Extract<StreamChunk, { type: 'usage' }>[] = []
+      for await (const chunk of adapter.stream({
+        sessionId: 'dsh-acp-settle',
+        provider: 'antigravity-acp',
+        model: 'gemini-4-neon',
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'turn 1' }] },
+          { role: 'assistant', content: [{ type: 'text', text: '' }] },
+          { role: 'user', content: [{ type: 'text', text: 'turn 2' }] },
+        ],
+      } as never)) {
+        if (chunk.type === 'usage') turn2Usage.push(chunk)
+      }
+      expect(turn2Usage).toHaveLength(1)
+      expect(turn2Usage[0]!.usage.inputTokens).toBe(9999)
+      expect(turn2Usage[0]!.usage.cacheReadTokens).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('prefers live ACP transcript over cumulative fallback reports and omits fabricated 0% cache', () => {
+    writeLiveLog()
+    const now = Date.parse('2026-12-30T10:00:05.000Z')
+    const sessionId = 'dsh-acp-live-override'
+    trackAcpLiveSession(sessionId, acpId, 'gemini-4-neon')
+    recordCacheWarmupUsage({
+      sessionId,
+      provider: 'antigravity-acp',
+      model: 'gemini-4-neon',
+      inputTokens: 850_216,
+      cacheReadTokens: 0,
+      outputTokens: 200,
+      totalTokens: 850_416,
+      at: now - 100,
+    })
+
+    const collector = new RuntimeMeterCollector({
+      now: () => now,
+      estimateContextTokens: () => 1_000,
+      resolveContextWindow: () => 524_288,
+    })
+    const makeAgent = (projectedTokens?: number) => ({
+      session: { id: sessionId, header: { id: sessionId } },
+      options: { provider: 'antigravity-acp', model: 'gemini-4-neon' },
+      ...(projectedTokens === undefined ? {} : {
+        ctx: {
+          get: (name: string) => name === 'sessionProjections'
+            ? { getProjections: () => ({ values: { contextPressure: { projectedTokens, contextWindow: 524_288 } } }) }
+            : undefined,
+        },
+      }),
+    })
+
+    const liveSample = collector.sampleForPreStep(makeAgent(579_000))!.snapshot
+    expect(liveSample.contextTokens).toBe(50_000)
+    expect(liveSample.cacheHitRatio).toBeCloseTo(0.8, 5)
+
+    dropAcpLiveSession(sessionId)
+    const fallbackSample = collector.sampleForPreStep(makeAgent(undefined))!.snapshot
+    expect(fallbackSample.cacheHitRatio).toBeUndefined()
   })
 
   it('drops live tracking when a completed turn cannot be parked', async () => {
